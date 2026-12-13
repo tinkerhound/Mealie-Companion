@@ -29,7 +29,7 @@ by hand. Recipes it isn't sure about get a **Needs review** tag instead of a gue
    ```
 4. Check it: `docker exec mealie-companion companion status`
 
-An Unraid template is planned.
+**Unraid:** a template is in `unraid/mealie-companion.xml` (Community Applications listing planned).
 
 ## License
 [AGPL-3.0](LICENSE)
