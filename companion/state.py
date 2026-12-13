@@ -1,0 +1,262 @@
+"""What the service remembers between cycles and restarts, kept in the data folder.
+
+    <data>/state.json       cutoff, recipes already handled, skip list, alerts already sent
+    <data>/writes-stopped.json   present while writing is stopped (any process may set it)
+    <data>/write.lock       held while a recipe is being changed
+    <data>/companion.lock   held while the service runs (one copy only)
+
+The cutoff is chosen once, on the first start, and never moved. If the data folder was used
+before but ``state.json`` is gone or unreadable, nothing is guessed: the problem is
+reported and nothing is written until the owner sets a cutoff again (``set-cutoff``).
+An unreadable file is left exactly as it is, for inspection.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import os
+import time
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, TextIO
+
+from .store import read_json, utc_now, write_json
+
+STATE_FILE = "state.json"
+STATUS_FILE = "status.json"
+LOCK_FILE = "companion.lock"
+WRITE_LOCK_FILE = "write.lock"  # held while a recipe is being changed (service or command)
+CUTOFF_REQUEST_FILE = "set-cutoff.json"  # left by set-cutoff while the service runs
+STOP_FILE = "writes-stopped.json"  # present while writing is stopped; resume deletes it
+STATE_VERSION = 1
+
+# Files that show the data folder has been used before.
+# (Not the lock file: it is created before the state is read.)
+_USED_MARKERS = (STATUS_FILE, "snapshots")
+
+
+def writes_stopped(data_dir: Path) -> dict | None:
+    """Why writing is stopped, or None. Its own file, so any process can set or clear it."""
+    path = Path(data_dir) / STOP_FILE
+    if not path.exists():
+        return None
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        return {"reason": f"{path} exists but cannot be read", "at": None}
+    return data if isinstance(data, dict) else {"reason": str(data), "at": None}
+
+
+def stop_writes(data_dir: Path, reason: str, now: datetime) -> None:
+    write_json(Path(data_dir) / STOP_FILE, {"reason": reason, "at": iso(now)})
+
+
+def resume_writes(data_dir: Path) -> bool:
+    """Allow writing again. True if it was stopped."""
+    path = Path(data_dir) / STOP_FILE
+    if not path.exists():
+        return False
+    path.unlink()
+    return True
+
+
+class AlreadyRunning(Exception):
+    pass
+
+
+class Busy(Exception):
+    """Another process is changing a recipe right now."""
+
+
+@contextmanager
+def write_lock(data_dir: Path, timeout: float = 60):
+    """Only one process changes recipes at a time: the service between recipes, or a
+    command such as ``process`` or ``undo`` run with ``docker exec``."""
+    path = Path(data_dir) / WRITE_LOCK_FILE
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    with open(path, "a+", encoding="utf-8") as f:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise Busy(f"another process is changing a recipe (waited {timeout:g} s)") from None
+                time.sleep(0.2)
+        try:
+            yield
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+def service_running(data_dir: Path) -> bool:
+    """True if the service holds its lock (it is running against this data folder)."""
+    path = Path(data_dir) / LOCK_FILE
+    if not path.exists():
+        return False
+    with open(path, "a+", encoding="utf-8") as f:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        return False
+
+
+def iso(dt: datetime) -> str:
+    """Our own times: UTC with a Z, to the second."""
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def data_dir_used(data_dir: Path) -> bool:
+    return any((Path(data_dir) / name).exists() for name in _USED_MARKERS)
+
+
+def acquire_lock(data_dir: Path) -> TextIO:
+    """Hold an exclusive lock for as long as the returned file stays open.
+
+    The kernel drops the lock when the process ends, even after a crash, so a stale lock
+    file never blocks a restart.
+    """
+    path = Path(data_dir) / LOCK_FILE
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    f = open(path, "a+", encoding="utf-8")
+    try:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.seek(0)
+        holder = f.read().strip()
+        f.close()
+        raise AlreadyRunning(f"Another copy of Mealie Companion is using {path.parent}"
+                             + (f" ({holder})" if holder else "")) from None
+    f.seek(0)
+    f.truncate()
+    f.write(f"pid {os.getpid()} since {iso(utc_now())}\n")
+    f.flush()
+    return f
+
+
+class State:
+    """``state.json``. Call ``save()`` after changes; it is skipped when the file is broken."""
+
+    def __init__(self, data_dir: Path):
+        self.path = Path(data_dir) / STATE_FILE
+        self.data: dict[str, Any] = {}
+        self.problem: str | None = None  # set when the file must not be trusted or replaced
+        self._dirty = False
+
+    # --- loading ----------------------------------------------------------------------
+
+    @classmethod
+    def load(cls, data_dir: Path) -> "State":
+        state = cls(data_dir)
+        used_before = data_dir_used(data_dir)
+        if state.path.exists():
+            try:
+                data = read_json(state.path)
+                if not isinstance(data, dict) or not isinstance(data.get("version"), int):
+                    raise ValueError("not a Companion state file")
+                if data["version"] > STATE_VERSION:
+                    raise ValueError(f"made by a newer version (state version {data['version']})")
+            except (OSError, ValueError) as exc:  # json errors are ValueErrors
+                state.problem = (f"{state.path} cannot be read ({exc}). It was left as it is. "
+                                 "Fix or remove it, then run set-cutoff.")
+            else:
+                state.data = data
+        elif not used_before:
+            state._dirty = True  # first start: create the file at once (see Companion)
+        else:
+            state.problem = (f"{state.path} is missing, but {state.path.parent} was used before, so the "
+                             "cutoff (which recipes are new) is lost. Companion will not guess a new one: "
+                             "run set-cutoff.")
+        # With a problem, these defaults live in memory only: save() never writes them.
+        state.data.setdefault("version", STATE_VERSION)
+        for key in ("seen", "skip", "alerted"):
+            if not isinstance(state.data.get(key), dict):
+                state.data[key] = {}
+        return state
+
+    @property
+    def usable(self) -> bool:
+        return self.problem is None
+
+    def save(self) -> None:
+        if self.problem is None and self._dirty:
+            write_json(self.path, self.data)
+            self._dirty = False
+
+    def _set(self, key: str, value: Any) -> None:
+        if key not in self.data or self.data[key] != value:
+            self.data[key] = value
+            self._dirty = True
+
+    # --- cutoff -----------------------------------------------------------------------
+
+    @property
+    def has_cutoff(self) -> bool:
+        return "cutoff" in self.data
+
+    @property
+    def cutoff(self) -> str | None:
+        """Mealie ``createdAt`` of the newest recipe at install time (None: include all)."""
+        return self.data.get("cutoff")
+
+    def set_cutoff(self, value: str | None, *, reason: str, now: datetime | None = None) -> None:
+        """Set the cutoff, also repairing a missing or unreadable file."""
+        if self.problem is not None:
+            self.problem = None
+            self.data = {"version": STATE_VERSION, "seen": {}, "skip": {}, "alerted": {}}
+        self._set("cutoff", value)
+        self._set("cutoffSetAt", iso(now or utc_now()))
+        self._set("cutoffReason", reason)
+        self._dirty = True
+
+    # --- recipes already handled ------------------------------------------------------
+
+    def seen_at(self, recipe_id: str) -> str | None:
+        """``updatedAt`` at which the recipe was last found done (marked or nothing to do)."""
+        return self.data["seen"].get(recipe_id)
+
+    def mark_seen(self, recipe_id: str, updated_at: str) -> None:
+        if self.data["seen"].get(recipe_id) != updated_at:
+            self.data["seen"][recipe_id] = updated_at
+            self._dirty = True
+
+    # --- skip list --------------------------------------------------------------------
+
+    def skipped(self, recipe_id: str, updated_at: str) -> bool:
+        """On the skip list, and not changed since (a change gives it another try)."""
+        entry = self.data["skip"].get(recipe_id)
+        return bool(entry) and entry.get("updatedAt") == updated_at
+
+    def add_skip(self, recipe_id: str, *, name: str, updated_at: str, reason: str, now: datetime) -> None:
+        self.data["skip"][recipe_id] = {"name": name, "updatedAt": updated_at, "reason": reason, "at": iso(now)}
+        self._dirty = True
+
+    def remove_skip(self, recipe_id: str) -> None:
+        if self.data["skip"].pop(recipe_id, None) is not None:
+            self._dirty = True
+
+    @property
+    def skip_list(self) -> dict[str, dict]:
+        return dict(self.data.get("skip") or {})
+
+    # --- writes stopped (its own file, see stop_writes) --------------------------------
+
+    @property
+    def writes_stopped(self) -> dict | None:
+        return writes_stopped(self.path.parent)
+
+    def stop_writes(self, reason: str, now: datetime) -> None:
+        stop_writes(self.path.parent, reason, now)
+
+    # --- alerts already sent (so a restart does not send them again) -------------------
+
+    @property
+    def alerted(self) -> dict[str, str]:
+        return self.data["alerted"]
+
+    def set_alerted(self, alerted: dict[str, str]) -> None:
+        self._set("alerted", dict(alerted))

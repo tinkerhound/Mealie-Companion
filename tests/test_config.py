@@ -1,0 +1,150 @@
+import io
+import os
+import stat
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from companion.__main__ import main
+from companion.config import ConfigError, load_config
+
+TOKEN = "eyJhbGciOiJIUzI1NiJ9.fake-test-token.signature"
+BASE = {"MEALIE_URL": "http://mealie.test:9925", "MEALIE_TOKEN": TOKEN}
+
+
+def problems(env):
+    with self_raises() as ctx:
+        load_config(env)
+    return ctx.exception.problems
+
+
+class self_raises:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, exc, tb):
+        if kind is None:
+            raise AssertionError("expected ConfigError")
+        if not issubclass(kind, ConfigError):
+            return False
+        self.exception = exc
+        return True
+
+
+class ConfigTests(unittest.TestCase):
+    def test_defaults(self):
+        c = load_config(BASE)
+        self.assertEqual(c.mealie_url, "http://mealie.test:9925")
+        self.assertEqual((c.poll_seconds, c.settle_seconds, c.stale_seconds), (120, 60, 1800))
+        self.assertEqual(c.parser, "nlp")
+        self.assertEqual(c.min_confidence, 0.85)
+        self.assertFalse(c.create_foods)
+        self.assertEqual(c.review_tag, "Needs review")
+        self.assertFalse(c.backfill)
+        self.assertFalse(c.dry_run)
+        self.assertEqual(c.notify_url, "")
+        self.assertEqual(c.data_dir, Path("/data"))
+
+    def test_trailing_slash_removed(self):
+        self.assertEqual(load_config({**BASE, "MEALIE_URL": "https://x.test/mealie/"}).mealie_url, "https://x.test/mealie")
+
+    def test_all_problems_reported_together(self):
+        p = problems({"POLL_SECONDS": "abc", "PARSER": "gpt", "DRY_RUN": "maybe"})
+        text = "\n".join(p)
+        for name in ("MEALIE_URL", "MEALIE_TOKEN", "POLL_SECONDS", "PARSER", "DRY_RUN"):
+            self.assertIn(name, text)
+
+    def test_bad_urls(self):
+        for url in ("mealie.test:9925", "ftp://x", "http://", "http://x/api", "http://x?a=1"):
+            with self.subTest(url=url):
+                self.assertTrue(problems({**BASE, "MEALIE_URL": url}))
+
+    def test_booleans(self):
+        for raw, want in (("TRUE", True), ("yes", True), ("1", True), ("off", False), ("0", False)):
+            self.assertEqual(load_config({**BASE, "DRY_RUN": raw}).dry_run, want)
+
+    def test_review_tag_empty_disables(self):
+        self.assertEqual(load_config({**BASE, "REVIEW_TAG": ""}).review_tag, "")
+        self.assertEqual(load_config({**BASE, "REVIEW_TAG": " Check me "}).review_tag, "Check me")
+
+    def test_numbers_checked(self):
+        self.assertTrue(problems({**BASE, "POLL_SECONDS": "5"}))
+        self.assertTrue(problems({**BASE, "MIN_CONFIDENCE": "1.5"}))
+        self.assertTrue(problems({**BASE, "MIN_CONFIDENCE": "0"}))
+        self.assertTrue(problems({**BASE, "STALE_SECONDS": "100", "POLL_SECONDS": "120"}))
+        self.assertEqual(load_config({**BASE, "MIN_CONFIDENCE": "0.9"}).min_confidence, 0.9)
+
+    def test_parser_case_insensitive(self):
+        self.assertEqual(load_config({**BASE, "PARSER": "OpenAI"}).parser, "openai")
+
+
+class TokenTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.file = Path(self.tmp.name) / "token"
+
+    def env(self):
+        return {"MEALIE_URL": "http://m.test", "MEALIE_TOKEN_FILE": str(self.file)}
+
+    def test_token_file_with_newline(self):
+        self.file.write_text(TOKEN + "\n")
+        c = load_config(self.env())
+        self.assertEqual(c.token, TOKEN)
+        self.assertIn("MEALIE_TOKEN_FILE", c.token_source)
+
+    def test_missing_empty_and_both(self):
+        self.assertIn("does not exist", problems(self.env())[0])
+        self.file.write_text("  \n")
+        self.assertIn("empty", problems(self.env())[0])
+        self.file.write_text(TOKEN)
+        self.assertIn("not both", problems({**self.env(), "MEALIE_TOKEN": TOKEN})[0])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    def test_unreadable_file(self):
+        self.file.write_text(TOKEN)
+        self.file.chmod(0)
+        self.addCleanup(self.file.chmod, stat.S_IRUSR | stat.S_IWUSR)
+        self.assertIn("cannot be read", problems(self.env())[0])
+
+    def test_token_with_spaces_rejected(self):
+        self.file.write_text("abc def")
+        self.assertIn("one line", problems(self.env())[0])
+
+
+class SecretTests(unittest.TestCase):
+    def test_secrets_never_shown(self):
+        notify = "ntfys://tk_secretaccesstoken@ntfy.sh/very-long-random-topic"
+        env = {**BASE, "NOTIFY_URL": notify}
+        c = load_config(env)
+        shown = repr(c) + str(c.summary())
+        self.assertNotIn(TOKEN, shown)
+        self.assertNotIn("tk_secret", shown)
+        self.assertNotIn("random-topic", shown)
+        self.assertIn("ntfys://", shown)
+
+    def test_errors_do_not_contain_token(self):
+        p = problems({**BASE, "MEALIE_TOKEN": TOKEN + " extra"})
+        self.assertNotIn(TOKEN, "\n".join(p))
+
+    def test_config_command(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {**BASE, "NOTIFY_URL": "ntfy://topic-secret-123"}, clear=True):
+            with redirect_stdout(out), redirect_stderr(err):
+                code = main(["config"])
+        self.assertEqual(code, 0)
+        self.assertNotIn(TOKEN, out.getvalue())
+        self.assertNotIn("topic-secret-123", out.getvalue())
+        self.assertIn("settings are valid", out.getvalue())
+
+    def test_config_command_reports_errors(self):
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), redirect_stderr(err):
+            self.assertEqual(main(["config"]), 1)
+        self.assertIn("MEALIE_URL is required", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

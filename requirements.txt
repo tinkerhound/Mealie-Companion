@@ -1,0 +1,4 @@
+# Only for NOTIFY_URL schemes other than ntfy:// and http(s):// (Discord, email, Telegram ...).
+# Pure Python; nothing here needs AVX2 or other newer CPU features.
+# Pin the exact version after the first image build (pip freeze), see STATUS.md.
+apprise>=1.6,<2

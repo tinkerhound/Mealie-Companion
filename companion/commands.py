@@ -1,0 +1,285 @@
+"""One-off commands, run beside the service with ``docker exec mealie-companion companion ...``.
+
+Exit codes: 0 done, 1 error (Mealie, token, settings), 3 refused (nothing changed).
+"""
+
+from __future__ import annotations
+
+import collections
+from datetime import datetime
+from pathlib import Path
+from typing import TextIO
+
+from . import __version__
+from .catalog import Catalog
+from .config import Config
+from .health import evaluate, read_status
+from .httpclient import HttpError
+from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED, Rules
+from .log import get_logger
+from .loop import run_self_test
+from .mealie import MealieClient
+from .parse_feature import ALREADY_DONE, NOTHING_TO_DO, ParseSettings, process_recipe
+from .report import all_decisions, describe_line, legend, outcome_lines
+from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes, service_running, stop_writes,
+                    write_lock, writes_stopped)
+from .store import SnapshotStore, utc_now, write_json
+from .writer import UndoRefused, VerifyError, undo
+
+log = get_logger("cmd")
+
+OK, ERROR, REFUSED = 0, 1, 3
+LOCK_WAIT = 120  # seconds a command waits for the service to finish the recipe it is on
+
+
+def client_for(config: Config) -> MealieClient:
+    return MealieClient(config.mealie_url, config.token)
+
+
+def settings_for(config: Config, *, dry_run: bool | None = None, parser: str | None = None) -> ParseSettings:
+    return ParseSettings(parser=parser or config.parser, rules=Rules(config.min_confidence, config.create_foods),
+                         review_tag=config.review_tag, dry_run=config.dry_run if dry_run is None else dry_run)
+
+
+def _catalog(client: MealieClient) -> Catalog:
+    return Catalog(client.list_foods(), client.list_units())
+
+
+def _header(recipe: dict, out: TextIO) -> None:
+    print(f"{recipe['name']}  ({recipe['slug']})", file=out)
+
+
+# --- dry-run and process --------------------------------------------------------------
+
+
+def dry_run(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    client = client or client_for(config)
+    recipe = client.get_recipe(slug)
+    outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, _catalog(client),
+                             settings_for(config, dry_run=True), force=True)
+    _header(recipe, out)
+    print("Dry run: nothing is changed in Mealie.", file=out)
+    _print_outcome(outcome, out, dry_run=True)
+    return OK
+
+
+def process(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    client = client or client_for(config)
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not config.dry_run:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            recipe = client.get_recipe(slug)
+            outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, _catalog(client),
+                                     settings_for(config), force=True)
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
+        return ERROR
+    _header(recipe, out)
+    if config.dry_run:
+        print("DRY_RUN is on: nothing is changed in Mealie.", file=out)
+    _print_outcome(outcome, out, dry_run=config.dry_run)
+    if outcome.write and outcome.write.snapshot:
+        print(f"Saved. Undo with: undo {recipe['slug']}", file=out)
+    return OK
+
+
+def _print_outcome(outcome, out: TextIO, *, dry_run: bool) -> None:
+    if outcome.outcome == NOTHING_TO_DO:
+        print("Nothing to parse: every line is already parsed, a title, or empty.", file=out)
+    elif outcome.outcome == ALREADY_DONE:
+        print("Already processed.", file=out)
+    print(legend(), file=out)
+    for line in outcome_lines(outcome, dry_run=dry_run):
+        print(line, file=out)
+
+
+# --- undo -----------------------------------------------------------------------------
+
+
+def undo_cmd(config: Config, slug: str, force: bool, out: TextIO, client: MealieClient | None = None) -> int:
+    client = client or client_for(config)
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            result = undo(client, SnapshotStore(config.data_dir), slug, force=force)
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    except UndoRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe in Mealie.", file=out)
+        return ERROR
+    print(f"Undone: {result.recipe['name']} ({', '.join(sorted(result.body))} restored). "
+          "Run undo again to go back one more change.", file=out)
+    return OK
+
+
+# --- resume and set-cutoff ------------------------------------------------------------
+
+
+def resume(config: Config, out: TextIO) -> int:
+    if resume_writes(config.data_dir):
+        print("Writing allowed again. The service picks this up at its next cycle.", file=out)
+    else:
+        print("Writing was not stopped; nothing to do.", file=out)
+    return OK
+
+
+def set_cutoff(config: Config, at: str | None, all_recipes: bool, out: TextIO,
+               client: MealieClient | None = None) -> int:
+    if all_recipes:
+        value = None
+    elif at:
+        value = at.strip()
+    else:
+        value = (client or client_for(config)).newest_created_at()
+    shown = value or "the start (all recipes)"
+    state = State.load(config.data_dir)
+    if state.usable and service_running(config.data_dir):
+        # The service owns state.json while it runs: hand it the request.
+        write_json(Path(config.data_dir) / CUTOFF_REQUEST_FILE, {"cutoff": value})
+        print(f"Requested: only recipes created after {shown}. The service applies it at its next cycle.", file=out)
+        return OK
+    state.set_cutoff(value, reason="set-cutoff command")
+    state.save()
+    print(f"Cutoff set: only recipes created after {shown} are processed"
+          + (" (BACKFILL is on, so it is ignored)" if config.backfill else "") + ".", file=out)
+    return OK
+
+
+# --- status ---------------------------------------------------------------------------
+
+
+def status(config: Config, out: TextIO, client: MealieClient | None = None) -> int:
+    client = client or client_for(config)
+    code = OK
+    print(f"Mealie Companion {__version__}", file=out)
+
+    print("\nLive checks", file=out)
+    try:
+        about = client.about()
+        print(f"  Mealie:     {about['version']} at {config.mealie_url}", file=out)
+        user = client.current_user()
+        role = "admin" if user.get("admin") else "not admin"
+        print(f"  Token:      accepted (user {user.get('username')!r}, {role})", file=out)
+        problem = run_self_test(client, config.parser)
+        print(f"  Self-test:  {'passed' if problem is None else 'FAILED: ' + problem} ({config.parser} parser)", file=out)
+        if problem:
+            code = ERROR
+    except HttpError as exc:
+        print(f"  FAILED: {exc}", file=out)
+        code = ERROR
+
+    print("\nService", file=out)
+    service = read_status(Path(config.data_dir) / STATUS_FILE)
+    healthy, reasons = evaluate(service, utc_now())
+    print(f"  Running:    {'yes' if service_running(config.data_dir) else 'no'}", file=out)
+    print(f"  Health:     {'healthy' if healthy else 'UNHEALTHY'}", file=out)
+    for reason in reasons:
+        print(f"    - {reason}", file=out)
+    if service:
+        print(f"  Last good cycle: {service.get('lastGoodCycle') or 'none yet'}", file=out)
+        for p in service.get("problems") or []:
+            print(f"  Problem ({p.get('level')}): {p.get('message')}", file=out)
+    stopped = writes_stopped(config.data_dir)
+    if stopped:
+        print(f"  WRITING STOPPED since {stopped.get('at')}: {stopped.get('reason')}", file=out)
+
+    state = State.load(config.data_dir)
+    if state.usable:
+        cutoff = "all recipes (BACKFILL)" if config.backfill else (
+            f"created after {state.cutoff or 'the start'}" if state.has_cutoff else "not chosen yet")
+        print(f"  Recipes:    {cutoff}", file=out)
+        print(f"  Handled:    {len(state.data['seen'])}   Skip list: {len(state.skip_list)}", file=out)
+        for entry in list(state.skip_list.values())[:10]:
+            print(f"    - {entry.get('name')}: {entry.get('reason')}", file=out)
+    else:
+        print(f"  State:      PROBLEM: {state.problem}", file=out)
+    return code
+
+
+# --- eval -----------------------------------------------------------------------------
+
+
+def read_slugs(path: Path) -> list[str]:
+    slugs = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line:
+            slugs.append(line.rstrip("/").rsplit("/", 1)[-1])  # a pasted recipe URL works too
+    return slugs
+
+
+def eval_parse(config: Config, file: Path, out: TextIO, *, report_path: Path | None = None,
+               parser: str | None = None, client: MealieClient | None = None) -> int:
+    """Parse each listed recipe as a dry run and write a Markdown report. Changes nothing."""
+    client = client or client_for(config)
+    slugs = read_slugs(Path(file))
+    if not slugs:
+        print(f"No recipe slugs in {file}", file=out)
+        return ERROR
+    settings = settings_for(config, dry_run=True, parser=parser)
+    catalog = _catalog(client)
+    store = SnapshotStore(config.data_dir)
+    counts: collections.Counter = collections.Counter()
+    reasons: collections.Counter = collections.Counter()
+    sections: list[str] = []
+    for slug in slugs:
+        try:
+            recipe = client.get_recipe(slug)
+            outcome = process_recipe(client, store, recipe, catalog, settings, force=True)
+        except HttpError as exc:
+            sections.append(f"## {slug}\n\nCould not read: {exc}\n")
+            counts["recipes failed"] += 1
+            continue
+        counts["recipes"] += 1
+        counts["recipes needing review"] += int(outcome.review)
+        rows = ["| | Line | Result |", "|---|---|---|"]
+        for d in all_decisions(outcome):
+            counts[d.status] += 1
+            if d.status in (REJECTED, UNCHANGED, SKIPPED):
+                reasons[f"{d.status}: {d.reason}"] += 1
+            result = describe_line(d.line, d.create_food) if d.status == ACCEPTED else d.reason
+            rows.append(f"| {d.status} | {_md(d.text)} | {_md(result)} |")
+        sections.append(f"## {recipe['name']} (`{recipe['slug']}`)\n\n" + "\n".join(rows) + "\n")
+
+    lines_total = sum(counts[s] for s in (ACCEPTED, REJECTED, UNCHANGED, SKIPPED))
+    summary = [
+        f"# Parse eval: {settings.parser} parser, {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        "",
+        f"Companion {__version__}, MIN_CONFIDENCE {config.min_confidence}, CREATE_FOODS "
+        f"{str(config.create_foods).lower()}. Nothing was changed in Mealie.",
+        "",
+        f"- Recipes: {counts['recipes']} read, {counts['recipes failed']} could not be read, "
+        f"{counts['recipes needing review']} would get the review tag",
+        f"- Lines: {lines_total} — parsed {counts[ACCEPTED]}, left as text {counts[REJECTED]}, "
+        f"nothing to gain {counts[UNCHANGED]}, not sent {counts[SKIPPED]}",
+        "",
+        "## Why lines were not parsed",
+        "",
+        *[f"- {n} × {reason}" for reason, n in reasons.most_common()],
+        "",
+    ]
+    report = "\n".join(summary) + "\n" + "\n".join(sections)
+    if report_path is None:
+        report_path = Path(config.data_dir) / "eval" / f"parse-{utc_now().strftime('%Y%m%dT%H%M%SZ')}.md"
+    report_path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    report_path.write_text(report, encoding="utf-8")
+    report_path.chmod(0o640)
+    for line in summary[4:7]:
+        print(line, file=out)
+    print(f"Full report: {report_path}", file=out)
+    return OK if counts["recipes"] else ERROR
+
+
+def _md(text: str) -> str:
+    return (text or "").replace("|", "\\|").replace("\n", " ")

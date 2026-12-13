@@ -1,0 +1,10 @@
+LOCAL-NOTES.md
+.env
+data/
+.secrets/
+mealie_token
+HANDOFF.md
+CLAUDE.md
+.env.example
+.DS_Store
+__pycache__/

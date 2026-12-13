@@ -1,0 +1,269 @@
+import copy
+import unittest
+import uuid
+
+from companion.catalog import Catalog, normalize, phrase_in_text
+from companion.lines import (ACCEPTED, REJECTED, SKIPPED, UNCHANGED, BuildError, Decision, Pick, Rules,
+                             build_ingredients, decide_line, decide_lines, is_range, needs_parsing,
+                             needs_review, select_lines)
+
+
+def uid():
+    return str(uuid.uuid4())
+
+
+def unit(name, plural=None, abbr="", aliases=()):
+    return {"id": uid(), "name": name, "pluralName": plural, "abbreviation": abbr, "pluralAbbreviation": "",
+            "aliases": [{"name": a} for a in aliases], "standardQuantity": 1, "standardUnit": "cup"}
+
+
+def food(name, plural=None, aliases=()):
+    return {"id": uid(), "name": name, "pluralName": plural, "aliases": [{"name": a} for a in aliases]}
+
+
+CUP = unit("cup", "cups")
+TBSP = unit("tablespoon", "tablespoons", "tbsp")
+TSP = unit("teaspoon", "teaspoons", "tsp")
+GRAM = unit("gram", "grams", "g")
+CAN = unit("can", "cans")
+FLOUR = food("all-purpose flour", aliases=["flour"])
+SUGAR = food("sugar")
+SALT = food("salt")
+EGG = food("egg", "eggs")
+TOMATO = food("tomato", "tomatoes")
+LAV_EXTRACT = food("lavender extract")
+BROTH = food("chicken broth")
+CATALOG = Catalog([FLOUR, SUGAR, SALT, EGG, TOMATO, LAV_EXTRACT, BROTH], [CUP, TBSP, TSP, GRAM, CAN])
+
+
+def text_line(note, title=None, **extra):
+    line = {"quantity": 0, "unit": None, "food": None, "referencedRecipe": None, "note": note,
+            "display": note, "title": title, "originalText": None, "substitutions": [], "referenceId": uid()}
+    line.update(extra)
+    return line
+
+
+def result(qty=0, u=None, f=None, note="", avg=0.95, food_conf=0.95, subs=()):
+    return {"input": "x",
+            "confidence": {"average": avg, "quantity": 1, "unit": 0.9, "food": food_conf, "comment": None},
+            "ingredient": {"quantity": qty, "unit": copy.deepcopy(u), "food": copy.deepcopy(f), "note": note,
+                           "display": "", "title": None, "originalText": None, "substitutions": list(subs),
+                           "referenceId": uid(), "referencedRecipe": None}}
+
+
+def decide(text, res, rules=Rules(), line=None):
+    line = line or text_line(text)
+    return decide_line(Pick(0, text), line, res, CATALOG, rules)
+
+
+class CatalogTests(unittest.TestCase):
+    def test_normalize(self):
+        self.assertEqual(normalize("All-Purpose  Flour, sifted"), "all purpose flour sifted")
+        self.assertEqual(normalize("Crème Fraîche"), "creme fraiche")
+
+    def test_phrase_in_text(self):
+        self.assertTrue(phrase_in_text("all-purpose flour", "2 cups all purpose flour"))
+        self.assertTrue(phrase_in_text("cherry tomato", "1 pint cherry tomatoes"))
+        self.assertTrue(phrase_in_text("berry", "1 cup berries"))
+        self.assertFalse(phrase_in_text("lavender extract", "1 tbsp dried lavender"))
+
+    def test_unit_forms_and_case(self):
+        cases = [
+            (TBSP, "1 T sugar", True), (TBSP, "1 t sugar", False), (TSP, "1 t salt", True),
+            (TSP, "1 T salt", False), (TBSP, "2 tbsp. butter", True), (TBSP, "2 Tbsp butter", True),
+            (TSP, "2 Tbsp butter", False), (CUP, "1½cups milk", True), (CUP, "1 c. milk", True),
+            (GRAM, "200 g sugar", True), (GRAM, "200g sugar", True), (TSP, "don't stir the salt", False),
+            (CUP, "2 cupcakes", False), (CAN, "1 (14 oz) can tomatoes", True),
+        ]
+        for u, text, want in cases:
+            with self.subTest(unit=u["name"], text=text):
+                self.assertEqual(CATALOG.unit_in_text(u, text), want)
+
+    def test_find_food_by_name(self):
+        self.assertIs(CATALOG.find_food_by_name("Flour"), FLOUR)  # alias
+        self.assertIs(CATALOG.find_food_by_name("eggs"), EGG)
+        self.assertIs(CATALOG.find_food_by_name("Tomatoes"), TOMATO)
+        self.assertIsNone(CATALOG.find_food_by_name("lavender"))
+
+
+class SelectTests(unittest.TestCase):
+    def test_which_lines(self):
+        lines = [
+            text_line("", title="Dough"),
+            text_line("2 cups flour", title="Filling"),
+            text_line("1 batch pie crust", referencedRecipe={"id": uid()}),
+            text_line("1 cup sugar", unit=CUP, food=SUGAR, quantity=1),
+            text_line("   "),
+            text_line("cup flour", quantity=2),
+            text_line("salt to taste"),
+        ]
+        picks, skipped = select_lines(lines)
+        self.assertEqual([(p.index, p.text) for p in picks], [(1, "2 cups flour"), (6, "salt to taste")])
+        reasons = {d.index: d.reason for d in skipped}
+        self.assertEqual(reasons[0], "section title only")
+        self.assertEqual(reasons[2], "links to another recipe")
+        self.assertEqual(reasons[3], "already parsed")
+        self.assertEqual(reasons[4], "empty line")
+        self.assertIn("amount but no unit", reasons[5])
+        self.assertTrue(all(d.status == SKIPPED for d in skipped))
+        self.assertTrue(needs_parsing(lines))
+        self.assertFalse(needs_parsing(lines[2:4]))
+
+
+class DecideTests(unittest.TestCase):
+    def test_good_line(self):
+        d = decide("2 cups flour", result(2, CUP, FLOUR))
+        self.assertEqual(d.status, ACCEPTED, d.reason)
+        self.assertEqual(d.line["unit"]["id"], CUP["id"])
+        self.assertEqual(d.line["food"]["id"], FLOUR["id"])
+        self.assertEqual(d.line["display"], "")
+        self.assertEqual(d.line["originalText"], "2 cups flour")
+
+    def test_keeps_title_reference_and_original_text(self):
+        old = text_line("2 cups flour", title="Dough", originalText="2 cups of flour (sifted)")
+        d = decide("2 cups flour", result(2, CUP, FLOUR), line=old)
+        self.assertEqual(d.line["title"], "Dough")
+        self.assertEqual(d.line["referenceId"], old["referenceId"])
+        self.assertEqual(d.line["originalText"], "2 cups of flour (sifted)")
+
+    def test_confidence(self):
+        self.assertEqual(decide("2 cups flour", result(2, CUP, FLOUR, avg=0.84)).status, REJECTED)
+        self.assertEqual(decide("2 cups flour", result(2, CUP, FLOUR, avg=None)).status, REJECTED)
+        self.assertEqual(decide("2 cups flour", result(2, CUP, FLOUR, avg=0.6), Rules(min_confidence=0.5)).status,
+                         ACCEPTED)
+
+    def test_ranges(self):
+        for text in ("2-3 cups flour", "1 to 2 tsp salt", "½-1 cup sugar", "2 – 3 eggs", "1 or 2 eggs",
+                     "1/2 - 3/4 cup sugar"):
+            with self.subTest(text=text):
+                self.assertTrue(is_range(text))
+                self.assertIn("range", decide(text, result(2, CUP, FLOUR)).reason)
+        for text in ("1 (14-oz) can tomatoes", "9x13 pan", "1 1/2 cups flour", "2 eggs, beaten"):
+            with self.subTest(text=text):
+                self.assertFalse(is_range(text))
+
+    def test_unit_must_be_known_and_in_text(self):
+        self.assertIn("never created", decide("2 knobs butter", result(2, {"name": "knob"}, None)).reason)
+        stranger = unit("cup")
+        self.assertIn("not a unit in Mealie", decide("2 cups flour", result(2, stranger, FLOUR)).reason)
+        d = decide("1 T sugar", result(1, TSP, SUGAR))  # fuzzy match picked the wrong spoon
+        self.assertEqual(d.status, REJECTED)
+        self.assertIn("does not appear", d.reason)
+
+    def test_quantity_sanity(self):
+        self.assertIn("no amount", decide("2 cups flour", result(0, CUP, FLOUR)).reason)
+        self.assertIn("does not contain", decide("salt", result(1, None, SALT)).reason)
+        self.assertEqual(decide("an egg", result(1, None, EGG)).status, ACCEPTED)
+        self.assertEqual(decide("one tomato", result(1, None, TOMATO)).status, ACCEPTED)
+        self.assertIn("negative", decide("2 eggs", result(-2, None, EGG)).reason)
+        self.assertIn("not a number", decide("2 eggs", result("2", None, EGG)).reason)
+
+    def test_food_must_be_in_text(self):
+        d = decide("1 tbsp dried lavender", result(1, TBSP, LAV_EXTRACT))
+        self.assertEqual(d.status, REJECTED)
+        self.assertIn("lavender extract", d.reason)
+        self.assertIn("did not list", decide("2 eggs", result(2, None, food("egg"))).reason)
+
+    def test_unknown_food_kept_in_note_by_default(self):
+        d = decide("2 cups blackberries, fresh", result(2, CUP, {"name": "blackberries"}, note="fresh"))
+        self.assertEqual(d.status, ACCEPTED)
+        self.assertIsNone(d.line["food"])
+        self.assertEqual(d.line["note"], "blackberries, fresh")
+        self.assertIsNone(d.create_food)
+
+    def test_unknown_food_created_when_allowed(self):
+        rules = Rules(create_foods=True)
+        d = decide("2 cups blackberries", result(2, CUP, {"name": "blackberries"}), rules)
+        self.assertEqual((d.status, d.create_food), (ACCEPTED, "blackberries"))
+        self.assertEqual(d.fallback_line["note"], "blackberries")
+
+    def test_new_food_refused_for_bad_names(self):
+        rules = Rules(create_foods=True)
+        for name, text in (("chopped onion", "1 chopped onion"), ("14 oz tomatoes", "1 can 14 oz tomatoes"),
+                           ("basil", "2 tbsp parsley")):
+            with self.subTest(name=name):
+                d = decide(text, result(1, None, {"name": name}), rules)
+                self.assertIsNone(d.create_food)
+        low = decide("2 cups blackberries", result(2, CUP, {"name": "blackberries"}, food_conf=0.5), rules)
+        self.assertIsNone(low.create_food)
+
+    def test_unmatched_food_found_by_alias(self):
+        d = decide("2 cups flour", result(2, CUP, {"name": "flour"}), Rules(create_foods=True))
+        self.assertEqual(d.line["food"]["id"], FLOUR["id"])
+        self.assertIsNone(d.create_food)
+
+    def test_to_taste(self):
+        self.assertEqual(decide("salt to taste", result(0, None, SALT, note="to taste")).status, ACCEPTED)
+        self.assertEqual(decide("salt to taste", result(0, None, None, note="salt to taste")).status, UNCHANGED)
+
+    def test_substitutions(self):
+        subs = [{"substituteFoodId": BROTH["id"], "note": None},
+                {"substituteFoodId": uid(), "note": None},  # unknown id: dropped
+                {"substituteFoodId": None, "note": "2 cups water"}]
+        d = decide("1 cup stock or chicken broth", result(1, CUP, None, subs=subs))
+        self.assertEqual(d.line["substitutions"], [{"substituteFoodId": BROTH["id"], "note": None},
+                                                   {"substituteFoodId": None, "note": "2 cups water"}])
+        old = text_line("1 cup stock", substitutions=[{"substituteFoodId": None, "note": "mine"}])
+        d = decide("1 cup stock", result(1, CUP, None, subs=subs), line=old)
+        self.assertEqual(d.line["substitutions"], [{"substituteFoodId": None, "note": "mine"}])
+
+    def test_count_mismatch(self):
+        with self.assertRaises(ValueError):
+            decide_lines([Pick(0, "a")], [], [text_line("a")], CATALOG, Rules())
+
+
+class BuildTests(unittest.TestCase):
+    def setUp(self):
+        self.old = [text_line("", title="Dough"), text_line("2 cups flour"), text_line("2-3 cups sugar"),
+                    text_line("2 cups blackberries"), text_line("salt to taste")]
+        picks, _ = select_lines(self.old)
+        parsed = [result(2, CUP, FLOUR), result(2, CUP, SUGAR), result(2, CUP, {"name": "blackberries"}),
+                  result(0, None, None, note="salt to taste")]
+        self.decisions = decide_lines(picks, parsed, self.old, CATALOG, Rules(create_foods=True))
+
+    def test_statuses(self):
+        self.assertEqual([d.status for d in self.decisions], [ACCEPTED, REJECTED, ACCEPTED, UNCHANGED])
+        self.assertTrue(needs_review(self.decisions))
+
+    def test_build_with_created_food(self):
+        made = food("blackberries")
+        new = build_ingredients(self.old, self.decisions, CATALOG, {"blackberries": made})
+        self.assertEqual(len(new), 5)
+        self.assertEqual([l["referenceId"] for l in new], [l["referenceId"] for l in self.old])
+        self.assertEqual(new[0], self.old[0])
+        self.assertEqual(new[2], self.old[2])  # rejected: unchanged, byte for byte
+        self.assertEqual(new[4], self.old[4])
+        self.assertEqual(new[1]["food"]["id"], FLOUR["id"])
+        self.assertEqual(new[3]["food"]["id"], made["id"])
+
+    def test_build_when_food_creation_failed(self):
+        new = build_ingredients(self.old, self.decisions, CATALOG, {})
+        self.assertIsNone(new[3]["food"])
+        self.assertEqual(new[3]["note"], "blackberries")
+
+    def test_old_list_not_modified(self):
+        before = copy.deepcopy(self.old)
+        build_ingredients(self.old, self.decisions, CATALOG, {})
+        self.assertEqual(self.old, before)
+
+    def test_safety_checks(self):
+        def tampered(change):
+            ds = copy.deepcopy(self.decisions)
+            change(ds[0].line)
+            return ds
+
+        cases = [
+            (lambda l: l.update(food={"name": "flour"}), "without an id"),
+            (lambda l: l.update(unit={**CUP, "id": uid()}), "not known"),
+            (lambda l: l.update(referenceId=uid()), "referenceId"),
+            (lambda l: l.update(title="New"), "title"),
+        ]
+        for change, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaises(BuildError) as ctx:
+                    build_ingredients(self.old, tampered(change), CATALOG, {})
+                self.assertIn(message, str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

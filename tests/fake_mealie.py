@@ -1,0 +1,313 @@
+"""A fake Mealie for offline tests.
+
+It copies the behaviours of Mealie v3.33.0 that matter to Companion (see BRIEF.md):
+- PATCH replaces each top-level field sent, whole; other fields are untouched.
+- A food or unit sent in an ingredient without a known id is *created* by the save.
+- ``extras`` values are stored as strings.
+- ``updatedAt`` changes on every save; it has no time zone.
+- A non-owner cannot edit a locked recipe (403).
+- Recipe lists are summaries without ingredients or extras.
+- A wrong token gets 401 on everything except /api/app/about.
+
+Faults can be queued per request: a status code, a delay, a broken body, a redirect,
+or a dropped connection. Every request is recorded in ``requests``.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlsplit
+
+TOKEN = "fake-good-token"
+SUMMARY_FIELDS = ("id", "userId", "householdId", "groupId", "name", "slug", "image", "recipeServings",
+                  "recipeYieldQuantity", "recipeYield", "description", "recipeCategory", "tags", "tools",
+                  "rating", "orgURL", "dateAdded", "dateUpdated", "createdAt", "updatedAt")
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+class FakeMealie:
+    def __init__(self, version: str = "v3.33.0"):
+        self.version = version
+        self.token = TOKEN
+        self.group_id = new_id()
+        self.household_id = new_id()
+        self.user = {"id": new_id(), "username": "companion", "fullName": "Companion", "email": "c@example.test",
+                     "admin": False, "groupId": self.group_id, "householdId": self.household_id,
+                     "tokens": [{"name": "secret-token-name"}]}
+        self.recipes: dict[str, dict] = {}  # by slug
+        self.foods: list[dict] = []
+        self.units: list[dict] = []
+        self.tags: list[dict] = []
+        self.faults: list[tuple[str, str, object]] = []  # (method, path prefix, action)
+        self.requests: list[dict] = []
+        self.parse_results: dict[str, dict] = {}  # line -> ParsedIngredient override
+        self.patch_mutator = None  # callable(recipe) run after a PATCH: simulates a wrong save
+        self._clock = datetime(2026, 12, 13, 12, 0, 0)
+        self._lock = threading.Lock()
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+        self._server.daemon_threads = True
+        self._thread = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+
+    # --- lifecycle --------------------------------------------------------------------
+
+    @property
+    def url(self) -> str:
+        host, port = self._server.server_address[:2]
+        return f"http://{host}:{port}"
+
+    def start(self) -> "FakeMealie":
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+    # --- data helpers -----------------------------------------------------------------
+
+    def now(self) -> str:
+        self._clock += timedelta(seconds=1)
+        return self._clock.strftime("%Y-%m-%dT%H:%M:%S.%f")
+
+    def add_unit(self, name, plural=None, abbreviation="", aliases=(), standard=None) -> dict:
+        unit = {"id": new_id(), "name": name, "pluralName": plural, "abbreviation": abbreviation,
+                "pluralAbbreviation": "", "useAbbreviation": False, "fraction": True, "description": "",
+                "extras": {}, "aliases": [{"name": a} for a in aliases],
+                "standardQuantity": standard[0] if standard else None,
+                "standardUnit": standard[1] if standard else None}
+        self.units.append(unit)
+        return unit
+
+    def add_food(self, name, plural=None, aliases=()) -> dict:
+        food = {"id": new_id(), "name": name, "pluralName": plural, "description": "", "extras": {},
+                "labelId": None, "aliases": [{"name": a} for a in aliases], "label": None}
+        self.foods.append(food)
+        return food
+
+    def add_tag(self, name) -> dict:
+        tag = {"id": new_id(), "groupId": self.group_id, "name": name,
+               "slug": re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")}
+        self.tags.append(tag)
+        return tag
+
+    def add_recipe(self, name, lines=(), *, owner=None, locked=False, steps=(), extras=None) -> dict:
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        stamp = self.now()
+        recipe = {
+            "id": new_id(), "userId": owner or self.user["id"], "householdId": self.household_id,
+            "groupId": self.group_id, "name": name, "slug": slug, "image": None, "recipeServings": 4,
+            "recipeYieldQuantity": 0, "recipeYield": "", "description": "", "recipeCategory": [], "tags": [],
+            "tools": [], "rating": None, "orgURL": None, "dateAdded": stamp[:10], "dateUpdated": stamp,
+            "createdAt": stamp, "updatedAt": stamp,
+            "recipeIngredient": [self.text_line(t) for t in lines],
+            "recipeInstructions": [{"id": new_id(), "title": "", "summary": "", "text": s,
+                                    "ingredientReferences": [], "noteReferences": [], "durationSeconds": None}
+                                   for s in steps],
+            "nutrition": None, "settings": {"public": False, "showNutrition": False, "showAssets": False,
+                                            "landscapeView": False, "disableComments": True, "locked": locked},
+            "assets": [], "notes": [], "extras": {k: str(v) for k, v in (extras or {}).items()}, "comments": [],
+        }
+        self.recipes[slug] = recipe
+        return copy.deepcopy(recipe)
+
+    @staticmethod
+    def text_line(text: str, title: str | None = None) -> dict:
+        return {"quantity": 0, "unit": None, "food": None, "referencedRecipe": None, "note": text,
+                "display": text, "title": title, "originalText": None, "substitutions": [],
+                "referenceId": new_id()}
+
+    def fail_next(self, method: str, path_prefix: str, action: object, times: int = 1) -> None:
+        """Queue a fault: int status, ("delay", s), ("body", bytes), ("redirect", url), "drop"."""
+        for _ in range(times):
+            self.faults.append((method.upper(), path_prefix, action))
+
+    def count(self, method: str, path_prefix: str = "") -> int:
+        return sum(1 for r in self.requests if r["method"] == method and r["path"].startswith(path_prefix))
+
+    # --- request handling -------------------------------------------------------------
+
+    def _handler(self):
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):  # keep test output quiet
+                pass
+
+            def _go(self):
+                parts = urlsplit(self.path)
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b""
+                body = json.loads(raw) if raw else None
+                with fake._lock:
+                    fake.requests.append({"method": self.command, "path": parts.path, "query": parts.query,
+                                          "auth": self.headers.get("Authorization"), "body": body})
+                    fault = None
+                    for i, (m, prefix, action) in enumerate(fake.faults):
+                        if m == self.command and parts.path.startswith(prefix):
+                            fault = fake.faults.pop(i)[2]
+                            break
+                if fault is not None:
+                    if fault == "drop":
+                        self.close_connection = True
+                        self.connection.shutdown(2)
+                        return
+                    if isinstance(fault, int):
+                        return self._send(fault, {"detail": f"fake error {fault}"})
+                    kind, value = fault
+                    if kind == "delay":
+                        time.sleep(value)
+                    elif kind == "body":
+                        return self._send_raw(200, value)
+                    elif kind == "redirect":
+                        self.send_response(302)
+                        self.send_header("Location", value)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    elif kind == "retry_after":
+                        self.send_response(429)
+                        self.send_header("Retry-After", str(value))
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                with fake._lock:
+                    status, payload = fake.route(self.command, parts.path, parse_qs(parts.query),
+                                                 self.headers.get("Authorization"), body)
+                self._send(status, payload)
+
+            def _send(self, status, payload):
+                self._send_raw(status, json.dumps(payload).encode() if payload is not None else b"")
+
+            def _send_raw(self, status, data: bytes):
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = _go
+
+        return Handler
+
+    def route(self, method, path, query, auth, body):
+        if method == "GET" and path == "/api/app/about":
+            return 200, {"production": True, "version": self.version}
+        if auth != f"Bearer {self.token}":
+            return 401, {"detail": "Unauthorized"}
+        q = {k: v[0] for k, v in query.items()}
+
+        if method == "GET" and path == "/api/users/self":
+            return 200, copy.deepcopy(self.user)
+        if method == "GET" and path == "/api/recipes":
+            items = sorted(self.recipes.values(), key=lambda r: r["createdAt"],
+                           reverse=q.get("orderDirection") == "desc")
+            m = re.fullmatch(r'createdAt > "([^"]+)"', q.get("queryFilter", ""))
+            if m:
+                items = [r for r in items if r["createdAt"] > m.group(1)]
+            elif q.get("queryFilter"):
+                return 400, {"detail": "unsupported filter in fake"}
+            return 200, self._page([{k: r[k] for k in SUMMARY_FIELDS} for r in items], q)
+        m = re.fullmatch(r"/api/recipes/([^/]+)", path)
+        if m:
+            recipe = self._find_recipe(unquote(m.group(1)))
+            if recipe is None:
+                return 404, {"detail": "not found"}
+            if method == "GET":
+                return 200, copy.deepcopy(recipe)
+            if method == "PATCH":
+                return self._patch(recipe, body or {})
+        if method == "POST" and path == "/api/parser/ingredients":
+            return 200, [self._parse(line) for line in body["ingredients"]]
+        if path == "/api/foods":
+            if method == "GET":
+                return 200, self._page(copy.deepcopy(self.foods), q)
+            if method == "POST":
+                return 201, copy.deepcopy(self.add_food(body["name"], body.get("pluralName")))
+        if method == "GET" and path == "/api/units":
+            return 200, self._page(copy.deepcopy(self.units), q)
+        if path == "/api/organizers/tags":
+            if method == "GET":
+                return 200, self._page(copy.deepcopy(self.tags), q)
+            if method == "POST":
+                return 201, copy.deepcopy(self.add_tag(body["name"]))
+        return 404, {"detail": f"fake has no route for {method} {path}"}
+
+    def _find_recipe(self, key):
+        if key in self.recipes:
+            return self.recipes[key]
+        return next((r for r in self.recipes.values() if r["id"] == key), None)
+
+    def _page(self, items, q):
+        per = int(q.get("perPage", 50))
+        page = int(q.get("page", 1))
+        total_pages = max(1, -(-len(items) // per)) if per > 0 else 1
+        chunk = items[(page - 1) * per: page * per] if per > 0 else items
+        return {"page": page, "per_page": per, "total": len(items), "total_pages": total_pages,
+                "items": chunk, "next": None, "previous": None}
+
+    def _patch(self, recipe, body):
+        locked = recipe["settings"].get("locked")
+        if not self.user["admin"] and recipe["userId"] != self.user["id"] and locked:
+            return 403, {"detail": "You do not have permission to edit this recipe."}
+        for key, value in body.items():
+            if key in ("id", "groupId", "createdAt", "updatedAt", "update_at"):
+                continue
+            value = copy.deepcopy(value)
+            if key == "recipeIngredient":
+                value = [self._store_line(line) for line in value]
+            if key == "extras":
+                value = {k: str(v) for k, v in (value or {}).items()}
+            if key == "tags":
+                value = [next((t for t in self.tags if t["id"] == tag.get("id")), None) or self.add_tag(tag["name"])
+                         for tag in value]
+            recipe[key] = value
+        if self.patch_mutator:
+            self.patch_mutator(recipe)
+        stamp = self.now()
+        recipe["updatedAt"] = recipe["dateUpdated"] = stamp
+        return 200, copy.deepcopy(recipe)
+
+    def _store_line(self, line):
+        """Like Mealie's auto_init: unknown or missing ids create new rows."""
+        line = {**self.text_line(""), **line}
+        for key, table, make in (("food", self.foods, self.add_food), ("unit", self.units, self.add_unit)):
+            obj = line.get(key)
+            if obj:
+                known = next((x for x in table if x["id"] == obj.get("id")), None)
+                line[key] = copy.deepcopy(known or make(obj["name"]))
+        line["referenceId"] = line.get("referenceId") or new_id()
+        line["display"] = line.get("display") or " ".join(
+            str(p) for p in (line.get("quantity") or "", (line.get("unit") or {}).get("name", ""),
+                             (line.get("food") or {}).get("name", ""), line.get("note") or "") if p)
+        return line
+
+    def _parse(self, text):
+        if text in self.parse_results:
+            return copy.deepcopy(self.parse_results[text])
+        m = re.match(r"^\s*(\d+(?:\.\d+)?)\s+(\S+)\s+(.+)$", text)
+        qty, unit_obj, food_obj, note = 0, None, None, ""
+        if m:
+            qty = float(m.group(1))
+            word = m.group(2).lower()
+            unit_obj = next((u for u in self.units if word in {u["name"].lower(), (u["pluralName"] or "").lower(),
+                                                                u["abbreviation"].lower()}), None) or {"name": word}
+            food_obj = next((f for f in self.foods if f["name"].lower() == m.group(3).lower()), None) or {"name": m.group(3)}
+        else:
+            note = text
+        return {"input": text,
+                "confidence": {"average": 0.95 if m else 0.5, "quantity": 1, "unit": 0.9, "food": 0.9, "comment": None},
+                "ingredient": {"quantity": qty, "unit": copy.deepcopy(unit_obj), "food": copy.deepcopy(food_obj),
+                               "note": note, "display": text, "title": None, "originalText": text,
+                               "substitutions": [], "referenceId": new_id(), "referencedRecipe": None}}

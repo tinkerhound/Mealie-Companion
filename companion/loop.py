@@ -1,0 +1,423 @@
+"""The service: one cycle every ``POLL_SECONDS``.
+
+Each cycle, in order:
+1. Check Mealie (``/api/app/about``) and the token (``/api/users/self``).
+2. First start only: choose the cutoff (the newest recipe's ``createdAt``, Mealie's own clock).
+3. At start and hourly (every cycle while failing): parser self-test on "2 cups flour".
+4. List recipes created after the cutoff (all with ``BACKFILL``). Skip those already
+   handled at this ``updatedAt`` and those on the skip list.
+5. Settle: a recipe is processed only once its ``updatedAt`` has stayed the same for
+   ``SETTLE_SECONDS`` by our own clock (so the two clocks never need to agree).
+6. Process at most ``MAX_PER_CYCLE`` recipes, unless a hard problem blocks writing.
+7. Send alerts that are due, save ``state.json``, write ``status.json``.
+
+Stages: clean-up (Phase 5) will run after the parse stage, on recipes it has finished.
+"""
+
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from . import TESTED_MEALIE_VERSIONS, __version__
+from .catalog import Catalog, normalize
+from .config import Config
+from .health import (ADDRESS, CYCLE_ERROR, HARD, SELF_TEST, SOFT, STATE, TOKEN, UNREACHABLE, VERSION, WARNING,
+                     WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
+from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
+from .lines import Rules
+from .log import get_logger
+from .mealie import MealieClient
+from .parse_feature import DONE, ParseSettings, is_marked, process_recipe
+from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
+from .store import SnapshotStore, read_json, utc_now
+from .writer import EditedMeanwhile, VerifyError
+
+log = get_logger("loop")
+
+MAX_PER_CYCLE = 25  # keeps a cycle short during a backfill, so health stays fresh
+MAX_FAILURES = 3  # attempts per recipe (at the same updatedAt) before it is skipped
+SELF_TEST_EVERY = timedelta(hours=1)
+WRITE_LOCK_WAIT = 30  # seconds to wait for a command (process, undo) to finish
+SELF_TEST_LINE = "2 cups flour"
+
+
+def run_self_test(client: MealieClient, parser: str) -> str | None:
+    """Parse "2 cups flour" and check the answer. None if it passed, else what was wrong.
+
+    Network, timeout and token errors are raised (they are about Mealie, not the parser).
+    """
+    try:
+        item = client.parse_ingredients([SELF_TEST_LINE], parser)[0]
+    except HttpError as exc:
+        if exc.kind in (NETWORK, TIMEOUT, AUTH):
+            raise
+        return f"the parser answered with an error ({exc})"
+    ing = item["ingredient"]
+    qty = ing.get("quantity")
+    if isinstance(qty, bool) or not isinstance(qty, (int, float)) or abs(qty - 2) > 1e-6:
+        return f"quantity {qty!r} instead of 2"
+    unit = ing.get("unit") if isinstance(ing.get("unit"), dict) else {}
+    food = ing.get("food") if isinstance(ing.get("food"), dict) else {}
+    if "cup" not in normalize(f"{unit.get('name') or ''} {unit.get('pluralName') or ''}"):
+        return f"unit {unit.get('name')!r} instead of cup"
+    if "flour" not in normalize(food.get("name") or ""):
+        return f"food {food.get('name')!r} instead of flour"
+    if unit.get("id") and unit["id"] not in {u["id"] for u in client.list_units()}:
+        return "the unit id it gave is not in Mealie's unit list"
+    if food.get("id") and food["id"] not in {f["id"] for f in client.list_foods()}:
+        return "the food id it gave is not in Mealie's food list"
+    return None
+
+
+class _Abort(Exception):
+    """Mealie stopped answering, or the token was rejected, in the middle of a cycle."""
+
+
+class Companion:
+    def __init__(self, config: Config, client: MealieClient, *, notifier=None, now=utc_now,
+                 stop: threading.Event | None = None):
+        self.config = config
+        self.client = client
+        self.now = now
+        self.stop = stop or threading.Event()
+        self.data_dir = Path(config.data_dir)
+        self.store = SnapshotStore(self.data_dir)
+        self.state = State.load(self.data_dir)
+        self.alerts = Alerts(notifier, self.state.alerted, log)
+        self.settings = ParseSettings(parser=config.parser,
+                                      rules=Rules(config.min_confidence, config.create_foods),
+                                      review_tag=config.review_tag, dry_run=config.dry_run)
+        self.problems: dict[str, Problem] = {}
+        self.started_at = now()
+        self.last_good: datetime | None = None
+        self.last_cycle: dict = {}
+        self.self_test: dict = {"ok": None, "at": None, "detail": "not run yet"}
+        self._next_self_test: datetime | None = None
+        self._observed: dict[str, tuple[str, datetime]] = {}  # id -> (updatedAt, first seen)
+        self._failures: dict[str, tuple[str, int]] = {}  # id -> (updatedAt, attempts)
+        self._dry_seen: set[tuple[str, str]] = set()  # dry run: reported once, never saved
+        self.user: dict | None = None
+        self.mealie_version: str | None = None
+        self.totals = {"updated": 0, "reviewTagged": 0, "nothingToDo": 0, "skipped": 0, "failed": 0}
+
+        if not self.state.usable:
+            self._raise(STATE, HARD, self.state.problem or "state file problem")
+        else:
+            self.state.save()  # first start: state.json exists before status.json does
+        if self.state.writes_stopped:
+            self._raise(WRITES_STOPPED, HARD, self._stopped_message(self.state.writes_stopped["reason"]))
+
+    # --- running ----------------------------------------------------------------------
+
+    def run(self) -> None:
+        log.info("Mealie Companion %s started: every %d s, parser %s%s", __version__, self.config.poll_seconds,
+                 self.config.parser, ", DRY RUN (nothing is changed)" if self.config.dry_run else "")
+        self.write_status()
+        while not self.stop.is_set():
+            self.cycle()
+            self.stop.wait(self.config.poll_seconds)
+        log.info("Stopped")
+
+    def cycle(self) -> dict:
+        now = self.now()
+        report = {"at": iso(now), "good": False, "new": 0, "ready": 0, "processed": 0, "errors": 0}
+        try:
+            report["good"] = self._cycle(now, report)
+            self._clear(CYCLE_ERROR)
+        except _Abort:
+            pass
+        except Exception as exc:  # a bug: keep the service alive, report it, retry next cycle
+            log.exception("The cycle failed unexpectedly")
+            self._raise(CYCLE_ERROR, SOFT, f"The cycle failed unexpectedly: {type(exc).__name__}: {exc}")
+        if report["good"]:
+            self.last_good = now
+        self.last_cycle = report
+        try:
+            if self.alerts.update(self.problems, self.now(), self.config.stale_seconds, self.last_good):
+                self.state.set_alerted(self.alerts.alerted)
+            self.state.save()
+        except OSError as exc:
+            log.error("Cannot save %s: %s", self.state.path, exc)
+        self.write_status()
+        return report
+
+    def _cycle(self, now: datetime, report: dict) -> bool:
+        self._check_mealie()
+        if not self.state.usable:
+            # set-cutoff (another process) may have repaired the file since.
+            reloaded = State.load(self.data_dir)
+            if not reloaded.usable:
+                return True  # Mealie is fine; the hard STATE problem keeps everything else off
+            self.state = reloaded
+            self._clear(STATE)
+        self._check_requests(now)
+        if not self.state.has_cutoff:
+            self._choose_cutoff(now)
+        if self._next_self_test is None or now >= self._next_self_test:
+            self._run_self_test(now)
+
+        candidates = self._list_candidates()
+        report["new"] = len(candidates)
+        ready = [s for s in candidates if self._settled(s, now)]
+        report["ready"] = len(ready)
+        if not ready:
+            return True
+        blocking = [p for p in self.problems.values() if p.level == HARD]
+        if blocking:
+            log.debug("%d recipe(s) waiting; not processing while: %s", len(ready), blocking[0].message)
+            return True
+
+        catalog = Catalog(self._call(self.client.list_foods), self._call(self.client.list_units))
+        for summary in ready[:MAX_PER_CYCLE]:
+            if self.stop.is_set() or WRITES_STOPPED in self.problems:
+                break
+            try:
+                with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                    self._process_one(summary, catalog, report)
+            except Busy as exc:
+                log.info("Waiting for the next cycle: %s", exc)
+                break
+        if len(ready) > MAX_PER_CYCLE:
+            log.info("%d more recipe(s) wait for the next cycles", len(ready) - MAX_PER_CYCLE)
+        return True
+
+    # --- checks -----------------------------------------------------------------------
+
+    def _call(self, fn, *args):
+        """Call Mealie; a failure that is about Mealie or the token ends the cycle."""
+        try:
+            return fn(*args)
+        except HttpError as exc:
+            self._mealie_failed(exc)
+            raise _Abort() from None
+
+    def _mealie_failed(self, exc: HttpError) -> None:
+        if exc.kind == AUTH or (exc.kind == FORBIDDEN and exc.path == "/api/users/self"):
+            self._raise(TOKEN, HARD, f"Mealie rejected the token ({exc}). Create a new API token for the "
+                                     "Companion user and restart the container.")
+        elif exc.kind in (REDIRECT, NOT_FOUND):
+            self._raise(ADDRESS, HARD, f"MEALIE_URL does not look like Mealie's API address ({exc})")
+        else:
+            self._raise(UNREACHABLE, SOFT, f"Mealie is not answering normally ({exc})")
+
+    def _check_mealie(self) -> None:
+        about = self._call(self.client.about)
+        self._clear(ADDRESS)
+        version = str(about.get("version"))
+        if version != self.mealie_version:
+            log.info("Mealie %s at %s", version, self.config.mealie_url)
+        self.mealie_version = version
+        if version in TESTED_MEALIE_VERSIONS:
+            self._clear(VERSION)
+        else:
+            self._raise(VERSION, WARNING, f"Mealie {version} has not been tested with Companion {__version__} "
+                                          f"(tested: {', '.join(TESTED_MEALIE_VERSIONS)}). It keeps running "
+                                          "while its self-test passes; check the first results.")
+        self.user = self._call(self.client.current_user)
+        self._clear(TOKEN)
+        self._clear(UNREACHABLE)
+
+    def _check_requests(self, now: datetime) -> None:
+        """Commands leave request files; only this process changes state.json while it runs."""
+        cutoff_request = self.data_dir / CUTOFF_REQUEST_FILE
+        if cutoff_request.exists():
+            try:
+                wanted = read_json(cutoff_request)["cutoff"]
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                log.error("Ignoring %s: %s", cutoff_request, exc)
+            else:
+                self.state.set_cutoff(wanted, reason="set-cutoff command", now=now)
+                self.state.save()
+                log.warning("Cutoff changed on request: recipes created after %s", wanted or "the start (all)")
+            cutoff_request.unlink(missing_ok=True)
+        stopped = self.state.writes_stopped  # set here, or by a command; cleared by resume
+        if stopped:
+            self._raise(WRITES_STOPPED, HARD, self._stopped_message(stopped.get("reason", "?")))
+        elif WRITES_STOPPED in self.problems:
+            log.warning("Writing resumed")
+            self._clear(WRITES_STOPPED)
+
+    def _choose_cutoff(self, now: datetime) -> None:
+        newest = self._call(self.client.newest_created_at)
+        self.state.set_cutoff(newest, reason="first start", now=now)
+        self.state.save()
+        log.info("First start: only recipes created after %s will be processed%s", newest or "now (library empty)",
+                 " (BACKFILL is on, so all recipes are included)" if self.config.backfill else "")
+
+    def _run_self_test(self, now: datetime) -> None:
+        try:
+            problem = run_self_test(self.client, self.config.parser)
+        except HttpError as exc:
+            self._mealie_failed(exc)
+            raise _Abort() from None
+        self.self_test = {"ok": problem is None, "at": iso(now), "parser": self.config.parser,
+                          "detail": problem or "passed"}
+        if problem:
+            self._raise(SELF_TEST, HARD, f"Self-test failed: the {self.config.parser} parser read "
+                                         f"{SELF_TEST_LINE!r} wrongly: {problem}. Nothing is written until it passes.")
+            self._next_self_test = now  # try again every cycle
+        else:
+            self._clear(SELF_TEST)
+            self._next_self_test = now + SELF_TEST_EVERY
+
+    # --- finding recipes --------------------------------------------------------------
+
+    def _list_candidates(self) -> list[dict]:
+        created_after = None if self.config.backfill else self.state.cutoff
+        out = []
+        for s in self._call(lambda: list(self.client.iter_recipes(created_after=created_after))):
+            rid, upd = s["id"], s["updatedAt"]
+            if self.state.seen_at(rid) == upd or self.state.skipped(rid, upd) or (rid, upd) in self._dry_seen:
+                continue
+            out.append(s)
+        current = {s["id"] for s in out}
+        self._observed = {k: v for k, v in self._observed.items() if k in current}
+        return out
+
+    def _settled(self, summary: dict, now: datetime) -> bool:
+        rid, upd = summary["id"], summary["updatedAt"]
+        seen = self._observed.get(rid)
+        if seen is None or seen[0] != upd:
+            self._observed[rid] = (upd, now)
+            seen = self._observed[rid]
+        return (now - seen[1]).total_seconds() >= self.config.settle_seconds
+
+    # --- processing one recipe --------------------------------------------------------
+
+    def _process_one(self, summary: dict, catalog: Catalog, report: dict) -> None:
+        rid, upd, name = summary["id"], summary["updatedAt"], summary.get("name") or summary["slug"]
+        try:
+            recipe = self.client.get_recipe(rid)
+            if recipe["updatedAt"] != upd:  # changed since the list: let it settle again
+                self._observed.pop(rid, None)
+                return
+            if is_marked(recipe):
+                self._done(rid, upd)
+                return
+            if self._locked_for_us(recipe):
+                self._skip(rid, name, upd, "locked by its owner; Companion's user may not edit it")
+                return
+            outcome = process_recipe(self.client, self.store, recipe, catalog, self.settings, now=self.now)
+        except EditedMeanwhile as exc:
+            log.info("%s", exc)
+            self._observed.pop(rid, None)
+        except VerifyError as exc:
+            report["errors"] += 1
+            self.state.stop_writes(str(exc), self.now())
+            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+        except HttpError as exc:
+            if exc.kind == FORBIDDEN:
+                self._skip(rid, name, upd, f"Mealie refused the edit ({exc})")
+            elif exc.kind == NOT_FOUND:
+                self._observed.pop(rid, None)  # deleted meanwhile
+            elif exc.kind in (NETWORK, TIMEOUT, AUTH):
+                report["errors"] += 1
+                self._mealie_failed(exc)
+                raise _Abort() from None
+            else:
+                report["errors"] += 1
+                self._failed(rid, name, upd, str(exc))
+        except Exception as exc:  # a bug or an unexpected recipe: never stop the loop for it
+            log.exception("Processing %r failed", name)
+            report["errors"] += 1
+            self._failed(rid, name, upd, f"{type(exc).__name__}: {exc}")
+        else:
+            self._failures.pop(rid, None)
+            self.state.remove_skip(rid)
+            if outcome.outcome == DONE and outcome.write and not outcome.write.dry_run:
+                report["processed"] += 1
+                self.totals["updated"] += 1
+                self.totals["reviewTagged"] += int(outcome.review and bool(self.config.review_tag))
+                self._done(rid, outcome.write.recipe["updatedAt"])
+            elif outcome.outcome == DONE:  # dry run: report once, remember only in memory
+                report["processed"] += 1
+                self._dry_seen.add((rid, upd))
+                self._observed.pop(rid, None)
+            else:
+                self.totals["nothingToDo"] += 1
+                self._done(rid, upd)
+
+    def _locked_for_us(self, recipe: dict) -> bool:
+        user = self.user or {}
+        locked = bool((recipe.get("settings") or {}).get("locked"))
+        return locked and not user.get("admin") and recipe.get("userId") != user.get("id")
+
+    def _done(self, rid: str, updated_at: str) -> None:
+        self.state.mark_seen(rid, updated_at)
+        self._observed.pop(rid, None)
+
+    def _skip(self, rid: str, name: str, upd: str, reason: str) -> None:
+        log.warning("Skipping %r: %s. It is tried again if the recipe is edited.", name, reason)
+        self.state.add_skip(rid, name=name, updated_at=upd, reason=reason, now=self.now())
+        self.totals["skipped"] += 1
+        self._failures.pop(rid, None)
+        self._observed.pop(rid, None)
+
+    def _failed(self, rid: str, name: str, upd: str, error: str) -> None:
+        prev = self._failures.get(rid)
+        attempts = prev[1] + 1 if prev and prev[0] == upd else 1
+        self.totals["failed"] += 1
+        if attempts >= MAX_FAILURES:
+            self._skip(rid, name, upd, f"failed {attempts} times; last error: {error}")
+            self.alerts.event("Mealie Companion: recipe skipped",
+                              f"{name!r} was skipped after {attempts} failed attempts ({error}). "
+                              "It is tried again if the recipe is edited.")
+        else:
+            log.warning("Processing %r failed (attempt %d of %d): %s", name, attempts, MAX_FAILURES, error)
+            self._failures[rid] = (upd, attempts)
+
+    # --- problems and status ----------------------------------------------------------
+
+    @staticmethod
+    def _stopped_message(reason: str) -> str:
+        return (f"Writing stopped: {reason}. Check that recipe in Mealie (undo can restore it), "
+                "then run the resume command.")
+
+    def _raise(self, code: str, level: str, message: str) -> None:
+        old = self.problems.get(code)
+        if old and old.message == message:
+            return
+        since = old.since if old else iso(self.now())
+        self.problems[code] = Problem(code, level, message, since)
+        (log.error if level == HARD else log.warning)("%s", message)
+
+    def _clear(self, code: str) -> None:
+        if self.problems.pop(code, None) is not None:
+            log.info("Resolved: %s", code.replace("_", " "))
+
+    def status(self) -> dict:
+        now = self.now()
+        status = {
+            "service": "mealie-companion",
+            "version": __version__,
+            "startedAt": iso(self.started_at),
+            "updatedAt": iso(now),
+            "lastGoodCycle": iso(self.last_good) if self.last_good else None,
+            "lastCycle": self.last_cycle,
+            "pollSeconds": self.config.poll_seconds,
+            "staleSeconds": self.config.stale_seconds,
+            "mealieVersion": self.mealie_version,
+            "parser": self.config.parser,
+            "dryRun": self.config.dry_run,
+            "backfill": self.config.backfill,
+            "cutoff": self.state.cutoff if self.state.usable else None,
+            "selfTest": self.self_test,
+            "writesStopped": self.state.writes_stopped,
+            "waiting": len(self._observed),
+            "skipList": len(self.state.skip_list),
+            "totalsSinceStart": dict(self.totals),
+            "suggestionsWaiting": 0,  # recipe clean-up, Phase 5
+            "problems": problems_to_json(self.problems),
+        }
+        healthy, reasons = evaluate(status, now)
+        status["healthy"] = healthy
+        status["unhealthyReasons"] = reasons
+        return status
+
+    def write_status(self) -> None:
+        try:
+            write_status(self.data_dir / STATUS_FILE, self.status())
+        except OSError as exc:
+            log.error("Cannot write %s: %s", self.data_dir / STATUS_FILE, exc)

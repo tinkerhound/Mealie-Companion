@@ -1,0 +1,287 @@
+"""The one way Companion changes a recipe, used by every feature (BRIEF "Shared core").
+
+    snapshot (pending)  ->  re-read, edit guard  ->  PATCH  ->  check the answer
+                        ->  snapshot (written)
+
+- Only top-level fields in the change set are sent, each complete (Mealie replaces each
+  field sent, whole).
+- If the recipe changed after we read it (``updatedAt`` differs), nothing is sent.
+- After the PATCH, the answer must show exactly what was sent, and the fields that were
+  not sent must be unchanged. If not, ``VerifyError``: the caller stops all writing and
+  alerts. The snapshot lets ``undo`` put it back.
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from . import __version__
+from .httpclient import FORBIDDEN, HttpError
+from .log import get_logger
+from .mealie import MealieClient
+from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, utc_now
+
+log = get_logger("writer")
+
+MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup"}
+WRITABLE = ("recipeIngredient", "recipeInstructions", "tags", "extras")
+
+# Fields that a PATCH of other fields must leave exactly as they were.
+STABLE_FIELDS = ("id", "slug", "name", "description", "recipeServings", "recipeYield", "recipeYieldQuantity",
+                 "totalTime", "prepTime", "performTime", "recipeCategory", "tools", "orgURL", "notes",
+                 "nutrition", "settings", "userId", "householdId", "groupId", "createdAt", "recipeIngredient",
+                 "recipeInstructions", "tags", "extras", "assets")
+
+
+class EditedMeanwhile(Exception):
+    """The recipe changed after we read it. Try again next cycle."""
+
+
+class VerifyError(Exception):
+    """Mealie's answer does not match what was sent. Stop writing and alert."""
+
+
+class UndoRefused(Exception):
+    pass
+
+
+@dataclass
+class WriteResult:
+    recipe: dict  # the recipe as Mealie returned it (or would be sent, in a dry run)
+    body: dict  # what was (or would be) sent
+    snapshot: Path | None
+    dry_run: bool = False
+
+
+def marker_value(summary: str, now: datetime | None = None) -> str:
+    now = now or utc_now()
+    return f"{__version__} {now.strftime('%Y-%m-%dT%H:%M:%SZ')} {summary}"
+
+
+def with_marker(extras: dict | None, feature: str, value: str) -> dict:
+    merged = {k: v for k, v in (extras or {}).items()}
+    merged[MARKERS[feature]] = value
+    return merged
+
+
+def with_tag(tags: list[dict], tag: dict) -> list[dict]:
+    if any(t.get("id") == tag["id"] for t in tags):
+        return copy.deepcopy(tags)
+    return copy.deepcopy(tags) + [copy.deepcopy(tag)]
+
+
+def find_or_create_tag(client: MealieClient, name: str, *, create: bool = True) -> dict | None:
+    wanted = name.strip().lower()
+    for tag in client.list_tags():
+        if tag["name"].strip().lower() == wanted:
+            return tag
+    if not create:
+        return None
+    log.info("Creating tag %r", name)
+    return client.create_tag(name)
+
+
+# --- checking Mealie's answer --------------------------------------------------------
+
+
+def _ids(items) -> list:
+    return [(x or {}).get("id") for x in items or []]
+
+
+def _same_qty(a, b) -> bool:
+    return abs(float(a or 0) - float(b or 0)) < 1e-6
+
+
+def _compare_ingredients(sent: list, got: list) -> list[str]:
+    if len(sent) != len(got):
+        return [f"ingredient count {len(got)}, sent {len(sent)}"]
+    problems = []
+    for i, (a, b) in enumerate(zip(sent, got), 1):
+        checks = {
+            "referenceId": a.get("referenceId") == b.get("referenceId"),
+            "title": (a.get("title") or "") == (b.get("title") or ""),
+            "note": (a.get("note") or "") == (b.get("note") or ""),
+            "quantity": _same_qty(a.get("quantity"), b.get("quantity")),
+            "unit": (a.get("unit") or {}).get("id") == (b.get("unit") or {}).get("id"),
+            "food": (a.get("food") or {}).get("id") == (b.get("food") or {}).get("id"),
+            "originalText": (a.get("originalText") or "") == (b.get("originalText") or ""),
+            "referencedRecipe": (a.get("referencedRecipe") or {}).get("id") == (b.get("referencedRecipe") or {}).get("id"),
+            "substitutions": len(a.get("substitutions") or []) == len(b.get("substitutions") or []),
+        }
+        problems += [f"ingredient {i}: {name} differs" for name, ok in checks.items() if not ok]
+    return problems
+
+
+def _compare_steps(sent: list, got: list) -> list[str]:
+    if len(sent) != len(got):
+        return [f"step count {len(got)}, sent {len(sent)}"]
+    problems = []
+    for i, (a, b) in enumerate(zip(sent, got), 1):
+        for key in ("text", "title", "summary", "durationSeconds"):
+            if (a.get(key) or None) != (b.get(key) or None):
+                problems.append(f"step {i}: {key} differs")
+        refs = lambda s, k: [r.get("referenceId") for r in s.get(k) or []]  # noqa: E731
+        for key in ("ingredientReferences", "noteReferences"):
+            if refs(a, key) != refs(b, key):
+                problems.append(f"step {i}: {key} differ")
+    return problems
+
+
+def verify_answer(sent: dict, before: dict, after: dict) -> list[str]:
+    """Problems with Mealie's answer; empty if it is what we expected."""
+    problems: list[str] = []
+    for key, value in sent.items():
+        got = after.get(key)
+        if key == "recipeIngredient":
+            problems += _compare_ingredients(value, got or [])
+        elif key == "recipeInstructions":
+            problems += _compare_steps(value, got or [])
+        elif key == "tags":
+            if sorted(_ids(value)) != sorted(_ids(got)):
+                problems.append("tags differ")
+        elif key == "extras":
+            if {k: str(v) for k, v in value.items()} != {k: str(v) for k, v in (got or {}).items()}:
+                problems.append("extras differ")
+        elif got != value:
+            problems.append(f"{key} differs")
+    for key in STABLE_FIELDS:
+        if key not in sent and before.get(key) != after.get(key):
+            problems.append(f"{key} changed although it was not sent")
+    if after.get("id") != before.get("id"):
+        problems.append("answer is a different recipe")
+    return problems
+
+
+# --- the write path ------------------------------------------------------------------
+
+
+def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes: dict, *, feature: str,
+                 note: dict | None = None, dry_run: bool = False,
+                 now: Callable[[], datetime] = utc_now) -> WriteResult:
+    """Send ``changes`` (top-level fields, each complete) for the recipe read as ``base``."""
+    unknown = set(changes) - set(WRITABLE)
+    if unknown or not changes:
+        raise ValueError(f"cannot write fields {sorted(unknown) or 'none'}")
+    body = copy.deepcopy(changes)
+    if dry_run:
+        return WriteResult({**copy.deepcopy(base), **copy.deepcopy(body)}, body, None, dry_run=True)
+
+    snapshot = {
+        "companionVersion": __version__,
+        "feature": feature,
+        "recipeId": base["id"],
+        "slug": base["slug"],
+        "name": base.get("name"),
+        "takenAt": now().isoformat(),
+        "updatedAtBefore": base["updatedAt"],
+        "updatedAtAfter": None,
+        "status": PENDING,
+        "old": {k: copy.deepcopy(base.get(k)) for k in body},
+        "sent": body,
+        "markerValue": (body.get("extras") or {}).get(MARKERS.get(feature, ""), None),
+        **(note or {}),
+    }
+    path = store.save(snapshot, now())
+
+    try:
+        fresh = client.get_recipe(base["id"])
+        if fresh["updatedAt"] != base["updatedAt"]:
+            raise EditedMeanwhile(f"{base['name']!r} changed while it was being processed; will retry")
+        after = client.patch_recipe(fresh["slug"], body)
+    except EditedMeanwhile:
+        store.update(path, status=FAILED, failure="edited meanwhile")
+        raise
+    except HttpError as exc:
+        # A timeout or dropped connection might have reached Mealie: keep the snapshot
+        # pending so undo can still find it. A clear refusal changed nothing.
+        if exc.kind == FORBIDDEN or (exc.status is not None and 400 <= exc.status < 500):
+            store.update(path, status=FAILED, failure=str(exc))
+        raise
+
+    store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"])
+    problems = verify_answer(body, fresh, after)
+    if problems:
+        store.update(path, verifyProblems=problems)
+        raise VerifyError(f"Mealie's answer for {base['name']!r} is not what was sent: " + "; ".join(problems))
+    return WriteResult(after, body, path)
+
+
+# --- undo ----------------------------------------------------------------------------
+
+
+def _latest_undoable(store: SnapshotStore, recipe: dict) -> tuple[Path, dict] | None:
+    """The most recent change that is not itself an undo and has not been undone."""
+    for path, snap in reversed(store.history(recipe["id"])):
+        if snap["feature"] == "undo":
+            continue
+        if snap["status"] == WRITTEN:
+            return path, snap
+        if snap["status"] == PENDING:
+            # Unknown whether the PATCH landed: only if the recipe carries its marker.
+            marker = snap.get("markerValue")
+            if marker and marker in (recipe.get("extras") or {}).values():
+                return path, snap
+    return None
+
+
+def _last_write_time(store: SnapshotStore, recipe_id: str) -> str | None:
+    """updatedAt after Companion's most recent successful write of any kind."""
+    for _, snap in reversed(store.history(recipe_id)):
+        if snap["status"] in (WRITTEN, UNDONE) and snap.get("updatedAtAfter"):
+            return snap["updatedAtAfter"]
+    return None
+
+
+def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: bool = False,
+         now: Callable[[], datetime] = utc_now) -> WriteResult:
+    """Revert the most recent change Companion made to a recipe.
+
+    Running it again reverts the change before that, and so on.
+    """
+    recipe = client.get_recipe(slug_or_id)
+    found = _latest_undoable(store, recipe)
+    if not found:
+        raise UndoRefused(f"No change by Companion to undo for {recipe['name']!r}")
+    path, snap = found
+    last = _last_write_time(store, recipe["id"])
+    if snap["status"] == WRITTEN and recipe["updatedAt"] != last and not force:
+        raise UndoRefused(f"{recipe['name']!r} was changed after Companion's last write; "
+                          "use --force to undo anyway (later edits to these fields are lost)")
+
+    changes = copy.deepcopy(snap["old"])
+    missing = _missing_ids(client, changes)
+    if missing:
+        raise UndoRefused(f"Cannot undo {recipe['name']!r}: it would refer to {', '.join(missing)} "
+                          "that no longer exist (Mealie would create new ones)")
+    # Keep a marker so the recipe is not processed again straight away.
+    feature_key = MARKERS.get(snap["feature"])
+    if feature_key:
+        extras = changes.get("extras", recipe.get("extras") or {})
+        changes["extras"] = {**(extras or {}), feature_key: marker_value("undone", now())}
+
+    result = apply_change(client, store, recipe, changes, feature="undo",
+                          note={"undoes": path.name}, now=now)
+    store.update(path, status=UNDONE, undoneAt=now().isoformat())
+    created = snap.get("createdFoods") or []
+    if created:
+        log.info("Undo of %r does not remove foods Companion created: %s", recipe["name"], ", ".join(created))
+    return result
+
+
+def _missing_ids(client: MealieClient, changes: dict) -> list[str]:
+    missing: list[str] = []
+    lines = changes.get("recipeIngredient") or []
+    if any(l.get("food") for l in lines):
+        foods = {f["id"] for f in client.list_foods()}
+        missing += [f"food {l['food'].get('name')!r}" for l in lines if l.get("food") and l["food"].get("id") not in foods]
+    if any(l.get("unit") for l in lines):
+        units = {u["id"] for u in client.list_units()}
+        missing += [f"unit {l['unit'].get('name')!r}" for l in lines if l.get("unit") and l["unit"].get("id") not in units]
+    if changes.get("tags"):
+        tags = {t["id"] for t in client.list_tags()}
+        missing += [f"tag {t.get('name')!r}" for t in changes["tags"] if t.get("id") not in tags]
+    return missing

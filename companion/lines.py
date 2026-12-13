@@ -1,0 +1,316 @@
+"""Which ingredient lines to parse, which parser results to accept, and the new list.
+
+Pure logic: no network. The flow for one recipe is
+
+    picks = select_lines(recipe["recipeIngredient"])
+    parsed = mealie.parse_ingredients([p.text for p in picks], parser)
+    decisions = decide_lines(picks, parsed, catalog, rules)
+    # create the foods in decisions' `create_food`, then
+    new_list = build_ingredients(recipe["recipeIngredient"], decisions, created_foods)
+
+Safety rules (BRIEF "Per recipe"):
+- Lines that are not accepted stay exactly as they were, byte for byte.
+- Only food and unit records the server returned are ever sent, never a bare name or an
+  id the server did not give us (Mealie would create a row for it).
+- Line order, count, `title`, `referenceId` and `originalText` are kept.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from dataclasses import dataclass, field
+
+from .catalog import FRACTIONS, Catalog, normalize, phrase_in_text
+
+# statuses
+SKIPPED = "skipped"  # not a candidate (title only, linked recipe, already parsed ...)
+ACCEPTED = "accepted"
+REJECTED = "rejected"  # parsed but not safe to use: stays as text, recipe gets the review tag
+UNCHANGED = "unchanged"  # parsed fine but nothing to gain (no amount, unit or known food)
+
+# Words that describe preparation or size, not the food. A new food is never created
+# with one of these in its name ("chopped onion" must not become a food).
+PREP_WORDS = frozenset("""
+    chopped diced minced sliced grated shredded crushed mashed peeled cored seeded pitted
+    halved quartered cubed julienned trimmed rinsed drained softened melted beaten whisked
+    sifted packed heaping level divided optional fresh freshly finely roughly coarsely thinly
+    thickly large small medium extra cold warm hot room temperature cooked uncooked toasted
+    frozen thawed ripe about approximately plus more taste needed garnish serving
+""".split())
+
+NUMBER_WORDS = frozenset("""
+    a an one two three four five six seven eight nine ten eleven twelve half quarter dozen
+    couple few several
+""".split())
+
+_NUMBER = r"(?:\d+(?:[.,/]\d+)?|[" + FRACTIONS + r"])"
+_RANGE = re.compile(_NUMBER + r"\s*(?:-|–|—|to|or)\s*" + _NUMBER, re.IGNORECASE)
+_HAS_NUMBER = re.compile(r"[\d" + FRACTIONS + r"]")
+
+
+@dataclass
+class Rules:
+    min_confidence: float = 0.85
+    create_foods: bool = False
+
+
+@dataclass
+class Pick:
+    index: int  # position in recipeIngredient
+    text: str  # what is sent to the parser
+
+
+@dataclass
+class Decision:
+    index: int
+    status: str
+    reason: str
+    text: str = ""
+    line: dict | None = None  # new line when accepted (food may still be pending)
+    create_food: str | None = None  # food name to create before saving
+    fallback_line: dict | None = None  # line to use if creating the food fails
+    parsed: dict | None = field(default=None, repr=False)
+
+
+# --- choosing lines ------------------------------------------------------------------
+
+
+def skip_reason(line: dict) -> str | None:
+    """Why a line is not sent to the parser, or None if it should be."""
+    if line.get("referencedRecipe"):
+        return "links to another recipe"
+    if line.get("food") or line.get("unit"):
+        return "already parsed"
+    if not (line.get("note") or "").strip():
+        return "section title only" if line.get("title") else "empty line"
+    if line.get("quantity") not in (None, 0, 0.0):
+        return "has an amount but no unit or food; left alone"
+    return None
+
+
+def select_lines(lines: list[dict]) -> tuple[list[Pick], list[Decision]]:
+    picks, skipped = [], []
+    for i, line in enumerate(lines):
+        reason = skip_reason(line)
+        if reason:
+            skipped.append(Decision(i, SKIPPED, reason, text=line.get("note") or ""))
+        else:
+            picks.append(Pick(i, line["note"].strip()))
+    return picks, skipped
+
+
+def needs_parsing(lines: list[dict]) -> bool:
+    return any(skip_reason(line) is None for line in lines)
+
+
+# --- judging one parser result -------------------------------------------------------
+
+
+def is_range(text: str) -> bool:
+    return _RANGE.search(text) is not None
+
+
+def _quantity_problem(text: str, qty) -> str | None:
+    if qty is not None and not isinstance(qty, (int, float)):
+        return f"quantity is not a number ({qty!r})"
+    qty = qty or 0
+    if qty < 0:
+        return "negative quantity"
+    if _HAS_NUMBER.search(text) and qty == 0:
+        return "the line has a number but the parser found no amount"
+    if qty > 0 and not _HAS_NUMBER.search(text) and not (set(normalize(text).split()) & NUMBER_WORDS):
+        return "the parser found an amount the line does not contain"
+    return None
+
+
+def _new_food_problem(name: str, text: str, confidence) -> str | None:
+    words = normalize(name).split()
+    if not words:
+        return "empty food name"
+    if confidence is None:
+        return "no food confidence"
+    if re.search(r"[\d(),;/]", name) or _HAS_NUMBER.search(name):
+        return f"food name {name!r} has digits or punctuation"
+    if set(words) & PREP_WORDS:
+        return f"food name {name!r} has preparation words"
+    if len(words) > 4 or len(name) > 40:
+        return f"food name {name!r} is too long"
+    if not phrase_in_text(name, text):
+        return f"food name {name!r} is not in the line"
+    return None
+
+
+def _join_note(*parts: str | None) -> str:
+    return ", ".join(p.strip() for p in parts if p and p.strip())
+
+
+def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Rules) -> Decision:
+    text = pick.text
+    d = Decision(pick.index, REJECTED, "", text=text, parsed=result)
+    ing = result.get("ingredient") or {}
+    conf = result.get("confidence") or {}
+
+    average = conf.get("average")
+    if not isinstance(average, (int, float)):
+        d.reason = "parser gave no confidence"
+        return d
+    if average < rules.min_confidence:
+        d.reason = f"confidence {average:.2f} is below {rules.min_confidence:.2f}"
+        return d
+    if is_range(text):
+        d.reason = "amount is a range; Mealie would keep only the low number"
+        return d
+    problem = _quantity_problem(text, ing.get("quantity"))
+    if problem:
+        d.reason = problem
+        return d
+
+    # unit: must be a known record, and visibly in the line
+    unit = None
+    parsed_unit = ing.get("unit")
+    if parsed_unit:
+        unit = catalog.units.get(parsed_unit.get("id") or "")
+        if unit is None:
+            d.reason = f"unit {parsed_unit.get('name')!r} is not a unit in Mealie (units are never created)"
+            return d
+        if not catalog.unit_in_text(unit, text):
+            d.reason = f"matched unit {unit['name']!r} does not appear in the line"
+            return d
+
+    note = (ing.get("note") or "").strip()
+    qty = ing.get("quantity") or 0
+
+    # food
+    food = None
+    pending_name = None
+    note_food = None  # food name kept as text in the note
+    parsed_food = ing.get("food")
+    if parsed_food:
+        food_id = parsed_food.get("id")
+        if food_id:
+            food = catalog.foods.get(food_id)
+            if food is None:
+                d.reason = f"food {parsed_food.get('name')!r} has an id Mealie did not list"
+                return d
+            if not catalog.food_in_text(food, text):
+                d.reason = f"matched food {food['name']!r} does not appear in the line"
+                return d
+        else:
+            name = (parsed_food.get("name") or "").strip()
+            existing = catalog.find_food_by_name(name)
+            if existing and catalog.food_in_text(existing, text):
+                food = existing
+            elif name:
+                problem = _new_food_problem(name, text, conf.get("food"))
+                food_conf = conf.get("food")
+                if (rules.create_foods and problem is None
+                        and isinstance(food_conf, (int, float)) and food_conf >= rules.min_confidence):
+                    pending_name = name
+                note_food = name
+
+    base = copy.deepcopy(old)
+    base.update({
+        "quantity": qty,
+        "unit": copy.deepcopy(unit),
+        "food": copy.deepcopy(food),
+        "note": note,
+        "display": "",
+        "referencedRecipe": None,
+        "originalText": old.get("originalText") or old.get("note"),
+        "substitutions": _substitutions(old, ing, catalog),
+    })
+
+    if note_food:
+        fallback = {**copy.deepcopy(base), "food": None, "note": _join_note(note_food, note)}
+        if pending_name:
+            d.create_food = pending_name
+            d.line = base  # food filled in after it is created
+            d.fallback_line = fallback
+            d.status, d.reason = ACCEPTED, f"new food {pending_name!r} will be created"
+            return d
+        base = fallback
+
+    if not unit and not base.get("food") and not qty:
+        d.status, d.reason = UNCHANGED, "no amount, unit or known food found; left as text"
+        return d
+
+    d.status, d.line = ACCEPTED, base
+    d.reason = "food name kept in the note" if note_food else "ok"
+    return d
+
+
+def _substitutions(old: dict, ing: dict, catalog: Catalog) -> list:
+    if old.get("substitutions"):
+        return copy.deepcopy(old["substitutions"])
+    out = []
+    for sub in ing.get("substitutions") or []:
+        food_id = sub.get("substituteFoodId") or (sub.get("substituteFood") or {}).get("id")
+        note = (sub.get("note") or "").strip() or None
+        if food_id and food_id in catalog.foods:
+            out.append({"substituteFoodId": food_id, "note": note})
+        elif note:
+            out.append({"substituteFoodId": None, "note": note})
+    return out
+
+
+def decide_lines(picks: list[Pick], parsed: list[dict], old_lines: list[dict],
+                 catalog: Catalog, rules: Rules) -> list[Decision]:
+    if len(picks) != len(parsed):
+        raise ValueError(f"{len(picks)} lines sent to the parser but {len(parsed)} results")
+    return [decide_line(p, old_lines[p.index], r, catalog, rules) for p, r in zip(picks, parsed)]
+
+
+# --- building the new list -----------------------------------------------------------
+
+
+class BuildError(Exception):
+    """The new list would break a safety rule; nothing must be written."""
+
+
+def build_ingredients(old_lines: list[dict], decisions: list[Decision], catalog: Catalog,
+                      created_foods: dict[str, dict] | None = None) -> list[dict]:
+    """Return the full new ingredient list, or raise BuildError.
+
+    ``created_foods`` maps a requested food name to the record Mealie returned. A line
+    whose food could not be created falls back to keeping the food name in the note.
+    """
+    created_foods = {k: v for k, v in (created_foods or {}).items() if v}
+    new = [copy.deepcopy(line) for line in old_lines]
+    accepted = set()
+    for d in decisions:
+        if d.status != ACCEPTED:
+            continue
+        line = d.line
+        if d.create_food:
+            record = created_foods.get(d.create_food)
+            line = {**line, "food": copy.deepcopy(record)} if record else d.fallback_line
+        new[d.index] = copy.deepcopy(line)
+        accepted.add(d.index)
+
+    food_ids = set(catalog.foods) | {f["id"] for f in created_foods.values()}
+    unit_ids = set(catalog.units)
+    if len(old_lines) != len(new):
+        raise BuildError(f"line count changed ({len(old_lines)} to {len(new)})")
+    for i, (a, b) in enumerate(zip(old_lines, new)):
+        if a.get("referenceId") != b.get("referenceId"):
+            raise BuildError(f"line {i + 1}: referenceId changed")
+        if a.get("title") != b.get("title"):
+            raise BuildError(f"line {i + 1}: title changed")
+        if i not in accepted:
+            if a != b:
+                raise BuildError(f"line {i + 1}: changed although it was not accepted")
+            continue
+        for key, allowed in (("food", food_ids), ("unit", unit_ids)):
+            obj = b.get(key)
+            if obj is None:
+                continue
+            if not obj.get("id"):
+                raise BuildError(f"line {i + 1}: {key} without an id would be created by Mealie")
+            if obj["id"] not in allowed:
+                raise BuildError(f"line {i + 1}: {key} id {obj['id']} is not known to Mealie")
+    return new
+
+
+def needs_review(decisions: list[Decision]) -> bool:
+    return any(d.status == REJECTED for d in decisions)

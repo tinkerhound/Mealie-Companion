@@ -1,0 +1,52 @@
+"""Plain-text descriptions of what parsing did (or would do), for commands and eval."""
+
+from __future__ import annotations
+
+from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED, Decision
+from .parse_feature import ParseOutcome
+
+MARK = {ACCEPTED: "OK  ", REJECTED: "TEXT", UNCHANGED: "SAME", SKIPPED: "SKIP"}
+WORDS = {ACCEPTED: "parsed", REJECTED: "left as text, for review", UNCHANGED: "nothing to gain",
+         SKIPPED: "not sent to the parser"}
+
+
+def fmt_qty(q) -> str:
+    if q in (None, 0, 0.0):
+        return ""
+    return f"{q:g}" if isinstance(q, (int, float)) else str(q)
+
+
+def describe_line(line: dict | None, new_food: str | None = None) -> str:
+    if not line:
+        return ""
+    food = (line.get("food") or {}).get("name") or (f"{new_food} (new food)" if new_food else "")
+    parts = [fmt_qty(line.get("quantity")), (line.get("unit") or {}).get("name") or "", food]
+    text = " | ".join(p for p in parts if p)
+    note = (line.get("note") or "").strip()
+    if note:
+        text += f"  (note: {note})" if text else f"(note: {note})"
+    return text
+
+
+def all_decisions(outcome: ParseOutcome) -> list[Decision]:
+    return sorted([*outcome.decisions, *outcome.skipped], key=lambda d: d.index)
+
+
+def outcome_lines(outcome: ParseOutcome, *, dry_run: bool) -> list[str]:
+    would = "would be " if dry_run else ""
+    out = []
+    for d in all_decisions(outcome):
+        text = d.text or ("(section title)" if "title" in d.reason else "(empty)")
+        detail = describe_line(d.line, d.create_food) if d.status == ACCEPTED else d.reason
+        out.append(f"  {MARK.get(d.status, '?   ')} {text[:60]:<60}  {detail}")
+    if not out:
+        out.append("  (no ingredient lines)")
+    if outcome.created_foods:
+        out.append(f"  New foods {would}created: {', '.join(outcome.created_foods)}")
+    if outcome.review:
+        out.append(f"  Review tag {would}added (some lines stay as text)")
+    return out
+
+
+def legend() -> str:
+    return "  " + "   ".join(f"{MARK[s].strip()} = {WORDS[s]}" for s in (ACCEPTED, REJECTED, UNCHANGED, SKIPPED))

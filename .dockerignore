@@ -1,0 +1,12 @@
+# Keep private notes, secrets, data and tests out of the image.
+LOCAL-NOTES.md
+*.md
+!README.md
+.env
+.env.*
+.secrets/
+data/
+tests/
+.git/
+**/__pycache__/
+*.pyc

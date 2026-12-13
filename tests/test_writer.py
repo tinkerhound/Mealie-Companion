@@ -1,0 +1,286 @@
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from companion import httpclient as h
+from companion.catalog import Catalog
+from companion.lines import Rules
+from companion.mealie import MealieClient
+from companion.parse_feature import ALREADY_DONE, DONE, NOTHING_TO_DO, ParseSettings, process_recipe
+from companion.store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore
+from companion.writer import (MARKERS, EditedMeanwhile, UndoRefused, VerifyError, apply_change, undo,
+                              verify_answer)
+from tests.fake_mealie import TOKEN, FakeMealie
+
+MARK = MARKERS["parse"]
+
+
+class EndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeMealie().start()
+        self.addCleanup(self.fake.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.store = SnapshotStore(self.data)
+        self.client = MealieClient(self.fake.url, TOKEN, timeout=2, retries=1, sleep=lambda s: None)
+        self.cup = self.fake.add_unit("cup", "cups", standard=(1, "cup"))
+        self.tbsp = self.fake.add_unit("tablespoon", "tablespoons", "tbsp")
+        self.flour = self.fake.add_food("flour")
+        self.sugar = self.fake.add_food("sugar")
+        self.existing_tag = self.fake.add_tag("Dessert")
+
+    def catalog(self):
+        return Catalog(self.client.list_foods(), self.client.list_units())
+
+    def add(self, name, lines, **kw):
+        self.fake.add_recipe(name, lines, steps=["Mix everything.", "Bake."], **kw)
+        slug = name.lower().replace(" ", "-")
+        r = self.fake.recipes[slug]
+        r["tags"] = [copy.deepcopy(self.existing_tag)]
+        r["extras"] = {"source": "photo"}
+        return slug
+
+    def run_parse(self, slug, **settings):
+        rules = settings.pop("rules", Rules())
+        recipe = self.client.get_recipe(slug)
+        return process_recipe(self.client, self.store, recipe, self.catalog(),
+                              ParseSettings(rules=rules, **settings))
+
+    # --- processing ------------------------------------------------------------------
+
+    def test_happy_path(self):
+        slug = self.add("Cookies", ["2 cups flour", "1 tbsp sugar"])
+        before = copy.deepcopy(self.fake.recipes[slug])
+        out = self.run_parse(slug)
+        self.assertEqual(out.outcome, DONE)
+        after = self.fake.recipes[slug]
+        lines = after["recipeIngredient"]
+        self.assertEqual([l["food"]["id"] for l in lines], [self.flour["id"], self.sugar["id"]])
+        self.assertEqual([l["unit"]["id"] for l in lines], [self.cup["id"], self.tbsp["id"]])
+        self.assertEqual([l["referenceId"] for l in lines], [l["referenceId"] for l in before["recipeIngredient"]])
+        self.assertEqual(after["extras"]["source"], "photo")  # merged, not replaced
+        self.assertTrue(after["extras"][MARK].endswith(" 2/2"))
+        self.assertEqual([t["name"] for t in after["tags"]], ["Dessert"])  # no review needed
+        for key in ("name", "recipeInstructions", "recipeServings", "settings", "description"):
+            self.assertEqual(after[key], before[key], key)
+        self.assertNotEqual(after["updatedAt"], before["updatedAt"])
+        sent = self.fake.requests[-1]
+        self.assertEqual(sent["method"], "PATCH")
+        self.assertEqual(set(sent["body"]), {"recipeIngredient", "extras"})  # tags not sent
+        [(path, snap)] = self.store.history(before["id"])
+        self.assertEqual(snap["status"], WRITTEN)
+        self.assertEqual(snap["old"]["recipeIngredient"], before["recipeIngredient"])
+        self.assertEqual(snap["updatedAtAfter"], after["updatedAt"])
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o640")
+
+    def test_rejected_line_gets_review_tag(self):
+        slug = self.add("Lemonade", ["2 cups flour", "2-3 cups sugar"])
+        old_second = copy.deepcopy(self.fake.recipes[slug]["recipeIngredient"][1])
+        out = self.run_parse(slug)
+        self.assertTrue(out.review)
+        after = self.fake.recipes[slug]
+        self.assertEqual(after["recipeIngredient"][1], old_second)
+        self.assertEqual(sorted(t["name"] for t in after["tags"]), ["Dessert", "Needs review"])
+        self.assertTrue(after["extras"][MARK].endswith(" 1/2"))
+        # a second recipe reuses the tag instead of creating another
+        slug2 = self.add("Mocktail", ["1-2 cups sugar"])
+        self.run_parse(slug2)
+        self.assertEqual(sum(1 for t in self.fake.tags if t["name"] == "Needs review"), 1)
+        self.assertEqual(self.fake.count("POST", "/api/organizers/tags"), 1)
+
+    def test_review_tag_disabled(self):
+        slug = self.add("Coal", ["2-3 cups sugar"])
+        self.run_parse(slug, review_tag="")
+        self.assertEqual([t["name"] for t in self.fake.recipes[slug]["tags"]], ["Dessert"])
+
+    def test_marker_only_when_nothing_changes(self):
+        slug = self.add("Tea", ["hot water"])
+        # parser is confident but finds no amount, unit or known food: nothing to change
+        self.fake.parse_results["hot water"] = {
+            "input": "hot water", "confidence": {"average": 0.95},
+            "ingredient": {"quantity": 0, "unit": None, "food": None, "note": "hot water"}}
+        self.run_parse(slug)
+        sent = self.fake.requests[-1]["body"]
+        self.assertEqual(set(sent), {"extras"})
+        self.assertIn(MARK, self.fake.recipes[slug]["extras"])
+
+    def test_already_marked_and_nothing_to_do(self):
+        slug = self.add("Done", ["2 cups flour"])
+        self.fake.recipes[slug]["extras"][MARK] = "0.1.0 earlier 1/1"
+        self.assertEqual(self.run_parse(slug).outcome, ALREADY_DONE)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        slug2 = self.add("Titles", [])
+        self.assertEqual(self.run_parse(slug2).outcome, NOTHING_TO_DO)
+
+    def test_dry_run_changes_nothing(self):
+        slug = self.add("Dry", ["2 cups flour", "2-3 cups sugar", "1 cup blackberries"])
+        before = copy.deepcopy(self.fake.recipes[slug])
+        out = self.run_parse(slug, dry_run=True, rules=Rules(create_foods=True))
+        self.assertTrue(out.write.dry_run)
+        self.assertIn("recipeIngredient", out.write.body)
+        self.assertEqual(self.fake.recipes[slug], before)
+        self.assertEqual(self.fake.count("PATCH") + self.fake.count("POST", "/api/foods")
+                         + self.fake.count("POST", "/api/organizers/tags"), 0)
+        self.assertFalse((self.data / "snapshots").exists())
+
+    def test_food_created_when_allowed(self):
+        slug = self.add("Berries", ["1 cup blackberries", "2 cups blackberries"])
+        out = self.run_parse(slug, rules=Rules(create_foods=True))
+        self.assertEqual(out.created_foods, ["blackberries"])
+        self.assertEqual(self.fake.count("POST", "/api/foods"), 1)  # once, reused for line 2
+        lines = self.fake.recipes[slug]["recipeIngredient"]
+        self.assertEqual(lines[0]["food"]["id"], lines[1]["food"]["id"])
+        [(_, snap)] = self.store.history(self.fake.recipes[slug]["id"])
+        self.assertEqual(snap["createdFoods"], ["blackberries"])
+
+    def test_food_creation_failure_falls_back(self):
+        slug = self.add("Berries", ["1 cup blackberries"])
+        self.fake.fail_next("POST", "/api/foods", 500)
+        self.run_parse(slug, rules=Rules(create_foods=True))
+        line = self.fake.recipes[slug]["recipeIngredient"][0]
+        self.assertIsNone(line["food"])
+        self.assertEqual(line["note"], "blackberries")
+        self.assertEqual(line["unit"]["id"], self.cup["id"])
+
+    def test_no_food_created_by_default(self):
+        slug = self.add("Berries", ["1 cup blackberries"])
+        foods_before = len(self.fake.foods)
+        self.run_parse(slug)
+        self.assertEqual(len(self.fake.foods), foods_before)  # none, not even via the PATCH
+
+    # --- write path safety -----------------------------------------------------------
+
+    def test_edit_guard(self):
+        slug = self.add("Guard", ["2 cups flour"])
+        recipe = self.client.get_recipe(slug)
+        self.fake.recipes[slug]["updatedAt"] = "2026-12-13T13:00:00.000000"  # someone saved meanwhile
+        with self.assertRaises(EditedMeanwhile):
+            process_recipe(self.client, self.store, recipe, self.catalog(), ParseSettings())
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        [(_, snap)] = self.store.history(recipe["id"])
+        self.assertEqual(snap["status"], FAILED)
+
+    def test_forbidden(self):
+        slug = self.add("Locked", ["2 cups flour"], owner="someone-else", locked=True)
+        with self.assertRaises(h.HttpError) as ctx:
+            self.run_parse(slug)
+        self.assertEqual(ctx.exception.kind, h.FORBIDDEN)
+        [(_, snap)] = self.store.history(self.fake.recipes[slug]["id"])
+        self.assertEqual(snap["status"], FAILED)
+
+    def test_timeout_keeps_snapshot_pending(self):
+        slug = self.add("Slow", ["2 cups flour"])
+        self.fake.fail_next("PATCH", "/api/recipes/", 503, times=5)
+        with self.assertRaises(h.HttpError):
+            self.run_parse(slug)
+        [(_, snap)] = self.store.history(self.fake.recipes[slug]["id"])
+        self.assertEqual(snap["status"], PENDING)
+
+    def test_wrong_answer_is_caught(self):
+        slug = self.add("Wrong", ["2 cups flour"])
+        bad = copy.deepcopy(self.fake.recipes[slug])
+        bad["name"] = "Something else"  # a field we did not send changed
+        self.fake.fail_next("PATCH", "/api/recipes/", ("body", json.dumps(bad).encode()))
+        with self.assertRaises(VerifyError) as ctx:
+            self.run_parse(slug)
+        self.assertIn("name changed", str(ctx.exception))
+        self.assertIn("ingredient 1: food differs", str(ctx.exception))  # and the parse did not land
+        [(_, snap)] = self.store.history(bad["id"])
+        self.assertTrue(snap["verifyProblems"])
+
+    def test_only_writable_fields(self):
+        recipe = self.client.get_recipe(self.add("X", ["1 cup flour"]))
+        with self.assertRaises(ValueError):
+            apply_change(self.client, self.store, recipe, {"name": "Y"}, feature="parse")
+        with self.assertRaises(ValueError):
+            apply_change(self.client, self.store, recipe, {}, feature="parse")
+
+    def test_verify_answer_details(self):
+        before = {"id": "1", "name": "A", "tags": [], "extras": {}, "recipeIngredient": []}
+        line = {"referenceId": "r", "quantity": 2.0, "unit": {"id": "u"}, "food": {"id": "f"}, "note": ""}
+        after = {**before, "recipeIngredient": [{**line, "food": {"id": "other"}, "quantity": 2.0000001}]}
+        problems = verify_answer({"recipeIngredient": [line]}, before, after)
+        self.assertEqual(problems, ["ingredient 1: food differs"])
+        self.assertEqual(verify_answer({"extras": {"a": "1"}}, before, {**before, "extras": {"a": "1"}}), [])
+
+    # --- undo ------------------------------------------------------------------------
+
+    def test_undo_restores_everything(self):
+        slug = self.add("Undo me", ["2 cups flour", "2-3 cups sugar"])
+        before = copy.deepcopy(self.fake.recipes[slug])
+        self.run_parse(slug)
+        undo(self.client, self.store, slug)
+        after = self.fake.recipes[slug]
+        self.assertEqual(after["recipeIngredient"], before["recipeIngredient"])
+        self.assertEqual(after["tags"], before["tags"])
+        self.assertEqual(after["extras"]["source"], "photo")
+        self.assertIn("undone", after["extras"][MARK])  # not picked up again straight away
+        snaps = self.store.history(before["id"])
+        self.assertEqual([s["status"] for _, s in snaps], [UNDONE, WRITTEN])
+        self.assertEqual(snaps[1][1]["feature"], "undo")
+        with self.assertRaises(UndoRefused):  # nothing left to undo
+            undo(self.client, self.store, slug)
+
+    def test_undo_refused_after_later_edit(self):
+        slug = self.add("Edited", ["2 cups flour"])
+        self.run_parse(slug)
+        self.fake.recipes[slug]["updatedAt"] = "2026-12-14T09:00:00.000000"
+        with self.assertRaises(UndoRefused) as ctx:
+            undo(self.client, self.store, slug)
+        self.assertIn("--force", str(ctx.exception))
+        undo(self.client, self.store, slug, force=True)
+        self.assertIsNone(self.fake.recipes[slug]["recipeIngredient"][0]["food"])
+
+    def test_undo_twice_walks_back(self):
+        slug = self.add("Twice", ["2 cups flour"])
+        rid = self.fake.recipes[slug]["id"]
+        original = copy.deepcopy(self.fake.recipes[slug]["recipeIngredient"])
+        self.run_parse(slug)
+        first = copy.deepcopy(self.fake.recipes[slug]["recipeIngredient"])
+        recipe = self.client.get_recipe(slug)
+        recipe_lines = copy.deepcopy(recipe["recipeIngredient"])
+        recipe_lines[0]["note"] = "second change"
+        apply_change(self.client, self.store, recipe, {"recipeIngredient": recipe_lines}, feature="cleanup")
+        undo(self.client, self.store, slug)
+        self.assertEqual(self.fake.recipes[slug]["recipeIngredient"], first)
+        undo(self.client, self.store, slug)
+        self.assertEqual(self.fake.recipes[slug]["recipeIngredient"], original)
+        self.assertEqual(len(self.store.history(rid)), 4)
+
+    def test_undo_refused_if_food_gone(self):
+        slug = self.add("Gone", ["2 cups flour"])
+        self.run_parse(slug)
+        recipe = self.client.get_recipe(slug)
+        lines = copy.deepcopy(recipe["recipeIngredient"])
+        lines[0]["note"] = "edited by companion again"
+        apply_change(self.client, self.store, recipe, {"recipeIngredient": lines}, feature="cleanup")
+        self.fake.foods = [f for f in self.fake.foods if f["id"] != self.flour["id"]]
+        with self.assertRaises(UndoRefused) as ctx:
+            undo(self.client, self.store, slug)
+        self.assertIn("no longer exist", str(ctx.exception))
+
+    def test_undo_uses_pending_snapshot_if_marker_landed(self):
+        slug = self.add("Lost answer", ["2 cups flour"])
+        rid = self.fake.recipes[slug]["id"]
+        self.fake.fail_next("PATCH", "/api/recipes/", ("delay", 3))  # applied, answer too late
+        client = MealieClient(self.fake.url, TOKEN, timeout=0.5, retries=0)
+        recipe = client.get_recipe(slug)
+        with self.assertRaises(h.HttpError):
+            process_recipe(client, self.store, recipe, self.catalog(), ParseSettings())
+        # The fake applies a delayed PATCH after the delay; wait for it.
+        import time
+        for _ in range(40):
+            if MARK in self.fake.recipes[slug]["extras"]:
+                break
+            time.sleep(0.1)
+        self.assertEqual(self.store.history(rid)[0][1]["status"], PENDING)
+        self.assertIn(MARK, self.fake.recipes[slug]["extras"])
+        undo(self.client, self.store, slug)
+        self.assertIsNone(self.fake.recipes[slug]["recipeIngredient"][0]["food"])
+
+
+if __name__ == "__main__":
+    unittest.main()

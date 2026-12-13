@@ -1,0 +1,191 @@
+"""Command line: ``python -m companion <command>`` (in the image: ``companion <command>``).
+
+Inside the container: ``docker exec mealie-companion companion status``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+from typing import Mapping
+
+from . import __version__
+from .config import ConfigError, load_config
+from .log import get_logger, setup_logging
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="companion", description="Mealie Companion: parses ingredients of new "
+                                                              "Mealie recipes so servings scaling works.")
+    p.add_argument("--version", action="version", version=f"Mealie Companion {__version__}")
+    sub = p.add_subparsers(dest="command", metavar="command")
+    sub.add_parser("run", help="the service: check Mealie every POLL_SECONDS and process new recipes")
+    sub.add_parser("config", help="check the settings and print them, secrets hidden")
+    sub.add_parser("status", help="check Mealie, the token and the parser now; show the service's state")
+    sp = sub.add_parser("dry-run", help="show what processing one recipe would change (changes nothing)")
+    sp.add_argument("slug", help="the recipe's slug, the last part of its address in Mealie")
+    sp = sub.add_parser("process", help="process one recipe now, even if it was processed before")
+    sp.add_argument("slug")
+    sp = sub.add_parser("undo", help="revert Companion's latest change to a recipe (again: the one before)")
+    sp.add_argument("slug")
+    sp.add_argument("--force", action="store_true", help="undo even if someone edited the recipe since")
+    sp = sub.add_parser("eval", help="dry-run a list of recipes and write a report (changes nothing)")
+    sp.add_argument("feature", choices=["parse"], help="what to evaluate")
+    sp.add_argument("file", help="text file with one recipe slug (or recipe address) per line")
+    sp.add_argument("--out", help="where to write the report (default: DATA_DIR/eval/)")
+    sp.add_argument("--parser", choices=["nlp", "brute", "openai"], help="try another parser than PARSER")
+    sp = sub.add_parser("set-cutoff", help="choose which recipes count as new (repairs a lost state file)")
+    group = sp.add_mutually_exclusive_group()
+    group.add_argument("--at", help="a Mealie createdAt time, e.g. 2026-12-01T00:00:00 (UTC)")
+    group.add_argument("--all", action="store_true", help="every recipe counts as new")
+    sub.add_parser("resume", help="allow writing again after it was stopped")
+    sub.add_parser("healthcheck", help="exit 0 if healthy (used by Docker's HEALTHCHECK)")
+    return p
+
+
+# --- running as the right user -----------------------------------------------------------
+
+
+def drop_privileges(env: Mapping[str, str], data_dir: Path | None = None) -> None:
+    """In the container, start as root, then become PUID:PGID (Unraid: 99:100).
+
+    With ``data_dir``, first give that user the data folder (the service does this at start;
+    files a ``docker exec`` command creates afterwards already belong to it).
+    Does nothing when not root (e.g. ``user:`` set in compose, or outside Docker).
+    """
+    if os.name != "posix" or os.geteuid() != 0:
+        return
+    try:
+        uid = int(env.get("PUID") or 99)
+        gid = int(env.get("PGID") or 100)
+    except ValueError:
+        raise SystemExit("PUID and PGID must be numbers (Unraid: 99 and 100)")
+    if uid == 0:
+        return  # the owner chose to run as root
+    if data_dir is not None:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        for root, dirs, files in os.walk(data_dir):
+            for name in [root, *[os.path.join(root, n) for n in dirs + files]]:
+                st = os.lstat(name)
+                if (st.st_uid, st.st_gid) != (uid, gid):
+                    os.lchown(name, uid, gid)
+    os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+
+
+# --- commands -------------------------------------------------------------------------
+
+
+def healthcheck(env: Mapping[str, str] | None = None) -> int:
+    """Docker HEALTHCHECK. Reads only status.json, so it needs no token and no network."""
+    from .health import evaluate, read_status
+    from .state import STATUS_FILE
+    from .store import utc_now
+
+    env = os.environ if env is None else env
+    data_dir = Path((env.get("DATA_DIR") or "").strip() or "/data")
+    healthy, reasons = evaluate(read_status(data_dir / STATUS_FILE), utc_now())
+    print("healthy" if healthy else "unhealthy: " + "; ".join(reasons))
+    return 0 if healthy else 1
+
+
+def run(config) -> int:
+    import signal
+    import threading
+
+    from .log import add_secrets
+    from .loop import Companion
+    from .mealie import MealieClient
+    from .notify import make_notifier
+    from .state import AlreadyRunning, acquire_lock
+
+    log = get_logger()
+    try:
+        notifier = make_notifier(config.notify_url)
+    except ValueError as exc:
+        log.error("NOTIFY_URL: %s", exc)
+        return 1
+    add_secrets(getattr(notifier, "secrets", []))
+    try:
+        lock = acquire_lock(config.data_dir)
+    except AlreadyRunning as exc:
+        log.error("%s; this copy exits", exc)
+        return 1
+    except OSError as exc:
+        log.error("Cannot use the data folder %s: %s", config.data_dir, exc)
+        return 1
+
+    stop = threading.Event()
+
+    def on_signal(signum, _frame):
+        log.info("Stopping (signal %d); finishing the current recipe first", signum)
+        stop.set()
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+    log.info("Settings:")
+    for key, value in config.summary().items():
+        log.info("  %-15s %s", key, value)
+    try:
+        client = MealieClient(config.mealie_url, config.token)
+        Companion(config, client, notifier=notifier, stop=stop).run()
+    finally:
+        lock.close()
+    return 0
+
+
+def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
+    env = os.environ if env is None else env
+    args = build_parser().parse_args(argv)
+    command = args.command or "run"
+    if command == "healthcheck":
+        drop_privileges(env)
+        return healthcheck(env)
+
+    try:
+        config = load_config(env)  # as root, so a root-only token file can still be read
+    except ConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    drop_privileges(env, config.data_dir if command == "run" else None)
+
+    setup_logging(config.log_level, config.secrets())
+    if command == "config":
+        print(f"Mealie Companion {__version__}: settings are valid")
+        for key, value in config.summary().items():
+            print(f"  {key:<15} {value}")
+        return 0
+    if command == "run":
+        return run(config)
+
+    from . import commands as c
+    from .httpclient import HttpError
+
+    out = sys.stdout
+    try:
+        if command == "dry-run":
+            return c.dry_run(config, args.slug, out)
+        if command == "process":
+            return c.process(config, args.slug, out)
+        if command == "undo":
+            return c.undo_cmd(config, args.slug, args.force, out)
+        if command == "status":
+            return c.status(config, out)
+        if command == "eval":
+            return c.eval_parse(config, Path(args.file), out, parser=args.parser,
+                                report_path=Path(args.out) if args.out else None)
+        if command == "set-cutoff":
+            return c.set_cutoff(config, args.at, args.all, out)
+        if command == "resume":
+            return c.resume(config, out)
+    except HttpError as exc:
+        get_logger().error("%s", exc)
+        return 1
+    raise AssertionError(f"unhandled command {command}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
