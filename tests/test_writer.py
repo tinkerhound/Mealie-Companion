@@ -64,8 +64,11 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(after["extras"]["source"], "photo")  # merged, not replaced
         self.assertTrue(after["extras"][MARK].endswith(" 2/2"))
         self.assertEqual([t["name"] for t in after["tags"]], ["Dessert"])  # no review needed
-        for key in ("name", "recipeInstructions", "recipeServings", "settings", "description"):
+        for key in ("name", "recipeServings", "settings", "description"):
             self.assertEqual(after[key], before[key], key)
+        no_ids = lambda steps: [{k: v for k, v in s.items() if k != "id"} for s in steps]  # noqa: E731
+        self.assertEqual(no_ids(after["recipeInstructions"]), no_ids(before["recipeInstructions"]))
+        self.assertNotEqual(after["recipeInstructions"][0]["id"], before["recipeInstructions"][0]["id"])
         self.assertNotEqual(after["updatedAt"], before["updatedAt"])
         sent = self.fake.requests[-1]
         self.assertEqual(sent["method"], "PATCH")
@@ -284,3 +287,33 @@ class EndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VerifyAnswerTests(unittest.TestCase):
+    """Mealie 3.33 gives steps new ids on every save; only real changes must count."""
+
+    def recipe(self):
+        steps = [{"id": "s1", "title": "", "summary": "", "text": "Mix.", "durationSeconds": None,
+                  "ingredientReferences": [{"referenceId": "r1"}], "noteReferences": []}]
+        return {"id": "x", "name": "Lemonade", "recipeInstructions": steps, "extras": {}}
+
+    def test_new_step_ids_are_fine(self):
+        from companion.writer import verify_answer
+        before = self.recipe()
+        after = copy.deepcopy(before)
+        after["recipeInstructions"][0]["id"] = "s2"
+        self.assertEqual(verify_answer({"extras": {}}, before, after), [])
+
+    def test_changed_step_text_still_caught(self):
+        from companion.writer import verify_answer
+        before = self.recipe()
+        for change in ({"text": "Stir."}, {"ingredientReferences": []}):
+            with self.subTest(change=change):
+                after = copy.deepcopy(before)
+                after["recipeInstructions"][0].update(change)
+                self.assertEqual(verify_answer({"extras": {}}, before, after),
+                                 ["recipeInstructions changed although it was not sent"])
+        after = copy.deepcopy(before)
+        after["recipeInstructions"].append(copy.deepcopy(before["recipeInstructions"][0]))
+        self.assertEqual(verify_answer({"extras": {}}, before, after),
+                         ["recipeInstructions changed although it was not sent"])

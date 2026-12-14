@@ -273,6 +273,8 @@ class FakeMealie:
                 value = [next((t for t in self.tags if t["id"] == tag.get("id")), None) or self.add_tag(tag["name"])
                          for tag in value]
             recipe[key] = value
+        # Like Mealie 3.33: every save re-creates the steps, each with a new id.
+        recipe["recipeInstructions"] = [{**step, "id": new_id()} for step in recipe.get("recipeInstructions") or []]
         if self.patch_mutator:
             self.patch_mutator(recipe)
         stamp = self.now()

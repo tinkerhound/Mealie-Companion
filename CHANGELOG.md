@@ -22,3 +22,6 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   stem in its name.
 - The `eval` report shows already-parsed lines in full ("1 Bag Oreo Cookies (16 ounces)"),
   not only their note.
+- The check after each save no longer stops writing because Mealie gave the recipe's steps
+  new ids (Mealie does this on every save). Step text, titles, times and ingredient links
+  are still checked.

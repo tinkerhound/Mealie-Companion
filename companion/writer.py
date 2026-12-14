@@ -149,7 +149,16 @@ def verify_answer(sent: dict, before: dict, after: dict) -> list[str]:
         elif got != value:
             problems.append(f"{key} differs")
     for key in STABLE_FIELDS:
-        if key not in sent and before.get(key) != after.get(key):
+        if key in sent:
+            continue
+        if key == "recipeInstructions":
+            # Mealie gives every step a new id on each save; only the content must stay.
+            changed = _compare_steps(before.get(key) or [], after.get(key) or [])
+        elif key == "recipeIngredient":
+            changed = _compare_ingredients(before.get(key) or [], after.get(key) or [])
+        else:
+            changed = before.get(key) != after.get(key)
+        if changed:
             problems.append(f"{key} changed although it was not sent")
     if after.get("id") != before.get("id"):
         problems.append("answer is a different recipe")
