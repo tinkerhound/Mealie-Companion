@@ -44,8 +44,18 @@ def outcome_lines(outcome: ParseOutcome, *, dry_run: bool) -> list[str]:
     if outcome.created_foods:
         out.append(f"  New foods {would}created: {', '.join(outcome.created_foods)}")
     if outcome.review:
-        out.append(f"  Review tag {would}added (some lines stay as text)")
+        out.append(f"  Review tag {would}added ({review_reason(outcome)})")
     return out
+
+
+def review_reason(outcome: ParseOutcome) -> str:
+    """Why the recipe gets the review tag: lines left as text, amounts chosen from ranges, or both."""
+    reasons = []
+    if any(d.status == REJECTED for d in outcome.decisions):
+        reasons.append("some lines stay as text")
+    if any(d.status == ACCEPTED and d.review for d in outcome.decisions):
+        reasons.append("an amount was chosen from a range")
+    return "; ".join(reasons) or "see lines above"
 
 
 def legend() -> str:
