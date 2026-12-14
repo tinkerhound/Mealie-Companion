@@ -37,9 +37,12 @@ Rewrite the steps so they are clear, plain English, in a sensible order:
 - Fix grammar and spelling. Use short sentences. Keep the cook's meaning.
 - Put preparation where it is needed: something done "first" or needed by an earlier step
   moves earlier.
-- You may add an obvious missing action (for example "Preheat the oven to ...") only when the
-  recipe already gives the temperature. Never invent an amount, temperature, time or
-  ingredient. Never change one. Never claim a step makes food safe.
+- Do not add new actions or techniques (no extra stirring, covering, resting, flipping and
+  so on). The one exception: "Preheat the oven to ..." when the recipe already gives the
+  oven temperature. Never invent an amount, temperature, time or ingredient. Never change
+  one. Never claim a step makes food safe.
+- Keep vague amounts as written ("a few handfuls of ice", "a pinch", "to taste", "about").
+- Keep optional things optional ("you may need", "if desired", "optional").
 - Keep every ingredient the steps mention. Do not add ingredients that the steps do not use.
 - Keep the same number of steps unless merging or splitting clearly helps.
 - For each new step, list in "from" the numbers of the original steps it comes from. Every

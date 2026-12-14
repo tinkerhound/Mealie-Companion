@@ -233,3 +233,35 @@ class TextIngredientTests(unittest.TestCase):
                                     "lemon juice and the rest of the water.", "from": [1]}], "additions": []}
         r = check_suggestion(self.STEPS, self.INGS, reply)
         self.assertEqual(r.new_words, ["added", "bowl"])
+
+
+class WordingKeptTests(unittest.TestCase):
+    """Slips seen in a real eval: vague amounts dropped, optional made required, about made exact."""
+
+    def run_check(self, old, new):
+        reply = {"steps": [{"text": new, "from": [1]}], "additions": []}
+        return check_suggestion([step(old)], [], reply).problems
+
+    def test_vague_amount_dropped(self):
+        problems = self.run_check("Stir, then add a few handfuls of ice and serve.", "Stir. Add ice and serve.")
+        self.assertIn("vague amount dropped: 'handful'", problems)
+        self.assertIn("vague amount dropped: 'a few'", problems)
+        self.assertEqual(self.run_check("Add a pinch of salt.", "Add a pinch of salt and stir."), [])
+
+    def test_to_taste_kept(self):
+        self.assertIn("vague amount dropped: 'to taste'", self.run_check("Season to taste.", "Season with salt."))
+
+    def test_optional_made_required(self):
+        problems = self.run_check("You may need a spatula to press the juice through.",
+                                  "Use a spatula to press the juice through.")
+        self.assertTrue(any(p.startswith("optional wording dropped") for p in problems), problems)
+        self.assertEqual(self.run_check("You have the option to garnish with mint.", "Garnish with mint, if desired."),
+                         [])
+
+    def test_approximate_made_exact(self):
+        problems = self.run_check("Heat about 2 minutes.", "Heat for 2 minutes.")
+        self.assertIn('an approximate amount ("about ...") became exact', problems)
+        self.assertEqual(self.run_check("Heat about 2 minutes.", "Heat for about 2 minutes."), [])
+
+    def test_can_of_beans_is_not_optional_wording(self):
+        self.assertEqual(self.run_check("Open 1 can of beans and drain.", "Drain the 1 can of beans."), [])

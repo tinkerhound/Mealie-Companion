@@ -10,6 +10,8 @@ strict and dumb: they don't trust the model's own list of what it changed.
 - Every ingredient that the original steps mention is still mentioned.
 - No food-safety claim ("safe to eat", "kills bacteria") that the original didn't make.
 - No web address that the original didn't have (a sign the model followed recipe text).
+- Vague amounts ("a few handfuls", "a pinch", "to taste"), approximate amounts ("about 2
+  minutes") and optional wording ("you may need", "if desired") are kept.
 - Every original step is used; links, titles and durations can be carried over safely:
   a step with a title, links or a duration may not be split over several new steps, and
   two titled (or two timed) steps may not be merged into one.
@@ -88,6 +90,14 @@ _SAFETY_RE = re.compile(r"\b(safe(?:ly)?\s+to\s+eat|food[- ]safe|(?:kill|kills|k
                         r"(?:\w+\s+){0,3}(?:bacteria|germs|pathogens|salmonella|e\.?\s?coli)|"
                         r"sanitiz\w*|pasteuri[sz]\w*|safe\s+for\s+(?:consumption|eating)|"
                         r"(?:makes?|making)\s+(?:it|them|the\s+\w+)\s+safe)\b", re.I)
+# Vague amounts: each one the original steps use must still be there.
+VAGUE = {"handful": r"handfuls?", "a few": r"\ba few\b|\bfew\b", "pinch": r"pinch(?:es)?", "dash": r"dash(?:es)?",
+         "splash": r"splash(?:es)?", "to taste": r"to taste", "drizzle": r"drizzl\w*", "sprinkle": r"sprinkl\w*"}
+# "about 2 minutes": the new text must keep at least as many approximate amounts.
+_APPROX_RE = re.compile(rf"\b(?:about|approximately|approx\.?|roughly|around|~)\s*{_AMOUNT}", re.I)
+# Optional wording: the new text must keep at least as many.
+_OPTIONAL_RE = re.compile(r"\b(?:may|might|optional(?:ly)?|if (?:desired|you (?:like|wish|want|prefer))|"
+                          r"have the option|to your liking|if needed|as needed)\b", re.I)
 _URL_RE = re.compile(r"(https?://|www\.)\S+", re.I)
 _WORD_RE = re.compile(r"[a-z]+(?:'[a-z]+)?")
 
@@ -343,6 +353,15 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
         if not _SAFETY_RE.search(old_all):
             p.append(f"food-safety claim not in the original: {m.group(0)!r}")
             break
+    for name, pattern in VAGUE.items():
+        if re.search(rf"\b(?:{pattern})", old_all, re.I) and not re.search(rf"\b(?:{pattern})", new_all, re.I):
+            p.append(f"vague amount dropped: {name!r}")
+    if len(_APPROX_RE.findall(_clean(new_all))) < len(_APPROX_RE.findall(_clean(old_all))):
+        p.append("an approximate amount (\"about ...\") became exact")
+    old_opt, new_opt = len(_OPTIONAL_RE.findall(old_all)), len(_OPTIONAL_RE.findall(new_all))
+    if new_opt < old_opt:
+        p.append(f"optional wording dropped: the original has {old_opt} (may, if desired, optional...), "
+                 f"the suggestion {new_opt}")
     if _URL_RE.search(new_all) and not _URL_RE.search(old_all):
         p.append("the suggestion contains a web address")
 
