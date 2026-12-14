@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>mealie-companion</Name>
+  <Name>Mealie-Companion</Name>
   <Repository>ghcr.io/tinkerhound/mealie-companion:dev</Repository>
   <Registry>https://github.com/users/tinkerhound/packages/container/package/mealie-companion</Registry>
   <Network>bridge</Network>
