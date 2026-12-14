@@ -104,12 +104,22 @@ def skip_reason(line: dict) -> str | None:
     return None
 
 
+def parsed_line_text(line: dict) -> str:
+    """An already-parsed line as Mealie shows it: "1 Bag Oreo Cookies (16 ounces)"."""
+    qty = line.get("quantity")
+    words = [f"{qty:g}" if isinstance(qty, (int, float)) and qty else "",
+             (line.get("unit") or {}).get("name") or "", (line.get("food") or {}).get("name") or "",
+             (line.get("note") or "").strip()]
+    return " ".join(w for w in words if w)
+
+
 def select_lines(lines: list[dict]) -> tuple[list[Pick], list[Decision]]:
     picks, skipped = [], []
     for i, line in enumerate(lines):
         reason = skip_reason(line)
         if reason:
-            skipped.append(Decision(i, SKIPPED, reason, text=line.get("note") or ""))
+            text = parsed_line_text(line) if reason == "already parsed" else line.get("note") or ""
+            skipped.append(Decision(i, SKIPPED, reason, text=text))
         else:
             picks.append(Pick(i, line["note"].strip()))
     return picks, skipped

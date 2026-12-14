@@ -20,3 +20,5 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - "basil leaves" links to an existing food "basil" (the part word goes to the note), and
   "bay leaves" matches "bay leaf". No new food is created with leaf, sprig, bud, stalk or
   stem in its name.
+- The `eval` report shows already-parsed lines in full ("1 Bag Oreo Cookies (16 ounces)"),
+  not only their note.

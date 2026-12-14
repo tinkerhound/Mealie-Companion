@@ -5,7 +5,7 @@ import uuid
 from companion.catalog import Catalog, normalize, phrase_in_text
 from companion.lines import (ACCEPTED, REJECTED, SKIPPED, UNCHANGED, BuildError, Decision, Pick, Rules,
                              build_ingredients, choose_range_amount, decide_line, decide_lines, is_range,
-                             needs_parsing, range_amounts,
+                             needs_parsing, parsed_line_text, range_amounts,
                              needs_review, select_lines)
 
 
@@ -57,6 +57,16 @@ def result(qty=0, u=None, f=None, note="", avg=0.95, food_conf=0.95, subs=()):
 def decide(text, res, rules=Rules(), line=None):
     line = line or text_line(text)
     return decide_line(Pick(0, text), line, res, CATALOG, rules)
+
+
+class ParsedLineTextTests(unittest.TestCase):
+    def test_already_parsed_line_shown_in_full(self):
+        line = text_line("(16 ounces)", quantity=1, unit=unit("bag"), food=food("Oreo Cookies"))
+        self.assertEqual(parsed_line_text(line), "1 bag Oreo Cookies (16 ounces)")
+        empty_note = text_line("", quantity=4, unit=TBSP, food=food("Butter"))
+        self.assertEqual(parsed_line_text(empty_note), "4 tablespoon Butter")
+        _, skipped = select_lines([line, empty_note])
+        self.assertEqual([d.text for d in skipped], ["1 bag Oreo Cookies (16 ounces)", "4 tablespoon Butter"])
 
 
 class CatalogTests(unittest.TestCase):
