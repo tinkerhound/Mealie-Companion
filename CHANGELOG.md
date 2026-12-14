@@ -18,7 +18,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   `eval cleanup`. The AI suggests clearer steps; a suggestion that invents or changes an
   amount, time or temperature, drops an ingredient, makes a food-safety claim, or can't
   keep step titles, links and timers is thrown away. Nothing changes until `apply`, and
-  `undo` reverts it. Not run automatically yet.
+  `undo` reverts it. Not run automatically yet. Amounts the AI copies from the ingredient
+  list into a step are allowed but shown under "Check before approving", because step text
+  does not scale when you change the servings.
 - `RANGES` setting for amounts like "4-5 cups": keep as text (default), or use the low,
   middle (rounded or exact) or high amount, with the original range kept in the note and
   the recipe tagged for review.

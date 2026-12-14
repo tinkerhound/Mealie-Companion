@@ -86,6 +86,9 @@ MEASURE_UNITS = {
 }
 _UNIT_WORDS = "|".join(sorted((re.escape(u) for u in MEASURE_UNITS), key=len, reverse=True))
 _QTY_RE = re.compile(rf"(?<![\w.])({_NUM}(?:\s+\d+\s*/\s*\d+)?|{_NUMWORD})\s*({_UNIT_WORDS})\b\.?", re.I)
+# An amount with a unit as written in one step, ranges included ("4-5 cups", "1 1/2 cups").
+_MIXED = rf"(?:{_NUM}(?:\s+\d+\s*/\s*\d+)?|{_NUMWORD})"
+_STEP_QTY_RE = re.compile(rf"(?<![\w.])({_MIXED}(?:\s*(?:-|–|—|to|or)\s*{_MIXED})?)\s*({_UNIT_WORDS})\b", re.I)
 _SAFETY_RE = re.compile(r"\b(safe(?:ly)?\s+to\s+eat|food[- ]safe|(?:kill|kills|killing|destroy|destroys)\s+"
                         r"(?:\w+\s+){0,3}(?:bacteria|germs|pathogens|salmonella|e\.?\s?coli)|"
                         r"sanitiz\w*|pasteuri[sz]\w*|safe\s+for\s+(?:consumption|eating)|"
@@ -108,6 +111,8 @@ class CheckResult:
     steps: list[dict] = field(default_factory=list)  # new recipeInstructions, ready to send
     additions: list[str] = field(default_factory=list)
     new_words: list[str] = field(default_factory=list)
+    # Not a failure: things the reader should look at before approving.
+    warnings: list[str] = field(default_factory=list)
     unchanged: bool = False  # the AI gave back the same steps
 
     @property
@@ -365,11 +370,40 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
     if _URL_RE.search(new_all) and not _URL_RE.search(old_all):
         p.append("the suggestion contains a web address")
 
+    r.warnings = _added_amounts(original_steps, new, foods)
     r.new_words = sorted(w for w in _words(new_all) - _words(source_all) if w not in FILLER)
     r.unchanged = [t for t in new_texts] == [t.strip() for t in old_texts]
     if not p:
         r.steps = [_build_step(original_steps, s.get("from") or [], text) for s, text in zip(new, new_texts)]
     return r
+
+
+def _step_amounts(text: str) -> dict[tuple, str]:
+    """Amounts with a unit in one step: key (values, unit) -> the words as written."""
+    text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean(text))
+    return {(_range_key(m.group(1)), _unit(m.group(2))): (m.group(0), m.end())
+            for m in _STEP_QTY_RE.finditer(text)}
+
+
+def _added_amounts(original_steps: list[dict], new: list[dict], foods: list[str]) -> list[str]:
+    """Amounts a new step has that its own original step(s) did not. They may be right (copied
+    from the ingredient list), but step text does not scale when the servings change."""
+    names = sorted({f.lower() for f in foods if f}, key=len, reverse=True)
+    out = []
+    for i, s in enumerate(new, 1):
+        srcs = [k for k in dict.fromkeys(s.get("from") or []) if isinstance(k, int) and 1 <= k <= len(original_steps)]
+        had = set()
+        for k in srcs:
+            st = original_steps[k - 1]
+            had |= set(_step_amounts((st.get("title") or "") + "\n" + (st.get("text") or "")))
+        text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean(s.get("text") or ""))
+        for key, (written, end) in _step_amounts(text).items():
+            if key in had:
+                continue
+            food = _food_after(text[end:end + 60].lower(), names)
+            out.append(f"step {i}: amount added to the step text: {written}" + (f" {food}" if food else "")
+                       + " (step text does not scale when you change the servings)")
+    return out
 
 
 def _carries(step: dict) -> bool:

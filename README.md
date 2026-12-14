@@ -79,6 +79,9 @@ docker exec mealie-companion companion reject <recipe-slug>    # drop it
 docker exec mealie-companion companion eval cleanup /data/list.txt   # try many, change nothing
 ```
 With `DRY_RUN=true`, `apply` only shows what it would do.
+Read the "Check before approving" lines: for example, an amount the AI copied from the
+ingredient list into a step. It is right today, but step text does not scale when you
+change the servings in Mealie.
 
 ## How this is built
 AI tools help write the code; I decide what gets built, test it and fix what breaks.

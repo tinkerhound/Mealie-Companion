@@ -178,6 +178,7 @@ def make_suggestion(ai: AiClient, recipe: dict, *, now: Callable[[], datetime] =
         "newSteps": [_without_id(s) for s in check.steps],
         "additions": check.additions,
         "newWords": check.new_words,
+        "warnings": check.warnings,
     }
     if not check.ok:
         raise SuggestionRejected(f"The AI's suggestion for {recipe.get('name')!r} failed the checks",
@@ -265,6 +266,9 @@ def describe(saved: dict) -> list[str]:
         out.append(f"  {n}.{where} " + (f"[{s['title']}] " if s.get("title") else "") + s.get("text", ""))
     adds = saved.get("additions") or []
     out += ["", "Added by the AI: " + ("; ".join(adds) if adds else "nothing listed")]
+    warnings = saved.get("warnings") or []
+    if warnings:
+        out += ["", "Check before approving:"] + [f"  ! {w}" for w in warnings]
     words = saved.get("newWords") or []
     out.append("Words not in the original: " + (", ".join(words) if words else "none"))
     if saved.get("problems"):

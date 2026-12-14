@@ -265,3 +265,38 @@ class WordingKeptTests(unittest.TestCase):
 
     def test_can_of_beans_is_not_optional_wording(self):
         self.assertEqual(self.run_check("Open 1 can of beans and drain.", "Drain the 1 can of beans."), [])
+
+
+class AddedAmountWarningTests(unittest.TestCase):
+    """Amounts copied from the ingredient list into a step pass, but are flagged: step text
+    does not scale with the servings. Fixture modeled on a lemonade recipe, written for the test."""
+
+    OLD = [step("In a pitcher place syrup, lemon juice, and water. Stir together."),
+           step("Melt the butter about 1 1/2 - 2 minutes."),
+           step("Add 2 cups flour.")]
+    INGS = [ing("lemon juice", 1, "cup"), ing("water", 5, "cup", "4-5 cups"), ing("butter", 4, "tablespoon"),
+            ing("flour", 2, "cup")]
+
+    def check(self, *texts):
+        reply = {"steps": [{"text": t, "from": [i]} for i, t in enumerate(texts, 1)], "additions": []}
+        return check_suggestion(self.OLD, self.INGS, reply)
+
+    def test_amounts_added_from_ingredients_pass_with_a_warning(self):
+        r = self.check("In a pitcher, combine the syrup, 1 cup lemon juice, and 4-5 cups water. Stir.",
+                       "Melt the butter for about 1 1/2 to 2 minutes.", "Add 2 cups flour.")
+        self.assertEqual(r.problems, [])
+        self.assertEqual(len(r.warnings), 2, r.warnings)
+        self.assertTrue(r.warnings[0].startswith("step 1: amount added to the step text: 1 cup lemon juice"))
+        self.assertIn("4-5 cups water", r.warnings[1])
+        self.assertIn("does not scale", r.warnings[1])
+
+    def test_amount_already_in_the_step_is_not_flagged(self):
+        r = self.check("In a pitcher, combine the syrup, lemon juice and water. Stir.",
+                       "Melt the butter for about 1 1/2 to 2 minutes.", "Add 2 cups of flour.")
+        self.assertEqual(r.problems, [])
+        self.assertEqual(r.warnings, [])
+
+    def test_amount_moved_to_another_step_is_flagged(self):
+        r = self.check("In a pitcher, combine the syrup, lemon juice and water. Stir.",
+                       "Melt the butter for about 1 1/2 to 2 minutes. Have 2 cups flour ready.", "Add the flour.")
+        self.assertEqual([w[:7] for w in r.warnings], ["step 2:"])
