@@ -29,7 +29,16 @@ by hand. Recipes it isn't sure about get a **Needs review** tag instead of a gue
    ```
 4. Check it: `docker exec mealie-companion companion status`
 
-**Unraid:** a template is in `unraid/mealie-companion.xml` (Community Applications listing planned).
+**Unraid:** download the template, then pick it under Docker > Add Container:
+```bash
+curl -o /boot/config/plugins/dockerMan/templates-user/my-mealie-companion.xml https://raw.githubusercontent.com/tinkerhound/Mealie-Companion/dev/unraid/mealie-companion.xml
+```
+A Community Applications listing is planned.
+
+## How this is built
+AI tools help write the code; I decide what gets built, test it and fix what breaks.
+So far it has passed its automated tests against a simulated Mealie; testing on a real
+Mealie server is in progress.
 
 ## License
 [AGPL-3.0](LICENSE)

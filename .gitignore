@@ -8,3 +8,12 @@ CLAUDE.md
 .env.example
 .DS_Store
 __pycache__/
+
+# Private notes, never published
+CLAUDE.md
+HANDOFF.md
+LOCAL-NOTES.md
+BRIEF.md
+PLAN.md
+STATUS.md
+FEATURE-*.md
