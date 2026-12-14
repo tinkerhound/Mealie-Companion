@@ -76,6 +76,38 @@ class CleanupCommandTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual([s["text"] for s in self.steps()], before)
 
+    def tag_names(self):
+        return [t["name"] for t in self.fake.recipes[self.slug].get("tags") or []]
+
+    def test_apply_adds_ai_tag_and_undo_removes_it(self):
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cli("suggest", self.slug)
+        code, out = self.cli("apply", self.slug)
+        self.assertEqual(code, 0, out)
+        self.assertIn("'AI enhanced'", out)
+        self.assertEqual(self.tag_names(), ["AI enhanced"])
+        code, out = self.cli("undo", self.slug)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.tag_names(), [])
+
+    def test_ai_tag_can_be_renamed_or_turned_off(self):
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cli("suggest", self.slug)
+        self.cli("apply", self.slug, AI_TAG="Tidied by AI")
+        self.assertEqual(self.tag_names(), ["Tidied by AI"])
+        self.cli("undo", self.slug)
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cli("suggest", self.slug)
+        code, out = self.cli("apply", self.slug, AI_TAG="")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.tag_names(), [])
+
+    def test_dry_run_apply_creates_no_tag(self):
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cli("suggest", self.slug)
+        self.cli("apply", self.slug, DRY_RUN="true")
+        self.assertEqual(self.fake.count("POST"), 0)
+
     def test_dry_run_apply_changes_nothing_and_keeps_suggestion(self):
         self.ai.replies.append(json.dumps(GOOD))
         self.cli("suggest", self.slug)

@@ -24,7 +24,7 @@ from .cleanup_checks import SUGGESTION_SCHEMA, CheckResult, check_suggestion
 from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, read_json, utc_now, write_json
-from .writer import WriteResult, apply_change, marker_value, with_marker
+from .writer import WriteResult, apply_change, find_or_create_tag, marker_value, with_marker, with_tag
 
 log = get_logger("cleanup")
 FEATURE = "cleanup"
@@ -209,8 +209,13 @@ def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *,
 
 
 def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: SuggestionStore, recipe: dict, *,
-                     dry_run: bool = False, now: Callable[[], datetime] = utc_now) -> WriteResult:
-    """Write a saved suggestion. Refuses if the recipe changed since it was made."""
+                     dry_run: bool = False, ai_tag: str = "",
+                     now: Callable[[], datetime] = utc_now) -> WriteResult:
+    """Write a saved suggestion. Refuses if the recipe changed since it was made.
+
+    ``ai_tag`` (AI_TAG, empty = off) is added to the recipe, because the AI changed it. It is
+    part of the same write, so ``undo`` takes the tag off again.
+    """
     saved = suggestions.get(recipe["id"])
     if not saved:
         raise CleanupRefused(f"No suggestion waiting for {recipe.get('name')!r}; run suggest first")
@@ -225,6 +230,11 @@ def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: Su
         "recipeInstructions": copy.deepcopy(saved["newSteps"]),
         "extras": with_marker(recipe.get("extras"), FEATURE, marker_value(summary, now())),
     }
+    if ai_tag:
+        tag = find_or_create_tag(client, ai_tag, create=not dry_run)
+        if tag is None:  # dry run, tag does not exist yet
+            tag = {"id": None, "name": ai_tag, "slug": None}
+        changes["tags"] = with_tag(recipe.get("tags") or [], tag)
     result = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=dry_run,
                           note={"suggestionModel": saved.get("model"), "additions": saved.get("additions")}, now=now)
     if not dry_run:

@@ -65,6 +65,27 @@ class ConfigTests(unittest.TestCase):
         for raw, want in (("TRUE", True), ("yes", True), ("1", True), ("off", False), ("0", False)):
             self.assertEqual(load_config({**BASE, "DRY_RUN": raw}).dry_run, want)
 
+    def test_ai_tag_default_rename_and_off(self):
+        self.assertEqual(load_config(BASE).ai_tag, "AI enhanced")
+        self.assertEqual(load_config({**BASE, "AI_TAG": " Tidied "}).ai_tag, "Tidied")
+        self.assertEqual(load_config({**BASE, "AI_TAG": ""}).ai_tag, "")
+
+    def test_ai_down_settings(self):
+        c = load_config(BASE)
+        self.assertEqual((c.ai_unavailable, c.ai_wait_hours, c.ai_catch_up), ("wait-then-continue", 6, True))
+        self.assertTrue(c.ai_during_dry_run)
+        self.assertFalse(load_config({**BASE, "AI_DURING_DRY_RUN": "false"}).ai_during_dry_run)
+        c = load_config({**BASE, "AI_UNAVAILABLE": "Wait", "AI_WAIT_HOURS": "2", "AI_CATCH_UP": "false"})
+        self.assertEqual((c.ai_unavailable, c.ai_wait_hours, c.ai_catch_up), ("wait", 2, False))
+        with self.assertRaises(ConfigError) as ctx:
+            load_config({**BASE, "AI_UNAVAILABLE": "skip", "AI_WAIT_HOURS": "0"})
+        text = str(ctx.exception)
+        self.assertIn("AI_UNAVAILABLE must be one of", text)
+        self.assertIn("AI_WAIT_HOURS must be at least 1", text)
+        with self.assertRaises(ConfigError) as ctx:
+            load_config({**BASE, "AI_WAIT_HOURS": "six"})
+        self.assertIn("whole number of hours", str(ctx.exception))
+
     def test_review_tag_empty_disables(self):
         self.assertEqual(load_config({**BASE, "REVIEW_TAG": ""}).review_tag, "")
         self.assertEqual(load_config({**BASE, "REVIEW_TAG": " Check me "}).review_tag, "Check me")

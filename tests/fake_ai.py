@@ -27,6 +27,7 @@ class FakeAI:
         self.models = models if models is not None else ["fake-model"]
         self.delay = delay
         self.replies: list = []
+        self.down = False  # True: every chat request gets 503, like an AI that is not up
         self.requests: list[dict] = []
         self.max_parallel = 0
         self._active = 0
@@ -90,6 +91,9 @@ class FakeAI:
                         return
                     if self.path != "/v1/chat/completions":
                         self.send(404, {"error": "not found"})
+                        return
+                    if fake.down:
+                        self.send(503, {"error": {"message": "model not loaded"}})
                         return
                     if fake.delay:
                         time.sleep(fake.delay)

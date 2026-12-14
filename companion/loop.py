@@ -11,7 +11,14 @@ Each cycle, in order:
 6. Process at most ``MAX_PER_CYCLE`` recipes, unless a hard problem blocks writing.
 7. Send alerts that are due, save ``state.json``, write ``status.json``.
 
-Stages: clean-up (Phase 5) will run after the parse stage, on recipes it has finished.
+After the parse stage, the AI stage (only with ``CLEANUP=true``): recipes the parse stage
+finished wait in ``state.json`` for the AI pass, which saves a clean-up suggestion for a
+person to approve (it never changes the recipe by itself). When the AI does not answer,
+only this stage waits; parsing goes on. ``AI_UNAVAILABLE`` says how long a recipe waits:
+``wait-then-continue`` (up to ``AI_WAIT_HOURS``), ``wait`` (until the AI is back) or
+``continue`` (not at all). A recipe that stops waiting is kept for ``AI_CATCH_UP`` (if on)
+and gets its AI pass once the AI is back. One alert when a recipe has waited
+``AI_ALERT_AFTER``, one when the AI is back. The AI never makes the service unhealthy.
 """
 
 from __future__ import annotations
@@ -26,6 +33,8 @@ from .config import Config
 from .health import (ADDRESS, CYCLE_ERROR, HARD, SELF_TEST, SOFT, STATE, TOKEN, UNREACHABLE, VERSION, WARNING,
                      WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
+from .ai import AiBadReply, AiClient, AiUnavailable
+from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, is_cleaned, suggest)
 from .lines import Rules
 from .log import get_logger
 from .mealie import MealieClient
@@ -41,6 +50,9 @@ MAX_FAILURES = 3  # attempts per recipe (at the same updatedAt) before it is ski
 SELF_TEST_EVERY = timedelta(hours=1)
 WRITE_LOCK_WAIT = 30  # seconds to wait for a command (process, undo) to finish
 SELF_TEST_LINE = "2 cups flour"
+AI_PER_CYCLE = 3  # AI replies take seconds to minutes; keep each cycle short
+AI_RETRY_EVERY = timedelta(minutes=10)  # while the AI is down, try it again this often
+AI_ALERT_AFTER = timedelta(minutes=30)  # alert once a recipe has waited this long
 
 
 def run_self_test(client: MealieClient, parser: str) -> str | None:
@@ -77,7 +89,7 @@ class _Abort(Exception):
 
 class Companion:
     def __init__(self, config: Config, client: MealieClient, *, notifier=None, now=utc_now,
-                 stop: threading.Event | None = None):
+                 stop: threading.Event | None = None, ai: AiClient | None = None):
         self.config = config
         self.client = client
         self.now = now
@@ -100,7 +112,13 @@ class Companion:
         self._dry_seen: set[tuple[str, str]] = set()  # dry run: reported once, never saved
         self.user: dict | None = None
         self.mealie_version: str | None = None
-        self.totals = {"updated": 0, "reviewTagged": 0, "nothingToDo": 0, "skipped": 0, "failed": 0}
+        self.totals = {"updated": 0, "reviewTagged": 0, "nothingToDo": 0, "skipped": 0, "failed": 0,
+                       "suggestions": 0}
+        self.ai = (ai or AiClient.from_config(config)) if config.cleanup else None
+        self.suggestions = SuggestionStore(self.data_dir)
+        self.ai_down_since: datetime | None = None  # in memory: a restart tries the AI at once
+        self.ai_last_error = ""
+        self._ai_next_try: datetime | None = None
 
         if not self.state.usable:
             self._raise(STATE, HARD, self.state.problem or "state file problem")
@@ -158,16 +176,22 @@ class Companion:
         if self._next_self_test is None or now >= self._next_self_test:
             self._run_self_test(now)
 
+        self._parse_stage(now, report)
+        if self._ai_stage_on:
+            self._ai_stage(now, report)
+        return True
+
+    def _parse_stage(self, now: datetime, report: dict) -> None:
         candidates = self._list_candidates()
         report["new"] = len(candidates)
         ready = [s for s in candidates if self._settled(s, now)]
         report["ready"] = len(ready)
         if not ready:
-            return True
+            return
         blocking = [p for p in self.problems.values() if p.level == HARD]
         if blocking:
             log.debug("%d recipe(s) waiting; not processing while: %s", len(ready), blocking[0].message)
-            return True
+            return
 
         catalog = Catalog(self._call(self.client.list_foods), self._call(self.client.list_units))
         for summary in ready[:MAX_PER_CYCLE]:
@@ -181,7 +205,115 @@ class Companion:
                 break
         if len(ready) > MAX_PER_CYCLE:
             log.info("%d more recipe(s) wait for the next cycles", len(ready) - MAX_PER_CYCLE)
+
+    # --- the AI stage -------------------------------------------------------------------
+
+    def _queue_for_ai(self, rid: str, name: str, updated_at: str) -> None:
+        """The parse stage finished this recipe: it waits for the AI pass (CLEANUP only)."""
+        if not self._ai_stage_on or self.state.ai_queued(rid) or self.state.ai_done_at(rid) == updated_at:
+            return
+        self.state.ai_wait(rid, name=name, now=self.now())
+
+    @property
+    def _ai_stage_on(self) -> bool:
+        """CLEANUP on, and not a dry run with AI_DURING_DRY_RUN=false."""
+        return self.ai is not None and not (self.config.dry_run and not self.config.ai_during_dry_run)
+
+    def _ai_stage(self, now: datetime, report: dict) -> None:
+        if self.ai_down_since is not None and self._ai_next_try and now < self._ai_next_try:
+            self._ai_while_down(now)
+            return
+        work = list(self.state.ai_waiting.items()) + list(self.state.ai_catch_up.items())
+        done = 0
+        for rid, entry in work:
+            if done >= AI_PER_CYCLE or self.stop.is_set():
+                break
+            if not self._ai_one(rid, entry, now):
+                break  # the AI is down: the rest wait too
+            done += 1
+        report["ai"] = done
+        if self.ai_down_since is not None:
+            self._ai_while_down(now)
+
+    def _ai_one(self, rid: str, entry: dict, now: datetime) -> bool:
+        """One recipe's AI pass. False if the AI did not answer (the recipe keeps waiting)."""
+        name = entry.get("name") or rid
+        try:
+            recipe = self.client.get_recipe(rid)
+        except HttpError as exc:
+            if exc.kind == NOT_FOUND:
+                self.state.ai_finish(rid, None)  # deleted meanwhile
+                return True
+            self._mealie_failed(exc)
+            raise _Abort() from None
+        upd = recipe["updatedAt"]
+        if (is_cleaned(recipe) or self.suggestions.get(rid)
+                or self.suggestions.was_rejected(rid, upd)):
+            self.state.ai_finish(rid, upd)
+            return True
+        try:
+            suggest(self.ai, self.suggestions, recipe, now=self.now)
+        except AiUnavailable as exc:
+            self._ai_failed(str(exc), now)
+            return False
+        except (CleanupRefused, SuggestionRejected, AiBadReply) as exc:
+            # NoChange is a CleanupRefused. Logged by suggest; no retry for this version.
+            log.info("AI pass for %r: %s", name, exc)
+        except Exception as exc:  # a bug: never stop the loop for one recipe
+            log.exception("AI pass for %r failed", name)
+            self._ai_answered(now)
+            self.state.ai_finish(rid, upd)
+            return True
+        else:
+            self.totals["suggestions"] += 1
+            log.info("Clean-up suggestion waiting for %r: see it with `show %s`", name, recipe["slug"])
+        self._ai_answered(now)
+        self.state.ai_finish(rid, upd)
         return True
+
+    def _ai_failed(self, error: str, now: datetime) -> None:
+        if self.ai_down_since is None:
+            self.ai_down_since = now
+            log.warning("The AI is not answering (%s). Recipes wait for it (AI_UNAVAILABLE=%s); "
+                        "parsing goes on.", error, self.config.ai_unavailable)
+        self.ai_last_error = error
+        self._ai_next_try = now + AI_RETRY_EVERY
+
+    def _ai_answered(self, now: datetime) -> None:
+        if self.ai_down_since is not None:
+            log.info("The AI is answering again")
+        self.ai_down_since = None
+        self._ai_next_try = None
+        if self.state.ai_alert:
+            self.alerts.event("Mealie Companion: AI is back",
+                              "The AI is answering again. Recipes that waited for it are being handled.")
+            self.state.set_ai_alert({})
+
+    def _ai_while_down(self, now: datetime) -> None:
+        """Move recipes that stop waiting to catch-up (or drop them); alert once after 30 min."""
+        mode = self.config.ai_unavailable
+        limit = timedelta(hours=self.config.ai_wait_hours)
+        oldest = None
+        for rid, entry in self.state.ai_waiting.items():
+            since = _parse_iso(entry.get("since")) or now
+            if mode == "continue" or (mode == "wait-then-continue" and now - since >= limit):
+                if self.config.ai_catch_up:
+                    self.state.ai_to_catch_up(rid)
+                    log.info("%r goes on without the AI; it gets the AI pass when the AI is back",
+                             entry.get("name"))
+                else:
+                    self.state.ai_finish(rid, None)
+                    self.state.data["aiDone"][rid] = "skipped (AI down, AI_CATCH_UP=false)"
+                    log.info("%r goes on without the AI (AI_CATCH_UP is off)", entry.get("name"))
+                continue
+            oldest = since if oldest is None else min(oldest, since)
+        if oldest is not None and now - oldest >= AI_ALERT_AFTER and not self.state.ai_alert:
+            count = len(self.state.ai_waiting)
+            self.alerts.event("Mealie Companion: recipes wait for the AI",
+                              f"{count} recipe(s) have waited {int((now - oldest).total_seconds() // 60)} min "
+                              f"for the AI ({self.ai_last_error}). Parsing goes on; "
+                              f"AI_UNAVAILABLE={mode}. You get one more message when the AI is back.")
+            self.state.set_ai_alert({"sentAt": iso(now)})
 
     # --- checks -----------------------------------------------------------------------
 
@@ -295,6 +427,7 @@ class Companion:
                 return
             if is_marked(recipe):
                 self._done(rid, upd)
+                self._queue_for_ai(rid, name, upd)
                 return
             if self._locked_for_us(recipe):
                 self._skip(rid, name, upd, "locked by its owner; Companion's user may not edit it")
@@ -331,13 +464,16 @@ class Companion:
                 self.totals["updated"] += 1
                 self.totals["reviewTagged"] += int(outcome.review and bool(self.config.review_tag))
                 self._done(rid, outcome.write.recipe["updatedAt"])
+                self._queue_for_ai(rid, name, outcome.write.recipe["updatedAt"])
             elif outcome.outcome == DONE:  # dry run: report once, remember only in memory
                 report["processed"] += 1
                 self._dry_seen.add((rid, upd))
                 self._observed.pop(rid, None)
+                self._queue_for_ai(rid, name, upd)  # a suggestion changes nothing in Mealie
             else:
                 self.totals["nothingToDo"] += 1
                 self._done(rid, upd)
+                self._queue_for_ai(rid, name, upd)
 
     def _locked_for_us(self, recipe: dict) -> bool:
         user = self.user or {}
@@ -408,7 +544,8 @@ class Companion:
             "waiting": len(self._observed),
             "skipList": len(self.state.skip_list),
             "totalsSinceStart": dict(self.totals),
-            "suggestionsWaiting": 0,  # recipe clean-up, Phase 5
+            "suggestionsWaiting": len(self.suggestions.waiting()),
+            "ai": self._ai_status(),
             "problems": problems_to_json(self.problems),
         }
         healthy, reasons = evaluate(status, now)
@@ -416,8 +553,33 @@ class Companion:
         status["unhealthyReasons"] = reasons
         return status
 
+    def _ai_status(self) -> dict:
+        """For status.json and the status command. Never part of health."""
+        if self.ai is None:
+            return {"stage": "off"}
+        if not self._ai_stage_on:
+            return {"stage": "paused (DRY_RUN with AI_DURING_DRY_RUN=false)"}
+        return {
+            "stage": "on",
+            "answering": self.ai_down_since is None,
+            "downSince": iso(self.ai_down_since) if self.ai_down_since else None,
+            "lastError": self.ai_last_error if self.ai_down_since else None,
+            "waiting": len(self.state.ai_waiting),
+            "catchUp": len(self.state.ai_catch_up),
+            "whenDown": self.config.ai_unavailable,
+        }
+
     def write_status(self) -> None:
         try:
             write_status(self.data_dir / STATUS_FILE, self.status())
         except OSError as exc:
             log.error("Cannot write %s: %s", self.data_dir / STATUS_FILE, exc)
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None

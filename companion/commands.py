@@ -201,6 +201,16 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
         print(f"    - {reason}", file=out)
     if service:
         print(f"  Last good cycle: {service.get('lastGoodCycle') or 'none yet'}", file=out)
+        print(f"  Dry run:    {'yes (nothing is changed in Mealie)' if service.get('dryRun') else 'no'}", file=out)
+        ai = service.get("ai") or {}
+        if (ai.get("stage") or "").startswith("paused"):
+            print(f"  AI stage:   {ai['stage']}", file=out)
+        if ai.get("stage") == "on":
+            line = "answering" if ai.get("answering") else f"NOT answering since {ai.get('downSince')}"
+            print(f"  AI stage:   {line}; waiting {ai.get('waiting', 0)}, catch-up {ai.get('catchUp', 0)} "
+                  f"(AI_UNAVAILABLE={ai.get('whenDown')})", file=out)
+        if service.get("suggestionsWaiting"):
+            print(f"  Suggestions waiting for you: {service['suggestionsWaiting']} (see them with: show)", file=out)
         for p in service.get("problems") or []:
             print(f"  Problem ({p.get('level')}): {p.get('message')}", file=out)
     stopped = writes_stopped(config.data_dir)
@@ -381,7 +391,7 @@ def apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | Non
         with write_lock(config.data_dir, timeout=LOCK_WAIT):
             recipe = client.get_recipe(slug)
             result = apply_suggestion(client, SnapshotStore(config.data_dir), SuggestionStore(config.data_dir),
-                                      recipe, dry_run=config.dry_run)
+                                      recipe, dry_run=config.dry_run, ai_tag=config.ai_tag)
     except Busy as exc:
         print(f"Refused: {exc}. Try again in a minute.", file=out)
         return REFUSED
@@ -396,7 +406,8 @@ def apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | Non
         print(f"DRY_RUN is on: nothing is changed in Mealie. {recipe['name']!r} would get "
               f"{len(result.body['recipeInstructions'])} new steps. The suggestion is kept.", file=out)
         return OK
-    print(f"Applied: {recipe['name']} has the new steps. Undo with: undo {recipe['slug']}", file=out)
+    tagged = f" and the tag {config.ai_tag!r}" if config.ai_tag else ""
+    print(f"Applied: {recipe['name']} has the new steps{tagged}. Undo with: undo {recipe['slug']}", file=out)
     return OK
 
 

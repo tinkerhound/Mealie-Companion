@@ -1,0 +1,249 @@
+"""The loop's AI stage (CLEANUP=true): suggestions, and what happens while the AI is down (#4)."""
+
+import dataclasses
+import json
+import tempfile
+import unittest
+from datetime import timedelta
+from pathlib import Path
+
+from companion.ai import AiClient
+from companion.config import Config
+from companion.health import read_status
+from companion.loop import Companion
+from companion.mealie import MealieClient
+from tests.fake_ai import FakeAI
+from tests.fake_mealie import TOKEN, FakeMealie
+from tests.test_loop import Clock, Recorder
+
+STEPS = ["mix butter and sugar good until creamy",
+         "add the flour then bake 12 minutes at 350°F",
+         "Preheat nothing, grease the pan first."]
+GOOD = {"steps": [{"text": "Grease the pan.", "from": [3]},
+                  {"text": "Mix the butter and sugar until creamy.", "from": [1]},
+                  {"text": "Add the flour. Bake at 350°F for 12 minutes.", "from": [2]}],
+        "additions": []}
+WAIT_TITLE = "Mealie Companion: recipes wait for the AI"
+BACK_TITLE = "Mealie Companion: AI is back"
+
+
+class AiStageTest(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeMealie().start()
+        self.addCleanup(self.fake.stop)
+        self.ai = FakeAI().__enter__()
+        self.addCleanup(self.ai.__exit__)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.clock = Clock()
+        self.notes = Recorder()
+        self.fake.add_unit("cup", "cups", standard=(1, "cup"))
+        for food in ("flour", "sugar", "butter"):
+            self.fake.add_food(food)
+        self.config = Config(mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0,
+                             stale_seconds=1800, poll_seconds=120, cleanup=True, ai_base_url=self.ai.url,
+                             ai_model="fake-model")
+
+    def companion(self, **changes):
+        config = dataclasses.replace(self.config, **changes)
+        client = MealieClient(self.fake.url, TOKEN, timeout=2, retries=0, sleep=lambda s: None)
+        ai = AiClient(config.ai_base_url, config.ai_model, timeout=2)
+        return Companion(config, client, notifier=self.notes, now=self.clock, ai=ai)
+
+    def new_recipe(self, comp, name="Butter Cake"):
+        """A recipe made after the first cycle (so after the cutoff)."""
+        comp.cycle()
+        return self.fake.add_recipe(name, ["1 cup butter", "1 cup sugar", "2 cups flour"], steps=STEPS)
+
+    def status(self):
+        return read_status(self.data / "status.json")
+
+    def state(self):
+        return json.loads((self.data / "state.json").read_text())
+
+    def suggestion_files(self):
+        return sorted((self.data / "suggestions").glob("*.json"))
+
+    def chats(self):
+        return sum(1 for r in self.ai.requests if r["path"] == "/v1/chat/completions")
+
+    def later(self, comp, minutes):
+        self.clock.advance(minutes * 60)
+        return comp.cycle()
+
+    # --- AI up ----------------------------------------------------------------------------
+
+    def test_parsed_recipe_gets_a_suggestion_and_nothing_else_changes(self):
+        comp = self.companion()
+        recipe = self.new_recipe(comp)
+        self.ai.replies.append(json.dumps(GOOD))
+        comp.cycle()
+        self.assertEqual(len(self.suggestion_files()), 1)
+        steps = [s["text"] for s in self.fake.recipes[recipe["slug"]]["recipeInstructions"]]
+        self.assertEqual(steps, STEPS)  # suggest never writes
+        status = self.status()
+        self.assertEqual(status["suggestionsWaiting"], 1)
+        self.assertEqual(status["ai"]["waiting"], 0)
+        self.assertTrue(status["ai"]["answering"])
+        self.assertTrue(status["healthy"])
+        comp.cycle()
+        self.assertEqual(self.chats(), 1)  # not asked twice
+        self.assertEqual(self.notes.sent, [])
+
+    def test_cleanup_off_never_asks_the_ai(self):
+        comp = self.companion(cleanup=False)
+        self.new_recipe(comp)
+        comp.cycle()
+        comp.cycle()
+        self.assertEqual(self.ai.requests, [])
+        self.assertEqual(self.status()["ai"], {"stage": "off"})
+
+    def test_dry_run_still_suggests_by_default(self):
+        comp = self.companion(dry_run=True)
+        recipe = self.new_recipe(comp)
+        self.ai.replies.append(json.dumps(GOOD))
+        comp.cycle()
+        self.assertEqual(len(self.suggestion_files()), 1)
+        self.assertNotIn("mealieCompanionParse", self.fake.recipes[recipe["slug"]]["extras"])
+        self.assertEqual(self.fake.count("PATCH"), 0)
+
+    def test_dry_run_can_skip_the_ai(self):
+        comp = self.companion(dry_run=True, ai_during_dry_run=False)
+        self.new_recipe(comp)
+        comp.cycle()
+        comp.cycle()
+        self.assertEqual(self.ai.requests, [])
+        self.assertEqual(self.state()["aiWaiting"], {})
+        self.assertTrue(self.status()["ai"]["stage"].startswith("paused"))
+
+    def test_bad_reply_is_not_retried(self):
+        comp = self.companion()
+        self.new_recipe(comp)
+        self.ai.replies.append("not json")
+        comp.cycle()
+        comp.cycle()
+        self.assertEqual(self.chats(), 1)
+        self.assertEqual(self.suggestion_files(), [])
+        self.assertEqual(self.state()["aiWaiting"], {})
+
+    # --- AI down (#4) -----------------------------------------------------------------------
+
+    def test_ai_down_parsing_goes_on_recipe_waits_alerts_once_then_back(self):
+        self.ai.down = True
+        comp = self.companion()
+        recipe = self.new_recipe(comp)
+        comp.cycle()
+        self.assertIn("mealieCompanionParse", self.fake.recipes[recipe["slug"]]["extras"])  # parsed anyway
+        status = self.status()
+        self.assertTrue(status["healthy"], status["unhealthyReasons"])
+        self.assertFalse(status["ai"]["answering"])
+        self.assertEqual(status["ai"]["waiting"], 1)
+        self.assertEqual(self.chats(), 1)
+
+        self.later(comp, 5)  # before the retry time: the AI is not asked
+        self.assertEqual(self.chats(), 1)
+        self.later(comp, 26)  # waited 31 min: one alert
+        self.assertEqual(self.notes.titles(), [WAIT_TITLE])
+        self.later(comp, 60)
+        self.assertEqual(self.notes.titles(), [WAIT_TITLE])  # not repeated
+        self.assertTrue(self.status()["healthy"])
+
+        self.ai.down = False
+        self.ai.replies.append(json.dumps(GOOD))
+        self.later(comp, 10)
+        self.assertEqual(self.notes.titles(), [WAIT_TITLE, BACK_TITLE])
+        self.assertEqual(len(self.suggestion_files()), 1)
+        self.assertEqual(self.status()["ai"]["waiting"], 0)
+
+    def test_status_command_shows_the_ai_stage(self):
+        import io
+        from companion.commands import status
+        self.ai.down = True
+        comp = self.companion()
+        self.new_recipe(comp)
+        comp.cycle()
+        out = io.StringIO()
+        client = MealieClient(self.fake.url, TOKEN, timeout=2, retries=0, sleep=lambda s: None)
+        status(self.config, out, client=client, ai=AiClient(self.ai.url, "fake-model", timeout=2))
+        text = out.getvalue()
+        self.assertIn("AI stage:   NOT answering since", text)
+        self.assertIn("waiting 1, catch-up 0", text)
+        self.assertIn("Dry run:    no", text)
+
+    def test_short_ai_outage_sends_nothing(self):
+        self.ai.down = True
+        comp = self.companion()
+        self.new_recipe(comp)
+        comp.cycle()
+        self.ai.down = False
+        self.ai.replies.append(json.dumps(GOOD))
+        self.later(comp, 11)
+        self.assertEqual(self.notes.sent, [])
+        self.assertEqual(len(self.suggestion_files()), 1)
+
+    def test_waiting_survives_a_restart(self):
+        self.ai.down = True
+        comp = self.companion()
+        self.new_recipe(comp)
+        comp.cycle()
+        self.assertEqual(len(self.state()["aiWaiting"]), 1)
+        self.ai.down = False
+        self.ai.replies.append(json.dumps(GOOD))
+        comp2 = self.companion()  # restart: tries the AI at once
+        comp2.cycle()
+        self.assertEqual(len(self.suggestion_files()), 1)
+        self.assertEqual(self.state()["aiWaiting"], {})
+
+    def test_wait_then_continue_moves_to_catch_up_after_the_wait_hours(self):
+        self.ai.down = True
+        comp = self.companion(ai_wait_hours=6)
+        self.new_recipe(comp)
+        comp.cycle()
+        self.later(comp, 5 * 60)
+        self.assertEqual(len(self.state()["aiWaiting"]), 1)
+        self.later(comp, 61)
+        state = self.state()
+        self.assertEqual(state["aiWaiting"], {})
+        self.assertEqual(len(state["aiCatchUp"]), 1)
+        self.ai.down = False
+        self.ai.replies.append(json.dumps(GOOD))
+        self.later(comp, 10)
+        self.assertEqual(self.state()["aiCatchUp"], {})
+        self.assertEqual(len(self.suggestion_files()), 1)
+
+    def test_wait_mode_keeps_waiting(self):
+        self.ai.down = True
+        comp = self.companion(ai_unavailable="wait")
+        self.new_recipe(comp)
+        comp.cycle()
+        self.later(comp, 24 * 60)
+        self.assertEqual(len(self.state()["aiWaiting"]), 1)
+        self.assertEqual(self.state()["aiCatchUp"], {})
+
+    def test_continue_without_catch_up_drops_at_once_and_never_alerts(self):
+        self.ai.down = True
+        comp = self.companion(ai_unavailable="continue", ai_catch_up=False)
+        self.new_recipe(comp)
+        comp.cycle()
+        state = self.state()
+        self.assertEqual(state["aiWaiting"], {})
+        self.assertEqual(state["aiCatchUp"], {})
+        self.later(comp, 60)
+        self.assertEqual(self.notes.sent, [])
+        self.ai.down = False
+        self.later(comp, 10)
+        self.assertEqual(self.chats(), 1)  # only the first, failed try
+
+    def test_continue_with_catch_up_waits_silently_for_the_ai(self):
+        self.ai.down = True
+        comp = self.companion(ai_unavailable="continue")
+        self.new_recipe(comp)
+        comp.cycle()
+        self.assertEqual(len(self.state()["aiCatchUp"]), 1)
+        self.later(comp, 60)
+        self.assertEqual(self.notes.sent, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -60,14 +60,32 @@ with a unit round to the nearest quarter (1/4 cup, 1/4 tsp), and to whole number
 Companion works fully **without AI**: leave `AI_BASE_URL` and `AI_MODEL` empty.
 Parsing, the review tag, undo, health and alerts don't need it.
 
-Planned AI-only extras (step clean-up, tag suggestions, food matching) need an
+AI-only extras (step clean-up now; tag suggestions and food matching planned) need an
 OpenAI-compatible server, such as a local [Ollama](https://ollama.com). Set `AI_BASE_URL`
-(for example `http://192.168.1.20:11434/v1`) and `AI_MODEL`. If the AI is asleep or
-unreachable, AI work simply waits; the container stays healthy and sends no alerts.
+(for example `http://192.168.1.20:11434/v1`) and `AI_MODEL`.
 `companion status` shows whether the AI can be reached.
+
+**When the AI is asleep or unreachable**, parsing goes on and only the AI work waits. The
+container stays healthy. `AI_UNAVAILABLE` says what a new recipe does:
+
+| Value | What happens |
+|---|---|
+| `wait-then-continue` (default) | Waits for the AI up to `AI_WAIT_HOURS` (default 6), then goes on without it |
+| `wait` | Waits until the AI is back |
+| `continue` | Goes on without the AI at once |
+
+With `AI_CATCH_UP=true` (default), a recipe that went on without the AI gets its AI pass
+once the AI is back. Alerts (if `NOTIFY_URL` is set): one when a recipe has waited 30
+minutes, and one when the AI is back. Nothing is sent for a short outage.
+
+**`AI enhanced` tag:** a recipe gets this tag when an AI change is written to it (today:
+an applied clean-up). Recipes the AI did not change get no tag. Rename it with `AI_TAG`,
+or set `AI_TAG` empty for no tag. `undo` removes the tag again.
 
 ### Step clean-up (beta, AI on)
 The AI **suggests** clearer, better-ordered steps; nothing changes until you apply it.
+With `CLEANUP=true`, the service asks for a suggestion on each new recipe after parsing
+it; `show` lists the ones waiting for you. Without it, use `suggest` by hand.
 A suggestion is thrown away if it invents or changes an amount, time or temperature, drops
 an ingredient, makes a food-safety claim, or can't keep step titles, ingredient links and
 timers.
@@ -79,6 +97,10 @@ docker exec mealie-companion companion reject <recipe-slug>    # drop it
 docker exec mealie-companion companion eval cleanup /data/list.txt   # try many, change nothing
 ```
 With `DRY_RUN=true`, `apply` only shows what it would do.
+With `DRY_RUN=true` and `CLEANUP=true`, the service still saves suggestions, so you can
+try the AI before writing anything (`AI_DURING_DRY_RUN=false` turns that off). Once
+`DRY_RUN` is off and the recipe is parsed for real, such a suggestion is out of date:
+`apply` refuses it; `reject` it and `suggest` again.
 Read the "Check before approving" lines: for example, an amount the AI copied from the
 ingredient list into a step. It is right today, but step text does not scale when you
 change the servings in Mealie.

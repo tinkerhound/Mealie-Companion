@@ -30,6 +30,7 @@ WRITE_LOCK_FILE = "write.lock"  # held while a recipe is being changed (service 
 CUTOFF_REQUEST_FILE = "set-cutoff.json"  # left by set-cutoff while the service runs
 STOP_FILE = "writes-stopped.json"  # present while writing is stopped; resume deletes it
 STATE_VERSION = 1
+_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert")
 
 # Files that show the data folder has been used before.
 # (Not the lock file: it is created before the state is read.)
@@ -173,7 +174,7 @@ class State:
                              "run set-cutoff.")
         # With a problem, these defaults live in memory only: save() never writes them.
         state.data.setdefault("version", STATE_VERSION)
-        for key in ("seen", "skip", "alerted"):
+        for key in _DICT_KEYS:
             if not isinstance(state.data.get(key), dict):
                 state.data[key] = {}
         return state
@@ -207,7 +208,7 @@ class State:
         """Set the cutoff, also repairing a missing or unreadable file."""
         if self.problem is not None:
             self.problem = None
-            self.data = {"version": STATE_VERSION, "seen": {}, "skip": {}, "alerted": {}}
+            self.data = {"version": STATE_VERSION, **{key: {} for key in _DICT_KEYS}}
         self._set("cutoff", value)
         self._set("cutoffSetAt", iso(now or utc_now()))
         self._set("cutoffReason", reason)
@@ -260,3 +261,50 @@ class State:
 
     def set_alerted(self, alerted: dict[str, str]) -> None:
         self._set("alerted", dict(alerted))
+
+    # --- the AI pass (clean-up; later AI tags and food matching) -----------------------
+    #
+    # aiWaiting: recipes waiting for the AI pass, oldest first ({id: {name, since}}).
+    # aiCatchUp: recipes done without the AI while it was down (AI_CATCH_UP), for later.
+    # aiDone:    {id: updatedAt} the AI pass finished at, so it is not asked again.
+    # aiAlert:   {"sentAt": ...} while the "recipes wait for the AI" alert is out.
+
+    def ai_done_at(self, recipe_id: str) -> str | None:
+        return self.data["aiDone"].get(recipe_id)
+
+    def ai_queued(self, recipe_id: str) -> bool:
+        return recipe_id in self.data["aiWaiting"] or recipe_id in self.data["aiCatchUp"]
+
+    def ai_wait(self, recipe_id: str, *, name: str, now: datetime) -> None:
+        if not self.ai_queued(recipe_id):
+            self.data["aiWaiting"][recipe_id] = {"name": name, "since": iso(now)}
+            self._dirty = True
+
+    def ai_to_catch_up(self, recipe_id: str) -> None:
+        entry = self.data["aiWaiting"].pop(recipe_id, None)
+        if entry is not None:
+            self.data["aiCatchUp"][recipe_id] = entry
+            self._dirty = True
+
+    def ai_finish(self, recipe_id: str, updated_at: str | None) -> None:
+        """The AI pass is over for this recipe (done, or given up without catch-up)."""
+        self.data["aiWaiting"].pop(recipe_id, None)
+        self.data["aiCatchUp"].pop(recipe_id, None)
+        if updated_at:
+            self.data["aiDone"][recipe_id] = updated_at
+        self._dirty = True
+
+    @property
+    def ai_waiting(self) -> dict[str, dict]:
+        return dict(self.data["aiWaiting"])
+
+    @property
+    def ai_catch_up(self) -> dict[str, dict]:
+        return dict(self.data["aiCatchUp"])
+
+    @property
+    def ai_alert(self) -> dict:
+        return self.data["aiAlert"]
+
+    def set_ai_alert(self, value: dict) -> None:
+        self._set("aiAlert", dict(value))

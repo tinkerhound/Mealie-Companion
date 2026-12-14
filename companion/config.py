@@ -21,6 +21,7 @@ from .lines import RANGE_MODES
 
 PARSERS = ("nlp", "brute", "openai")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+AI_UNAVAILABLE_MODES = ("wait-then-continue", "wait", "continue")
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -58,6 +59,11 @@ class Config:
     ai_api_key: str = field(default="", repr=False)
     ai_key_source: str = ""
     ai_timeout_seconds: int = 180
+    ai_tag: str = "AI enhanced"
+    ai_unavailable: str = "wait-then-continue"
+    ai_wait_hours: int = 6
+    ai_catch_up: bool = True
+    ai_during_dry_run: bool = True
 
     @property
     def ai_on(self) -> bool:
@@ -94,6 +100,11 @@ class Config:
             "AI_API_KEY": f"set, from {self.ai_key_source}" if self.ai_api_key else "(none)",
             "AI_TIMEOUT_SECONDS": str(self.ai_timeout_seconds),
             "CLEANUP": str(self.cleanup).lower(),
+            "AI_TAG": self.ai_tag or "(off)",
+            "AI_UNAVAILABLE": self.ai_unavailable,
+            "AI_WAIT_HOURS": str(self.ai_wait_hours),
+            "AI_CATCH_UP": str(self.ai_catch_up).lower(),
+            "AI_DURING_DRY_RUN": str(self.ai_during_dry_run).lower(),
         }
 
 
@@ -109,14 +120,14 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         value = value.strip()
         return value or None
 
-    def as_int(name: str, default: int, minimum: int) -> int:
+    def as_int(name: str, default: int, minimum: int, unit: str = "seconds") -> int:
         raw = get(name)
         if raw is None:
             return default
         try:
             value = int(raw)
         except ValueError:
-            problems.append(f"{name} must be a whole number of seconds, got {raw!r}")
+            problems.append(f"{name} must be a whole number of {unit}, got {raw!r}")
             return default
         if value < minimum:
             problems.append(f"{name} must be at least {minimum}, got {value}")
@@ -252,6 +263,14 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     if ai_key and not ai_url:
         problems.append("AI_API_KEY is set but AI_BASE_URL is not; set up the AI or remove the key")
     ai_timeout = as_int("AI_TIMEOUT_SECONDS", 180, 10)
+    # AI_TAG: unset means the default; set to empty means off (like REVIEW_TAG).
+    ai_tag = env.get("AI_TAG")
+    ai_tag = "AI enhanced" if ai_tag is None else ai_tag.strip()
+    ai_unavailable = (get("AI_UNAVAILABLE") or "wait-then-continue").lower()
+    if ai_unavailable not in AI_UNAVAILABLE_MODES:
+        problems.append(f"AI_UNAVAILABLE must be one of {', '.join(AI_UNAVAILABLE_MODES)}, got {ai_unavailable!r}")
+        ai_unavailable = "wait-then-continue"
+    ai_wait_hours = as_int("AI_WAIT_HOURS", 6, 1, unit="hours")
     cleanup = as_bool("CLEANUP", False)
     if cleanup and not (ai_url and ai_model):
         problems.append("CLEANUP=true needs the AI: set AI_BASE_URL and AI_MODEL, or set CLEANUP=false")
@@ -279,6 +298,11 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         ai_api_key=ai_key,
         ai_key_source=ai_key_source,
         ai_timeout_seconds=ai_timeout,
+        ai_tag=ai_tag,
+        ai_unavailable=ai_unavailable,
+        ai_wait_hours=ai_wait_hours,
+        ai_catch_up=as_bool("AI_CATCH_UP", True),
+        ai_during_dry_run=as_bool("AI_DURING_DRY_RUN", True),
     )
     if problems:
         raise ConfigError(problems)

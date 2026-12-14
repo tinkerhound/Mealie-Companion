@@ -18,9 +18,21 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   `eval cleanup`. The AI suggests clearer steps; a suggestion that invents or changes an
   amount, time or temperature, drops an ingredient, makes a food-safety claim, or can't
   keep step titles, links and timers is thrown away. Nothing changes until `apply`, and
-  `undo` reverts it. Not run automatically yet. Amounts the AI copies from the ingredient
+  `undo` reverts it. Amounts the AI copies from the ingredient
   list into a step are allowed but shown under "Check before approving", because step text
   does not scale when you change the servings.
+- `CLEANUP=true` makes the service ask the AI for a clean-up suggestion on each new recipe
+  after parsing it. It only saves the suggestion: you still `apply` or `reject` it.
+- When the AI does not answer, parsing goes on and only the AI work waits:
+  `AI_UNAVAILABLE` (`wait-then-continue`, `wait` or `continue`), `AI_WAIT_HOURS` (6) and
+  `AI_CATCH_UP` (true). Waiting recipes are kept across restarts. One alert when a recipe
+  has waited 30 minutes, one when the AI is back. The AI never makes the container
+  unhealthy. `status` shows the AI stage, waiting recipes and suggestions.
+- `AI_TAG` (default `AI enhanced`, empty = off): added when an AI change is written to a
+  recipe (an applied clean-up). `undo` removes it.
+- `status` shows whether DRY_RUN is on.
+- `AI_DURING_DRY_RUN` (default true): with `DRY_RUN=true` the service still saves clean-up
+  suggestions; false = no AI work during a dry run.
 - `RANGES` setting for amounts like "4-5 cups": keep as text (default), or use the low,
   middle (rounded or exact) or high amount, with the original range kept in the note and
   the recipe tagged for review.
