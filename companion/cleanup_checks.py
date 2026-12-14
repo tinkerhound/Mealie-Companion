@@ -1,0 +1,380 @@
+"""Mechanical checks for a clean-up suggestion (Phase 5, step 21).
+
+The AI suggests new step texts. Before anyone sees a suggestion, it must pass every check
+here; one failure and the whole suggestion is thrown away. The checks are deliberately
+strict and dumb: they don't trust the model's own list of what it changed.
+
+- Every number in the new steps already exists in the recipe (steps or ingredients),
+  compared by value, so "1/2", "½" and "0.5" are the same. Number words ("ten") count too.
+- No temperature and no time from the original steps is lost or changed.
+- Every ingredient that the original steps mention is still mentioned.
+- No food-safety claim ("safe to eat", "kills bacteria") that the original didn't make.
+- No web address that the original didn't have (a sign the model followed recipe text).
+- Every original step is used; links, titles and durations can be carried over safely:
+  a step with a title, links or a duration may not be split over several new steps, and
+  two titled (or two timed) steps may not be merged into one.
+
+The model's ``additions`` list is shown to the reader; ``new_words`` lists words that are in
+the new text but nowhere in the original, so the reader can spot an unlisted addition.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from fractions import Fraction
+
+MAX_STEPS = 40
+MAX_STEP_CHARS = 1500
+
+# The reply the AI must give (used by the clean-up feature with AiClient.ask).
+SUGGESTION_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["steps", "additions"],
+    "properties": {
+        "steps": {
+            "type": "array", "minItems": 1, "maxItems": MAX_STEPS,
+            "items": {
+                "type": "object", "additionalProperties": False, "required": ["text", "from"],
+                "properties": {
+                    "text": {"type": "string"},
+                    # 1-based numbers of the original steps this new step comes from
+                    "from": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}},
+                },
+            },
+        },
+        "additions": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+                "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30,
+                "forty": 40, "forty-five": 45, "sixty": 60, "a dozen": 12}
+_VULGAR = {"¼": "1/4", "½": "1/2", "¾": "3/4", "⅓": "1/3", "⅔": "2/3", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8",
+           "⅞": "7/8", "⅕": "1/5", "⅙": "1/6"}
+_NUM = r"\d+(?:[.,]\d+)?(?:\s*/\s*\d+)?"
+_NUMWORD = "|".join(sorted((re.escape(w) for w in NUMBER_WORDS), key=len, reverse=True))
+_AMOUNT = rf"(?:{_NUM}|{_NUMWORD})"
+_RANGE = rf"{_AMOUNT}(?:\s*(?:-|–|—|to|or)\s*{_AMOUNT})?"
+
+TIME_UNITS = {"second": "s", "seconds": "s", "sec": "s", "secs": "s", "s": "s",
+              "minute": "min", "minutes": "min", "min": "min", "mins": "min",
+              "hour": "h", "hours": "h", "hr": "h", "hrs": "h", "h": "h",
+              "day": "d", "days": "d", "overnight": "night"}
+_TIME_RE = re.compile(rf"\b({_RANGE})\s*({'|'.join(sorted(TIME_UNITS, key=len, reverse=True))})\b", re.I)
+_TEMP_STRICT = re.compile(rf"\b({_RANGE})\s*(?:(°|º)\s*([fc])?|degrees?\s*([fc]|fahrenheit|celsius)?|([fc]))\b",
+                          re.I)
+_NUMBER_RE = re.compile(rf"(?<![\w.])({_NUM}(?:\s+\d+\s*/\s*\d+)?)(?![\w])|\b({_NUMWORD})\b", re.I)
+MEASURE_UNITS = {
+    "cup": "cup", "cups": "cup", "c": "cup",
+    "tablespoon": "tbsp", "tablespoons": "tbsp", "tbsp": "tbsp", "tbs": "tbsp", "tbl": "tbsp", "T": "tbsp",
+    "teaspoon": "tsp", "teaspoons": "tsp", "tsp": "tsp", "t": "tsp",
+    "gram": "g", "grams": "g", "g": "g", "kilogram": "kg", "kilograms": "kg", "kg": "kg",
+    "milliliter": "ml", "milliliters": "ml", "millilitre": "ml", "millilitres": "ml", "ml": "ml",
+    "liter": "l", "liters": "l", "litre": "l", "litres": "l", "l": "l",
+    "ounce": "oz", "ounces": "oz", "oz": "oz", "fluid ounce": "floz", "fluid ounces": "floz", "fl oz": "floz",
+    "pound": "lb", "pounds": "lb", "lb": "lb", "lbs": "lb",
+    "pint": "pint", "pints": "pint", "quart": "quart", "quarts": "quart", "gallon": "gallon", "gallons": "gallon",
+    "pinch": "pinch", "pinches": "pinch", "dash": "dash", "dashes": "dash",
+    "stick": "stick", "sticks": "stick", "clove": "clove", "cloves": "clove", "can": "can", "cans": "can",
+    "inch": "inch", "inches": "inch", "cm": "cm",
+}
+_UNIT_WORDS = "|".join(sorted((re.escape(u) for u in MEASURE_UNITS), key=len, reverse=True))
+_QTY_RE = re.compile(rf"(?<![\w.])({_NUM}(?:\s+\d+\s*/\s*\d+)?|{_NUMWORD})\s*({_UNIT_WORDS})\b\.?", re.I)
+_SAFETY_RE = re.compile(r"\b(safe(?:ly)?\s+to\s+eat|food[- ]safe|(?:kill|kills|killing|destroy|destroys)\s+"
+                        r"(?:\w+\s+){0,3}(?:bacteria|germs|pathogens|salmonella|e\.?\s?coli)|"
+                        r"sanitiz\w*|pasteuri[sz]\w*|safe\s+for\s+(?:consumption|eating)|"
+                        r"(?:makes?|making)\s+(?:it|them|the\s+\w+)\s+safe)\b", re.I)
+_URL_RE = re.compile(r"(https?://|www\.)\S+", re.I)
+_WORD_RE = re.compile(r"[a-z]+(?:'[a-z]+)?")
+
+
+@dataclass
+class CheckResult:
+    problems: list[str] = field(default_factory=list)
+    steps: list[dict] = field(default_factory=list)  # new recipeInstructions, ready to send
+    additions: list[str] = field(default_factory=list)
+    new_words: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+def _clean(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text or "")
+    for k, v in _VULGAR.items():
+        text = text.replace(k, f" {v}")
+    text = re.sub(r"(\d)\s*⁄\s*(\d)", r"\1/\2", text)  # fraction slash
+    return text.replace(" ", " ")
+
+
+def _value(token: str) -> Fraction | None:
+    token = token.strip().lower()
+    if token in NUMBER_WORDS:
+        return Fraction(NUMBER_WORDS[token])
+    total = Fraction(0)
+    try:
+        for part in token.split():
+            if "/" in part or re.match(r"^\d+\s*/", part):
+                a, b = part.replace(" ", "").split("/")
+                total += Fraction(int(a), int(b))
+            else:
+                total += Fraction(part.replace(",", "."))
+    except (ValueError, ZeroDivisionError):
+        return None
+    return total
+
+
+def numbers(text: str) -> set[Fraction]:
+    text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean(text))
+    out = set()
+    for m in _NUMBER_RE.finditer(text):
+        v = _value(m.group(1) or m.group(2))
+        if v is not None:
+            out.add(v)
+    return out
+
+
+def _unit(word: str) -> str:
+    return MEASURE_UNITS.get(word) or MEASURE_UNITS.get(word.lower()) or word.lower()
+
+
+def quantities(text: str, foods: list[str] = ()) -> set[tuple]:
+    """(amount, unit, food) written in text, e.g. "1/2 cup chocolate chips" ->
+    (1/2, "cup", "chocolate chips"). food is "" when no known food follows the amount."""
+    text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean(text))
+    names = sorted({f.lower() for f in foods if f}, key=len, reverse=True)
+    out = set()
+    for m in _QTY_RE.finditer(text):
+        v = _value(m.group(1))
+        if v is None:
+            continue
+        rest = text[m.end():m.end() + 60].lower()
+        food = _food_after(rest, names)
+        out.add((v, _unit(m.group(2)), food))
+    return out
+
+
+def _food_after(rest: str, names: list[str]) -> str:
+    """The known food closest after an amount, allowing "of", "the" and up to two words
+    ("softened", "dark") in between. Closest wins, then the longest name."""
+    for skip in range(3):
+        for n in names:
+            if re.match(rf"\s*(?:of\s+)?(?:the\s+)?(?:[a-z]+\s+){{{skip}}}{re.escape(n)}(?:e?s)?\b", rest):
+                return n
+    return ""
+
+
+def ingredient_quantities(ingredients: list[dict]) -> set[tuple]:
+    out = set()
+    for ing in ingredients or []:
+        q, unit = ing.get("quantity"), (ing.get("unit") or {})
+        food = ((ing.get("food") or {}).get("name") or "").lower()
+        if q not in (None, 0) and unit:
+            v = Fraction(q).limit_denominator(64) if isinstance(q, float) else Fraction(q)
+            for name in (unit.get("name"), unit.get("pluralName"), unit.get("abbreviation")):
+                if name:
+                    out.add((v, _unit(name), food))
+    return out
+
+
+def _amount_known(q: tuple, known: set[tuple]) -> bool:
+    """A written amount is known if the recipe has it for the same food; an amount with no
+    food after it only needs the same amount and unit somewhere in the recipe."""
+    v, unit, food = q
+    if food:
+        return q in known
+    return any(k[0] == v and k[1] == unit for k in known)
+
+
+def _range_key(text: str) -> tuple:
+    parts = re.split(r"\s*(?:-|–|—|\bto\b|\bor\b)\s*", text.strip().lower())
+    return tuple(_value(p) for p in parts if p)
+
+
+def times(text: str) -> set[tuple]:
+    out = set()
+    for m in _TIME_RE.finditer(_clean(text)):
+        out.add((_range_key(m.group(1)), TIME_UNITS[m.group(2).lower()]))
+    return out
+
+
+def temperatures(text: str) -> set[tuple]:
+    """Oven/liquid temperatures: a number with a degree sign, 'degrees', or F/C after it."""
+    out = set()
+    for m in _TEMP_STRICT.finditer(_clean(text)):
+        scale = (m.group(3) or m.group(4) or m.group(5) or "").lower()[:1]
+        out.add((_range_key(m.group(1)), scale))
+    return out
+
+
+def _has_temp(found: set[tuple], want: tuple) -> bool:
+    """A temperature counts as kept if the same number is there with the same or no scale."""
+    value, scale = want
+    return any(v == value and (s == scale or not s or not scale) for v, s in found)
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD_RE.findall(_clean(text).lower()))
+
+
+def _mentions(text: str, name: str) -> bool:
+    name = name.strip().lower()
+    if not name:
+        return True
+    pattern = re.escape(name).replace(r"\ ", r"\s+")
+    return re.search(rf"\b{pattern}(?:e?s)?\b", text, re.I) is not None or (
+        name.endswith("s") and re.search(rf"\b{re.escape(name[:-1])}\b", text, re.I) is not None)
+
+
+def ingredient_names(ingredients: list[dict]) -> list[str]:
+    out = []
+    for ing in ingredients or []:
+        name = ((ing.get("food") or {}).get("name") or "").strip()
+        if name:
+            out.append(name)
+    return out
+
+
+def ingredient_text(ingredients: list[dict]) -> str:
+    parts = []
+    for ing in ingredients or []:
+        q = ing.get("quantity")
+        parts += [str(q) if q not in (None, 0) else "", (ing.get("unit") or {}).get("name") or "",
+                  (ing.get("food") or {}).get("name") or "", ing.get("note") or "", ing.get("originalText") or "",
+                  ing.get("display") or "", ing.get("title") or ""]
+    return "\n".join(p for p in parts if p)
+
+
+def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply: dict) -> CheckResult:
+    """Check the AI's ``reply`` (shape: SUGGESTION_SCHEMA) against the recipe.
+
+    Returns the problems, and when there are none, the new steps with titles, links and
+    durations carried over from the original steps.
+    """
+    r = CheckResult(additions=[a.strip() for a in reply.get("additions") or [] if a and a.strip()])
+    p = r.problems
+    new = reply.get("steps") or []
+    old_texts = [s.get("text") or "" for s in original_steps]
+    old_all = "\n".join(old_texts + [s.get("title") or "" for s in original_steps]
+                        + [s.get("summary") or "" for s in original_steps])
+    new_texts = [(s.get("text") or "").strip() for s in new]
+    new_all = "\n".join(new_texts)
+    source_all = old_all + "\n" + ingredient_text(ingredients)
+
+    if not original_steps:
+        p.append("the recipe has no steps to clean up")
+        return r
+    if not new:
+        p.append("the suggestion has no steps")
+        return r
+    if len(new) > MAX_STEPS:
+        p.append(f"the suggestion has more than {MAX_STEPS} steps")
+    for i, t in enumerate(new_texts, 1):
+        if not t:
+            p.append(f"new step {i} is empty")
+        elif len(t) > MAX_STEP_CHARS:
+            p.append(f"new step {i} is longer than {MAX_STEP_CHARS} characters")
+
+    # --- mapping new steps to original ones ---
+    n_old = len(original_steps)
+    used: dict[int, list[int]] = {}
+    for i, s in enumerate(new):
+        for src in s.get("from") or []:
+            if not isinstance(src, int) or not 1 <= src <= n_old:
+                p.append(f"new step {i + 1} names original step {src}, which does not exist")
+                continue
+            used.setdefault(src - 1, []).append(i)
+    for j in range(n_old):
+        if j not in used:
+            p.append(f"original step {j + 1} is not used by any new step")
+    for j, targets in used.items():
+        step = original_steps[j]
+        if len(set(targets)) > 1 and _carries(step):
+            p.append(f"original step {j + 1} has a title, ingredient links or a time and would be split "
+                     f"over new steps {', '.join(str(t + 1) for t in sorted(set(targets)))}")
+    for i, s in enumerate(new):
+        srcs = [k - 1 for k in dict.fromkeys(s.get("from") or []) if isinstance(k, int) and 1 <= k <= n_old]
+        titled = [k for k in srcs if (original_steps[k].get("title") or "").strip()]
+        timed = [k for k in srcs if original_steps[k].get("durationSeconds")]
+        if len(titled) > 1:
+            p.append(f"new step {i + 1} merges {len(titled)} steps that each have a title")
+        if len(timed) > 1:
+            p.append(f"new step {i + 1} merges {len(timed)} steps that each have a time")
+
+    # --- facts ---
+    known = numbers(source_all)
+    invented = sorted(numbers(new_all) - known)
+    if invented:
+        p.append("numbers not in the recipe: " + ", ".join(_show(v) for v in invented))
+    foods = ingredient_names(ingredients)
+    known_q = quantities(old_all, foods) | ingredient_quantities(ingredients)
+    for q in sorted(quantities(new_all, foods), key=str):
+        if not _amount_known(q, known_q):
+            p.append(f"amount not in the recipe: {_show(q[0])} {q[1]}" + (f" {q[2]}" if q[2] else ""))
+    new_times = times(new_all)
+    for t in sorted(times(old_all) - new_times, key=str):
+        p.append(f"time lost or changed: {_show_key(t)}")
+    for t in sorted(new_times - times(source_all), key=str):
+        p.append(f"time not in the recipe: {_show_key(t)}")
+    new_temps = temperatures(new_all)
+    for t in sorted(temperatures(old_all), key=str):
+        if not _has_temp(new_temps, t):
+            p.append(f"temperature lost or changed: {_show_key(t)}")
+    old_temps = temperatures(source_all)
+    for t in sorted(new_temps, key=str):
+        if not _has_temp(old_temps, t):
+            p.append(f"temperature not in the recipe: {_show_key(t)}")
+    for name in ingredient_names(ingredients):
+        if _mentions(old_all, name) and not _mentions(new_all, name):
+            p.append(f"ingredient no longer mentioned: {name}")
+    for m in _SAFETY_RE.finditer(new_all):
+        if not _SAFETY_RE.search(old_all):
+            p.append(f"food-safety claim not in the original: {m.group(0)!r}")
+            break
+    if _URL_RE.search(new_all) and not _URL_RE.search(old_all):
+        p.append("the suggestion contains a web address")
+
+    r.new_words = sorted(_words(new_all) - _words(source_all))
+    if not p:
+        r.steps = [_build_step(original_steps, s.get("from") or [], text) for s, text in zip(new, new_texts)]
+    return r
+
+
+def _carries(step: dict) -> bool:
+    return bool((step.get("title") or "").strip() or step.get("ingredientReferences")
+                or step.get("noteReferences") or step.get("durationSeconds") or (step.get("summary") or "").strip())
+
+
+def _build_step(original_steps: list[dict], sources: list[int], text: str) -> dict:
+    srcs = [original_steps[k - 1] for k in dict.fromkeys(sources)]
+    step = copy.deepcopy(srcs[0])
+    step["text"] = text
+    step["title"] = next((s.get("title") for s in srcs if (s.get("title") or "").strip()), step.get("title") or "")
+    step["summary"] = next((s.get("summary") for s in srcs if (s.get("summary") or "").strip()),
+                           step.get("summary") or "")
+    step["durationSeconds"] = next((s.get("durationSeconds") for s in srcs if s.get("durationSeconds")),
+                                   step.get("durationSeconds"))
+    for key, ident in (("ingredientReferences", "referenceId"), ("noteReferences", "noteId")):
+        merged, seen = [], set()
+        for s in srcs:
+            for ref in s.get(key) or []:
+                k = ref.get(ident) if isinstance(ref, dict) else ref
+                if k not in seen:
+                    seen.add(k)
+                    merged.append(copy.deepcopy(ref))
+        step[key] = merged
+    return step
+
+
+def _show(v: Fraction) -> str:
+    return str(v.numerator) if v.denominator == 1 else f"{v.numerator}/{v.denominator}"
+
+
+def _show_key(t: tuple) -> str:
+    values, unit = t
+    return "-".join(_show(v) if v is not None else "?" for v in values) + (f" {unit}" if unit else "")

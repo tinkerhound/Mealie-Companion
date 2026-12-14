@@ -1,0 +1,208 @@
+"""Mechanical checks for clean-up suggestions. Fixtures are written for these tests."""
+
+import unittest
+from fractions import Fraction
+
+from companion.ai import check_schema
+from companion.cleanup_checks import (SUGGESTION_SCHEMA, check_suggestion, numbers, temperatures, times)
+
+
+def step(text, title="", refs=(), duration=None, summary=""):
+    return {"id": f"id-{abs(hash(text)) % 10000}", "title": title, "summary": summary, "text": text,
+            "ingredientReferences": [{"referenceId": r} for r in refs], "noteReferences": [],
+            "durationSeconds": duration}
+
+
+def ing(food, qty=None, unit=None, note=""):
+    return {"quantity": qty, "unit": {"name": unit} if unit else None, "food": {"name": food}, "note": note,
+            "referenceId": f"ref-{food}"}
+
+
+# A cookie-dough-like recipe written for the tests: grammar problems, toasting after use.
+STEPS = [
+    step("mix butter brown sugar and vanilla good until creamy", refs=["ref-butter", "ref-brown sugar"]),
+    step("add milk then the flour 1 tablespoon at time", refs=["ref-milk", "ref-flour"]),
+    step("Toast the flour at 350°F for 5 minutes first and let cool.", refs=["ref-flour"]),
+    step("Stir in ½ cup chocolate chips."),
+]
+INGS = [ing("butter", 0.5, "cup", "softened"), ing("brown sugar", 0.75, "cup"), ing("vanilla", 1, "teaspoon"),
+        ing("milk", 2, "tablespoon"), ing("flour", 1, "cup"), ing("chocolate chips", 0.5, "cup")]
+
+GOOD = {
+    "steps": [
+        {"text": "Preheat the oven to 350°F. Spread the flour on a baking sheet and toast it for 5 minutes. "
+                 "Let it cool.", "from": [3]},
+        {"text": "Mix the butter, brown sugar and vanilla until creamy.", "from": [1]},
+        {"text": "Mix in the milk. Add the cooled flour 1 tablespoon at a time.", "from": [2]},
+        {"text": "Stir in 1/2 cup chocolate chips.", "from": [4]},
+    ],
+    "additions": ["Preheat the oven", "baking sheet"],
+}
+
+
+def variant(**changes):
+    import copy
+    reply = copy.deepcopy(GOOD)
+    for i, text in changes.items():
+        reply["steps"][int(i[1:])]["text"] = text
+    return reply
+
+
+class ParsingTests(unittest.TestCase):
+    def test_numbers_by_value(self):
+        self.assertEqual(numbers("½ cup"), {Fraction(1, 2)})
+        self.assertEqual(numbers("1/2 cup"), {Fraction(1, 2)})
+        self.assertEqual(numbers("0.5 cup"), {Fraction(1, 2)})
+        self.assertEqual(numbers("1 1/2 cups"), {Fraction(3, 2)})
+        self.assertEqual(numbers("bake ten minutes"), {Fraction(10)})
+
+    def test_times_and_temperatures(self):
+        self.assertEqual(times("bake 10-12 minutes, rest 1 hour"),
+                         {((10, 12), "min"), ((1,), "h")})
+        self.assertEqual(times("bake 10 to 12 mins"), {((10, 12), "min")})
+        self.assertEqual(temperatures("Heat to 350°F"), {((350,), "f")})
+        self.assertEqual(temperatures("Heat to 180 degrees C"), {((180,), "c")})
+        self.assertEqual(temperatures("Heat to 350 F"), {((350,), "f")})
+        self.assertEqual(temperatures("Add 2 eggs"), set())
+
+
+class CheckTests(unittest.TestCase):
+    def check(self, reply, steps=STEPS, ings=INGS):
+        return check_suggestion(steps, ings, reply)
+
+    def test_schema(self):
+        self.assertEqual(check_schema(GOOD, SUGGESTION_SCHEMA), [])
+
+    def test_good_suggestion_passes(self):
+        r = self.check(GOOD)
+        self.assertEqual(r.problems, [])
+        self.assertEqual(len(r.steps), 4)
+        self.assertEqual(r.steps[0]["ingredientReferences"], [{"referenceId": "ref-flour"}])
+        self.assertEqual(r.steps[1]["ingredientReferences"],
+                         [{"referenceId": "ref-butter"}, {"referenceId": "ref-brown sugar"}])
+        self.assertIn("preheat", r.new_words)
+        self.assertEqual(r.additions, ["Preheat the oven", "baking sheet"])
+
+    def test_invented_number(self):
+        r = self.check(variant(s3="Stir in 1 cup chocolate chips."))
+        self.assertIn("amount not in the recipe: 1 cup chocolate chips", r.problems)
+        self.assertEqual(r.steps, [])
+
+    def test_amount_given_to_another_ingredient(self):
+        r = self.check(variant(s1="Mix 3/4 cup butter, the brown sugar and vanilla until creamy."))
+        self.assertIn("amount not in the recipe: 3/4 cup butter", r.problems)
+
+    def test_amount_with_food_words_between(self):
+        r = self.check(variant(s1="Mix 1/2 cup softened butter, brown sugar and vanilla until creamy."))
+        self.assertEqual(r.problems, [])
+
+    def test_invented_plain_number(self):
+        r = self.check(variant(s3="Stir in 1/2 cup chocolate chips, about 40 of them."))
+        self.assertIn("numbers not in the recipe: 40", r.problems)
+
+    def test_invented_number_word(self):
+        r = self.check(variant(s3="Stir in the chocolate chips, then chill for twenty minutes."))
+        self.assertTrue(any("20" in p for p in r.problems), r.problems)
+
+    def test_ingredient_amount_moved_in_is_fine(self):
+        r = self.check(variant(s1="Mix 1/2 cup butter, 3/4 cup brown sugar and the vanilla until creamy."))
+        self.assertEqual(r.problems, [])
+
+    def test_dropped_time(self):
+        r = self.check(variant(s0="Preheat the oven to 350°F. Toast the flour on a baking sheet. Let it cool."))
+        self.assertIn("time lost or changed: 5 min", r.problems)
+
+    def test_changed_time(self):
+        r = self.check(variant(s0="Toast the flour at 350°F for 8 minutes. Let it cool."))
+        self.assertIn("time lost or changed: 5 min", r.problems)
+        self.assertIn("time not in the recipe: 8 min", r.problems)
+
+    def test_dropped_temperature(self):
+        r = self.check(variant(s0="Toast the flour in the oven for 5 minutes. Let it cool."))
+        self.assertIn("temperature lost or changed: 350 f", r.problems)
+
+    def test_changed_scale(self):
+        r = self.check(variant(s0="Toast the flour at 350°C for 5 minutes. Let it cool."))
+        self.assertTrue(any(p.startswith("temperature") for p in r.problems), r.problems)
+
+    def test_invented_temperature_without_number_in_recipe(self):
+        steps = [step("Bake until golden."), *STEPS[1:]]
+        reply = variant(s0="Bake at 375°F until golden.")
+        reply["steps"][0]["from"] = [1]
+        reply["steps"][1]["from"] = [3]
+        r = self.check(reply, steps=steps)
+        self.assertTrue(any("375" in p for p in r.problems), r.problems)
+
+    def test_dropped_ingredient(self):
+        r = self.check(variant(s1="Mix the butter and brown sugar until creamy."))
+        self.assertIn("ingredient no longer mentioned: vanilla", r.problems)
+
+    def test_plural_counts_as_mentioned(self):
+        steps = [step("Slice the egg."), *STEPS[1:]]
+        reply = variant(s0="Slice the eggs.")
+        reply["steps"][0]["from"] = [1]
+        reply["steps"][1]["from"] = [3]
+        reply["steps"][1]["text"] = STEPS[2]["text"]
+        r = self.check(reply, steps=steps, ings=[*INGS, ing("egg", 2)])
+        self.assertNotIn("ingredient no longer mentioned: egg", r.problems)
+
+    def test_food_safety_claim(self):
+        r = self.check(variant(s0="Toast the flour at 350°F for 5 minutes to kill any bacteria. Let it cool."))
+        self.assertTrue(any("food-safety" in p for p in r.problems), r.problems)
+        r = self.check(variant(s0="Toast the flour at 350°F for 5 minutes so it is safe to eat."))
+        self.assertTrue(any("food-safety" in p for p in r.problems), r.problems)
+
+    def test_web_address(self):
+        r = self.check(variant(s3="Stir in 1/2 cup chocolate chips. More at www.example.test"))
+        self.assertIn("the suggestion contains a web address", r.problems)
+
+    def test_step_not_used(self):
+        reply = variant()
+        reply["steps"].pop()
+        r = self.check(reply)
+        self.assertIn("original step 4 is not used by any new step", r.problems)
+
+    def test_step_that_does_not_exist(self):
+        reply = variant()
+        reply["steps"][3]["from"] = [4, 9]
+        self.assertIn("new step 4 names original step 9, which does not exist", self.check(reply).problems)
+
+    def test_linked_step_split(self):
+        reply = variant()
+        reply["steps"][1]["from"] = [1]
+        reply["steps"][2]["from"] = [1, 2]
+        r = self.check(reply)
+        self.assertTrue(any("original step 1" in p and "split" in p for p in r.problems), r.problems)
+
+    def test_plain_step_may_be_split(self):
+        reply = variant()
+        reply["steps"][3]["text"] = "Stir in 1/2 cup chocolate chips."
+        reply["steps"].append({"text": "Stir until the chocolate chips are mixed in.", "from": [4]})
+        self.assertEqual(self.check(reply).problems, [])
+
+    def test_merge_carries_links_and_title(self):
+        steps = [step("Cream butter and brown sugar.", title="Dough", refs=["ref-butter"]),
+                 step("Add vanilla.", refs=["ref-vanilla", "ref-butter"])]
+        reply = {"steps": [{"text": "Cream the butter and brown sugar, then add the vanilla.", "from": [1, 2]}],
+                 "additions": []}
+        r = self.check(reply, steps=steps)
+        self.assertEqual(r.problems, [])
+        self.assertEqual(r.steps[0]["title"], "Dough")
+        self.assertEqual([x["referenceId"] for x in r.steps[0]["ingredientReferences"]], ["ref-butter", "ref-vanilla"])
+
+    def test_merge_two_titles_rejected(self):
+        steps = [step("Cream butter.", title="Dough"), step("Add vanilla.", title="Flavour")]
+        reply = {"steps": [{"text": "Cream the butter and add the vanilla.", "from": [1, 2]}], "additions": []}
+        self.assertIn("new step 1 merges 2 steps that each have a title", self.check(reply, steps=steps).problems)
+
+    def test_merge_two_durations_rejected(self):
+        steps = [step("Chill.", duration=600), step("Rest.", duration=300)]
+        reply = {"steps": [{"text": "Chill, then rest.", "from": [1, 2]}], "additions": []}
+        self.assertIn("new step 1 merges 2 steps that each have a time", self.check(reply, steps=steps).problems)
+
+    def test_empty_step(self):
+        self.assertIn("new step 4 is empty", self.check(variant(s3="  ")).problems)
+
+
+if __name__ == "__main__":
+    unittest.main()
