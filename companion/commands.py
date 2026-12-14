@@ -296,3 +296,175 @@ def eval_parse(config: Config, file: Path, out: TextIO, *, report_path: Path | N
 
 def _md(text: str) -> str:
     return (text or "").replace("|", "\\|").replace("\n", " ")
+
+
+# --- clean-up: suggest, show, apply, reject, eval -----------------------------------------
+
+
+def _ai_or_refuse(config: Config, out: TextIO, ai=None):
+    from .ai import AiClient
+    if ai is not None:
+        return ai
+    if not config.ai_on:
+        print("Refused: the AI is off. Set AI_BASE_URL and AI_MODEL to use clean-up.", file=out)
+        return None
+    return AiClient.from_config(config)
+
+
+def suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, ai=None) -> int:
+    """Ask the AI for clearer steps, check them, save the suggestion. Changes nothing in Mealie."""
+    from .ai import AiBadReply, AiUnavailable
+    from .cleanup_feature import CleanupRefused, SuggestionRejected, SuggestionStore, describe, suggest
+    ai = _ai_or_refuse(config, out, ai)
+    if ai is None:
+        return REFUSED
+    client = client or client_for(config)
+    recipe = client.get_recipe(slug)
+    print(f"Asking the AI about {recipe['name']!r} (this can take a minute)...", file=out)
+    try:
+        s = suggest(ai, SuggestionStore(config.data_dir), recipe)
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except AiUnavailable as exc:
+        print(f"Not now: {exc}", file=out)
+        return ERROR
+    except AiBadReply as exc:
+        print(f"Thrown away: {exc}. Try again; a long recipe may not fit the model.", file=out)
+        return REFUSED
+    except SuggestionRejected as exc:
+        print(f"Thrown away: {exc}:", file=out)
+        for p in exc.problems:
+            print(f"  - {p}", file=out)
+        return REFUSED
+    for line in describe(s.data):
+        print(line, file=out)
+    print(f"\nNothing is changed yet. Apply with: apply {recipe['slug']}   or drop it: reject {recipe['slug']}",
+          file=out)
+    return OK
+
+
+def show_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient | None = None) -> int:
+    from .cleanup_feature import SuggestionStore, describe
+    store = SuggestionStore(config.data_dir)
+    if not slug:
+        waiting = store.waiting()
+        if not waiting:
+            print("No suggestions waiting.", file=out)
+        for s in waiting:
+            print(f"  {s.get('slug')}: {s.get('name')} ({len(s.get('oldSteps') or [])} -> "
+                  f"{len(s.get('newSteps') or [])} steps, {s.get('createdAt', '')[:16]})", file=out)
+        return OK
+    recipe = (client or client_for(config)).get_recipe(slug)
+    saved = store.get(recipe["id"])
+    if not saved:
+        print(f"No suggestion waiting for {recipe['name']!r}. Make one with: suggest {recipe['slug']}", file=out)
+        return REFUSED
+    for line in describe(saved):
+        print(line, file=out)
+    if saved["basedOnUpdatedAt"] != recipe["updatedAt"]:
+        print("\nNOTE: the recipe changed after this suggestion was made; apply will refuse.", file=out)
+    return OK
+
+
+def apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    from .cleanup_feature import CleanupRefused, SuggestionStore, apply_suggestion
+    client = client or client_for(config)
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not config.dry_run:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            recipe = client.get_recipe(slug)
+            result = apply_suggestion(client, SnapshotStore(config.data_dir), SuggestionStore(config.data_dir),
+                                      recipe, dry_run=config.dry_run)
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
+        return ERROR
+    if config.dry_run:
+        print(f"DRY_RUN is on: nothing is changed in Mealie. {recipe['name']!r} would get "
+              f"{len(result.body['recipeInstructions'])} new steps. The suggestion is kept.", file=out)
+        return OK
+    print(f"Applied: {recipe['name']} has the new steps. Undo with: undo {recipe['slug']}", file=out)
+    return OK
+
+
+def reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    from .cleanup_feature import CleanupRefused, SuggestionStore, reject_suggestion
+    recipe = (client or client_for(config)).get_recipe(slug)
+    try:
+        reject_suggestion(SuggestionStore(config.data_dir), recipe)
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    print(f"Rejected: the suggestion for {recipe['name']!r} is removed. Nothing was changed in Mealie.", file=out)
+    return OK
+
+
+def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path | None = None,
+                 client: MealieClient | None = None, ai=None) -> int:
+    """Ask for a suggestion for each listed recipe and write a report. Saves no suggestions
+    and changes nothing in Mealie."""
+    import time
+    from .ai import AiBadReply, AiUnavailable
+    from .cleanup_feature import CleanupRefused, SuggestionRejected, describe, make_suggestion
+    ai = _ai_or_refuse(config, out, ai)
+    if ai is None:
+        return REFUSED
+    client = client or client_for(config)
+    slugs = read_slugs(Path(file))
+    if not slugs:
+        print(f"No recipe slugs in {file}", file=out)
+        return ERROR
+    counts: collections.Counter = collections.Counter()
+    sections: list[str] = []
+    for slug in slugs:
+        start = time.monotonic()
+        try:
+            recipe = client.get_recipe(slug)
+        except HttpError as exc:
+            sections.append(f"## {slug}\n\nCould not read: {exc}\n")
+            counts["could not be read"] += 1
+            continue
+        print(f"  {recipe['name']}...", file=out)
+        try:
+            s = make_suggestion(ai, recipe)
+            result, body = "passed the checks", describe(s.data)
+            counts["passed"] += 1
+        except SuggestionRejected as exc:
+            result, body = "failed the checks", ["Problems:"] + [f"  - {p}" for p in exc.problems]
+            counts["failed the checks"] += 1
+        except AiBadReply as exc:
+            result, body = "unusable AI reply", [str(exc)]
+            counts["unusable reply"] += 1
+        except AiUnavailable as exc:
+            print(f"Stopped: {exc}", file=out)
+            counts["AI unreachable"] += 1
+            break
+        except CleanupRefused as exc:
+            result, body = "skipped", [str(exc)]
+            counts["skipped"] += 1
+        seconds = time.monotonic() - start
+        sections.append(f"## {recipe['name']} (`{recipe['slug']}`): {result}, {seconds:.0f} s\n\n```\n"
+                        + "\n".join(body) + "\n```\n")
+    summary = [f"# Clean-up eval: {getattr(ai, 'model', '?')}, {datetime.now().strftime('%Y-%m-%d %H:%M')}", "",
+               f"Companion {__version__}. Nothing was changed in Mealie and no suggestion was saved.", "",
+               "- " + ", ".join(f"{k}: {v}" for k, v in counts.items()), "",
+               "Read every suggestion that passed: does it invent or drop anything the checks missed?", ""]
+    report = "\n".join(summary) + "\n" + "\n".join(sections)
+    if report_path is None:
+        report_path = Path(config.data_dir) / "eval" / f"cleanup-{utc_now().strftime('%Y%m%dT%H%M%SZ')}.md"
+    report_path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    report_path.write_text(report, encoding="utf-8")
+    report_path.chmod(0o640)
+    print(summary[4], file=out)
+    print(f"Full report: {report_path}", file=out)
+    return OK if counts["passed"] + counts["failed the checks"] + counts["unusable reply"] else ERROR

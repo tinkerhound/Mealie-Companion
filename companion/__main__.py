@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug")
     sp.add_argument("--force", action="store_true", help="undo even if someone edited the recipe since")
     sp = sub.add_parser("eval", help="dry-run a list of recipes and write a report (changes nothing)")
-    sp.add_argument("feature", choices=["parse"], help="what to evaluate")
+    sp.add_argument("feature", choices=["parse", "cleanup"], help="what to evaluate (cleanup needs the AI)")
     sp.add_argument("file", help="text file with one recipe slug (or recipe address) per line")
     sp.add_argument("--out", help="where to write the report (default: DATA_DIR/eval/)")
     sp.add_argument("--parser", choices=["nlp", "brute", "openai"], help="try another parser than PARSER")
@@ -41,6 +41,14 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--at", help="a Mealie createdAt time, e.g. 2026-12-01T00:00:00 (UTC)")
     group.add_argument("--all", action="store_true", help="every recipe counts as new")
     sub.add_parser("resume", help="allow writing again after it was stopped")
+    sp = sub.add_parser("suggest", help="ask the AI for clearer steps for one recipe (changes nothing yet)")
+    sp.add_argument("slug")
+    sp = sub.add_parser("show", help="show a waiting step suggestion (no slug: list all waiting)")
+    sp.add_argument("slug", nargs="?")
+    sp = sub.add_parser("apply", help="write a waiting step suggestion to the recipe (undo works)")
+    sp.add_argument("slug")
+    sp = sub.add_parser("reject", help="drop a waiting step suggestion")
+    sp.add_argument("slug")
     sub.add_parser("healthcheck", help="exit 0 if healthy (used by Docker's HEALTHCHECK)")
     return p
 
@@ -174,6 +182,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.undo_cmd(config, args.slug, args.force, out)
         if command == "status":
             return c.status(config, out)
+        if command == "eval" and args.feature == "cleanup":
+            return c.eval_cleanup(config, Path(args.file), out, report_path=Path(args.out) if args.out else None)
         if command == "eval":
             return c.eval_parse(config, Path(args.file), out, parser=args.parser,
                                 report_path=Path(args.out) if args.out else None)
@@ -181,6 +191,14 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.set_cutoff(config, args.at, args.all, out)
         if command == "resume":
             return c.resume(config, out)
+        if command == "suggest":
+            return c.suggest_cmd(config, args.slug, out)
+        if command == "show":
+            return c.show_cmd(config, args.slug, out)
+        if command == "apply":
+            return c.apply_cmd(config, args.slug, out)
+        if command == "reject":
+            return c.reject_cmd(config, args.slug, out)
     except HttpError as exc:
         get_logger().error("%s", exc)
         return 1

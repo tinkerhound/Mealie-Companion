@@ -1,0 +1,259 @@
+"""Feature 2: recipe step clean-up (Phase 5, step 22).
+
+The AI **suggests** clearer steps. Nothing changes in Mealie until a person runs ``apply``.
+
+    suggest  ->  AI reply  ->  mechanical checks (cleanup_checks)  ->  saved suggestion
+    show     ->  old and new steps side by side, additions, words not in the original
+    apply    ->  recipe unchanged since?  ->  shared write path (snapshot, undo works)
+    reject   ->  suggestion removed and remembered as rejected
+
+Suggestions live in ``<data>/suggestions/<recipe id>.json`` with the ``updatedAt`` they were
+based on. Rejected and failed ones are kept in ``<data>/suggestions/log/`` for the eval.
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from .ai import AiBadReply, AiClient
+from .cleanup_checks import SUGGESTION_SCHEMA, CheckResult, check_suggestion
+from .log import get_logger
+from .mealie import MealieClient
+from .store import _SAFE_ID, SnapshotStore, read_json, utc_now, write_json
+from .writer import WriteResult, apply_change, marker_value, with_marker
+
+log = get_logger("cleanup")
+FEATURE = "cleanup"
+MAX_REPLY_TOKENS = 1500  # small local models often have a 4096-token context
+
+TASK = """You improve the written steps of a cooking recipe. You get the recipe name, its
+ingredient lines and its numbered steps.
+
+Rewrite the steps so they are clear, plain English, in a sensible order:
+- Fix grammar and spelling. Use short sentences. Keep the cook's meaning.
+- Put preparation where it is needed: something done "first" or needed by an earlier step
+  moves earlier.
+- You may add an obvious missing action (for example "Preheat the oven to ...") only when the
+  recipe already gives the temperature. Never invent an amount, temperature, time or
+  ingredient. Never change one. Never claim a step makes food safe.
+- Keep every ingredient the steps mention. Do not add ingredients that the steps do not use.
+- Keep the same number of steps unless merging or splitting clearly helps.
+- For each new step, list in "from" the numbers of the original steps it comes from. Every
+  original step number must appear at least once.
+- List in "additions" each thing you added that the original did not say (short phrases).
+  Use an empty list if you added nothing."""
+
+
+class CleanupRefused(Exception):
+    """Nothing to do, or the action is not allowed right now. Nothing changed."""
+
+
+class SuggestionRejected(Exception):
+    """The AI's suggestion failed the checks and was thrown away."""
+
+    def __init__(self, message: str, problems: list[str]):
+        self.problems = problems
+        super().__init__(message)
+
+
+def is_cleaned(recipe: dict) -> bool:
+    from .writer import MARKERS
+    return MARKERS[FEATURE] in (recipe.get("extras") or {})
+
+
+# --- what the AI sees --------------------------------------------------------------------
+
+
+def ingredient_line(ing: dict) -> str:
+    """One ingredient line as a person would read it."""
+    if ing.get("title") and not (ing.get("food") or ing.get("note")):
+        return f"[{ing['title']}]"
+    display = (ing.get("display") or "").strip()
+    if display:
+        return display
+    q = ing.get("quantity")
+    parts = [f"{q:g}" if isinstance(q, (int, float)) and q else "", (ing.get("unit") or {}).get("name") or "",
+             (ing.get("food") or {}).get("name") or "", ing.get("note") or ""]
+    return " ".join(p for p in parts if p).strip() or (ing.get("originalText") or "").strip()
+
+
+def request_data(recipe: dict) -> dict:
+    return {
+        "name": recipe.get("name") or "",
+        "ingredients": [line for line in (ingredient_line(i) for i in recipe.get("recipeIngredient") or []) if line],
+        "steps": [{"number": n, **({"title": s["title"]} if (s.get("title") or "").strip() else {}),
+                   "text": s.get("text") or ""}
+                  for n, s in enumerate(recipe.get("recipeInstructions") or [], 1)],
+    }
+
+
+# --- suggestions on disk ---------------------------------------------------------------
+
+
+class SuggestionStore:
+    def __init__(self, data_dir: Path):
+        self.root = Path(data_dir) / "suggestions"
+
+    def path(self, recipe_id: str) -> Path:
+        if not _SAFE_ID.match(recipe_id or ""):
+            raise ValueError(f"unexpected recipe id {recipe_id!r}")
+        return self.root / f"{recipe_id}.json"
+
+    def get(self, recipe_id: str) -> dict | None:
+        p = self.path(recipe_id)
+        return read_json(p) if p.exists() else None
+
+    def save(self, suggestion: dict) -> Path:
+        p = self.path(suggestion["recipeId"])
+        write_json(p, suggestion)
+        return p
+
+    def log(self, record: dict, kind: str, now: datetime) -> Path:
+        p = self.root / "log" / f"{now.strftime('%Y%m%dT%H%M%S.%fZ')}-{record['recipeId']}-{kind}.json"
+        write_json(p, {**record, "outcome": kind})
+        return p
+
+    def remove(self, recipe_id: str) -> None:
+        self.path(recipe_id).unlink(missing_ok=True)
+
+    def waiting(self) -> list[dict]:
+        if not self.root.is_dir():
+            return []
+        return [read_json(p) for p in sorted(self.root.glob("*.json"))]
+
+    def was_rejected(self, recipe_id: str, updated_at: str) -> bool:
+        """True if a person rejected a suggestion for this exact version of the recipe."""
+        folder = self.root / "log"
+        if not folder.is_dir():
+            return False
+        for p in folder.glob(f"*-{recipe_id}-rejected.json"):
+            if read_json(p).get("basedOnUpdatedAt") == updated_at:
+                return True
+        return False
+
+
+# --- the actions -----------------------------------------------------------------------
+
+
+@dataclass
+class Suggestion:
+    recipe: dict
+    check: CheckResult
+    data: dict = field(default_factory=dict)  # what is saved
+    path: Path | None = None
+
+
+def make_suggestion(ai: AiClient, recipe: dict, *, now: Callable[[], datetime] = utc_now) -> Suggestion:
+    """Ask the AI and check the answer. Raises SuggestionRejected, AiBadReply or AiUnavailable."""
+    steps = recipe.get("recipeInstructions") or []
+    if not steps:
+        raise CleanupRefused(f"{recipe.get('name')!r} has no steps to clean up")
+    reply = ai.ask(TASK, request_data(recipe), SUGGESTION_SCHEMA, schema_name="recipe_steps",
+                   max_tokens=MAX_REPLY_TOKENS)
+    check = check_suggestion(steps, recipe.get("recipeIngredient") or [], reply.data)
+    data = {
+        "recipeId": recipe["id"],
+        "slug": recipe["slug"],
+        "name": recipe.get("name"),
+        "basedOnUpdatedAt": recipe["updatedAt"],
+        "createdAt": now().isoformat(),
+        "model": reply.model,
+        "oldSteps": [{"title": s.get("title") or "", "text": s.get("text") or ""} for s in steps],
+        "reply": reply.data,
+        "problems": check.problems,
+        "newSteps": [_without_id(s) for s in check.steps],
+        "additions": check.additions,
+        "newWords": check.new_words,
+    }
+    if not check.ok:
+        raise SuggestionRejected(f"The AI's suggestion for {recipe.get('name')!r} failed the checks",
+                                 check.problems)
+    return Suggestion(recipe, check, data)
+
+
+def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *,
+            now: Callable[[], datetime] = utc_now) -> Suggestion:
+    """Make, check and save a suggestion. A failed one is logged, not saved."""
+    try:
+        s = make_suggestion(ai, recipe, now=now)
+    except SuggestionRejected as exc:
+        suggestions.log({"recipeId": recipe["id"], "slug": recipe["slug"], "name": recipe.get("name"),
+                         "basedOnUpdatedAt": recipe["updatedAt"], "problems": exc.problems}, "failed-checks", now())
+        raise
+    except AiBadReply as exc:
+        suggestions.log({"recipeId": recipe["id"], "slug": recipe["slug"], "name": recipe.get("name"),
+                         "basedOnUpdatedAt": recipe["updatedAt"], "problems": [str(exc)]}, "bad-reply", now())
+        raise
+    s.path = suggestions.save(s.data)
+    log.info("Suggestion saved for %r (%d steps -> %d)", recipe.get("name"), len(s.data["oldSteps"]),
+             len(s.data["newSteps"]))
+    return s
+
+
+def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: SuggestionStore, recipe: dict, *,
+                     dry_run: bool = False, now: Callable[[], datetime] = utc_now) -> WriteResult:
+    """Write a saved suggestion. Refuses if the recipe changed since it was made."""
+    saved = suggestions.get(recipe["id"])
+    if not saved:
+        raise CleanupRefused(f"No suggestion waiting for {recipe.get('name')!r}; run suggest first")
+    if saved["basedOnUpdatedAt"] != recipe["updatedAt"]:
+        raise CleanupRefused(f"{recipe.get('name')!r} changed after the suggestion was made; "
+                             "run suggest again (reject removes the old one)")
+    old = recipe.get("recipeInstructions") or []
+    if [s.get("text") or "" for s in old] != [s["text"] for s in saved["oldSteps"]]:
+        raise CleanupRefused(f"The steps of {recipe.get('name')!r} are not the ones the suggestion was made for")
+    summary = f"{len(saved['oldSteps'])}->{len(saved['newSteps'])} steps"
+    changes = {
+        "recipeInstructions": copy.deepcopy(saved["newSteps"]),
+        "extras": with_marker(recipe.get("extras"), FEATURE, marker_value(summary, now())),
+    }
+    result = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=dry_run,
+                          note={"suggestionModel": saved.get("model"), "additions": saved.get("additions")}, now=now)
+    if not dry_run:
+        suggestions.log(saved, "applied", now())
+        suggestions.remove(recipe["id"])
+        log.info("Applied the suggestion to %r", recipe.get("name"))
+    return result
+
+
+def reject_suggestion(suggestions: SuggestionStore, recipe: dict, *, now: Callable[[], datetime] = utc_now) -> dict:
+    saved = suggestions.get(recipe["id"])
+    if not saved:
+        raise CleanupRefused(f"No suggestion waiting for {recipe.get('name')!r}")
+    suggestions.log(saved, "rejected", now())
+    suggestions.remove(recipe["id"])
+    return saved
+
+
+def _without_id(step: dict) -> dict:
+    """Mealie gives steps new ids on every save; a split step would otherwise send one id twice."""
+    return {k: v for k, v in step.items() if k != "id"}
+
+
+# --- printing -----------------------------------------------------------------------------
+
+
+def describe(saved: dict) -> list[str]:
+    out = [f"{saved.get('name')}  ({saved.get('slug')})",
+           f"Suggested by {saved.get('model')} at {saved.get('createdAt', '')[:16]}; "
+           f"based on the recipe as saved at {saved.get('basedOnUpdatedAt')}", "", "Now:"]
+    for n, s in enumerate(saved.get("oldSteps") or [], 1):
+        out.append(f"  {n}. " + (f"[{s['title']}] " if s.get("title") else "") + s.get("text", ""))
+    out += ["", "Suggested:"]
+    froms = [x.get("from") for x in (saved.get("reply") or {}).get("steps") or []]
+    for n, s in enumerate(saved.get("newSteps") or [], 1):
+        src = froms[n - 1] if n - 1 < len(froms) else None
+        where = f" (from {', '.join(map(str, src))})" if src else ""
+        out.append(f"  {n}.{where} " + (f"[{s['title']}] " if s.get("title") else "") + s.get("text", ""))
+    adds = saved.get("additions") or []
+    out += ["", "Added by the AI: " + ("; ".join(adds) if adds else "nothing listed")]
+    words = saved.get("newWords") or []
+    if words:
+        out.append("Words not in the original: " + ", ".join(words))
+    if saved.get("problems"):
+        out += ["", "Failed checks:"] + [f"  - {p}" for p in saved["problems"]]
+    return out

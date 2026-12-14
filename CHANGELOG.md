@@ -13,7 +13,12 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - Unraid template.
 - Optional AI settings (`AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`, `AI_TIMEOUT_SECONDS`) for
   an OpenAI-compatible server such as a local Ollama. AI off when they are empty. `status`
-  shows whether the AI can be reached. No AI features use them yet.
+  shows whether the AI can be reached.
+- Step clean-up (beta, needs the AI): `suggest`, `show`, `apply`, `reject` and
+  `eval cleanup`. The AI suggests clearer steps; a suggestion that invents or changes an
+  amount, time or temperature, drops an ingredient, makes a food-safety claim, or can't
+  keep step titles, links and timers is thrown away. Nothing changes until `apply`, and
+  `undo` reverts it. Not run automatically yet.
 - `RANGES` setting for amounts like "4-5 cups": keep as text (default), or use the low,
   middle (rounded or exact) or high amount, with the original range kept in the note and
   the recipe tagged for review.

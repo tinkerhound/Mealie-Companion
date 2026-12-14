@@ -1,0 +1,169 @@
+"""Clean-up commands end to end: fake Mealie + fake AI. Recipes are written for these tests."""
+
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from companion.__main__ import main
+from companion.cleanup_feature import TASK, request_data
+from companion.writer import MARKERS
+from tests.fake_ai import FakeAI, chat
+from tests.fake_mealie import TOKEN, FakeMealie
+
+STEPS = ["mix butter and sugar good until creamy",
+         "add the flour then bake 12 minutes at 350°F",
+         "Preheat nothing, grease the pan first."]
+GOOD = {"steps": [{"text": "Grease the pan.", "from": [3]},
+                  {"text": "Mix the butter and sugar until creamy.", "from": [1]},
+                  {"text": "Add the flour. Bake at 350°F for 12 minutes.", "from": [2]}],
+        "additions": []}
+
+
+class CleanupCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeMealie().start()
+        self.addCleanup(self.fake.stop)
+        self.ai = FakeAI().__enter__()
+        self.addCleanup(self.ai.__exit__)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.slug = self.fake.add_recipe("Butter Cake", ["1 cup butter", "1 cup sugar", "2 cups flour"],
+                                         steps=STEPS)["slug"]
+        rec = self.fake.recipes[self.slug]
+        rec["recipeInstructions"][1]["title"] = "Bake"
+        rec["recipeInstructions"][1]["ingredientReferences"] = [{"referenceId": rec["recipeIngredient"][2]["referenceId"]}]
+        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DATA_DIR": str(self.data),
+                    "LOG_LEVEL": "WARNING", "AI_BASE_URL": self.ai.url, "AI_MODEL": "fake-model"}
+
+    def cli(self, *argv, **env):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = main(list(argv), {**self.env, **env})
+        return code, out.getvalue()
+
+    def steps(self):
+        return self.fake.recipes[self.slug]["recipeInstructions"]
+
+    def test_suggest_show_apply_undo(self):
+        before = [s["text"] for s in self.steps()]
+        self.ai.replies.append(json.dumps(GOOD))
+        code, out = self.cli("suggest", self.slug)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Suggested:", out)
+        self.assertIn("1. (from 3) Grease the pan.", out)
+        self.assertIn("Words not in the original", out)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+
+        code, out = self.cli("show")
+        self.assertIn(self.slug, out)
+        code, out = self.cli("show", self.slug)
+        self.assertIn("[Bake] Add the flour", out)
+
+        code, out = self.cli("apply", self.slug)
+        self.assertEqual(code, 0, out)
+        steps = self.steps()
+        self.assertEqual([s["text"] for s in steps], [x["text"] for x in GOOD["steps"]])
+        self.assertEqual(steps[2]["title"], "Bake")
+        self.assertEqual(len(steps[2]["ingredientReferences"]), 1)
+        self.assertIn(MARKERS["cleanup"], self.fake.recipes[self.slug]["extras"])
+        self.assertEqual(self.cli("show")[1].strip(), "No suggestions waiting.")
+
+        code, out = self.cli("undo", self.slug)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([s["text"] for s in self.steps()], before)
+
+    def test_dry_run_apply_changes_nothing_and_keeps_suggestion(self):
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cli("suggest", self.slug)
+        code, out = self.cli("apply", self.slug, DRY_RUN="true")
+        self.assertEqual(code, 0, out)
+        self.assertIn("DRY_RUN is on", out)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        self.assertIn(self.slug, self.cli("show")[1])
+
+    def test_bad_suggestion_is_thrown_away(self):
+        bad = json.loads(json.dumps(GOOD))
+        bad["steps"][2]["text"] = "Add the flour. Bake at 375°F for 15 minutes."
+        self.ai.replies.append(json.dumps(bad))
+        code, out = self.cli("suggest", self.slug)
+        self.assertEqual(code, 3, out)
+        self.assertIn("time lost or changed: 12 min", out)
+        self.assertIn("temperature not in the recipe: 375 f", out)
+        self.assertEqual(self.cli("show")[1].strip(), "No suggestions waiting.")
+        logs = list((self.data / "suggestions" / "log").glob("*-failed-checks.json"))
+        self.assertEqual(len(logs), 1)
+
+    def test_cut_off_reply(self):
+        self.ai.replies.append(chat('{"steps": [', finish="length"))
+        code, out = self.cli("suggest", self.slug)
+        self.assertEqual(code, 3)
+        self.assertIn("cut off", out)
+
+    def test_apply_refuses_after_an_edit(self):
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cli("suggest", self.slug)
+        rec = self.fake.recipes[self.slug]
+        rec["recipeInstructions"][0]["text"] = "Cream the butter and sugar."
+        rec["updatedAt"] = self.fake.now()
+        code, out = self.cli("show", self.slug)
+        self.assertIn("apply will refuse", out)
+        code, out = self.cli("apply", self.slug)
+        self.assertEqual(code, 3)
+        self.assertIn("changed after the suggestion", out)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+
+    def test_reject(self):
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cli("suggest", self.slug)
+        code, out = self.cli("reject", self.slug)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.cli("apply", self.slug)[0], 3)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        self.assertEqual(self.cli("reject", self.slug)[0], 3)
+
+    def test_ai_off(self):
+        code, out = self.cli("suggest", self.slug, AI_BASE_URL="", AI_MODEL="")
+        self.assertEqual(code, 3)
+        self.assertIn("the AI is off", out)
+
+    def test_ai_asleep(self):
+        self.ai.__exit__()
+        code, out = self.cli("suggest", self.slug)
+        self.assertEqual(code, 1)
+        self.assertIn("Not now", out)
+
+    def test_request_shape(self):
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cli("suggest", self.slug)
+        body = self.ai.requests[0]["body"]
+        self.assertTrue(body["messages"][0]["content"].startswith(TASK))
+        data = json.loads(body["messages"][1]["content"])["data"]
+        self.assertEqual(data["steps"][1], {"number": 2, "title": "Bake", "text": STEPS[1]})
+        self.assertEqual(data["ingredients"], ["1 cup butter", "1 cup sugar", "2 cups flour"])
+        self.assertLessEqual(body["max_tokens"], 2048)
+
+    def test_eval_cleanup(self):
+        other = self.fake.add_recipe("Plain Toast", ["1 slice bread"], steps=["toast the bread 3 minutes"])["slug"]
+        self.ai.replies.append(json.dumps(GOOD))
+        self.ai.replies.append(json.dumps({"steps": [{"text": "Toast the bread for 4 minutes.", "from": [1]}],
+                                           "additions": []}))
+        f = self.data / "list.txt"
+        f.write_text(f"{self.slug}\n{other}\nno-such-recipe\n")
+        report = self.data / "r.md"
+        code, out = self.cli("eval", "cleanup", str(f), "--out", str(report))
+        self.assertEqual(code, 0, out)
+        text = report.read_text()
+        self.assertIn("passed: 1", text)
+        self.assertIn("failed the checks: 1", text)
+        self.assertIn("could not be read: 1", text)
+        self.assertIn("time not in the recipe: 4 min", text)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        self.assertFalse(list((self.data).glob("suggestions/*.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()

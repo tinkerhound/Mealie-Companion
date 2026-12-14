@@ -66,6 +66,20 @@ OpenAI-compatible server, such as a local [Ollama](https://ollama.com). Set `AI_
 unreachable, AI work simply waits; the container stays healthy and sends no alerts.
 `companion status` shows whether the AI can be reached.
 
+### Step clean-up (beta, AI on)
+The AI **suggests** clearer, better-ordered steps; nothing changes until you apply it.
+A suggestion is thrown away if it invents or changes an amount, time or temperature, drops
+an ingredient, makes a food-safety claim, or can't keep step titles, ingredient links and
+timers.
+```bash
+docker exec mealie-companion companion suggest <recipe-slug>   # ask; shows old and new steps
+docker exec mealie-companion companion show                    # list waiting suggestions
+docker exec mealie-companion companion apply <recipe-slug>     # write it (undo works)
+docker exec mealie-companion companion reject <recipe-slug>    # drop it
+docker exec mealie-companion companion eval cleanup /data/list.txt   # try many, change nothing
+```
+With `DRY_RUN=true`, `apply` only shows what it would do.
+
 ## How this is built
 AI tools help write the code; I decide what gets built, test it and fix what breaks.
 So far it has passed its automated tests against a simulated Mealie; testing on a real
