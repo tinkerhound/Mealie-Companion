@@ -180,6 +180,24 @@ class AiStageTest(unittest.TestCase):
         self.assertIn("waiting 1, catch-up 0", text)
         self.assertIn("Dry run:    no", text)
 
+    def test_failed_ai_alert_is_sent_later(self):
+        self.ai.down = True
+        comp = self.companion()
+        self.new_recipe(comp)
+        comp.cycle()
+        self.notes.fail = True
+        self.later(comp, 31)
+        self.assertEqual(self.notes.sent, [])
+        self.notes.fail = False
+        self.later(comp, 2)
+        self.assertEqual(self.notes.titles(), [WAIT_TITLE])
+        self.ai.down = False
+        self.ai.replies.append(json.dumps(GOOD))
+        self.notes.fail = True
+        self.later(comp, 10)  # AI back, but the message fails
+        self.assertEqual(self.notes.titles(), [WAIT_TITLE])
+        self.assertTrue(self.state()["aiAlert"])  # still owed
+
     def test_short_ai_outage_sends_nothing(self):
         self.ai.down = True
         comp = self.companion()

@@ -58,6 +58,54 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(c.summary()["NOTIFY_SUMMARY"], "on at 07:30")
 
 
+class TestNotifyCommandTest(unittest.TestCase):
+    def run_cli(self, env):
+        import contextlib, io
+        from companion.__main__ import main
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = main(["test-notify"], {**BASE, "DATA_DIR": tempfile.mkdtemp(), **env})
+        return code, out.getvalue()
+
+    def test_no_url(self):
+        code, out = self.run_cli({})
+        self.assertEqual(code, 1)
+        self.assertIn("NOTIFY_URL is not set", out)
+
+    def test_sends_to_ntfy_and_hides_the_topic(self):
+        import json, threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        got = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        code, out = self.run_cli({"NOTIFY_URL": f"ntfy://127.0.0.1:{srv.server_address[1]}/secret-topic-123",
+                                  "NOTIFY_REVIEW": "on"})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(got[0]["topic"], "secret-topic-123")
+        self.assertEqual(got[0]["title"], "Mealie Companion: test message")
+        self.assertIn("review", out)
+        self.assertNotIn("secret-topic-123", out)
+
+    def test_failure_is_reported(self):
+        code, out = self.run_cli({"NOTIFY_URL": "ntfy://127.0.0.1:9/topic-xyz"})
+        self.assertEqual(code, 1)
+        self.assertIn("Sending FAILED", out)
+        self.assertNotIn("topic-xyz", out)
+
+
 class LoopNotifyTest(unittest.TestCase):
     def setUp(self):
         self.fake = FakeMealie().start()

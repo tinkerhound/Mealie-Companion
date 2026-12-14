@@ -50,6 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("reject", help="drop a waiting step suggestion")
     sp.add_argument("slug")
     sub.add_parser("healthcheck", help="exit 0 if healthy (used by Docker's HEALTHCHECK)")
+    sub.add_parser("test-notify", help="send one test message to NOTIFY_URL and say what is switched on")
     return p
 
 
@@ -145,6 +146,34 @@ def run(config) -> int:
     return 0
 
 
+def test_notify(config) -> int:
+    """Send one message, so the owner sees it arrive. Changes nothing else."""
+    from .config import NOTIFY_EVENTS
+    from .log import add_secrets
+    from .notify import make_notifier, notify_policy
+    if not config.notify_url:
+        print("NOTIFY_URL is not set: there is nowhere to send to.")
+        return 1
+    try:
+        notifier = make_notifier(config.notify_url)
+    except ValueError as exc:
+        print(f"NOTIFY_URL: {exc}")
+        return 1
+    add_secrets(getattr(notifier, "secrets", []))
+    allowed = notify_policy(config)
+    on = [e for e in NOTIFY_EVENTS if allowed(e)]
+    try:
+        notifier.send("Mealie Companion: test message",
+                      f"This is a test. Level {config.notify_level}; also sent: {', '.join(on) or 'errors only'}.",
+                      "warning")
+    except Exception as exc:  # the address is never printed
+        print(f"Sending FAILED: {exc}")
+        return 1
+    print(f"Sent. Errors always go out; with NOTIFY_LEVEL={config.notify_level} also: {', '.join(on) or 'nothing else'}.")
+    print("Daily summary: " + (f"on at {config.notify_summary_time}" if config.notify_summary else "off"))
+    return 0
+
+
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     env = os.environ if env is None else env
     args = build_parser().parse_args(argv)
@@ -168,6 +197,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
         return 0
     if command == "run":
         return run(config)
+    if command == "test-notify":
+        return test_notify(config)
 
     from . import commands as c
     from .httpclient import HttpError

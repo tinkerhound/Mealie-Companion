@@ -129,6 +129,11 @@ default) or one per recipe (`per-recipe`). `NOTIFY_SUMMARY=true` sends a daily s
 sets; UTC if it is unset). On ntfy, errors are urgent, warnings and review normal, activity
 and the summary low priority.
 
+Check that messages arrive (sends one test message, changes nothing):
+```bash
+docker exec mealie-companion companion test-notify
+```
+
 ## How this is built
 AI tools help write the code; I decide what gets built, test it and fix what breaks.
 So far it has passed its automated tests against a simulated Mealie; testing on a real

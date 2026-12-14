@@ -292,10 +292,10 @@ class Companion:
             log.info("The AI is answering again")
         self.ai_down_since = None
         self._ai_next_try = None
-        if self.state.ai_alert:
-            self.alerts.event("Mealie Companion: AI is back",
-                              "The AI is answering again. Recipes that waited for it are being handled.", "ai")
-            self.state.set_ai_alert({})
+        if self.state.ai_alert and self.alerts.event(
+                "Mealie Companion: AI is back",
+                "The AI is answering again. Recipes that waited for it are being handled.", "ai"):
+            self.state.set_ai_alert({})  # a failed send is tried again after the next AI answer
 
     def _ai_while_down(self, now: datetime) -> None:
         """Move recipes that stop waiting to catch-up (or drop them); alert once after 30 min."""
@@ -317,11 +317,11 @@ class Companion:
             oldest = since if oldest is None else min(oldest, since)
         if oldest is not None and now - oldest >= AI_ALERT_AFTER and not self.state.ai_alert:
             count = len(self.state.ai_waiting)
-            self.alerts.event("Mealie Companion: recipes wait for the AI",
-                              f"{count} recipe(s) have waited {int((now - oldest).total_seconds() // 60)} min "
-                              f"for the AI ({self.ai_last_error}). Parsing goes on; "
-                              f"AI_UNAVAILABLE={mode}. You get one more message when the AI is back.", "ai")
-            self.state.set_ai_alert({"sentAt": iso(now)})
+            if self.alerts.event("Mealie Companion: recipes wait for the AI",
+                                 f"{count} recipe(s) have waited {int((now - oldest).total_seconds() // 60)} min "
+                                 f"for the AI ({self.ai_last_error}). Parsing goes on; "
+                                 f"AI_UNAVAILABLE={mode}. You get one more message when the AI is back.", "ai"):
+                self.state.set_ai_alert({"sentAt": iso(now)})  # else tried again next cycle
 
     # --- checks -----------------------------------------------------------------------
 

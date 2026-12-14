@@ -36,6 +36,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   `NOTIFY_REVIEW`, `NOTIFY_SUGGESTION`, `NOTIFY_PROCESSED`, `NOTIFY_FOODS`: auto, on or
   off), `NOTIFY_GROUPING` (per check or per recipe) and an optional daily summary
   (`NOTIFY_SUMMARY`, `NOTIFY_SUMMARY_TIME`). Errors are always sent.
+- `test-notify` command: sends one test message to `NOTIFY_URL`.
+### Fixed (dev)
+- An "AI waiting" or "AI is back" alert that failed to send is tried again instead of
+  being lost.
 - `AI_DURING_DRY_RUN` (default true): with `DRY_RUN=true` the service still saves clean-up
   suggestions; false = no AI work during a dry run.
 - `RANGES` setting for amounts like "4-5 cups": keep as text (default), or use the low,
