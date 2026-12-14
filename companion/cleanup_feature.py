@@ -44,8 +44,10 @@ Rewrite the steps so they are clear, plain English, in a sensible order:
 - Keep the same number of steps unless merging or splitting clearly helps.
 - For each new step, list in "from" the numbers of the original steps it comes from. Every
   original step number must appear at least once.
-- List in "additions" each thing you added that the original did not say (short phrases).
-  Use an empty list if you added nothing."""
+- List in "additions" every thing you added that the original did not say, including
+  equipment, containers and describing words (for example "microwave-safe bowl",
+  "finely"). Use an empty list only if you added nothing.
+- If the steps are already clear and in order, return them unchanged."""
 
 
 class CleanupRefused(Exception):
@@ -55,9 +57,14 @@ class CleanupRefused(Exception):
 class SuggestionRejected(Exception):
     """The AI's suggestion failed the checks and was thrown away."""
 
-    def __init__(self, message: str, problems: list[str]):
+    def __init__(self, message: str, problems: list[str], data: dict | None = None):
         self.problems = problems
+        self.data = data or {}  # the suggestion as made, for the eval report and the log
         super().__init__(message)
+
+
+class NoChange(CleanupRefused):
+    """The AI gave back the same steps. Nothing to suggest."""
 
 
 def is_cleaned(recipe: dict) -> bool:
@@ -171,7 +178,9 @@ def make_suggestion(ai: AiClient, recipe: dict, *, now: Callable[[], datetime] =
     }
     if not check.ok:
         raise SuggestionRejected(f"The AI's suggestion for {recipe.get('name')!r} failed the checks",
-                                 check.problems)
+                                 check.problems, data)
+    if check.unchanged:
+        raise NoChange(f"The AI suggests no changes for {recipe.get('name')!r}: its steps already read well")
     return Suggestion(recipe, check, data)
 
 
@@ -182,7 +191,8 @@ def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *,
         s = make_suggestion(ai, recipe, now=now)
     except SuggestionRejected as exc:
         suggestions.log({"recipeId": recipe["id"], "slug": recipe["slug"], "name": recipe.get("name"),
-                         "basedOnUpdatedAt": recipe["updatedAt"], "problems": exc.problems}, "failed-checks", now())
+                         "basedOnUpdatedAt": recipe["updatedAt"], **exc.data, "problems": exc.problems},
+                        "failed-checks", now())
         raise
     except AiBadReply as exc:
         suggestions.log({"recipeId": recipe["id"], "slug": recipe["slug"], "name": recipe.get("name"),
@@ -244,16 +254,16 @@ def describe(saved: dict) -> list[str]:
     for n, s in enumerate(saved.get("oldSteps") or [], 1):
         out.append(f"  {n}. " + (f"[{s['title']}] " if s.get("title") else "") + s.get("text", ""))
     out += ["", "Suggested:"]
-    froms = [x.get("from") for x in (saved.get("reply") or {}).get("steps") or []]
-    for n, s in enumerate(saved.get("newSteps") or [], 1):
+    reply_steps = (saved.get("reply") or {}).get("steps") or []
+    froms = [x.get("from") for x in reply_steps]
+    for n, s in enumerate(saved.get("newSteps") or reply_steps, 1):
         src = froms[n - 1] if n - 1 < len(froms) else None
         where = f" (from {', '.join(map(str, src))})" if src else ""
         out.append(f"  {n}.{where} " + (f"[{s['title']}] " if s.get("title") else "") + s.get("text", ""))
     adds = saved.get("additions") or []
     out += ["", "Added by the AI: " + ("; ".join(adds) if adds else "nothing listed")]
     words = saved.get("newWords") or []
-    if words:
-        out.append("Words not in the original: " + ", ".join(words))
+    out.append("Words not in the original: " + (", ".join(words) if words else "none"))
     if saved.get("problems"):
         out += ["", "Failed checks:"] + [f"  - {p}" for p in saved["problems"]]
     return out

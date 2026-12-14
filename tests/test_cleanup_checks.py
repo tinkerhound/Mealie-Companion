@@ -206,3 +206,30 @@ class CheckTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TextIngredientTests(unittest.TestCase):
+    """Recipes whose ingredient lines are still plain text (not parsed yet)."""
+
+    INGS = [{"quantity": 0, "unit": None, "food": None, "note": t, "display": t}
+            for t in ("1 cup lemon juice", "4-5 cups water", "1/2 cup sugar")]
+    STEPS = [step("Mix the sugar with some water, then add lemon juice and the rest of the water.")]
+
+    def test_amounts_from_text_lines_are_known(self):
+        reply = {"steps": [{"text": "Mix 1/2 cup sugar with water. Add 1 cup lemon juice and 4-5 cups water.",
+                            "from": [1]}], "additions": []}
+        self.assertEqual(check_suggestion(self.STEPS, self.INGS, reply).problems, [])
+
+    def test_invented_amount_still_caught(self):
+        reply = {"steps": [{"text": "Mix 3 cups sugar with water. Add lemon juice and water.", "from": [1]}],
+                 "additions": []}
+        problems = check_suggestion(self.STEPS, self.INGS, reply).problems
+        self.assertIn("amount not in the recipe: 3 cup", problems)
+
+    def test_unchanged_and_filler_words(self):
+        same = {"steps": [{"text": self.STEPS[0]["text"], "from": [1]}], "additions": []}
+        self.assertTrue(check_suggestion(self.STEPS, self.INGS, same).unchanged)
+        reply = {"steps": [{"text": "Mix the sugar into the water in a bowl; then they\u2019re added to the "
+                                    "lemon juice and the rest of the water.", "from": [1]}], "additions": []}
+        r = check_suggestion(self.STEPS, self.INGS, reply)
+        self.assertEqual(r.new_words, ["added", "bowl"])

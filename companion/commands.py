@@ -314,7 +314,7 @@ def _ai_or_refuse(config: Config, out: TextIO, ai=None):
 def suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, ai=None) -> int:
     """Ask the AI for clearer steps, check them, save the suggestion. Changes nothing in Mealie."""
     from .ai import AiBadReply, AiUnavailable
-    from .cleanup_feature import CleanupRefused, SuggestionRejected, SuggestionStore, describe, suggest
+    from .cleanup_feature import CleanupRefused, NoChange, SuggestionRejected, SuggestionStore, describe, suggest
     ai = _ai_or_refuse(config, out, ai)
     if ai is None:
         return REFUSED
@@ -323,6 +323,9 @@ def suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
     print(f"Asking the AI about {recipe['name']!r} (this can take a minute)...", file=out)
     try:
         s = suggest(ai, SuggestionStore(config.data_dir), recipe)
+    except NoChange as exc:
+        print(f"{exc}. Nothing to suggest.", file=out)
+        return OK
     except CleanupRefused as exc:
         print(f"Refused: {exc}", file=out)
         return REFUSED
@@ -333,9 +336,9 @@ def suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
         print(f"Thrown away: {exc}. Try again; a long recipe may not fit the model.", file=out)
         return REFUSED
     except SuggestionRejected as exc:
-        print(f"Thrown away: {exc}:", file=out)
-        for p in exc.problems:
-            print(f"  - {p}", file=out)
+        for line in describe(exc.data) if exc.data else [f"  - {p}" for p in exc.problems]:
+            print(line, file=out)
+        print(f"\nThrown away: {exc}. Nothing was saved or changed.", file=out)
         return REFUSED
     for line in describe(s.data):
         print(line, file=out)
@@ -415,7 +418,7 @@ def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path |
     and changes nothing in Mealie."""
     import time
     from .ai import AiBadReply, AiUnavailable
-    from .cleanup_feature import CleanupRefused, SuggestionRejected, describe, make_suggestion
+    from .cleanup_feature import CleanupRefused, NoChange, SuggestionRejected, describe, make_suggestion
     ai = _ai_or_refuse(config, out, ai)
     if ai is None:
         return REFUSED
@@ -440,8 +443,12 @@ def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path |
             result, body = "passed the checks", describe(s.data)
             counts["passed"] += 1
         except SuggestionRejected as exc:
-            result, body = "failed the checks", ["Problems:"] + [f"  - {p}" for p in exc.problems]
+            result = "failed the checks"
+            body = describe(exc.data) if exc.data else ["Problems:"] + [f"  - {p}" for p in exc.problems]
             counts["failed the checks"] += 1
+        except NoChange as exc:
+            result, body = "no changes needed", [str(exc)]
+            counts["no changes needed"] += 1
         except AiBadReply as exc:
             result, body = "unusable AI reply", [str(exc)]
             counts["unusable reply"] += 1
@@ -467,4 +474,5 @@ def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path |
     report_path.chmod(0o640)
     print(summary[4], file=out)
     print(f"Full report: {report_path}", file=out)
-    return OK if counts["passed"] + counts["failed the checks"] + counts["unusable reply"] else ERROR
+    return OK if counts["passed"] + counts["failed the checks"] + counts["unusable reply"] \
+        + counts["no changes needed"] else ERROR

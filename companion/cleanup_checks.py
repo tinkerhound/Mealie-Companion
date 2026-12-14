@@ -98,6 +98,7 @@ class CheckResult:
     steps: list[dict] = field(default_factory=list)  # new recipeInstructions, ready to send
     additions: list[str] = field(default_factory=list)
     new_words: list[str] = field(default_factory=list)
+    unchanged: bool = False  # the AI gave back the same steps
 
     @property
     def ok(self) -> bool:
@@ -218,8 +219,13 @@ def _has_temp(found: set[tuple], want: tuple) -> bool:
     return any(v == value and (s == scale or not s or not scale) for v, s in found)
 
 
+FILLER = {"a", "an", "the", "and", "or", "it", "its", "it's", "them", "they", "they're", "then", "to", "into",
+          "onto", "of", "in", "on", "at", "for", "with", "until", "is", "are", "be", "use", "using", "well",
+          "this", "that", "these", "those", "your", "you", "so", "as", "from", "by", "up", "out", "over"}
+
+
 def _words(text: str) -> set[str]:
-    return set(_WORD_RE.findall(_clean(text).lower()))
+    return set(_WORD_RE.findall(_clean(text).replace("’", "'").lower()))
 
 
 def _mentions(text: str, name: str) -> bool:
@@ -312,7 +318,8 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
     if invented:
         p.append("numbers not in the recipe: " + ", ".join(_show(v) for v in invented))
     foods = ingredient_names(ingredients)
-    known_q = quantities(old_all, foods) | ingredient_quantities(ingredients)
+    known_q = (quantities(old_all, foods) | quantities(ingredient_text(ingredients), foods)
+               | ingredient_quantities(ingredients))
     for q in sorted(quantities(new_all, foods), key=str):
         if not _amount_known(q, known_q):
             p.append(f"amount not in the recipe: {_show(q[0])} {q[1]}" + (f" {q[2]}" if q[2] else ""))
@@ -339,7 +346,8 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
     if _URL_RE.search(new_all) and not _URL_RE.search(old_all):
         p.append("the suggestion contains a web address")
 
-    r.new_words = sorted(_words(new_all) - _words(source_all))
+    r.new_words = sorted(w for w in _words(new_all) - _words(source_all) if w not in FILLER)
+    r.unchanged = [t for t in new_texts] == [t.strip() for t in old_texts]
     if not p:
         r.steps = [_build_step(original_steps, s.get("from") or [], text) for s, text in zip(new, new_texts)]
     return r

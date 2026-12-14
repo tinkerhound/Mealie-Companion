@@ -97,6 +97,24 @@ class CleanupCommandTests(unittest.TestCase):
         logs = list((self.data / "suggestions" / "log").glob("*-failed-checks.json"))
         self.assertEqual(len(logs), 1)
 
+    def test_failed_suggestion_text_is_shown(self):
+        bad = json.loads(json.dumps(GOOD))
+        bad["steps"][2]["text"] = "Add the flour. Bake at 375°F for 12 minutes."
+        self.ai.replies.append(json.dumps(bad))
+        code, out = self.cli("suggest", self.slug)
+        self.assertIn("Bake at 375°F", out)
+        self.assertIn("Failed checks:", out)
+        log = next((self.data / "suggestions" / "log").glob("*-failed-checks.json"))
+        self.assertIn("reply", json.loads(log.read_text()))
+
+    def test_no_change(self):
+        same = {"steps": [{"text": t, "from": [n]} for n, t in enumerate(STEPS, 1)], "additions": []}
+        self.ai.replies.append(json.dumps(same))
+        code, out = self.cli("suggest", self.slug)
+        self.assertEqual(code, 0, out)
+        self.assertIn("suggests no changes", out)
+        self.assertEqual(self.cli("show")[1].strip(), "No suggestions waiting.")
+
     def test_cut_off_reply(self):
         self.ai.replies.append(chat('{"steps": [', finish="length"))
         code, out = self.cli("suggest", self.slug)
@@ -161,6 +179,7 @@ class CleanupCommandTests(unittest.TestCase):
         self.assertIn("failed the checks: 1", text)
         self.assertIn("could not be read: 1", text)
         self.assertIn("time not in the recipe: 4 min", text)
+        self.assertIn("Toast the bread for 4 minutes.", text)  # the failed text is in the report
         self.assertEqual(self.fake.count("PATCH"), 0)
         self.assertFalse(list((self.data).glob("suggestions/*.json")))
 
