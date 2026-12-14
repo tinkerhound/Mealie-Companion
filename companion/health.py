@@ -37,6 +37,9 @@ UNREACHABLE = "mealie_unreachable"
 CYCLE_ERROR = "cycle_error"
 VERSION = "untested_version"
 
+# The notification event of a problem (see NOTIFY_EVENTS); all others are "errors".
+PROBLEM_EVENTS = {VERSION: "version"}
+
 
 @dataclass
 class Problem:
@@ -113,10 +116,11 @@ class Alerts:
     A failed send is retried on the next cycle.
     """
 
-    def __init__(self, notifier, alerted: dict[str, str], log):
+    def __init__(self, notifier, alerted: dict[str, str], log, allowed=None):
         self.notifier = notifier
         self.alerted = dict(alerted)  # code -> message sent
         self.log = log
+        self.allowed = allowed or (lambda event: True)  # NOTIFY_LEVEL and the per-event switches
 
     def update(self, problems: dict[str, Problem], now: datetime, stale_seconds: int,
                last_good: datetime | None) -> bool:
@@ -125,6 +129,8 @@ class Alerts:
         for code, problem in problems.items():
             if code in self.alerted or not problem.alertable(now, stale_seconds, last_good):
                 continue
+            if not self.allowed(PROBLEM_EVENTS.get(code, "errors")):
+                continue  # switched off: not sent, so no "resolved" either
             title = "Mealie Companion: " + ("warning" if problem.level == WARNING else "problem")
             if self._send(title, problem.message, problem.level):
                 self.alerted[code] = problem.message
@@ -137,9 +143,18 @@ class Alerts:
                 changed = True
         return changed
 
-    def event(self, title: str, message: str) -> None:
-        """A one-off message (not a lasting problem): sent once, not repeated."""
-        self._send(title, message, WARNING)
+    def event(self, title: str, message: str, kind: str, level: str = WARNING) -> bool:
+        """A one-off message (not a lasting problem), if ``kind`` is switched on.
+
+        True if it was sent, or not wanted (nothing to retry); False if sending failed.
+        """
+        if not self.allowed(kind):
+            return True
+        return self._send(title, message, level)
+
+    def send(self, title: str, message: str, level: str) -> bool:
+        """Send without the event check (the caller decided). False if sending failed."""
+        return self._send(title, message, level)
 
     def _send(self, title: str, message: str, level: str) -> bool:
         if self.notifier is None:

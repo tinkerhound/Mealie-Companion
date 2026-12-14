@@ -31,6 +31,11 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - `AI_TAG` (default `AI enhanced`, empty = off): added when an AI change is written to a
   recipe (an applied clean-up). `undo` removes it.
 - `status` shows whether DRY_RUN is on.
+- Notification levels: `NOTIFY_LEVEL` (`problems`, `warnings` default, `review`,
+  `activity`), a switch per event (`NOTIFY_VERSION`, `NOTIFY_SKIPPED`, `NOTIFY_AI`,
+  `NOTIFY_REVIEW`, `NOTIFY_SUGGESTION`, `NOTIFY_PROCESSED`, `NOTIFY_FOODS`: auto, on or
+  off), `NOTIFY_GROUPING` (per check or per recipe) and an optional daily summary
+  (`NOTIFY_SUMMARY`, `NOTIFY_SUMMARY_TIME`). Errors are always sent.
 - `AI_DURING_DRY_RUN` (default true): with `DRY_RUN=true` the service still saves clean-up
   suggestions; false = no AI work during a dry run.
 - `RANGES` setting for amounts like "4-5 cups": keep as text (default), or use the low,

@@ -91,6 +91,15 @@ class AiStageTest(unittest.TestCase):
         self.assertEqual(self.chats(), 1)  # not asked twice
         self.assertEqual(self.notes.sent, [])
 
+    def test_suggestion_message_at_review_level(self):
+        comp = self.companion(notify_level="review")
+        self.new_recipe(comp)
+        self.ai.replies.append(json.dumps(GOOD))
+        comp.cycle()
+        messages = [m for _, m, _ in self.notes.sent]
+        self.assertEqual(len(messages), 1)
+        self.assertIn("Clean-up suggestion waiting: Butter Cake (see it with: show butter-cake)", messages[0])
+
     def test_cleanup_off_never_asks_the_ai(self):
         comp = self.companion(cleanup=False)
         self.new_recipe(comp)

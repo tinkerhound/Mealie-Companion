@@ -105,6 +105,30 @@ Read the "Check before approving" lines: for example, an amount the AI copied fr
 ingredient list into a step. It is right today, but step text does not scale when you
 change the servings in Mealie.
 
+## Notifications
+Set `NOTIFY_URL` to get messages: ntfy (`ntfys://ntfy.sh/your-topic`), a webhook
+(`https://...`), or any [Apprise](https://github.com/caronc/apprise) URL.
+Errors (wrong token, Mealie down for a while, self-test failing, writing stopped) always go
+out, with a message when they are fixed. `NOTIFY_LEVEL` adds more:
+
+| Level | Adds |
+|---|---|
+| `problems` | nothing more: errors only |
+| `warnings` (default) | recipe skipped, untested Mealie version, recipes waiting for the AI, AI back |
+| `review` | recipe tagged "Needs review", clean-up suggestion waiting for you |
+| `activity` | every recipe parsed, new foods created |
+
+Each event also has its own switch, `auto` (follows the level), `on` or `off`:
+`NOTIFY_VERSION`, `NOTIFY_SKIPPED`, `NOTIFY_AI`, `NOTIFY_REVIEW`, `NOTIFY_SUGGESTION`,
+`NOTIFY_PROCESSED`, `NOTIFY_FOODS`. For example, `NOTIFY_LEVEL=warnings` with
+`NOTIFY_REVIEW=on` tells you only about recipes that need a look.
+
+Review and activity messages come as one message per check (`NOTIFY_GROUPING=per-check`,
+default) or one per recipe (`per-recipe`). `NOTIFY_SUMMARY=true` sends a daily summary at
+`NOTIFY_SUMMARY_TIME` (default `08:00`, in the container's time zone `TZ`, which Unraid
+sets; UTC if it is unset). On ntfy, errors are urgent, warnings and review normal, activity
+and the summary low priority.
+
 ## How this is built
 AI tools help write the code; I decide what gets built, test it and fix what breaks.
 So far it has passed its automated tests against a simulated Mealie; testing on a real

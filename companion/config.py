@@ -22,6 +22,19 @@ from .lines import RANGE_MODES
 PARSERS = ("nlp", "brute", "openai")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 AI_UNAVAILABLE_MODES = ("wait-then-continue", "wait", "continue")
+NOTIFY_LEVELS = ("problems", "warnings", "review", "activity")  # each includes the ones before
+# Per-event switches (auto = follows NOTIFY_LEVEL) and the level each event belongs to.
+NOTIFY_EVENTS = {
+    "version": "warnings",  # untested Mealie version
+    "skipped": "warnings",  # recipe skipped after repeated failures
+    "ai": "warnings",  # recipes wait for the AI / AI is back
+    "review": "review",  # recipe tagged for review
+    "suggestion": "review",  # clean-up suggestion waiting for approval
+    "processed": "activity",  # recipe parsed
+    "foods": "activity",  # new foods created
+}
+NOTIFY_SWITCHES = ("auto", "on", "off")
+NOTIFY_GROUPINGS = ("per-check", "per-recipe")
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -64,6 +77,11 @@ class Config:
     ai_wait_hours: int = 6
     ai_catch_up: bool = True
     ai_during_dry_run: bool = True
+    notify_level: str = "warnings"
+    notify_switches: dict = field(default_factory=lambda: {e: "auto" for e in NOTIFY_EVENTS})
+    notify_grouping: str = "per-check"
+    notify_summary: bool = False
+    notify_summary_time: str = "08:00"
 
     @property
     def ai_on(self) -> bool:
@@ -105,6 +123,10 @@ class Config:
             "AI_WAIT_HOURS": str(self.ai_wait_hours),
             "AI_CATCH_UP": str(self.ai_catch_up).lower(),
             "AI_DURING_DRY_RUN": str(self.ai_during_dry_run).lower(),
+            "NOTIFY_LEVEL": self.notify_level,
+            **{f"NOTIFY_{e.upper()}": self.notify_switches.get(e, "auto") for e in NOTIFY_EVENTS},
+            "NOTIFY_GROUPING": self.notify_grouping,
+            "NOTIFY_SUMMARY": (f"on at {self.notify_summary_time}" if self.notify_summary else "off"),
         }
 
 
@@ -235,6 +257,26 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
 
     data_dir = Path(get("DATA_DIR") or "/data")
 
+    def choice(name: str, options: tuple, default: str) -> str:
+        value = (get(name) or default).lower()
+        if value not in options:
+            problems.append(f"{name} must be one of {', '.join(options)}, got {value!r}")
+            return default
+        return value
+
+    notify_level = choice("NOTIFY_LEVEL", NOTIFY_LEVELS, "warnings")
+    notify_switches = {e: choice(f"NOTIFY_{e.upper()}", NOTIFY_SWITCHES, "auto") for e in NOTIFY_EVENTS}
+    notify_grouping = choice("NOTIFY_GROUPING", NOTIFY_GROUPINGS, "per-check")
+    summary_time = get("NOTIFY_SUMMARY_TIME") or "08:00"
+    try:
+        hh, mm = summary_time.split(":")
+        if not (len(mm) == 2 and 0 <= int(hh) <= 23 and 0 <= int(mm) <= 59):
+            raise ValueError
+        summary_time = f"{int(hh):02d}:{mm}"
+    except ValueError:
+        problems.append(f"NOTIFY_SUMMARY_TIME must be a time like 08:00 (24-hour), got {summary_time!r}")
+        summary_time = "08:00"
+
     # AI (optional). Both AI_BASE_URL and AI_MODEL, or neither.
     ai_url = get("AI_BASE_URL") or ""
     ai_model = get("AI_MODEL") or ""
@@ -303,6 +345,11 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         ai_wait_hours=ai_wait_hours,
         ai_catch_up=as_bool("AI_CATCH_UP", True),
         ai_during_dry_run=as_bool("AI_DURING_DRY_RUN", True),
+        notify_level=notify_level,
+        notify_switches=notify_switches,
+        notify_grouping=notify_grouping,
+        notify_summary=as_bool("NOTIFY_SUMMARY", False),
+        notify_summary_time=summary_time,
     )
     if problems:
         raise ConfigError(problems)

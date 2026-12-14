@@ -36,8 +36,10 @@ from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, 
 from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, is_cleaned, suggest)
 from .lines import Rules
+from .report import review_reason
 from .log import get_logger
 from .mealie import MealieClient
+from .notify import notify_policy
 from .parse_feature import DONE, ParseSettings, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
@@ -89,7 +91,7 @@ class _Abort(Exception):
 
 class Companion:
     def __init__(self, config: Config, client: MealieClient, *, notifier=None, now=utc_now,
-                 stop: threading.Event | None = None, ai: AiClient | None = None):
+                 stop: threading.Event | None = None, ai: AiClient | None = None, tz=None):
         self.config = config
         self.client = client
         self.now = now
@@ -97,7 +99,7 @@ class Companion:
         self.data_dir = Path(config.data_dir)
         self.store = SnapshotStore(self.data_dir)
         self.state = State.load(self.data_dir)
-        self.alerts = Alerts(notifier, self.state.alerted, log)
+        self.alerts = Alerts(notifier, self.state.alerted, log, notify_policy(config))
         self.settings = ParseSettings(parser=config.parser,
                                       rules=Rules(config.min_confidence, config.create_foods, config.ranges),
                                       review_tag=config.review_tag, dry_run=config.dry_run)
@@ -119,6 +121,8 @@ class Companion:
         self.ai_down_since: datetime | None = None  # in memory: a restart tries the AI at once
         self.ai_last_error = ""
         self._ai_next_try: datetime | None = None
+        self.tz = tz or container_tz()  # for NOTIFY_SUMMARY_TIME
+        self._notes: list[tuple[str, str, str]] = []  # (event, recipe name, line), sent after the cycle
 
         if not self.state.usable:
             self._raise(STATE, HARD, self.state.problem or "state file problem")
@@ -152,6 +156,8 @@ class Companion:
         if report["good"]:
             self.last_good = now
         self.last_cycle = report
+        self._send_notes()
+        self._maybe_summary(self.now())
         try:
             if self.alerts.update(self.problems, self.now(), self.config.stale_seconds, self.last_good):
                 self.state.set_alerted(self.alerts.alerted)
@@ -266,6 +272,8 @@ class Companion:
             return True
         else:
             self.totals["suggestions"] += 1
+            self.state.count("suggestions")
+            self._note("suggestion", name, f"Clean-up suggestion waiting: {name} (see it with: show {recipe['slug']})")
             log.info("Clean-up suggestion waiting for %r: see it with `show %s`", name, recipe["slug"])
         self._ai_answered(now)
         self.state.ai_finish(rid, upd)
@@ -286,7 +294,7 @@ class Companion:
         self._ai_next_try = None
         if self.state.ai_alert:
             self.alerts.event("Mealie Companion: AI is back",
-                              "The AI is answering again. Recipes that waited for it are being handled.")
+                              "The AI is answering again. Recipes that waited for it are being handled.", "ai")
             self.state.set_ai_alert({})
 
     def _ai_while_down(self, now: datetime) -> None:
@@ -312,7 +320,7 @@ class Companion:
             self.alerts.event("Mealie Companion: recipes wait for the AI",
                               f"{count} recipe(s) have waited {int((now - oldest).total_seconds() // 60)} min "
                               f"for the AI ({self.ai_last_error}). Parsing goes on; "
-                              f"AI_UNAVAILABLE={mode}. You get one more message when the AI is back.")
+                              f"AI_UNAVAILABLE={mode}. You get one more message when the AI is back.", "ai")
             self.state.set_ai_alert({"sentAt": iso(now)})
 
     # --- checks -----------------------------------------------------------------------
@@ -459,6 +467,8 @@ class Companion:
         else:
             self._failures.pop(rid, None)
             self.state.remove_skip(rid)
+            if outcome.outcome == DONE:
+                self._note_parse(outcome, recipe)
             if outcome.outcome == DONE and outcome.write and not outcome.write.dry_run:
                 report["processed"] += 1
                 self.totals["updated"] += 1
@@ -487,6 +497,7 @@ class Companion:
     def _skip(self, rid: str, name: str, upd: str, reason: str) -> None:
         log.warning("Skipping %r: %s. It is tried again if the recipe is edited.", name, reason)
         self.state.add_skip(rid, name=name, updated_at=upd, reason=reason, now=self.now())
+        self.state.count("skipped")
         self.totals["skipped"] += 1
         self._failures.pop(rid, None)
         self._observed.pop(rid, None)
@@ -499,10 +510,93 @@ class Companion:
             self._skip(rid, name, upd, f"failed {attempts} times; last error: {error}")
             self.alerts.event("Mealie Companion: recipe skipped",
                               f"{name!r} was skipped after {attempts} failed attempts ({error}). "
-                              "It is tried again if the recipe is edited.")
+                              "It is tried again if the recipe is edited.", "skipped")
         else:
             log.warning("Processing %r failed (attempt %d of %d): %s", name, attempts, MAX_FAILURES, error)
             self._failures[rid] = (upd, attempts)
+
+    # --- notifications: review and activity lines, daily summary ---------------------
+
+    def _note(self, event: str, recipe: str, line: str) -> None:
+        if self.alerts.allowed(event):
+            self._notes.append((event, recipe, line))
+
+    def _note_parse(self, outcome, recipe: dict) -> None:
+        dry = self.config.dry_run
+        name = outcome.recipe_name
+        counts = outcome.counts()
+        total = sum(counts.values())
+        accepted = counts.get("accepted", 0)
+        self._note("processed", name, f"{'Would parse' if dry else 'Parsed'} {name}: {accepted} of {total} "
+                                      "lines linked")
+        if outcome.review and self.config.review_tag:
+            self._note("review", name, f"{'Would tag' if dry else 'Tagged'} {name} {self.config.review_tag!r}: "
+                                       f"{review_reason(outcome)}")
+        if outcome.created_foods:
+            self._note("foods", name, f"New foods from {name}: {', '.join(outcome.created_foods)}")
+        if not dry:
+            self.state.count("parsed")
+            self.state.count("review", int(outcome.review and bool(self.config.review_tag)))
+            self.state.count("foods", len(outcome.created_foods))
+
+    def _send_notes(self) -> None:
+        notes, self._notes = self._notes, []
+        if not notes:
+            return
+        dry = " (dry run, nothing changed)" if self.config.dry_run else ""
+        groups: dict[str, list[tuple[str, str]]] = {}
+        for event, recipe, line in notes:
+            groups.setdefault(recipe, []).append((event, line))
+
+        def level(items) -> str:
+            return "review" if any(e in ("review", "suggestion") for e, _ in items) else "activity"
+
+        if self.config.notify_grouping == "per-recipe":
+            for recipe, items in groups.items():
+                self.alerts.send(f"Mealie Companion: {recipe}{dry}", "\n".join(l for _, l in items), level(items))
+        else:
+            items = [x for group in groups.values() for x in group]
+            n = len(groups)
+            self.alerts.send(f"Mealie Companion: {n} recipe{'s' if n != 1 else ''}{dry}",
+                             "\n".join(l for _, l in items), level(items))
+
+    def _maybe_summary(self, now: datetime) -> None:
+        """NOTIFY_SUMMARY: once a day at NOTIFY_SUMMARY_TIME (local time)."""
+        if not self.config.notify_summary or not self.state.usable:
+            return
+        local = now.astimezone(self.tz)
+        hh, mm = (int(x) for x in self.config.notify_summary_time.split(":"))
+        due = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        today = local.date().isoformat()
+        last = self.state.summary.get("lastOn")
+        if last is None:  # first start: the first summary comes at the next due time
+            first = today if local >= due else (local - timedelta(days=1)).date().isoformat()
+            self.state.summary_sent(first, reset=False)
+            return
+        if last == today or local < due:
+            return
+        if self.alerts.send(*self._summary_message(), "summary"):
+            self.state.summary_sent(today, reset=True)
+
+    def _summary_message(self) -> tuple[str, str]:
+        c = self.state.summary.get("counts") or {}
+        lines = [f"Since the last summary: {c.get('parsed', 0)} parsed, {c.get('review', 0)} tagged for review, "
+                 f"{c.get('foods', 0)} new foods, {c.get('suggestions', 0)} clean-up suggestions, "
+                 f"{c.get('skipped', 0)} skipped."]
+        waiting = len(self.suggestions.waiting())
+        if waiting:
+            lines.append(f"Waiting for you: {waiting} clean-up suggestion{'s' if waiting != 1 else ''} (see: show).")
+        ai = self._ai_status()
+        if ai["stage"] == "on":
+            lines.append("AI: answering." if ai["answering"] else
+                         f"AI: not answering since {ai['downSince']} ({ai['waiting']} recipes waiting).")
+        elif ai["stage"] != "off":
+            lines.append(f"AI: {ai['stage']}.")
+        trouble = [p.message for p in self.problems.values() if p.level in (HARD, SOFT)]
+        lines.append("Health: problem: " + "; ".join(trouble) if trouble else "Health: no problems.")
+        if self.config.dry_run:
+            lines.append("DRY_RUN is on: nothing was changed in Mealie.")
+        return "Mealie Companion: daily summary", "\n".join(lines)
 
     # --- problems and status ----------------------------------------------------------
 
@@ -583,3 +677,18 @@ def _parse_iso(value: str | None) -> datetime | None:
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+
+
+def container_tz():
+    """The time zone in TZ (Unraid sets it, e.g. America/Chicago); UTC if unset or unknown."""
+    import os
+    from datetime import timezone
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    name = (os.environ.get("TZ") or "").strip()
+    if not name:
+        return timezone.utc
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        log.warning("Unknown time zone TZ=%r; the daily summary uses UTC", name)
+        return timezone.utc

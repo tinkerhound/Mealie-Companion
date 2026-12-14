@@ -28,9 +28,26 @@ from . import __version__
 from .httpclient import BAD_RESPONSE, HttpError, JsonClient
 from .log import route_library_logger
 
-NTFY_PRIORITY = {"hard": 5, "soft": 4, "warning": 3, "resolved": 3}
+NTFY_PRIORITY = {"hard": 5, "soft": 4, "warning": 3, "resolved": 3, "review": 3, "activity": 2, "summary": 2}
 NTFY_TAGS = {"hard": ["rotating_light"], "soft": ["warning"], "warning": ["warning"],
-             "resolved": ["white_check_mark"]}
+             "resolved": ["white_check_mark"], "review": ["mag"], "activity": ["spoon"],
+             "summary": ["calendar"]}
+
+
+def notify_policy(config):
+    """Which events are sent: errors always; others by their switch, else by NOTIFY_LEVEL."""
+    from .config import NOTIFY_EVENTS, NOTIFY_LEVELS
+    rank = NOTIFY_LEVELS.index(config.notify_level)
+
+    def allowed(event: str) -> bool:
+        if event == "errors":
+            return True
+        switch = config.notify_switches.get(event, "auto")
+        if switch != "auto":
+            return switch == "on"
+        return NOTIFY_LEVELS.index(NOTIFY_EVENTS[event]) <= rank
+
+    return allowed
 
 
 class NotifyError(Exception):

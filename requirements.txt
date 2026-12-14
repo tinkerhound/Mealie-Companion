@@ -2,3 +2,5 @@
 # Pure Python; nothing here needs AVX2 or other newer CPU features.
 # Pin the exact version after the first image build (pip freeze), see STATUS.md.
 apprise>=1.6,<2
+# Time zones for NOTIFY_SUMMARY_TIME (the slim image may not include them). Pure Python.
+tzdata>=2024.1

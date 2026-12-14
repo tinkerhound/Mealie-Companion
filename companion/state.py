@@ -30,7 +30,7 @@ WRITE_LOCK_FILE = "write.lock"  # held while a recipe is being changed (service 
 CUTOFF_REQUEST_FILE = "set-cutoff.json"  # left by set-cutoff while the service runs
 STOP_FILE = "writes-stopped.json"  # present while writing is stopped; resume deletes it
 STATE_VERSION = 1
-_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert")
+_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "summary")
 
 # Files that show the data folder has been used before.
 # (Not the lock file: it is created before the state is read.)
@@ -308,3 +308,21 @@ class State:
 
     def set_ai_alert(self, value: dict) -> None:
         self._set("aiAlert", dict(value))
+
+    # --- daily summary: counts since the last one, and the day it was sent --------------
+
+    @property
+    def summary(self) -> dict:
+        return self.data["summary"]
+
+    def count(self, what: str, n: int = 1) -> None:
+        if n:
+            counts = self.data["summary"].setdefault("counts", {})
+            counts[what] = counts.get(what, 0) + n
+            self._dirty = True
+
+    def summary_sent(self, day: str, *, reset: bool) -> None:
+        self.data["summary"]["lastOn"] = day
+        if reset:
+            self.data["summary"]["counts"] = {}
+        self._dirty = True
