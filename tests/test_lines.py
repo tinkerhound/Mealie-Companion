@@ -34,7 +34,9 @@ EGG = food("egg", "eggs")
 TOMATO = food("tomato", "tomatoes")
 LAV_EXTRACT = food("lavender extract")
 BROTH = food("chicken broth")
-CATALOG = Catalog([FLOUR, SUGAR, SALT, EGG, TOMATO, LAV_EXTRACT, BROTH], [CUP, TBSP, TSP, GRAM, CAN])
+BASIL = food("basil")
+BAY_LEAF = food("bay leaf")
+CATALOG = Catalog([FLOUR, SUGAR, SALT, EGG, TOMATO, LAV_EXTRACT, BROTH, BASIL, BAY_LEAF], [CUP, TBSP, TSP, GRAM, CAN])
 
 
 def text_line(note, title=None, **extra):
@@ -234,6 +236,31 @@ class DecideTests(unittest.TestCase):
                 self.assertIsNone(d.create_food)
         low = decide("2 cups blackberries", result(2, CUP, {"name": "blackberries"}, food_conf=0.5), rules)
         self.assertIsNone(low.create_food)
+
+    def test_part_word_links_to_existing_food(self):
+        d = decide("2 large basil leaves", result(2, None, {"name": "basil leaves"}, note="large"),
+                   Rules(create_foods=True))
+        self.assertEqual(d.status, ACCEPTED)
+        self.assertEqual(d.line["food"]["id"], BASIL["id"])
+        self.assertEqual(d.line["note"], "leaves, large")
+        self.assertIsNone(d.create_food)
+
+    def test_part_word_never_creates_food(self):
+        rules = Rules(create_foods=True)
+        for name, text in (("lavender buds", "1 tbsp lavender buds"), ("thyme sprigs", "3 thyme sprigs"),
+                           ("celery stalks", "2 celery stalks")):
+            with self.subTest(name=name):
+                d = decide(text, result(1, None, {"name": name}), rules)
+                self.assertIsNone(d.create_food)
+                self.assertIsNone(d.line["food"])
+                self.assertIn(name, d.line["note"])
+
+    def test_leaves_matches_leaf(self):
+        d = decide("2 bay leaves", result(2, None, {"name": "bay leaves"}), Rules(create_foods=True))
+        self.assertEqual(d.line["food"]["id"], BAY_LEAF["id"])
+        self.assertEqual(d.line["note"], "")
+        self.assertTrue(phrase_in_text("bay leaf", "2 bay leaves"))
+        self.assertTrue(phrase_in_text("loaves", "1 loaf"))
 
     def test_unmatched_food_found_by_alias(self):
         d = decide("2 cups flour", result(2, CUP, {"name": "flour"}), Rules(create_foods=True))

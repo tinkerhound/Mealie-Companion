@@ -53,6 +53,11 @@ def word_variants(word: str) -> set[str]:
         out.add(word[:-2])
     if word.endswith("s") and len(word) > 2:
         out.add(word[:-1])
+    # leaf/leaves, half/halves, loaf/loaves
+    if word.endswith("ves") and len(word) > 4:
+        out.add(word[:-3] + "f")
+    if word.endswith("f") and len(word) > 2:
+        out.add(word[:-1] + "ves")
     return out
 
 

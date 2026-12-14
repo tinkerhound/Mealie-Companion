@@ -17,3 +17,6 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 ### Fixed
 - A new food is not created from names with "dry" or "dried" ("dry lavender buds");
   the name stays in the note instead.
+- "basil leaves" links to an existing food "basil" (the part word goes to the note), and
+  "bay leaves" matches "bay leaf". No new food is created with leaf, sprig, bud, stalk or
+  stem in its name.

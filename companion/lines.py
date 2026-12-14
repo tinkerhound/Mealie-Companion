@@ -40,6 +40,12 @@ PREP_WORDS = frozenset("""
     frozen thawed ripe dry dried about approximately plus more taste needed garnish serving
 """.split())
 
+# Words for a part of a plant. "basil leaves" is the food basil; the part word goes to the
+# note. A new food is never created with one of these in its name.
+PART_WORDS = frozenset("""
+    leaf leaves sprig sprigs bud buds stalk stalks stem stems
+""".split())
+
 NUMBER_WORDS = frozenset("""
     a an one two three four five six seven eight nine ten eleven twelve half quarter dozen
     couple few several
@@ -188,11 +194,26 @@ def _new_food_problem(name: str, text: str, confidence) -> str | None:
         return f"food name {name!r} has digits or punctuation"
     if set(words) & PREP_WORDS:
         return f"food name {name!r} has preparation words"
+    if set(words) & PART_WORDS:
+        return f"food name {name!r} names a part of a plant"
     if len(words) > 4 or len(name) > 40:
         return f"food name {name!r} is too long"
     if not phrase_in_text(name, text):
         return f"food name {name!r} is not in the line"
     return None
+
+
+def _food_without_part_words(name: str, text: str, catalog: Catalog) -> tuple[dict | None, str]:
+    """"basil leaves" -> (the existing food basil, "leaves"), if basil exists and is in the line."""
+    words = normalize(name).split()
+    parts = [w for w in words if w in PART_WORDS]
+    rest = [w for w in words if w not in PART_WORDS]
+    if not parts or not rest:
+        return None, ""
+    food = catalog.find_food_by_name(" ".join(rest))
+    if food is None or not catalog.food_in_text(food, text):
+        return None, ""
+    return food, " ".join(parts)
 
 
 def _join_note(*parts: str | None) -> str:
@@ -262,8 +283,12 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
         else:
             name = (parsed_food.get("name") or "").strip()
             existing = catalog.find_food_by_name(name)
+            base_food, part_words = _food_without_part_words(name, text, catalog)
             if existing and catalog.food_in_text(existing, text):
                 food = existing
+            elif base_food:
+                food = base_food
+                note = _join_note(part_words, note)
             elif name:
                 problem = _new_food_problem(name, text, conf.get("food"))
                 food_conf = conf.get("food")
