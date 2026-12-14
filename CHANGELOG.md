@@ -11,6 +11,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - Commands: `status`, `dry-run`, `process`, `undo`, `eval parse`, `set-cutoff`, `resume`.
 - Container image built by GitHub Actions: `ghcr.io/tinkerhound/mealie-companion`.
 - Unraid template.
+- Optional AI settings (`AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`, `AI_TIMEOUT_SECONDS`) for
+  an OpenAI-compatible server such as a local Ollama. AI off when they are empty. `status`
+  shows whether the AI can be reached. No AI features use them yet.
 - `RANGES` setting for amounts like "4-5 cups": keep as text (default), or use the low,
   middle (rounded or exact) or high amount, with the original range kept in the note and
   the recipe tagged for review.
@@ -25,3 +28,5 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - The check after each save no longer stops writing because Mealie gave the recipe's steps
   new ids (Mealie does this on every save). Step text, titles, times and ingredient links
   are still checked.
+- The report says why a recipe gets the review tag: lines left as text, an amount chosen
+  from a range, or both.

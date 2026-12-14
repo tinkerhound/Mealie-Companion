@@ -159,7 +159,19 @@ def set_cutoff(config: Config, at: str | None, all_recipes: bool, out: TextIO,
 # --- status ---------------------------------------------------------------------------
 
 
-def status(config: Config, out: TextIO, client: MealieClient | None = None) -> int:
+def ai_status(config: Config, ai=None) -> str:
+    """One line about the AI. Never an error: an asleep AI only makes recipes wait."""
+    from .ai import AiClient, AiUnavailable
+    if not config.ai_on:
+        return "off (AI_BASE_URL and AI_MODEL not set); AI-only features are off"
+    ai = ai or AiClient.from_config(config)
+    try:
+        return ai.check()
+    except AiUnavailable as exc:
+        return f"not reachable right now ({exc}); AI work waits, nothing else is affected"
+
+
+def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=None) -> int:
     client = client or client_for(config)
     code = OK
     print(f"Mealie Companion {__version__}", file=out)
@@ -178,6 +190,7 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None) -> i
     except HttpError as exc:
         print(f"  FAILED: {exc}", file=out)
         code = ERROR
+    print(f"  AI:         {ai_status(config, ai)}", file=out)
 
     print("\nService", file=out)
     service = read_status(Path(config.data_dir) / STATUS_FILE)

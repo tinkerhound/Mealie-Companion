@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     if command == "config":
         print(f"Mealie Companion {__version__}: settings are valid")
         for key, value in config.summary().items():
-            print(f"  {key:<15} {value}")
+            print(f"  {key:<19} {value}")
         return 0
     if command == "run":
         return run(config)

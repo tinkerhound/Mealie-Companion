@@ -56,6 +56,16 @@ with a unit round to the nearest quarter (1/4 cup, 1/4 tsp), and to whole number
 
 **Limits:** when you scale a recipe in Mealie, the amount scales but the note does not.
 
+## AI on or AI off
+Companion works fully **without AI**: leave `AI_BASE_URL` and `AI_MODEL` empty.
+Parsing, the review tag, undo, health and alerts don't need it.
+
+Planned AI-only extras (step clean-up, tag suggestions, food matching) need an
+OpenAI-compatible server, such as a local [Ollama](https://ollama.com). Set `AI_BASE_URL`
+(for example `http://192.168.1.20:11434/v1`) and `AI_MODEL`. If the AI is asleep or
+unreachable, AI work simply waits; the container stays healthy and sends no alerts.
+`companion status` shows whether the AI can be reached.
+
 ## How this is built
 AI tools help write the code; I decide what gets built, test it and fix what breaks.
 So far it has passed its automated tests against a simulated Mealie; testing on a real

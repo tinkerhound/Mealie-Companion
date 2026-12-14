@@ -1,8 +1,12 @@
 """Settings, read from environment variables.
 
 Every problem is collected and reported together, so a user fixing their compose file
-sees all mistakes at once. Secret values (the token, the notify URL) never appear in
-error messages, ``repr`` or the startup summary.
+sees all mistakes at once. Secret values (the token, the notify URL, the AI key) never
+appear in error messages, ``repr`` or the startup summary.
+
+AI on / AI off: the AI is on when ``AI_BASE_URL`` and ``AI_MODEL`` are both set, and off
+when neither is. Without AI, everything except the AI-only features (clean-up, later AI
+tags and AI food matching) works the same.
 """
 
 from __future__ import annotations
@@ -48,10 +52,21 @@ class Config:
     notify_url: str = field(default="", repr=False)
     data_dir: Path = Path("/data")
     log_level: str = "INFO"
+    cleanup: bool = False
+    ai_base_url: str = ""
+    ai_model: str = ""
+    ai_api_key: str = field(default="", repr=False)
+    ai_key_source: str = ""
+    ai_timeout_seconds: int = 180
+
+    @property
+    def ai_on(self) -> bool:
+        """True when an AI endpoint is set up (AI_BASE_URL and AI_MODEL)."""
+        return bool(self.ai_base_url and self.ai_model)
 
     def secrets(self) -> list[str]:
         """Values that must never be logged."""
-        return [s for s in (self.token, self.notify_url) if s]
+        return [s for s in (self.token, self.notify_url, self.ai_api_key) if s]
 
     def summary(self) -> dict[str, str]:
         """Safe description for the startup log and the `config` command."""
@@ -75,6 +90,10 @@ class Config:
             "NOTIFY_URL": notify,
             "DATA_DIR": str(self.data_dir),
             "LOG_LEVEL": self.log_level,
+            "AI": f"on ({self.ai_model} at {self.ai_base_url})" if self.ai_on else "off",
+            "AI_API_KEY": f"set, from {self.ai_key_source}" if self.ai_api_key else "(none)",
+            "AI_TIMEOUT_SECONDS": str(self.ai_timeout_seconds),
+            "CLEANUP": str(self.cleanup).lower(),
         }
 
 
@@ -115,18 +134,36 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         problems.append(f"{name} must be true or false, got {raw!r}")
         return default
 
+    def read_secret_file(name: str, path: str) -> str:
+        try:
+            value = Path(path).read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            problems.append(f"{name} {path} does not exist")
+        except PermissionError:
+            problems.append(f"{name} {path} cannot be read (check owner and permissions)")
+        except (OSError, UnicodeDecodeError) as exc:
+            problems.append(f"{name} {path} cannot be read ({type(exc).__name__})")
+        else:
+            if not value:
+                problems.append(f"{name} {path} is empty")
+            return value
+        return ""
+
+    def check_base_url(name: str, value: str) -> str:
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            problems.append(f"{name} must start with http:// or https:// and name a host, got {value!r}")
+        elif parts.query or parts.fragment:
+            problems.append(f"{name} must not contain ? or #")
+        return value.rstrip("/")
+
     # Mealie URL
     url = get("MEALIE_URL")
     if url is None:
         problems.append("MEALIE_URL is required (for example http://192.168.1.10:9925)")
         url = ""
     else:
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            problems.append(f"MEALIE_URL must start with http:// or https:// and name a host, got {url!r}")
-        elif parts.query or parts.fragment:
-            problems.append("MEALIE_URL must not contain ? or #")
-        url = url.rstrip("/")
+        url = check_base_url("MEALIE_URL", url)
         if url.endswith("/api"):
             problems.append("MEALIE_URL is the base address, without /api at the end")
 
@@ -139,17 +176,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         problems.append("Set MEALIE_TOKEN or MEALIE_TOKEN_FILE, not both")
     elif token_file:
         token_source = f"MEALIE_TOKEN_FILE ({token_file})"
-        try:
-            token = Path(token_file).read_text(encoding="utf-8").strip()
-        except FileNotFoundError:
-            problems.append(f"MEALIE_TOKEN_FILE {token_file} does not exist")
-        except PermissionError:
-            problems.append(f"MEALIE_TOKEN_FILE {token_file} cannot be read (check owner and permissions)")
-        except (OSError, UnicodeDecodeError) as exc:
-            problems.append(f"MEALIE_TOKEN_FILE {token_file} cannot be read ({type(exc).__name__})")
-        else:
-            if not token:
-                problems.append(f"MEALIE_TOKEN_FILE {token_file} is empty")
+        token = read_secret_file("MEALIE_TOKEN_FILE", token_file)
     elif direct:
         token = direct
     else:
@@ -197,6 +224,38 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
 
     data_dir = Path(get("DATA_DIR") or "/data")
 
+    # AI (optional). Both AI_BASE_URL and AI_MODEL, or neither.
+    ai_url = get("AI_BASE_URL") or ""
+    ai_model = get("AI_MODEL") or ""
+    if ai_url:
+        ai_url = check_base_url("AI_BASE_URL", ai_url)
+        if ai_url.endswith("/chat/completions"):
+            problems.append("AI_BASE_URL is the base address (for example http://host:11434/v1), "
+                            "without /chat/completions")
+    if ai_url and not ai_model:
+        problems.append("AI_MODEL is required when AI_BASE_URL is set (for example qwen3:8b)")
+    if ai_model and not ai_url:
+        problems.append("AI_BASE_URL is required when AI_MODEL is set (for example http://192.168.1.20:11434/v1)")
+    ai_key = ""
+    ai_key_source = ""
+    key_direct = get("AI_API_KEY")
+    key_file = get("AI_API_KEY_FILE")
+    if key_direct and key_file:
+        problems.append("Set AI_API_KEY or AI_API_KEY_FILE, not both")
+    elif key_file:
+        ai_key_source = f"AI_API_KEY_FILE ({key_file})"
+        ai_key = read_secret_file("AI_API_KEY_FILE", key_file)
+    elif key_direct:
+        ai_key, ai_key_source = key_direct, "AI_API_KEY"
+    if ai_key and any(c.isspace() for c in ai_key):
+        problems.append(f"The AI key from {ai_key_source} contains spaces or line breaks; it should be one line")
+    if ai_key and not ai_url:
+        problems.append("AI_API_KEY is set but AI_BASE_URL is not; set up the AI or remove the key")
+    ai_timeout = as_int("AI_TIMEOUT_SECONDS", 180, 10)
+    cleanup = as_bool("CLEANUP", False)
+    if cleanup and not (ai_url and ai_model):
+        problems.append("CLEANUP=true needs the AI: set AI_BASE_URL and AI_MODEL, or set CLEANUP=false")
+
     config = Config(
         mealie_url=url,
         token=token,
@@ -214,6 +273,12 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         notify_url=notify_url,
         data_dir=data_dir,
         log_level=log_level,
+        cleanup=cleanup,
+        ai_base_url=ai_url,
+        ai_model=ai_model,
+        ai_api_key=ai_key,
+        ai_key_source=ai_key_source,
+        ai_timeout_seconds=ai_timeout,
     )
     if problems:
         raise ConfigError(problems)
