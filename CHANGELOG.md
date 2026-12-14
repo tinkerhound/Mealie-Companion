@@ -25,6 +25,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   middle (rounded or exact) or high amount, with the original range kept in the note and
   the recipe tagged for review.
 ### Fixed
+- Clean-up checks now read numbers that touch letters ("375F", "9x13"), so a rewritten
+  temperature is no longer rejected and a changed pan size is caught.
 - A new food is not created from names with "dry" or "dried" ("dry lavender buds");
   the name stays in the note instead.
 - "basil leaves" links to an existing food "basil" (the part word goes to the note), and

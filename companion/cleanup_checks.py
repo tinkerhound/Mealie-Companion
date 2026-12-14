@@ -69,7 +69,8 @@ TIME_UNITS = {"second": "s", "seconds": "s", "sec": "s", "secs": "s", "s": "s",
 _TIME_RE = re.compile(rf"\b({_RANGE})\s*({'|'.join(sorted(TIME_UNITS, key=len, reverse=True))})\b", re.I)
 _TEMP_STRICT = re.compile(rf"\b({_RANGE})\s*(?:(°|º)\s*([fc])?|degrees?\s*([fc]|fahrenheit|celsius)?|([fc]))\b",
                           re.I)
-_NUMBER_RE = re.compile(rf"(?<![\w.])({_NUM}(?:\s+\d+\s*/\s*\d+)?)(?![\w])|\b({_NUMWORD})\b", re.I)
+# Digits may touch letters ("375F", "9x13", "8x8-inch"): those numbers count too.
+_NUMBER_RE = re.compile(rf"(?<![\d.,/])({_NUM}(?:\s+\d+\s*/\s*\d+)?)(?![\d])|\b({_NUMWORD})\b", re.I)
 MEASURE_UNITS = {
     "cup": "cup", "cups": "cup", "c": "cup",
     "tablespoon": "tbsp", "tablespoons": "tbsp", "tbsp": "tbsp", "tbs": "tbsp", "tbl": "tbsp", "T": "tbsp",
@@ -400,7 +401,11 @@ def _added_amounts(original_steps: list[dict], new: list[dict], foods: list[str]
         for key, (written, end) in _step_amounts(text).items():
             if key in had:
                 continue
-            food = _food_after(text[end:end + 60].lower(), names)
+            rest = text[end:end + 60]
+            food = _food_after(rest.lower(), names)
+            if not food:  # unlinked ingredient lines: show the next words instead
+                m = re.match(r"\s*((?:of\s+)?(?:the\s+)?[\w'-]+(?:\s+[\w'-]+)?)", rest)
+                food = m.group(1) if m else ""
             out.append(f"step {i}: amount added to the step text: {written}" + (f" {food}" if food else "")
                        + " (step text does not scale when you change the servings)")
     return out

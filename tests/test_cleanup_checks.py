@@ -300,3 +300,30 @@ class AddedAmountWarningTests(unittest.TestCase):
         r = self.check("In a pitcher, combine the syrup, lemon juice and water. Stir.",
                        "Melt the butter for about 1 1/2 to 2 minutes. Have 2 cups flour ready.", "Add the flour.")
         self.assertEqual([w[:7] for w in r.warnings], ["step 2:"])
+
+
+class GluedNumberTests(unittest.TestCase):
+    """Numbers touching letters ("375F", "9x13") count like any other number."""
+
+    def run_check(self, old, new):
+        reply = {"steps": [{"text": new, "from": [1]}], "additions": []}
+        return check_suggestion([step(old)], [], reply).problems
+
+    def test_numbers_touching_letters(self):
+        self.assertEqual(numbers("Preheat oven 375F"), {Fraction(375)})
+        self.assertEqual(numbers("In a 9x13 dish"), {Fraction(9), Fraction(13)})
+
+    def test_glued_temperature_rewritten_is_fine(self):
+        self.assertEqual(self.run_check("Preheat oven 375F", "Preheat the oven to 375°F."), [])
+
+    def test_changed_pan_size_is_caught(self):
+        self.assertIn("numbers not in the recipe: 12", self.run_check("Use a 9x13 dish.", "Use a 9x12 dish."))
+
+
+class AddedAmountTextLineTests(unittest.TestCase):
+    def test_warning_names_the_next_words_for_unlinked_lines(self):
+        ings = [{"quantity": None, "unit": None, "food": None, "note": "1/2 cup water", "originalText": "1/2 cup water"}]
+        reply = {"steps": [{"text": "Combine the berries and 1/2 cup water.", "from": [1]}], "additions": []}
+        r = check_suggestion([step("Combine the berries and water.")], ings, reply)
+        self.assertEqual(r.problems, [])
+        self.assertTrue(r.warnings[0].startswith("step 1: amount added to the step text: 1/2 cup water"), r.warnings)
