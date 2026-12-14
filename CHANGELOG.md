@@ -14,3 +14,6 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - `RANGES` setting for amounts like "4-5 cups": keep as text (default), or use the low,
   middle (rounded or exact) or high amount, with the original range kept in the note and
   the recipe tagged for review.
+### Fixed
+- A new food is not created from names with "dry" or "dried" ("dry lavender buds");
+  the name stays in the note instead.

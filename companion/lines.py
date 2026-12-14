@@ -37,7 +37,7 @@ PREP_WORDS = frozenset("""
     halved quartered cubed julienned trimmed rinsed drained softened melted beaten whisked
     sifted packed heaping level divided optional fresh freshly finely roughly coarsely thinly
     thickly large small medium extra cold warm hot room temperature cooked uncooked toasted
-    frozen thawed ripe about approximately plus more taste needed garnish serving
+    frozen thawed ripe dry dried about approximately plus more taste needed garnish serving
 """.split())
 
 NUMBER_WORDS = frozenset("""

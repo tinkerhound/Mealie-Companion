@@ -226,7 +226,9 @@ class DecideTests(unittest.TestCase):
     def test_new_food_refused_for_bad_names(self):
         rules = Rules(create_foods=True)
         for name, text in (("chopped onion", "1 chopped onion"), ("14 oz tomatoes", "1 can 14 oz tomatoes"),
-                           ("basil", "2 tbsp parsley")):
+                           ("basil", "2 tbsp parsley"),
+                           ("dry lavender buds", "1 tablespoon (2 g) dry lavender buds"),
+                           ("dried oregano", "1 tsp dried oregano")):
             with self.subTest(name=name):
                 d = decide(text, result(1, None, {"name": name}), rules)
                 self.assertIsNone(d.create_food)
