@@ -4,7 +4,8 @@ import uuid
 
 from companion.catalog import Catalog, normalize, phrase_in_text
 from companion.lines import (ACCEPTED, REJECTED, SKIPPED, UNCHANGED, BuildError, Decision, Pick, Rules,
-                             build_ingredients, decide_line, decide_lines, is_range, needs_parsing,
+                             build_ingredients, choose_range_amount, decide_line, decide_lines, is_range,
+                             needs_parsing, range_amounts,
                              needs_review, select_lines)
 
 
@@ -141,6 +142,51 @@ class DecideTests(unittest.TestCase):
         for text in ("1 (14-oz) can tomatoes", "9x13 pan", "1 1/2 cups flour", "2 eggs, beaten"):
             with self.subTest(text=text):
                 self.assertFalse(is_range(text))
+
+    def test_range_amounts(self):
+        self.assertEqual(range_amounts("4-5 cups water"), (4, 5, "4-5"))
+        self.assertEqual(range_amounts("1 to 2 tsp salt"), (1, 2, "1 to 2"))
+        self.assertEqual(range_amounts("½-1 cup sugar"), (0.5, 1, "½-1"))
+        self.assertEqual(range_amounts("1/2 - 3/4 cup sugar"), (0.5, 0.75, "1/2 - 3/4"))
+        self.assertEqual(range_amounts("1 1/2-2 cups flour"), (1.5, 2, "1 1/2-2"))
+        self.assertEqual(range_amounts("2,5-3 dl milk"), (2.5, 3, "2,5-3"))
+        self.assertIsNone(range_amounts("5-4 cups"))  # not a real range
+        self.assertIsNone(range_amounts("2 cups flour"))
+
+    def test_choose_range_amount(self):
+        self.assertEqual(choose_range_amount(4, 5, "low", True), 4)
+        self.assertEqual(choose_range_amount(4, 5, "high", True), 5)
+        self.assertEqual(choose_range_amount(4, 5, "middle", True), 4.5)
+        self.assertEqual(choose_range_amount(1, 2, "middle", True), 1.5)
+        self.assertEqual(choose_range_amount(0.5, 0.75, "middle", True), 0.75)  # 0.625 -> nearest 1/4
+        self.assertEqual(choose_range_amount(0.5, 0.75, "middle-exact", True), 0.625)
+        self.assertEqual(choose_range_amount(2, 3, "middle", False), 3)  # whole items, half rounds up
+        self.assertEqual(choose_range_amount(2, 3, "middle-exact", False), 2.5)
+        self.assertEqual(choose_range_amount(946, 1183, "middle", True), 1065)  # 1064.5 rounds up
+        # too small to round to 1/4: falls back to the low amount, never 0
+        self.assertEqual(choose_range_amount(0.0625, 0.125, "middle", True), 0.0625)
+
+    def test_range_modes_in_decisions(self):
+        text = "4-5 cups (946-1183 ml) water"
+        res = result(4, CUP, None, note="(946-1183 ml)")
+        self.assertEqual(decide(text, res).status, REJECTED)  # default: text
+        for mode, qty in (("low", 4), ("middle", 4.5), ("middle-exact", 4.5), ("high", 5)):
+            with self.subTest(mode=mode):
+                d = decide(text, res, Rules(ranges=mode))
+                self.assertEqual(d.status, ACCEPTED)
+                self.assertEqual(d.line["quantity"], qty)
+                self.assertEqual(d.line["unit"]["id"], CUP["id"])
+                self.assertTrue(d.line["note"].startswith("recipe says 4-5 cups"))
+                self.assertIn("(946-1183 ml)", d.line["note"])
+                self.assertTrue(d.review)
+                self.assertTrue(needs_review([d]))
+        eggs = decide("2-3 eggs", result(2, None, EGG), Rules(ranges="middle"))
+        self.assertEqual((eggs.status, eggs.line["quantity"]), (ACCEPTED, 3))
+        self.assertEqual(eggs.line["food"]["id"], EGG["id"])
+        self.assertTrue(eggs.line["note"].startswith("recipe says 2-3"))
+        plain = decide("2 cups flour", result(2, CUP, FLOUR), Rules(ranges="middle"))
+        self.assertFalse(plain.review)
+        self.assertFalse(needs_review([plain]))
 
     def test_unit_must_be_known_and_in_text(self):
         self.assertIn("never created", decide("2 knobs butter", result(2, {"name": "knob"}, None)).reason)

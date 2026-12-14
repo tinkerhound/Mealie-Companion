@@ -37,7 +37,7 @@ def client_for(config: Config) -> MealieClient:
 
 
 def settings_for(config: Config, *, dry_run: bool | None = None, parser: str | None = None) -> ParseSettings:
-    return ParseSettings(parser=parser or config.parser, rules=Rules(config.min_confidence, config.create_foods),
+    return ParseSettings(parser=parser or config.parser, rules=Rules(config.min_confidence, config.create_foods, config.ranges),
                          review_tag=config.review_tag, dry_run=config.dry_run if dry_run is None else dry_run)
 
 

@@ -35,6 +35,27 @@ curl -o /boot/config/plugins/dockerMan/templates-user/my-mealie-companion.xml ht
 ```
 A Community Applications listing is planned.
 
+## Ingredient ranges
+Mealie stores one amount per ingredient, so a line like "4-5 cups water" cannot be saved as
+a range. The `RANGES` setting decides what happens:
+
+| `RANGES` | "4-5 cups water" becomes | "2-3 eggs" becomes |
+|---|---|---|
+| `text` (default) | left exactly as written, recipe tagged for review | left as written |
+| `low` | 4 cups water | 2 eggs |
+| `middle` | 4.5 cups water (rounded) | 3 eggs (rounded) |
+| `middle-exact` | 4.5 cups water (not rounded) | 2.5 eggs |
+| `high` | 5 cups water | 3 eggs |
+
+With any setting except `text`, the note keeps what the recipe said (for example
+"recipe says 4-5 cups"), and the recipe gets the **Needs review** tag so you can check it.
+
+**Rounding (`middle`):** items without a unit (eggs, lemons) round to whole numbers; amounts
+with a unit round to the nearest quarter (1/4 cup, 1/4 tsp), and to whole numbers from 10 up
+(grams, ml). Halves round up. A rounded amount never falls outside the range.
+
+**Limits:** when you scale a recipe in Mealie, the amount scales but the note does not.
+
 ## How this is built
 AI tools help write the code; I decide what gets built, test it and fix what breaks.
 So far it has passed its automated tests against a simulated Mealie; testing on a real

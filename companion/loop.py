@@ -87,7 +87,7 @@ class Companion:
         self.state = State.load(self.data_dir)
         self.alerts = Alerts(notifier, self.state.alerted, log)
         self.settings = ParseSettings(parser=config.parser,
-                                      rules=Rules(config.min_confidence, config.create_foods),
+                                      rules=Rules(config.min_confidence, config.create_foods, config.ranges),
                                       review_tag=config.review_tag, dry_run=config.dry_run)
         self.problems: dict[str, Problem] = {}
         self.started_at = now()

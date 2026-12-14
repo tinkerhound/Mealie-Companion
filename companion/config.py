@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Mapping
 from urllib.parse import urlsplit
 
+from .lines import RANGE_MODES
+
 PARSERS = ("nlp", "brute", "openai")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
@@ -39,6 +41,7 @@ class Config:
     parser: str = "nlp"
     min_confidence: float = 0.85
     create_foods: bool = False
+    ranges: str = "text"
     review_tag: str = "Needs review"
     backfill: bool = False
     dry_run: bool = False
@@ -65,6 +68,7 @@ class Config:
             "PARSER": self.parser,
             "MIN_CONFIDENCE": str(self.min_confidence),
             "CREATE_FOODS": str(self.create_foods).lower(),
+            "RANGES": self.ranges,
             "REVIEW_TAG": self.review_tag or "(off)",
             "BACKFILL": str(self.backfill).lower(),
             "DRY_RUN": str(self.dry_run).lower(),
@@ -174,6 +178,11 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
             if not 0 < min_conf <= 1:
                 problems.append(f"MIN_CONFIDENCE must be above 0 and at most 1, got {min_conf}")
 
+    ranges = (get("RANGES") or "text").lower()
+    if ranges not in RANGE_MODES:
+        problems.append(f"RANGES must be one of {', '.join(RANGE_MODES)}, got {ranges!r}")
+        ranges = "text"
+
     # REVIEW_TAG: unset means the default; set to empty means off.
     review_tag = env.get("REVIEW_TAG")
     review_tag = "Needs review" if review_tag is None else review_tag.strip()
@@ -198,6 +207,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         parser=parser,
         min_confidence=min_conf,
         create_foods=as_bool("CREATE_FOODS", False),
+        ranges=ranges,
         review_tag=review_tag,
         backfill=as_bool("BACKFILL", False),
         dry_run=as_bool("DRY_RUN", False),

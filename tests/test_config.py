@@ -76,6 +76,14 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(problems({**BASE, "STALE_SECONDS": "100", "POLL_SECONDS": "120"}))
         self.assertEqual(load_config({**BASE, "MIN_CONFIDENCE": "0.9"}).min_confidence, 0.9)
 
+    def test_ranges_setting(self):
+        self.assertEqual(load_config(BASE).ranges, "text")
+        for mode in ("text", "low", "middle", "middle-exact", "high", "MIDDLE"):
+            with self.subTest(mode=mode):
+                self.assertEqual(load_config({**BASE, "RANGES": mode}).ranges, mode.lower())
+        self.assertTrue(problems({**BASE, "RANGES": "average"}))
+        self.assertEqual(load_config({**BASE, "RANGES": "middle"}).summary()["RANGES"], "middle")
+
     def test_parser_case_insensitive(self):
         self.assertEqual(load_config({**BASE, "PARSER": "OpenAI"}).parser, "openai")
 

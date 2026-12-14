@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from .catalog import FRACTIONS, Catalog, normalize, phrase_in_text
@@ -46,6 +47,12 @@ NUMBER_WORDS = frozenset("""
 
 _NUMBER = r"(?:\d+(?:[.,/]\d+)?|[" + FRACTIONS + r"])"
 _RANGE = re.compile(_NUMBER + r"\s*(?:-|–|—|to|or)\s*" + _NUMBER, re.IGNORECASE)
+# Same, with groups: optional whole number before a fraction ("1 1/2-2"), low, high.
+_RANGE_PARTS = re.compile(r"(?:(\d+)\s+(?=\d+/\d+|[" + FRACTIONS + r"]))?(" + _NUMBER + r")\s*(?:-|–|—|to|or)\s*("
+                          + _NUMBER + r")", re.IGNORECASE)
+
+# What to do with an amount like "4-5 cups" (Mealie stores only one number).
+RANGE_MODES = ("text", "low", "middle", "middle-exact", "high")
 _HAS_NUMBER = re.compile(r"[\d" + FRACTIONS + r"]")
 
 
@@ -53,6 +60,7 @@ _HAS_NUMBER = re.compile(r"[\d" + FRACTIONS + r"]")
 class Rules:
     min_confidence: float = 0.85
     create_foods: bool = False
+    ranges: str = "text"  # one of RANGE_MODES
 
 
 @dataclass
@@ -71,6 +79,7 @@ class Decision:
     create_food: str | None = None  # food name to create before saving
     fallback_line: dict | None = None  # line to use if creating the food fails
     parsed: dict | None = field(default=None, repr=False)
+    review: bool = False  # accepted, but the recipe still gets the review tag (an amount was chosen)
 
 
 # --- choosing lines ------------------------------------------------------------------
@@ -109,6 +118,51 @@ def needs_parsing(lines: list[dict]) -> bool:
 
 def is_range(text: str) -> bool:
     return _RANGE.search(text) is not None
+
+
+def _number(token: str) -> float:
+    if token in FRACTIONS:
+        return unicodedata.numeric(token)
+    if "/" in token:
+        top, bottom = token.split("/")
+        return int(top) / int(bottom)
+    return float(token.replace(",", "."))
+
+
+def range_amounts(text: str) -> tuple[float, float, str] | None:
+    """(low, high, the range as written) for the first range in the line, or None."""
+    m = _RANGE_PARTS.search(text)
+    if not m:
+        return None
+    try:
+        low = _number(m.group(2)) + (int(m.group(1)) if m.group(1) else 0)
+        high = _number(m.group(3))
+    except (ValueError, ZeroDivisionError):
+        return None
+    if m.group(1) and high < low:  # "1 1/2-2": the whole number belongs to both ends
+        high += int(m.group(1))
+    if high <= low:
+        return None
+    return low, high, m.group(0).strip()
+
+
+def _round_kitchen(value: float, has_unit: bool) -> float:
+    """Round to steps a cook can measure: whole items, 1/4 of a unit, whole units from 10 up."""
+    if not has_unit or value >= 10:
+        return float(int(value + 0.5))  # half rounds up: 2.5 eggs -> 3
+    return int(value * 4 + 0.5) / 4  # half rounds up: 0.625 -> 0.75
+
+
+def choose_range_amount(low: float, high: float, mode: str, has_unit: bool) -> float:
+    if mode == "low":
+        return low
+    if mode == "high":
+        return high
+    middle = (low + high) / 2
+    if mode == "middle-exact":
+        return round(middle, 4)
+    # Rounding must not leave the range ("1/16-1/8 tsp" would round to 0).
+    return min(max(_round_kitchen(middle, has_unit), low), high)
 
 
 def _quantity_problem(text: str, qty) -> str | None:
@@ -158,7 +212,8 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
     if average < rules.min_confidence:
         d.reason = f"confidence {average:.2f} is below {rules.min_confidence:.2f}"
         return d
-    if is_range(text):
+    in_range = range_amounts(text) if is_range(text) else None
+    if is_range(text) and (rules.ranges == "text" or in_range is None):
         d.reason = "amount is a range; Mealie would keep only the low number"
         return d
     problem = _quantity_problem(text, ing.get("quantity"))
@@ -180,6 +235,14 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
 
     note = (ing.get("note") or "").strip()
     qty = ing.get("quantity") or 0
+    if in_range:
+        low, high, written = in_range
+        qty = choose_range_amount(low, high, rules.ranges, has_unit=unit is not None)
+        unit_word = ""
+        if unit:
+            unit_word = (unit.get("pluralName") or unit.get("name") or "") if high > 1 else unit.get("name") or ""
+        note = _join_note(f"recipe says {written} {unit_word}".strip(), note)
+        d.review = True
 
     # food
     food = None
@@ -237,6 +300,8 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
 
     d.status, d.line = ACCEPTED, base
     d.reason = "food name kept in the note" if note_food else "ok"
+    if in_range:
+        d.reason = f"range {in_range[2]}: used {qty:g} ({rules.ranges}); recipe gets the review tag"
     return d
 
 
@@ -313,4 +378,4 @@ def build_ingredients(old_lines: list[dict], decisions: list[Decision], catalog:
 
 
 def needs_review(decisions: list[Decision]) -> bool:
-    return any(d.status == REJECTED for d in decisions)
+    return any(d.status == REJECTED or (d.status == ACCEPTED and d.review) for d in decisions)

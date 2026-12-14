@@ -11,3 +11,6 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - Commands: `status`, `dry-run`, `process`, `undo`, `eval parse`, `set-cutoff`, `resume`.
 - Container image built by GitHub Actions: `ghcr.io/tinkerhound/mealie-companion`.
 - Unraid template.
+- `RANGES` setting for amounts like "4-5 cups": keep as text (default), or use the low,
+  middle (rounded or exact) or high amount, with the original range kept in the note and
+  the recipe tagged for review.
