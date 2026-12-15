@@ -67,6 +67,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   `tags reject <name>` to keep one. `undo` makes a deleted tag again when a recipe needs it.
 - `NOTIFY_TAGS`: a message when new or unused tags wait for you, or were deleted (`review`
   level). `status` and the daily summary count them too.
+- `waiting` command: everything that needs your OK in one list, with the command to say yes
+  or no to each.
+- `history` command: what Companion changed, newest first, for all recipes or one
+  (`history <slug>`, `--limit`), with the tags put on or taken off and the `undo` command.
 ### Changed (dev)
 - New, simpler icon: the chef robot alone, with the Mealie logo on its hat.
 ### Fixed (dev)

@@ -17,11 +17,11 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
-from .store import PENDING, UNDONE, WRITTEN, SnapshotStore, read_json, utc_now
+from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, read_json, utc_now
 
 ACTIVITY_FILE = "activity.jsonl"
 MAX_BYTES = 2_000_000  # then activity.jsonl becomes activity.1.jsonl (one old file kept)
@@ -96,13 +96,15 @@ class Change:
     feature: str  # parse, cleanup, undo ...
     status: str  # pending, written, failed, undone
     undo_next: bool  # True for the change ``undo <slug>`` would revert now
+    detail: str = ""  # tags and categories put on or taken off: "+Main, -Coal"
+    undoes: str = ""  # for an undo: the feature it took back
 
     def to_data(self) -> dict:
         return dict(self.__dict__)
 
 
-def recipe_changes(data_dir: Path, limit: int = 100) -> list[Change]:
-    """Recipe changes across all recipes, newest first.
+def recipe_changes(data_dir: Path, limit: int | None = 100) -> list[Change]:
+    """Recipe changes across all recipes, newest first (``limit`` None: all of them).
 
     ``undo_next`` marks, per recipe, the newest written change that is not itself an undo:
     the one the undo command takes back first. (A pending change whose result is unknown is
@@ -134,6 +136,8 @@ def recipe_changes(data_dir: Path, limit: int = 100) -> list[Change]:
                 feature=snap.get("feature", ""),
                 status=snap.get("status", ""),
                 undo_next=next_,
+                detail=_tag_changes(snap),
+                undoes=_feature_of(snap.get("undoes") or ""),
             ))
         changes += rows
     changes.sort(key=lambda c: c.at, reverse=True)
@@ -149,6 +153,96 @@ def _stamp(file_name: str) -> str:
         return raw
 
 
+def _feature_of(file_name: str) -> str:
+    """The feature in a snapshot file name (...Z-tidy.json, or ...Z-1-tidy.json)."""
+    return file_name.removesuffix(".json").rsplit("-", 1)[-1] if file_name else ""
+
+
+def _tag_changes(snap: dict) -> str:
+    """Categories and tags a change put on (+) or took off (-)."""
+    old, sent = snap.get("old") or {}, snap.get("sent") or {}
+    out = []
+    for key in ("recipeCategory", "tags"):
+        if key not in sent:
+            continue
+        before, after = ([x.get("name") or "?" for x in side.get(key) or []] for side in (old, sent))
+        out += [f"+{n}" for n in after if n not in before] + [f"-{n}" for n in before if n not in after]
+    return ", ".join(out)
+
+
+# --- in words, for the history command ------------------------------------------------------
+
+FEATURE_WORDS = {"parse": "ingredients parsed", "cleanup": "steps made clearer", "tags": "tagged",
+                 "tidy": "tags tidied"}
+STATUS_WORDS = {UNDONE: "undone since", FAILED: "failed, nothing changed", PENDING: "result unknown"}
+
+
+def describe_change(c: Change) -> str:
+    """One line. Ends with the undo command when that would take back exactly this change."""
+    what = FEATURE_WORDS.get(c.feature, c.feature)
+    if c.feature == "undo":
+        what = f"undo of: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undo"
+    line = f"{c.name or c.slug}: {what}"
+    if c.detail:
+        line += f" ({c.detail})"
+    if c.status in STATUS_WORDS:
+        line += f" [{STATUS_WORDS[c.status]}]"
+    if c.undo_next:
+        line += f"   undo {c.slug}"
+    return line
+
+
+def describe_event(e: dict) -> str:
+    kind, item = e.get("kind", ""), f"{e.get('nameKind') or 'tag'} {e.get('name', '')}"
+    if kind == TAG_CREATED:
+        return f"Created the {item}" + (f" for {e['recipe']}" if e.get("recipe") else "")
+    if kind == TAG_DELETED:
+        return f"Deleted the unused {item} from Mealie" + (f" ({e['reason']})" if e.get("reason") else "")
+    if kind == NAME_APPROVED:
+        n = len(e.get("written") or [])
+        return f"You approved the new {item}" + (f" (written to {n} recipe{'s' if n != 1 else ''})" if n else "")
+    if kind == NAME_REJECTED:
+        return f"You rejected the new {item}"
+    if kind == DELETE_REJECTED:
+        return f"You kept the unused {item}"
+    if kind == TAGS_SORTED:
+        return (f"Sorted the existing tags into tags.yml ({e.get('keep', 0)} keep, {e.get('merge', 0)} merge, "
+                f"{e.get('remove', 0)} remove)")
+    return f"{kind}: {e['name']}" if e.get("name") else kind
+
+
+def when(at: str) -> datetime | None:
+    """A stored time as a UTC-aware datetime; None if it can't be read."""
+    try:
+        t = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def show_time(at: str, tz: tzinfo = timezone.utc) -> str:
+    t = when(at)
+    return t.astimezone(tz).strftime("%Y-%m-%d %H:%M") if t else (at or "unknown time")
+
+
+def timeline(data_dir: Path, *, slug: str | None = None, limit: int = 20) -> tuple[list[tuple[str, str]], int]:
+    """Recipe changes and other events together, newest first: ([(time, text)], how many in all).
+
+    With ``slug``: only that recipe's changes, also those from before it was renamed.
+    """
+    changes = recipe_changes(data_dir, limit=None)
+    events: list[dict] = []
+    if slug:
+        ids = {c.recipe_id for c in changes if c.slug == slug}
+        changes = [c for c in changes if c.recipe_id in ids]
+    else:
+        events = ActivityLog(data_dir).recent(limit=100_000)
+    rows = [(c.at, describe_change(c)) for c in changes] + [(e.get("at", ""), describe_event(e)) for e in events]
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    rows.sort(key=lambda r: when(r[0]) or oldest, reverse=True)
+    return rows[:limit], len(rows)
+
+
 def snapshot(data_dir: Path, change_id: str) -> dict:
     """The full snapshot behind a Change id (for a details view)."""
     recipe_id, _, name = change_id.partition("/")
@@ -159,4 +253,5 @@ def snapshot(data_dir: Path, change_id: str) -> dict:
     return read_json(path)
 
 
-__all__ = ["ActivityLog", "Change", "recipe_changes", "snapshot", "KINDS", "PENDING", "UNDONE", "WRITTEN"]
+__all__ = ["ActivityLog", "Change", "recipe_changes", "snapshot", "timeline", "describe_change", "describe_event",
+           "show_time", "KINDS", "PENDING", "UNDONE", "WRITTEN"]

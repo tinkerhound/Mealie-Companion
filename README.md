@@ -234,6 +234,19 @@ If you later `undo` a recipe that had a deleted tag, Companion makes the tag aga
 approve, check that no Mealie cookbook or meal plan rule filters on an old tag: Companion
 does not look at those.
 
+## What is waiting, and what was changed
+```bash
+docker exec mealie-companion companion waiting              # everything that needs your OK
+docker exec mealie-companion companion history              # the last 20 changes, newest first
+docker exec mealie-companion companion history <slug>       # one recipe
+docker exec mealie-companion companion history --limit 100  # further back
+```
+`waiting` puts clean-up suggestions, tag suggestions, new names and unused tags in one list,
+each with the command to say yes or no. `history` shows every recipe change, with the tags it
+put on or took off, and other events such as a tag deleted from Mealie. Where a line ends with
+`undo <slug>`, that command takes back that change. Both only read Companion's own files, so
+they change nothing and work while Mealie is down. Times are in the container's time zone (`TZ`).
+
 ## Notifications
 Set `NOTIFY_URL` to get messages: ntfy (`ntfys://ntfy.sh/your-topic`), a webhook
 (`https://...`), or any [Apprise](https://github.com/caronc/apprise) URL.

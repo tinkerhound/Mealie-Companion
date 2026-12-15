@@ -21,6 +21,7 @@ and to every recipe that wanted it.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +45,7 @@ class Item:
     detail: str
     since: str
     recipes: tuple[str, ...] = ()  # names of the recipes involved
+    target: str = ""  # what the commands take: the recipe's slug, or the tag's name
 
     def to_data(self) -> dict:
         d = dict(self.__dict__)
@@ -165,22 +167,39 @@ def list_waiting(data_dir: Path) -> list[Item]:
         items.append(Item(id=f"{STEPS}:{s['recipeId']}", kind=STEPS,
                           title=f"Clearer steps for {s.get('name') or s.get('slug')}",
                           detail=f"Suggested by {s.get('model', 'the AI')}{counts}",
-                          since=s.get("createdAt", ""), recipes=(s.get("name") or "",)))
+                          since=s.get("createdAt", ""), recipes=(s.get("name") or "",),
+                          target=s.get("slug") or ""))
     from .tagging import TagSuggestionStore  # here: tagging imports this module
     for s in TagSuggestionStore(data_dir).waiting():
         names = (s.get("categories") or []) + (s.get("tags") or [])
         items.append(Item(id=f"{TAGS}:{s['recipeId']}", kind=TAGS, title=f"Tags for {s.get('name') or s.get('slug')}",
-                          detail=", ".join(names), since=s.get("createdAt", ""), recipes=(s.get("name") or "",)))
+                          detail=", ".join(names), since=s.get("createdAt", ""), recipes=(s.get("name") or "",),
+                          target=s.get("slug") or ""))
     queue = TagQueue(data_dir)
     for key, n in queue.new_names().items():
         wanted = list(n.get("wantedBy", {}).values())
         items.append(Item(id=f"{NEW_TAG}:{key}", kind=NEW_TAG,
                           title=f"New {n.get('kind', 'tag')}: {n['name']}",
                           detail=f"Wanted by {len(wanted)} recipe{'s' if len(wanted) != 1 else ''}",
-                          since=n.get("firstAt", ""), recipes=tuple(wanted)))
+                          since=n.get("firstAt", ""), recipes=tuple(wanted), target=n["name"]))
     for tag_id, d in queue.deletes().items():
         items.append(Item(id=f"{DELETE_TAG}:{tag_id}", kind=DELETE_TAG,
                           title=f"Delete the {d.get('kind', 'tag')} {d['name']} from Mealie",
-                          detail=d.get("reason", ""), since=d.get("at", "")))
+                          detail=d.get("reason", ""), since=d.get("at", ""), target=d["name"]))
     items.sort(key=lambda i: i.since)
     return items
+
+
+# Per kind: the commands to look at, say yes to and say no to an item ("" = nothing more to see).
+COMMANDS = {
+    STEPS: ("show", "apply", "reject"),
+    TAGS: ("tags show", "tags apply", "tags reject"),
+    NEW_TAG: ("", "tags approve", "tags reject"),
+    DELETE_TAG: ("", "tags approve", "tags reject"),
+}
+
+
+def commands_for(item: Item) -> tuple[str, str, str]:
+    """(look, yes, no), ready to type; names are quoted where a shell needs it."""
+    look, yes, no = (f"{c} {shlex.quote(item.target)}" if c else "" for c in COMMANDS[item.kind])
+    return look, yes, no

@@ -16,6 +16,12 @@ from .config import ConfigError, load_config
 from .log import get_logger, setup_logging
 
 
+def _positive(text: str) -> int:
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError("must be a whole number, 1 or more")
+    return int(text)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="companion", description="Mealie Companion: parses ingredients of new "
                                                               "Mealie recipes so servings scaling works.")
@@ -57,6 +63,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--again", action="store_true", help="sort again after you reviewed the last sorting")
     sp.add_argument("--apply", action="store_true", help="tidy: write the changes (without it they are only shown)")
     sp.add_argument("--deletes", action="store_true", help="approve: delete every unused tag that waits for your OK")
+    sub.add_parser("waiting", help="everything that waits for your OK, with the commands to say yes or no")
+    sp = sub.add_parser("history", help="what Companion changed, newest first (all recipes, or one)")
+    sp.add_argument("slug", nargs="?")
+    sp.add_argument("--limit", type=_positive, default=20, help="how many to show (default 20)")
     sub.add_parser("healthcheck", help="exit 0 if healthy (used by Docker's HEALTHCHECK)")
     sub.add_parser("test-notify", help="send one test message to NOTIFY_URL and say what is switched on")
     return p
@@ -221,6 +231,10 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.undo_cmd(config, args.slug, args.force, out)
         if command == "status":
             return c.status(config, out)
+        if command == "waiting":
+            return c.waiting_cmd(config, out)
+        if command == "history":
+            return c.history_cmd(config, args.slug, args.limit, out)
         if command == "eval" and args.feature == "cleanup":
             return c.eval_cleanup(config, Path(args.file), out, report_path=Path(args.out) if args.out else None)
         if command == "eval":

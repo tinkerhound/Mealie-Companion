@@ -17,7 +17,7 @@ from .health import evaluate, read_status
 from .httpclient import AUTH, NETWORK, TIMEOUT, HttpError
 from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED, Rules
 from .log import get_logger
-from .loop import run_self_test
+from .loop import container_tz, run_self_test
 from .mealie import MealieClient
 from .parse_feature import ALREADY_DONE, NOTHING_TO_DO, ParseSettings, process_recipe
 from .report import all_decisions, describe_line, legend, outcome_lines
@@ -233,12 +233,12 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
             print(f"  AI stage:   {line}; waiting {ai.get('waiting', 0)}, catch-up {ai.get('catchUp', 0)} "
                   f"(AI_UNAVAILABLE={ai.get('whenDown')})", file=out)
         if service.get("suggestionsWaiting"):
-            print(f"  Suggestions waiting for you: {service['suggestionsWaiting']} (see them with: show)", file=out)
+            print(f"  Suggestions waiting for you: {service['suggestionsWaiting']} (see them with: waiting)", file=out)
         from .waiting import TagQueue
         queue = TagQueue(config.data_dir)
         names, deletes = len(queue.new_names()), len(queue.deletes())
         if names or deletes:
-            print(f"  Tags waiting for you: {names} new, {deletes} unused (see them with: tags approve)", file=out)
+            print(f"  Tags waiting for you: {names} new, {deletes} unused (see them with: waiting)", file=out)
         for p in service.get("problems") or []:
             print(f"  Problem ({p.get('level')}): {p.get('message')}", file=out)
     stopped = writes_stopped(config.data_dir)
@@ -256,6 +256,53 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
     else:
         print(f"  State:      PROBLEM: {state.problem}", file=out)
     return code
+
+
+# --- waiting and history (read only Companion's own files, so they work while Mealie is down) ---
+
+
+def waiting_cmd(config: Config, out: TextIO) -> int:
+    """Everything that waits for the owner's OK, each with the commands to say yes or no."""
+    from .history import show_time
+    from .waiting import DELETE_TAG, commands_for, list_waiting
+    items = list_waiting(config.data_dir)
+    if not items:
+        print("Nothing is waiting for you.", file=out)
+        return OK
+    print(f"{len(items)} waiting for your OK, oldest first:", file=out)
+    tz = container_tz()
+    for item in items:
+        look, yes, no = commands_for(item)
+        print(f"\n{item.title}", file=out)
+        if item.detail:
+            print(f"  {item.detail}", file=out)
+        print(f"  since {show_time(item.since, tz)}", file=out)
+        for label, command in (("look:", look), ("yes:", yes), ("no:", no)):
+            if command:
+                print(f"  {label:<6}{command}", file=out)
+    if sum(i.kind == DELETE_TAG for i in items) > 1:
+        print("\nDelete all the unused tags at once: tags approve --deletes", file=out)
+    if config.dry_run:
+        print("\nDRY_RUN is on: saying yes only shows what would happen.", file=out)
+    return OK
+
+
+def history_cmd(config: Config, slug: str | None, limit: int, out: TextIO) -> int:
+    """What Companion did, newest first: all of it, or one recipe's changes."""
+    from .history import show_time, timeline
+    rows, total = timeline(Path(config.data_dir), slug=slug, limit=limit)
+    if not rows:
+        print(f"No changes by Companion found for {slug!r} (use the last part of the recipe's address in Mealie)."
+              if slug else "Companion has not changed anything yet.", file=out)
+        return OK
+    tz = container_tz()
+    print(f"Newest first, times in {tz}:", file=out)
+    for at, text in rows:
+        print(f"  {show_time(at, tz)}  {text}", file=out)
+    if total > len(rows):
+        print(f"{total - len(rows)} older not shown; see more with: history{f' {slug}' if slug else ''} "
+              f"--limit {min(total, limit * 5)}", file=out)
+    return OK
 
 
 # --- eval -----------------------------------------------------------------------------
