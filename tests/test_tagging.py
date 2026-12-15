@@ -74,10 +74,10 @@ class CheckPicks(unittest.TestCase):
 
     def test_tag_limit_one_of_and_course_as_tag(self):
         self.s = dataclasses.replace(self.s, max_tags=2)
-        p = self.check(reply([], ["Drink", "Alcoholic", "Alcohol Free", "Summer", "Easy"]))
+        p = self.check(reply([], ["Drink", "Alcoholic", "Alcohol Optional", "Summer", "Easy"]))
         self.assertEqual(p.tags, ["Alcoholic", "Summer"])
         self.assertEqual(p.dropped, ["Drink: is a category (the course says it)",
-                                     "Alcohol Free: only one of Alcoholic, Alcohol Free, Alcohol Optional",
+                                     "Alcohol Optional: only one of Alcoholic, Alcohol Free, Alcohol Optional",
                                      "Easy: more than 2 tags"])
 
     def test_one_of_counts_tags_already_on_the_recipe(self):

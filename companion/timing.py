@@ -7,11 +7,13 @@ slow cooker, no-knead bread). So the AI estimates the times, and this module dec
 * ``Quick Prep``  at most ``quick_prep_minutes`` of work, then it cooks, chills or rises by itself
 * ``Overnight``   has to sit overnight, or ``OVERNIGHT_MINUTES`` or more, before it is ready
 
-and takes back two tags the AI picks itself when the numbers say otherwise:
+and takes back tags the AI picks itself when the numbers or the text say otherwise:
 
 * ``Easy``        more work than ``easy_minutes`` or more than ``easy_ingredients`` ingredients
 * ``Weeknight``   more than ``weeknight_minutes`` on the evening itself (an overnight marinade or
                   slow-cooker hours before that don't count)
+* ``Make Ahead``  the recipe doesn't say so: no overnight wait, no storing for days, no
+                  ``AHEAD_CHILL_MINUTES`` or more in the fridge or freezer
 
 The AI's numbers are never trusted below what the recipe's own text says: a step that simmers
 40 minutes makes the whole recipe at least that long.
@@ -25,8 +27,10 @@ from dataclasses import dataclass
 from .tagsettings import TagSettings, name_key
 
 QUICK, QUICK_PREP, OVERNIGHT, EASY, WEEKNIGHT = "Quick", "Quick Prep", "Overnight", "Easy", "Weeknight"
+MAKE_AHEAD = "Make Ahead"
 DECIDED_HERE = (QUICK, QUICK_PREP, OVERNIGHT)  # the AI does not pick these
 OVERNIGHT_MINUTES = 360
+AHEAD_CHILL_MINUTES = 120  # a shorter chill is a step of the recipe, not making it ahead
 EVENING_WAIT_MAX = 180  # a longer wait is started earlier in the day, not on the evening
 
 TIME_SCHEMA = {
@@ -49,6 +53,13 @@ _SLOW_COOKER = re.compile(r"\b(slow[ -]?cooker|crock[ -]?pot)\b", re.I)
 _OVERNIGHT = re.compile(r"\bovernight\b", re.I)
 _DAY_BEFORE = re.compile(r"\b((?:night|day|evening) before|next (?:day|morning))\b", re.I)
 _OPTIONAL = re.compile(r"\b(or|even|preferably|if)\b[^.]{0,25}\bovernight\b|\bovernight\b[^.]{0,15}\bif\b", re.I)
+_AHEAD = re.compile(r"\b(ahead|in advance|(?:night|day|evening) before|next (?:day|morning)|overnight)\b", re.I)
+_NOT_AHEAD = re.compile(r"\b(not|never|avoid|don['’]?t|doesn['’]?t|can['’]?t|cannot|won['’]?t)\b", re.I)
+_STORE = re.compile(r"\b(stor(?:e|ed|es|ing)\b(?![ -]bought)|keeps?\b|lasts?\b|up to\b|refrigerat|fridge|freez|frozen|chill)",
+                    re.I)
+_DAYS = re.compile(r"\b(days?|weeks?|months?)\b", re.I)
+_COLD = re.compile(r"\b(refrigerat|fridge|freez|chill)", re.I)
+_LEFTOVERS = re.compile(r"\bleft[ -]?overs?\b", re.I)
 
 
 def _number(text: str) -> float:
@@ -159,3 +170,24 @@ def time_problem(tag: str, times: Times | None, ingredients: int, settings: TagS
     if is_(WEEKNIGHT) and times.evening > settings.weeknight_minutes:
         return f"{times.evening} min on the evening itself (weeknight_minutes: {settings.weeknight_minutes})"
     return ""
+
+
+def make_ahead_problem(tag: str, times: Times | None, recipe: dict, settings: TagSettings) -> str:
+    """Why Make Ahead does not fit, or "". Nearly any dish can be made early, so the recipe itself
+    has to say it: otherwise the tag ends up on everything."""
+    if name_key(settings.canonical(MAKE_AHEAD) or MAKE_AHEAD) != name_key(tag):
+        return ""
+    if times is not None and times.overnight:
+        return ""
+    texts = [recipe.get("name") or "", recipe.get("description") or ""]
+    texts += [s.get("text") or "" for s in recipe.get("recipeInstructions") or []]
+    for n in recipe.get("notes") or []:
+        texts += [n.get("title") or "", n.get("text") or ""]
+    for s in (s for text in texts for s in re.split(r"(?<=[.!?;])\s+|\n", text)):
+        if _LEFTOVERS.search(s) or _NOT_AHEAD.search(s):
+            continue
+        if _AHEAD.search(s) or (_STORE.search(s) and _DAYS.search(s)):
+            return ""
+        if _COLD.search(s) and any(d >= AHEAD_CHILL_MINUTES for d in durations(s)):
+            return ""
+    return "the recipe doesn't say it can be made ahead"

@@ -172,6 +172,12 @@ any mistake; a file with a mistake is never overwritten.
 - crafted: `Cocktail` (with alcohol), `Mocktail` (without) or `Craft Soda`; a plain drink
   gets none of them
 
+**Diet tags are a search help, not allergy advice.** `Gluten Free`, `Dairy Free`, `Vegetarian`,
+`Vegan` and `Alcohol Free` are the AI's pick, but Companion takes one back when an ingredient or
+step doesn't fit it, or might not (broth, oats, a mix). Other "... Free" tags, such as Nut Free,
+are never added. It compares words and can't read product labels, so always check the ingredients
+yourself.
+
 **Fast can mean two things:** ready soon, or little work and then waiting. The AI estimates the
 times, Companion checks them against the times written in the steps, and these tags follow:
 
@@ -182,6 +188,7 @@ times, Companion checks them against the times written in the steps, and these t
 | `Overnight` | has to sit overnight, or 6 hours or more | overnight oats, a long marinade |
 | `Easy` | the AI's pick, but never with more than `easy_minutes` (30) of work or `easy_ingredients` (10) | |
 | `Weeknight` | the AI's pick, but never with more than `weeknight_minutes` (45) on the evening itself; what you did the day before, or slow-cooker hours, don't count | |
+| `Make Ahead` | the AI's pick, but only when the recipe says it can be made or stored ahead, sits overnight, or chills 2 hours or more | overnight oats |
 
 Change the numbers in `tags.yml`. To never get one of these tags, put it in `never:`.
 

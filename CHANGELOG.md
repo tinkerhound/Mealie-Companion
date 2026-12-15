@@ -71,6 +71,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   or no to each.
 - `history` command: what Companion changed, newest first, for all recipes or one
   (`history <slug>`, `--limit`), with the tags put on or taken off and the `undo` command.
+- Diet tags (Gluten Free, Dairy Free, Vegetarian, Vegan, Alcohol Free) are checked against the
+  ingredients and steps: one that doesn't fit, or might not, is left off. Other "... Free" tags
+  are never added by the AI. `Make Ahead` only when the recipe's text supports it.
 - `eval tags` command: shows which categories and tags the AI would give your recipes (the
   newest 30, or a list file) and writes a report. Saves and changes nothing.
 - Tags about time: new `Quick Prep` (little work, then it waits by itself, such as overnight

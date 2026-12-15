@@ -14,7 +14,9 @@ What the checks enforce, whatever the AI says:
 * Names already on the recipe are not added again. Companion's own tags are never picked.
 * Tags about time (Quick, Quick Prep, Overnight) are not the AI's pick: it estimates the times
   and timing.py decides, after checking them against the recipe's text. Easy and Weeknight are
-  taken back when the times don't fit.
+  taken back when the times don't fit, Make Ahead when the recipe's text doesn't support it.
+* Diet tags (Gluten Free, Vegetarian ...) are taken back when an ingredient or a step doesn't
+  fit, or might not (diets.py).
 * A name on neither list is a **new name**: with ``new_names: approve`` it waits for the
   owner (waiting.TagQueue); ``auto`` adds it (at most ``new_names_per_day``); ``never`` drops it.
   A near-duplicate of a known name, junk, or a piece of the recipe's title is dropped.
@@ -33,13 +35,15 @@ from typing import Callable
 
 from .ai import AiClient
 from .cleanup_feature import ingredient_line
+from .diets import diet_problem
 from .history import TAG_CREATED, ActivityLog
 from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, read_json, utc_now, write_json
 from .tag_cleanup import avoid_old, find_item
 from .tagsettings import TagSettings, name_key, save
-from .timing import TIME_SCHEMA, Times, decided_tags, is_decided_here, read_times, time_problem
+from .timing import (TIME_SCHEMA, Times, decided_tags, is_decided_here, make_ahead_problem, read_times,
+                     time_problem)
 from .waiting import TagQueue
 from .writer import MARKERS, WriteResult, apply_change, marker_value, with_marker
 
@@ -66,7 +70,9 @@ TASK = """You label one home recipe for the Mealie app, using the owner's lists.
   cuisine, diet, effort, main ingredient, occasion, kind of drink). Only names that clearly
   fit; fewer is better than wrong. Never more than "maxTags". A season, holiday or occasion
   only if the recipe's name, description or steps point to it. Skip a tag that would fit
-  almost any recipe.
+  almost any recipe. A diet only if every ingredient fits it: wheat flour, bread and pasta are
+  not Gluten Free; milk, butter and cheese are not Dairy Free. "Make Ahead" only if the recipe
+  says it can be made or stored ahead, or it has to chill for hours.
 - "meanings" explains some names: follow it. "oneOf": pick at most one name of each group.
 - Do not repeat names in "hasCategories" or "hasTags".
 - "newNames": only when an important label is missing from both lists, at most 2, each with
@@ -218,6 +224,10 @@ def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=()
         key = name_key(course)
         if key in has_cats or key in courses_on or course in picks.categories:
             continue
+        problem = diet_problem(course, recipe, settings)  # a diet can be a category too
+        if problem:
+            drop(course, problem)
+            continue
         if len(picks.categories) >= room_cats:
             drop(course, f"more than {settings.max_categories} categories")
             continue
@@ -244,7 +254,9 @@ def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=()
         if key in course_keys:
             drop(tag, "is a category (the course says it)")
             continue
-        problem = "" if tag in by_time else time_problem(tag, picks.times, ingredients, settings)
+        problem = "" if tag in by_time else (time_problem(tag, picks.times, ingredients, settings)
+                                             or make_ahead_problem(tag, picks.times, recipe, settings)
+                                             or diet_problem(tag, recipe, settings))
         if problem:
             drop(tag, problem)
             continue
@@ -273,7 +285,8 @@ def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=()
         seen.add(key)
         if settings.canonical(name) in picks.tags or settings.canonical_category(name) in picks.categories:
             continue  # asked for as new, but it was picked from the list too
-        problem = _new_name_problem(name, kind, settings, title_key, has_tags | has_cats | own)
+        problem = (_new_name_problem(name, kind, settings, title_key, has_tags | has_cats | own)
+                   or diet_problem(name, recipe, settings))
         if problem:
             drop(name, problem)
             continue
