@@ -513,11 +513,13 @@ def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path |
 
 
 def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient | None = None, ai=None) -> int:
-    """Sort the tags already in Mealie into keep / merge / remove, as a proposal in tags.yml.
+    """Sort the tags and categories already in Mealie, as a proposal in tags.yml.
+    Tags: keep / merge / remove. Categories: merge into a course / become a tag / keep / remove.
     Changes nothing in Mealie."""
     from .ai import AiBadReply, AiUnavailable
     from .history import TAGS_SORTED, ActivityLog
-    from .tag_sorting import KEEP, MERGE, REMOVE, apply_to_settings, describe, sort_tags
+    from .tag_sorting import (KEEP, MERGE, REMOVE, TO_TAG, apply_categories, apply_to_settings, describe,
+                              describe_categories, sort_categories, sort_tags)
     from .tagsettings import TAGS_FILE, TagSettingsError, load, save
     if ai is None and not config.ai_on:
         print("Refused: the AI is off. Set AI_BASE_URL and AI_MODEL to sort tags.", file=out)
@@ -535,9 +537,12 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
         return REFUSED
     client = client or client_for(config)
     tags = client.list_tags()
+    categories = client.list_categories()
     recipes = list(client.iter_recipes())
-    print(f"Asking the AI to sort {len(tags)} tags (this can take a minute)...", file=out)
+    print(f"Asking the AI to sort {len(categories)} categories and {len(tags)} tags "
+          "(this can take a minute)...", file=out)
     try:
+        cat_result = sort_categories(ai, categories, recipes, settings)
         result = sort_tags(ai, tags, recipes, settings, own_tags=(config.ai_tag, config.review_tag))
     except AiUnavailable as exc:
         print(f"Not now: {exc}", file=out)
@@ -545,13 +550,17 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
     except AiBadReply as exc:
         print(f"Thrown away: {exc}. Nothing was saved. Try again.", file=out)
         return REFUSED
+    print("\nCategories", file=out)
+    for line in describe_categories(cat_result):
+        print(f"  {line}", file=out)
+    print("\nTags", file=out)
     for line in describe(result):
-        print(line, file=out)
-    if not result.decisions:
+        print(f"  {line}", file=out)
+    if not result.decisions and not cat_result.decisions:
         print("\nNothing to write. Nothing in Mealie was changed.", file=out)
         return OK
     try:
-        new = apply_to_settings(settings, result)
+        new = apply_categories(apply_to_settings(settings, result), cat_result)
         from .tagsettings import parse
         parse(new.to_data(), path)  # the same checks as when the file is read
     except TagSettingsError as exc:
@@ -560,7 +569,12 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
     save(config.data_dir, new)
     ActivityLog(config.data_dir).add(TAGS_SORTED, by="command", model=result.model,
                                      keep=len(result.of(KEEP)), merge=len(result.of(MERGE)),
-                                     remove=len(result.of(REMOVE)), leftAlone=len(result.left_alone))
+                                     remove=len(result.of(REMOVE)), leftAlone=len(result.left_alone),
+                                     categoriesMerge=len(cat_result.of(MERGE)),
+                                     categoriesToTag=len(cat_result.of(TO_TAG)),
+                                     categoriesKeep=len(cat_result.of(KEEP)),
+                                     categoriesRemove=len(cat_result.of(REMOVE)))
     print(f"\nWritten to {path} as a proposal (sorting: proposed). Nothing in Mealie was changed.\n"
-          "Read keep / merge / remove there, fix anything, then change it to  sorting: reviewed", file=out)
+          "Read keep / merge / remove and the category_ lines there, fix anything, then change it to  "
+          "sorting: reviewed", file=out)
     return OK

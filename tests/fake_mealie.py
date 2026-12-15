@@ -48,6 +48,7 @@ class FakeMealie:
         self.foods: list[dict] = []
         self.units: list[dict] = []
         self.tags: list[dict] = []
+        self.categories: list[dict] = []
         self.faults: list[tuple[str, str, object]] = []  # (method, path prefix, action)
         self.requests: list[dict] = []
         self.parse_results: dict[str, dict] = {}  # line -> ParsedIngredient override
@@ -99,6 +100,12 @@ class FakeMealie:
                "slug": re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")}
         self.tags.append(tag)
         return tag
+
+    def add_category(self, name) -> dict:
+        cat = {"id": new_id(), "groupId": self.group_id, "name": name,
+               "slug": re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")}
+        self.categories.append(cat)
+        return cat
 
     def add_recipe(self, name, lines=(), *, owner=None, locked=False, steps=(), extras=None) -> dict:
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
@@ -237,6 +244,11 @@ class FakeMealie:
                 return 201, copy.deepcopy(self.add_food(body["name"], body.get("pluralName")))
         if method == "GET" and path == "/api/units":
             return 200, self._page(copy.deepcopy(self.units), q)
+        if path == "/api/organizers/categories":
+            if method == "GET":
+                return 200, self._page(copy.deepcopy(self.categories), q)
+            if method == "POST":
+                return 201, copy.deepcopy(self.add_category(body["name"]))
         if path == "/api/organizers/tags":
             if method == "GET":
                 tags = copy.deepcopy(self.tags)

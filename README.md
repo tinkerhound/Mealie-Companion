@@ -126,6 +126,23 @@ To add a **category**, add it to `categories:`. To stop the AI using or suggesti
 put it in `never:`. `companion status` shows whether the file reads correctly and names
 any mistake; a file with a mistake is never overwritten.
 
+**Drinks** have one category, `Drink`, and a `drink` tag group with two sides:
+- alcohol: `Alcoholic`, `Alcohol Free` or `Alcohol Optional` (made either way); a recipe
+  gets at most one of these (`one_of`)
+- crafted: `Cocktail` (with alcohol), `Mocktail` (without) or `Craft Soda`; a plain drink
+  gets none of them
+
+**Similar is not the same.** Names in one `separate:` group are never merged into each
+other, whatever the AI thinks (Cocktail stays apart from Drink). `meanings:` gives the AI a
+short meaning for names it could mix up. Add your own lines to both:
+```yaml
+meanings:
+  "Shrub": "a vinegar-based drink syrup"
+separate:
+  - ["Drink", "Cocktail", "Mocktail", "Craft Soda"]
+  - ["Dessert", "Cookies"]          # a line of your own
+```
+
 | Option in `tags.yml` | Default | What it does |
 |---|---|---|
 | `max_categories` | `2` | Most categories per recipe |
@@ -140,11 +157,15 @@ any mistake; a file with a mistake is never overwritten.
 docker exec mealie-companion companion tags sort
 ```
 The AI sorts your existing tags once into keep, merge ("Drinks" into "Drink") and remove
-(junk from recipe websites, like "Recipe"). Names that only differ in spelling from the
+(junk from recipe websites, like "Recipe"). It sorts your existing **categories** at the
+same time, because categories here mean only the course: a category with the same meaning
+as a course is merged ("Beverages" into "Drink"), one that is a narrower kind becomes a tag
+and its recipes get the course ("Cocktail" becomes a tag, recipes get "Drink"), a missing
+course is kept, and junk is removed. Names that only differ in spelling from the
 word list are merged without asking the AI. A tag the AI is unsure about, or answers for
 in a way that breaks the rules, is left alone and listed. The result goes into `tags.yml`
-as a proposal (`sorting: proposed`); **nothing in Mealie changes**. Read `keep`, `merge`
-and `remove`, fix anything, then change it to `sorting: reviewed`. To sort again after
+as a proposal (`sorting: proposed`); **nothing in Mealie changes**. Read `keep`, `merge`,
+`remove` and the `category_` lines, fix anything, then change it to `sorting: reviewed`. To sort again after
 that, run `tags sort --again`. Then the Docker setting `TAG_CLEANUP` decides how far
 tidying goes:
 

@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -69,8 +69,17 @@ OPTIONS: tuple[Option, ...] = (
            choices=SORTING_STATES),
 )
 _OPTION = {o.key: o for o in OPTIONS}
-_LIST_KEYS = ("categories", "keep", "remove", "never")
-_KNOWN_KEYS = set(_OPTION) | set(_LIST_KEYS) | {"tags", "merge"}
+_LIST_KEYS = ("categories", "keep", "remove", "never", "category_remove")
+_GROUP_KEYS = ("separate", "one_of")
+_MAP_KEYS = ("merge", "category_merge", "category_to_tag", "meanings")
+_KNOWN_KEYS = set(_OPTION) | set(_LIST_KEYS) | set(_GROUP_KEYS) | set(_MAP_KEYS) | {"tags", "version"}
+
+# The file's layout version. A file without one (made before drinks were added) gets the
+# default groups that came later, once, when it is read; the owner's own changes stay.
+VERSION = 2
+ADDED_IN: dict[int, dict[str, tuple[str, ...]]] = {
+    2: {"drink": ("Alcoholic", "Alcohol Optional", "Cocktail", "Mocktail", "Craft Soda")},
+}
 
 DEFAULT_CATEGORIES = ("Breakfast", "Main", "Side", "Soup", "Salad", "Dessert", "Snack", "Drink",
                       "Sauce", "Bread")
@@ -86,10 +95,30 @@ DEFAULT_TAGS: dict[str, tuple[str, ...]] = {
                 "Mennonite", "Middle Eastern", "Indian", "Chinese", "Japanese", "Korean", "Thai",
                 "Vietnamese"),
     "diet": ("Vegetarian", "Vegan", "Gluten Free", "Dairy Free", "Alcohol Free"),
+    "drink": ADDED_IN[2]["drink"],
     "effort": ("Easy", "Quick", "Make Ahead", "Slow Cooker", "One Pot", "Freezer Friendly"),
     "main ingredient": ("Chicken", "Beef", "Pork", "Fish", "Seafood", "Pasta", "Rice", "Potato",
                         "Chocolate", "Fruit", "Vegetables"),
     "occasion": ("Weeknight", "Party", "Kid Friendly", "Brunch", "BBQ"),
+}
+# Names that look alike but must never be merged into each other (one group per line).
+DEFAULT_SEPARATE: tuple[tuple[str, ...], ...] = (
+    ("Drink", "Cocktail", "Mocktail", "Craft Soda"),
+    ("Alcoholic", "Alcohol Free", "Alcohol Optional"),
+)
+# The AI gives a recipe at most one name from each group.
+DEFAULT_ONE_OF: tuple[tuple[str, ...], ...] = (
+    ("Alcoholic", "Alcohol Free", "Alcohol Optional"),
+)
+# Short meanings the AI reads, for names it could get wrong.
+DEFAULT_MEANINGS: dict[str, str] = {
+    "Drink": "anything you drink, with or without alcohol",
+    "Alcoholic": "a drink that contains alcohol",
+    "Alcohol Free": "contains no alcohol",
+    "Alcohol Optional": "can be made with or without alcohol",
+    "Cocktail": "a crafted mixed drink with alcohol",
+    "Mocktail": "a crafted mixed drink without alcohol",
+    "Craft Soda": "a homemade soda, or a syrup to make one",
 }
 HOLIDAY_GROUP = "holiday"
 CUISINE_GROUP = "cuisine"
@@ -113,6 +142,18 @@ def _flow(names, indent: int = 4, width: int = 96) -> str:
         line += piece
     lines.append(line)
     return "\n".join(lines)
+
+
+def _groups(key: str, groups) -> list[str]:
+    if not groups:
+        return [f"{key}: []"]
+    return [f"{key}:"] + [f"  - {_flow(g, indent=6)}" for g in groups]
+
+
+def _pairs(key: str, pairs: dict) -> list[str]:
+    if not pairs:
+        return [f"{key}: {{}}"]
+    return [f"{key}:"] + [f"  {_quote(k)}: {_quote(v)}" for k, v in pairs.items()]
 
 
 def _value(o: Option, value: Any) -> str:
@@ -139,6 +180,13 @@ def render(settings: "TagSettings") -> str:
               "# Tags already in Mealie are added to 'keep' after the AI sorts them.", "tags:"]
     lines += [f"  {_quote(group) if ':' in group else group}: {_flow(names, indent=4)}"
               for group, names in settings.tags.items()]
+    lines += ["", "# Short meanings the AI reads, for names it could get wrong. Add your own.",
+              *_pairs("meanings", settings.meanings),
+              "", "# Names that look alike but are different: never merged into each other.",
+              "# One group per line; add a line to keep more names apart.",
+              *_groups("separate", settings.separate),
+              "", "# A recipe gets at most one name from each group.",
+              *_groups("one_of", settings.one_of)]
     sorting = _OPTION["sorting"]
     lines += [
         "",
@@ -158,8 +206,20 @@ def render(settings: "TagSettings") -> str:
         "# remove: junk tags taken off recipes (see TAG_CLEANUP)",
         f"remove: {_flow(settings.remove)}",
         "",
+        "# The categories already in Mealie, sorted at the same time (same review).",
+        "# category_merge: \"Beverages\": \"Drink\" = the same course, another name",
+        *_pairs("category_merge", settings.category_merge),
+        "# category_to_tag: \"Cocktail\": \"Drink\" = not a course: becomes the tag Cocktail, and its",
+        "# recipes get the course Drink (\"\" = no course)",
+        *_pairs("category_to_tag", settings.category_to_tag),
+        "# category_remove: junk categories taken off recipes",
+        f"category_remove: {_flow(settings.category_remove)}",
+        "",
         "# Names the AI must never use or suggest. A new name you reject is added here.",
         f"never: {_flow(settings.never)}",
+        "",
+        "# File layout version (leave as it is).",
+        f"version: {settings.version}",
         "",
     ]
     return "\n".join(lines)
@@ -208,6 +268,13 @@ class TagSettings:
     merge: dict = field(default_factory=dict)  # variant -> clean name
     remove: tuple[str, ...] = ()
     never: tuple[str, ...] = ()  # names the AI must never use or suggest (rejected names go here)
+    separate: tuple[tuple[str, ...], ...] = DEFAULT_SEPARATE
+    one_of: tuple[tuple[str, ...], ...] = DEFAULT_ONE_OF
+    meanings: dict = field(default_factory=lambda: dict(DEFAULT_MEANINGS))
+    category_merge: dict = field(default_factory=dict)  # old category -> course with the same meaning
+    category_to_tag: dict = field(default_factory=dict)  # old category -> its course ("" = none); becomes a tag
+    category_remove: tuple[str, ...] = ()
+    version: int = VERSION
     max_categories: int = 2
     holidays_as_categories: bool = False
     cuisine_as_categories: bool = False
@@ -252,11 +319,26 @@ class TagSettings:
         return None
 
     def canonical_category(self, name: str) -> str | None:
-        """The category on the list that ``name`` nearly matches, or None (a new name)."""
+        """The category on the list that ``name`` nearly matches (or is merged into), or None
+        (a new name, or an old category that becomes a tag or is removed)."""
+        key = name_key(name)
+        for old, course in self.category_merge.items():
+            if name_key(old) == key:
+                name, key = course, name_key(course)
+                break
         for known in self.category_choices():
-            if name_key(known) == name_key(name) and not self.is_blocked(known):
+            if name_key(known) == key and not self.is_blocked(known):
                 return known
         return None
+
+    def kept_apart(self, a: str, b: str) -> bool:
+        """True if ``a`` and ``b`` are in one 'separate' group: never merge one into the other."""
+        ka, kb = name_key(a), name_key(b)
+        return ka != kb and any({ka, kb} <= {name_key(n) for n in group} for group in self.separate)
+
+    def tag_for_category(self, name: str) -> str:
+        """The tag an old category becomes (category_to_tag): the list's spelling if it is on it."""
+        return self.canonical(name) or name
 
     def is_blocked(self, name: str) -> bool:
         """On the 'never' list: not used, not suggested, even if a recipe already has it."""
@@ -280,6 +362,13 @@ class TagSettings:
         data["merge"] = dict(self.merge)
         data["remove"] = list(self.remove)
         data["never"] = list(self.never)
+        data["separate"] = [list(g) for g in self.separate]
+        data["one_of"] = [list(g) for g in self.one_of]
+        data["meanings"] = dict(self.meanings)
+        data["category_merge"] = dict(self.category_merge)
+        data["category_to_tag"] = dict(self.category_to_tag)
+        data["category_remove"] = list(self.category_remove)
+        data["version"] = self.version
         return data
 
 
@@ -329,9 +418,40 @@ def parse(data: Any, path: Path = Path(TAGS_FILE)) -> TagSettings:
         values["categories"] = names("categories", data["categories"])
         if not values["categories"]:
             problems.append("categories must list at least one category")
-    for key in ("keep", "remove", "never"):
+    for key in ("keep", "remove", "never", "category_remove"):
         if key in data:
             values[key] = names(key, data[key])
+
+    for key in _GROUP_KEYS:
+        if key not in data:
+            continue
+        groups = data[key] or []
+        if not isinstance(groups, list) or not all(isinstance(g, list) for g in groups):
+            problems.append(f"{key} must be groups of names, one per line, like  - [\"Drink\", \"Cocktail\"]")
+            continue
+        values[key] = tuple(t for t in (names(key, g) for g in groups) if t)
+        if any(len(g) < 2 for g in values[key]):
+            problems.append(f"each {key} group needs at least two names")
+
+    for key in ("category_merge", "category_to_tag", "meanings"):
+        if key not in data:
+            continue
+        pairs = data[key] or {}
+        empty_ok = key == "category_to_tag"
+        if not isinstance(pairs, dict) or not all(
+                isinstance(k, str) and k.strip() and isinstance(v, str) and (empty_ok or v.strip())
+                for k, v in pairs.items()):
+            problems.append(f"{key} must pair names, like  \"Beverages\": \"Drink\"")
+            continue
+        values[key] = {k.strip(): v.strip() for k, v in pairs.items()}
+
+    if "version" in data:
+        if isinstance(data["version"], bool) or not isinstance(data["version"], int):
+            problems.append(f"version must be a whole number, got {data['version']!r}")
+        else:
+            values["version"] = data["version"]
+    elif "tags" in data:
+        values["version"] = 1  # made before the version key: add what came later (below)
 
     if "tags" in data:
         groups = data["tags"]
@@ -353,11 +473,36 @@ def parse(data: Any, path: Path = Path(TAGS_FILE)) -> TagSettings:
 
     if problems:
         raise TagSettingsError(path, problems)
-    settings = TagSettings(**values)
+    settings = _upgrade(TagSettings(**values))
+    courses = {name_key(c) for c in settings.category_choices()}
+    for key in ("category_merge", "category_to_tag"):
+        wrong = [v for v in getattr(settings, key).values() if v and name_key(v) not in courses]
+        if wrong:
+            problems.append(f"{key}: {', '.join(wrong)} is not in categories")
+    if problems:
+        raise TagSettingsError(path, problems)
     clash = [r for r in settings.remove if any(near_duplicate(r, k) for k in settings.vocabulary())]
     if clash:
         raise TagSettingsError(path, [f"{', '.join(clash)} is both on the list and in remove"])
     return settings
+
+
+def _upgrade(settings: TagSettings) -> TagSettings:
+    """Add the default groups that came after the file's version, skipping names already on
+    the list or on 'never'. Nothing is removed."""
+    if settings.version >= VERSION:
+        return settings
+    tags = dict(settings.tags)
+    known = {name_key(n) for n in settings.vocabulary()} | {name_key(n) for n in settings.never}
+    for version in sorted(ADDED_IN):
+        if version <= settings.version:
+            continue
+        for group, names_ in ADDED_IN[version].items():
+            new = tuple(n for n in names_ if name_key(n) not in known)
+            if new:
+                tags[group] = tuple(tags.get(group, ())) + new
+                known |= {name_key(n) for n in new}
+    return replace(settings, tags=tags, version=VERSION)
 
 
 def _yaml():

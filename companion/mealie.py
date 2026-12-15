@@ -135,6 +135,10 @@ class MealieClient:
         return list(self._pages("/api/organizers/tags", {"perPage": PAGE_SIZE, "orderBy": "name"},
                                 ("id", "name", "slug"), "tag list"))
 
+    def list_categories(self) -> list[dict]:
+        return list(self._pages("/api/organizers/categories", {"perPage": PAGE_SIZE, "orderBy": "name"},
+                                ("id", "name", "slug"), "category list"))
+
     def create_food(self, name: str, plural_name: str | None = None) -> dict:
         body: dict[str, Any] = {"name": name}
         if plural_name:

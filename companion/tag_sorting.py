@@ -11,6 +11,8 @@ Rules the checks enforce, whatever the AI says:
 * A tag that matches a name on the word list (ignoring case, plural, dashes) is never
   removed: same spelling = nothing to do, other spelling = merge into the list name.
 * A merge must point at a name on the word list, a category, or an existing tag that is kept.
+* Names in one ``separate`` group are never merged into each other (Cocktail is not Drink):
+  such a merge becomes a keep.
 * Companion's own tags (the AI tag and the review tag) and names on ``never`` are left alone.
 * A tag the AI did not answer for, or answered for in a way that breaks a rule, is left
   alone and reported; it is not guessed.
@@ -47,8 +49,33 @@ TASK = (
     "categories before you keep it.\n"
     "- 'remove': junk that does not help find recipes: words copied from a website (like "
     "'Recipe'), parts of a recipe title, or words that only make sense inside one recipe's name.\n"
+    "Similar is not the same: a narrower kind or a related but different thing is NOT a synonym, "
+    "so keep it (for example 'Cocktail' is not 'Drink', 'Cookies' is not 'Dessert'). A kind of "
+    "dish (Cookies, Cake, Pie) is a useful tag. Never merge two names that are in the same "
+    "'keepApart' group. 'meanings' explains some names.\n"
     "When unsure, choose 'keep'. Give a short reason in 'why'. Use the tag names exactly as given."
 )
+
+CATEGORY_TASK = (
+    "You tidy the categories of a home recipe collection in the Mealie app. Here a category "
+    "means only the COURSE: what kind of dish it is. 'courses' is the owner's list. The data "
+    "has 'existingCategories' (each with how many recipes use it and a few example recipe "
+    "names). For EVERY existing category, answer once with an action:\n"
+    "- 'merge': it means exactly the same as a course: a plural, another spelling or a synonym "
+    "(for example 'Beverages' and 'Drink', 'Entree' and 'Main'). Put the course in 'into'.\n"
+    "- 'tag': it is not a course but a narrower kind, a style, a cuisine or an occasion (for "
+    "example 'Cocktail' is a kind of Drink, 'Cookies' a kind of Dessert, 'Italian' a cuisine). "
+    "It becomes a tag with the same name. Put the course its recipes belong to in 'into', or "
+    "an empty string if no course fits.\n"
+    "- 'keep': it is a real course that is missing from 'courses' (for example 'Appetizer'). "
+    "'into' is an empty string.\n"
+    "- 'remove': junk that does not help find recipes (website words, parts of a recipe title).\n"
+    "Similar is not the same: merge only when the meaning is the same. Never merge two names "
+    "that are in the same 'keepApart' group; use 'tag' instead. 'meanings' explains some names. "
+    "When unsure, choose 'tag'. Give a short reason in 'why'. Use the names exactly as given."
+)
+TO_TAG = "tag"
+
 
 SORT_SCHEMA = {
     "type": "object",
@@ -95,11 +122,11 @@ class SortResult:
         return [d for d in self.decisions if d.action == action]
 
 
-def _examples(recipes: Iterable[dict]) -> dict[str, list[str]]:
-    """Tag id -> a few recipe names using it."""
+def _examples(recipes: Iterable[dict], key: str = "tags") -> dict[str, list[str]]:
+    """Tag (or category) id -> a few recipe names using it."""
     out: dict[str, list[str]] = {}
     for r in recipes:
-        for t in r.get("tags") or []:
+        for t in r.get(key) or []:
             names = out.setdefault(t.get("id"), [])
             if len(names) < EXAMPLES:
                 names.append(r.get("name") or "")
@@ -134,7 +161,8 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
 
     if for_ai and ai is None:
         raise ValueError("sorting needs the AI")
-    data_lists = {"wordList": list(vocab.values()), "categories": list(cats.values())}
+    data_lists = {"wordList": list(vocab.values()), "categories": list(cats.values()),
+                  **_hints(settings)}
     replies: dict[str, dict] = {}
     for start in range(0, len(for_ai), BATCH):
         batch = for_ai[start:start + BATCH]
@@ -164,6 +192,8 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
                 continue
             if target == name:  # "merge into itself" = keep; another spelling is a real merge
                 action, target = KEEP, ""
+            elif settings.kept_apart(name, target):
+                action, target, why = KEEP, "", f"kept apart from {target} (separate)"
             result.decisions.append(Decision(name, action, target, why, recipes=count))
         else:
             result.decisions.append(Decision(name, action, "", why, recipes=count))
@@ -176,6 +206,10 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
         if d.action == REMOVE and name_key(d.name) in into:
             d.action, d.why = KEEP, "other tags merge into it"
     return result
+
+
+def _hints(settings: TagSettings) -> dict:
+    return {"keepApart": [list(g) for g in settings.separate], "meanings": dict(settings.meanings)}
 
 
 def _fold_near_duplicates(result: SortResult, cats: dict[str, str]) -> None:
@@ -245,4 +279,152 @@ def describe(result: SortResult) -> list[str]:
         lines.append(f"Not sorted (Companion's own or on your never list): {', '.join(result.skipped)}")
     if not result.decisions and not result.left_alone:
         lines.append("Nothing to sort: every tag is already a clean name.")
+    return lines
+
+
+# --- categories --------------------------------------------------------------------------
+
+CATEGORY_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["categories"],
+    "properties": {
+        "categories": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["name", "action", "into", "why"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "action": {"type": "string", "enum": [MERGE, TO_TAG, KEEP, REMOVE]},
+                    "into": {"type": "string"},
+                    "why": {"type": "string"},
+                },
+            },
+        },
+    },
+}
+
+
+def _counts(recipes: list[dict], key: str) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for r in recipes:
+        for item in r.get(key) or []:
+            out[item.get("id")] = out.get(item.get("id"), 0) + 1
+    return out
+
+
+def sort_categories(ai: AiClient | None, categories: list[dict], recipes: Iterable[dict],
+                    settings: TagSettings) -> SortResult:
+    """Decide for every existing category: clean (a course), merge into a course, become a tag
+    (``tag``, with the course its recipes get), keep (a new course) or remove.
+
+    Rules the checks enforce: a category spelled like a course is never sent to the AI; a merge
+    or a course for a tag must be on the course list; names kept apart are never merged (the
+    merge becomes a tag). Raises AiUnavailable / AiBadReply.
+    """
+    recipes = list(recipes)
+    result = SortResult()
+    courses = {name_key(n): n for n in settings.category_choices()}
+    examples = _examples(recipes, "recipeCategory")
+    counts = _counts(recipes, "recipeCategory")
+    for_ai: list[dict] = []
+    for cat in sorted(categories, key=lambda c: c["name"].casefold()):
+        name, key = cat["name"], name_key(cat["name"])
+        count = counts.get(cat.get("id"), 0)
+        if settings.is_blocked(name):
+            result.skipped.append(name)
+        elif key in courses:
+            if courses[key] == name:
+                result.clean.append(name)
+            else:
+                result.decisions.append(Decision(name, MERGE, courses[key], "same name as a course",
+                                                 by="match", recipes=count))
+        else:
+            for_ai.append({"name": name, "recipes": count, "examples": examples.get(cat.get("id"), [])})
+
+    if for_ai and ai is None:
+        raise ValueError("sorting needs the AI")
+    replies: dict[str, dict] = {}
+    if for_ai:
+        reply = ai.ask(CATEGORY_TASK, {"existingCategories": for_ai, "courses": list(courses.values()),
+                                       **_hints(settings)},
+                       CATEGORY_SCHEMA, schema_name="category_sorting", max_tokens=MAX_REPLY_TOKENS)
+        result.model = reply.model
+        for item in reply.data["categories"]:
+            replies.setdefault(name_key(item["name"]), item)
+
+    for c in for_ai:
+        name, count = c["name"], c["recipes"]
+        item = replies.get(name_key(name))
+        if item is None:
+            result.left_alone.append(Decision(name, "", why="the AI did not answer for it", recipes=count))
+            continue
+        action, why, into = item["action"], item["why"].strip(), item["into"].strip()
+        course = courses.get(name_key(into)) if into else ""
+        if action in (MERGE, TO_TAG) and course is None:
+            result.left_alone.append(Decision(name, "", why=f"the AI named the course {into!r}, which is not "
+                                              "on the course list", recipes=count))
+            continue
+        if action == MERGE:
+            if not course:
+                result.left_alone.append(Decision(name, "", why="the AI wanted to merge it but named no course",
+                                                  recipes=count))
+                continue
+            if settings.kept_apart(name, course):
+                action, why = TO_TAG, f"kept apart from {course} (separate): becomes a tag"
+        elif action in (KEEP, REMOVE):
+            course = ""
+        result.decisions.append(Decision(name, action, course, why, recipes=count))
+    return result
+
+
+def apply_categories(settings: TagSettings, result: SortResult) -> TagSettings:
+    """The settings with this category sorting added (a proposal, like the tag sorting).
+    Earlier entries for the same names are replaced; others stay."""
+    done = {name_key(d.name) for d in result.decisions}
+    merge = {k: v for k, v in settings.category_merge.items() if name_key(k) not in done}
+    to_tag = {k: v for k, v in settings.category_to_tag.items() if name_key(k) not in done}
+    remove = [n for n in settings.category_remove if name_key(n) not in done]
+    categories = list(settings.categories)
+    keep = list(settings.keep)
+    known = {name_key(n) for n in settings.vocabulary()}
+    for d in result.decisions:
+        if d.action == MERGE:
+            merge[d.name] = d.into
+        elif d.action == TO_TAG:
+            to_tag[d.name] = d.into
+            if name_key(d.name) not in known:  # the new tag is one the AI may use
+                keep.append(d.name)
+                known.add(name_key(d.name))
+        elif d.action == KEEP and name_key(d.name) not in {name_key(c) for c in categories}:
+            categories.append(d.name)
+        elif d.action == REMOVE:
+            remove.append(d.name)
+    return replace(settings, categories=tuple(categories), keep=tuple(keep), category_merge=merge,
+                   category_to_tag=to_tag, category_remove=tuple(remove), sorting="proposed")
+
+
+def describe_categories(result: SortResult) -> list[str]:
+    lines: list[str] = []
+    uses = lambda d: f"{d.recipes} recipe{'s' if d.recipes != 1 else ''}"  # noqa: E731
+
+    def section(title, items, fmt):
+        if items:
+            lines.append(f"{title} ({len(items)}):")
+            lines.extend(f"  {fmt(d)}" for d in items)
+
+    section("Merge into a course", result.of(MERGE), lambda d: f"{d.name} -> {d.into}  ({uses(d)}; {d.why})")
+    section("Becomes a tag", result.of(TO_TAG),
+            lambda d: f"{d.name}  (recipes get the course {d.into or 'none'}; {uses(d)}; {d.why})")
+    section("Keep as a new course", result.of(KEEP), lambda d: f"{d.name}  ({uses(d)}; {d.why})")
+    section("Remove", result.of(REMOVE), lambda d: f"{d.name}  ({uses(d)}; {d.why})")
+    section("Left alone", result.left_alone, lambda d: f"{d.name}  ({d.why})")
+    if result.clean:
+        lines.append(f"Already courses: {', '.join(result.clean)}")
+    if result.skipped:
+        lines.append(f"Not sorted (on your never list): {', '.join(result.skipped)}")
+    if not result.decisions and not result.left_alone and not result.clean:
+        lines.append("No categories in Mealie yet.")
     return lines

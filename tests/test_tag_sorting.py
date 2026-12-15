@@ -44,13 +44,13 @@ class SortTags(unittest.TestCase):
         self.assertEqual(self.ai_server.requests, [])
 
     def test_ai_sorting_and_checks(self):
-        tags = [tag("Recipe", 1), tag("Coal", 1), tag("Mocktail", 2), tag("Drinks", 1), tag("Beverage", 1),
+        tags = [tag("Recipe", 1), tag("Coal", 1), tag("Shrub", 2), tag("Drinks", 1), tag("Beverage", 1),
                 tag("Fruity", 1), tag("Lavender", 1), tag("Odd", 1)]
         recipes = [{"name": "Oreo Lumps of Coal", "tags": [{"id": "coal"}]}]
         self.ai_server.replies.append(reply(
             ("recipe", REMOVE, "", "website word"),       # other case: still matched
             ("Coal", REMOVE, "", "part of a title"),
-            ("Mocktail", KEEP, "", "useful"),
+            ("Shrub", KEEP, "", "useful"),
             ("Drinks", MERGE, "Drink", "plural of a category"),
             ("Beverage", MERGE, "drinks", "synonym"),     # loose spelling: resolves to the category
             ("Fruity", MERGE, "Fruit", "same idea"),
@@ -58,7 +58,7 @@ class SortTags(unittest.TestCase):
         ))                                                # "Odd" not answered: left alone
         r = sort_tags(self.ai, tags, recipes, self.settings)
         got = {d.name: (d.action, d.into) for d in r.decisions}
-        self.assertEqual(got, {"Recipe": (REMOVE, ""), "Coal": (REMOVE, ""), "Mocktail": (KEEP, ""),
+        self.assertEqual(got, {"Recipe": (REMOVE, ""), "Coal": (REMOVE, ""), "Shrub": (KEEP, ""),
                                "Drinks": (MERGE, "Drink"), "Beverage": (MERGE, "Drink"),
                                "Fruity": (MERGE, "Fruit")})
         self.assertEqual({d.name for d in r.left_alone}, {"Lavender", "Odd"})
@@ -69,7 +69,7 @@ class SortTags(unittest.TestCase):
 
         new = apply_to_settings(self.settings, r)
         self.assertEqual(new.sorting, "proposed")
-        self.assertIn("Mocktail", new.keep)
+        self.assertIn("Shrub", new.keep)
         self.assertIn("Drink", new.keep)  # a category used as a merge target becomes a tag
         self.assertEqual(new.merge, {"Drinks": "Drink", "Beverage": "Drink", "Fruity": "Fruit"})
         self.assertEqual(set(new.remove), {"Recipe", "Coal"})

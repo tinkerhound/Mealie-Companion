@@ -42,6 +42,13 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   `tags sort` sorts the tags already in Mealie into keep, merge and remove as a proposal in
   `tags.yml` (changes nothing in Mealie); `tags sort --again` after a review. `status`
   shows whether `tags.yml` reads correctly. Tagging new recipes comes in a later beta.
+- `tags sort` also sorts the categories already in Mealie: merge into a course, become a
+  tag (with the course its recipes get), keep as a new course, or remove.
+- `tags.yml`: a `drink` tag group (Alcoholic, Alcohol Optional, Cocktail, Mocktail, Craft
+  Soda), `separate:` (names never merged into each other, such as Cocktail and Drink),
+  `one_of:` (at most one per recipe, such as Alcoholic / Alcohol Free / Alcohol Optional)
+  and `meanings:` (short meanings the AI reads). An existing `tags.yml` gets the new drink
+  names once, skipping names you already have or put in `never:`.
 ### Changed (dev)
 - New, simpler icon: the chef robot alone, with the Mealie logo on its hat.
 ### Fixed (dev)
