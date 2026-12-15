@@ -125,6 +125,14 @@ docker exec mealie-companion companion tags apply <slug>     # write it (undo wo
 docker exec mealie-companion companion tags reject <slug>    # drop it; not asked again
 ```
 
+**Try it first:** this asks the AI about recipes you already have and shows what each would
+get. It saves nothing and changes nothing in Mealie:
+```bash
+docker exec mealie-companion companion eval tags                  # the newest 30 recipes
+docker exec mealie-companion companion eval tags /data/list.txt   # your own list, one slug per line
+```
+A full report goes in the `eval` folder in the data folder.
+
 **New names:** when nothing on the list fits, the AI may ask for a new tag or category (at
 most 2 per recipe). With `new_names: approve` (default) it goes on a waiting list and
 nothing is created; a different spelling of a list name or a piece of the recipe's title is

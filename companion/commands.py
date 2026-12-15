@@ -683,6 +683,111 @@ def tags_suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
     return OK
 
 
+EVAL_TAGS_MAX = 30  # without a list file: the newest recipes, so a big library doesn't take all night
+
+
+def eval_tags(config: Config, file: Path | None, out: TextIO, *, report_path: Path | None = None,
+              client: MealieClient | None = None, ai=None) -> int:
+    """Ask the AI for tags for each listed recipe (no file: the newest ones) and write a report.
+    Saves no suggestion, puts no name on the waiting list and changes nothing in Mealie.
+
+    Each recipe is treated as a new one would be: tidied first (only in memory), then tagged."""
+    import time
+    from .ai import AiBadReply, AiUnavailable
+    from .tag_cleanup import plan_recipe, tidied_copy
+    from .tagging import describe, make_picks
+    from .tagsettings import name_key
+    if ai is None and not config.ai_on:
+        print("Refused: the AI is off. Set AI_BASE_URL and AI_MODEL to use AI tags.", file=out)
+        return REFUSED
+    ai = _ai_or_refuse(config, out, ai)
+    settings = _tag_settings_or_refuse(config, out)
+    if settings is None:
+        return REFUSED
+    client = client or client_for(config)
+    if file is not None:
+        wanted = read_slugs(Path(file))
+        if not wanted:
+            print(f"No recipe slugs in {file}", file=out)
+            return ERROR
+    else:
+        found = list(client.iter_recipes())
+        wanted = [r["id"] for r in found[-EVAL_TAGS_MAX:]]
+        if not wanted:
+            print("No recipes in Mealie", file=out)
+            return ERROR
+        if len(found) > len(wanted):
+            print(f"Only the newest {len(wanted)} of {len(found)} recipes; give a list file to choose others.", file=out)
+    own = (config.ai_tag, config.review_tag)
+    own_keys = {name_key(n) for n in own if n}
+    tidy = config.tag_cleanup != "off" and settings.cleanup_allowed
+    counts: collections.Counter = collections.Counter()
+    used: collections.Counter = collections.Counter()  # "Easy" -> how many recipes would have it
+    asked_for: collections.Counter = collections.Counter()  # new names
+    sections: list[str] = []
+    for key in wanted:
+        try:
+            recipe = client.get_recipe(key)
+        except HttpError as exc:
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                raise
+            print(f"{key}\n  Could not read: {exc}", file=out)
+            sections.append(f"## {key}\n\nCould not read: {exc}\n")
+            counts["could not be read"] += 1
+            continue
+        body: list[str] = []
+        if tidy:
+            plan = plan_recipe(recipe, settings, own_tags=own)
+            if not plan.empty:
+                body += ["  Tidied first:      " + "; ".join(plan.lines)]
+                recipe = tidied_copy(recipe, plan)
+        has_cats, has_tags = ([x.get("name") or "" for x in recipe.get(k) or []] for k in ("recipeCategory", "tags"))
+        has_tags = [n for n in has_tags if name_key(n) not in own_keys]
+        body.append("  Already has:       " + (", ".join(has_cats + has_tags) or "nothing"))
+        start = time.monotonic()
+        try:
+            picks, _ = make_picks(ai, recipe, settings, own_tags=own, auto_left=settings.new_names_per_day)
+        except AiUnavailable as exc:
+            print(f"Stopped: {exc}", file=out)
+            counts["AI unreachable"] += 1
+            break
+        except AiBadReply as exc:
+            body.append(f"  Unusable AI reply: {exc}")
+            counts["unusable reply"] += 1
+        else:
+            body += describe(recipe["name"], picks)[1:]
+            cats = has_cats + picks.categories + [a["name"] for a in picks.auto if a["kind"] == "category"]
+            tags = has_tags + picks.tags + [a["name"] for a in picks.auto if a["kind"] == "tag"]
+            used.update(set(cats + tags))
+            asked_for.update(f"{n['name']} ({n['kind']})" for n in picks.new_names)
+            counts["would be tagged" if not picks.empty else "nothing to add"] += 1
+            if not cats:
+                body.append("  CHECK: no category")
+                counts["without a category"] += 1
+        title = f"{recipe['name']} ({recipe['slug']}), {time.monotonic() - start:.0f} s"
+        print("\n".join([title, *body]), file=out)
+        sections.append(f"## {title}\n\n```\n" + "\n".join(body) + "\n```\n")
+
+    def listed(c: collections.Counter) -> str:
+        return ", ".join(f"{n} {v}x" for n, v in sorted(c.items(), key=lambda x: (-x[1], x[0].casefold()))) or "none"
+
+    summary = [", ".join(f"{k}: {v}" for k, v in counts.items()), f"Names in use after this: {listed(used)}",
+               f"New names the AI asked for: {listed(asked_for)}"]
+    report = "\n".join([f"# Tag eval: {getattr(ai, 'model', '?')}, {utc_now().strftime('%Y-%m-%d %H:%M')} UTC", "",
+                        f"Companion {__version__}. Nothing was changed in Mealie and nothing was saved.", "",
+                        *(f"- {line}" for line in summary), "",
+                        "For each recipe: is the course right, is any tag wrong, is an obvious one missing?", "",
+                        *sections])
+    if report_path is None:
+        report_path = Path(config.data_dir) / "eval" / f"tags-{utc_now().strftime('%Y%m%dT%H%M%SZ')}.md"
+    report_path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    report_path.write_text(report, encoding="utf-8")
+    report_path.chmod(0o640)
+    print("\n" + "\n".join(summary), file=out)
+    print(f"Nothing was changed or saved in Mealie. Full report: {report_path}", file=out)
+    return OK if counts["would be tagged"] + counts["nothing to add"] + counts["unusable reply"] else ERROR
+
+
 def tags_show_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient | None = None) -> int:
     from .tagging import Picks, TagSuggestionStore, describe
     store = TagSuggestionStore(config.data_dir)

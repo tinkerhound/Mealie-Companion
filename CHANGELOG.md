@@ -71,6 +71,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   or no to each.
 - `history` command: what Companion changed, newest first, for all recipes or one
   (`history <slug>`, `--limit`), with the tags put on or taken off and the `undo` command.
+- `eval tags` command: shows which categories and tags the AI would give your recipes (the
+  newest 30, or a list file) and writes a report. Saves and changes nothing.
 ### Changed (dev)
 - New, simpler icon: the chef robot alone, with the Mealie logo on its hat.
 ### Fixed (dev)

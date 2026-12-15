@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from companion import tagsettings as ts
 from companion.__main__ import main
@@ -207,6 +208,71 @@ class Commands(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = main(list(argv), {**self.env, **env})
         return code, out.getvalue()
+
+    # --- eval tags ---
+
+    def test_eval_tags_reports_and_changes_nothing(self):
+        toast = self.fake.add_recipe("Plain Toast", ["1 slice bread"], steps=["Toast."])["slug"]
+        self.ai.replies += [json.dumps(reply(["Drink"], ["Easy", "Drink"], [("Highball", "tag", "style")])),
+                            json.dumps(reply([], ["Easy"]))]
+        f, report = self.data / "list.txt", self.data / "r.md"
+        f.write_text(f"{self.slug}\nhttps://mealie.example/g/home/r/{toast}\nno-such-recipe\n")
+        code, out = self.cli("eval", "tags", str(f), "--out", str(report), DRY_RUN="false")
+        self.assertEqual(code, 0, out)
+        for text in (out, report.read_text()):
+            self.assertIn("would be tagged: 2, without a category: 1, could not be read: 1", text)
+            self.assertIn("Names in use after this: Easy 2x, Drink 1x", text)
+            self.assertIn("New names the AI asked for: Highball (tag) 1x", text)
+            self.assertIn("Drink: is a category", text)
+            self.assertIn("CHECK: no category", text)
+        self.assertEqual(self.fake.count("PATCH") + self.fake.count("POST", "/api/organizers"), 0)
+        self.assertEqual(list_waiting(self.data), [])
+        self.assertFalse((self.data / "snapshots").exists())
+
+    def test_eval_tags_without_a_file_takes_the_newest(self):
+        for n in range(3):
+            self.fake.add_recipe(f"Soup {n}", ["1 cup water"], steps=["Boil."])
+        self.ai.replies += [json.dumps(reply(["Soup"], []))] * 2
+        with mock.patch("companion.commands.EVAL_TAGS_MAX", 2):
+            code, out = self.cli("eval", "tags")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Only the newest 2 of 4 recipes", out)
+        self.assertIn("Soup 1 (", out)
+        self.assertIn("Soup 2 (", out)
+        self.assertNotIn("Gin Fizz", out)
+        self.assertTrue(list((self.data / "eval").glob("tags-*.md")))
+
+    def test_eval_tags_tidies_first_only_in_memory(self):
+        ts.save(self.data, ts.parse({"sorting": "reviewed", "remove": ["Coal"], "category_to_tag": {"Cocktail": "Drink"}}))
+        rec = self.fake.recipes[self.slug]
+        rec["tags"] = [self.fake.add_tag("Coal"), self.fake.add_tag("AI enhanced")]
+        rec["recipeCategory"] = [self.fake.add_category("Cocktail")]
+        before = json.dumps(rec, sort_keys=True)
+        self.ai.replies.append(json.dumps(reply(["Drink"], ["Easy"])))
+        code, out = self.cli("eval", "tags", DRY_RUN="false")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Tidied first:", out)
+        self.assertIn("Already has:       Drink, Cocktail\n", out)
+        self.assertIn("Categories to add: none", out)
+        asked = json.loads(self.ai.requests[0]["body"]["messages"][-1]["content"])["data"]
+        self.assertEqual((asked["hasCategories"], asked["hasTags"]), (["Drink"], ["Cocktail"]))
+        self.assertEqual(json.dumps(self.fake.recipes[self.slug], sort_keys=True), before)
+        self.ai.replies.append(json.dumps(reply([], [])))
+        self.assertNotIn("Tidied first", self.cli("eval", "tags", TAG_CLEANUP="off")[1])
+
+    def test_eval_tags_ai_down_bad_reply_and_usage(self):
+        self.ai.replies += ["not json", "not json", "not json"]
+        code, out = self.cli("eval", "tags")
+        self.assertEqual(code, 0, out)
+        self.assertIn("unusable reply: 1", out)
+        self.ai.down = True
+        code, out = self.cli("eval", "tags")
+        self.assertEqual(code, 1, out)
+        self.assertIn("AI unreachable: 1", out)
+        self.assertEqual(self.cli("eval", "tags", AI_BASE_URL="", AI_MODEL="")[0], 3)
+        code, out = self.cli("eval", "cleanup")
+        self.assertEqual(code, 2)
+        self.assertIn("needs a list file", out)
 
     def test_suggest_show_apply(self):
         self.ai.replies.append(json.dumps(reply(["Drink"], ["Cocktail", "Alcoholic"], [("Highball", "tag", "style")])))

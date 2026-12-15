@@ -155,6 +155,15 @@ def plan_recipe(recipe: dict, settings: TagSettings, *, own_tags: Iterable[str] 
     return plan
 
 
+def tidied_copy(recipe: dict, plan: Plan) -> dict:
+    """The recipe as it would be after ``plan``, for trying things out. Writes nothing; names
+    that are added have no id."""
+    def added(names: list[str]) -> list[dict]:
+        return [{"id": None, "name": n, "slug": None} for n in names]
+    return {**recipe, "tags": plan.keep_tags + added(plan.add_tags),
+            "recipeCategory": plan.keep_categories + added(plan.add_categories)}
+
+
 def marker(recipe: dict) -> str:
     return str((recipe.get("extras") or {}).get(MARKERS[FEATURE]) or "")
 

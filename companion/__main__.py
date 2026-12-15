@@ -38,8 +38,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug")
     sp.add_argument("--force", action="store_true", help="undo even if someone edited the recipe since")
     sp = sub.add_parser("eval", help="dry-run a list of recipes and write a report (changes nothing)")
-    sp.add_argument("feature", choices=["parse", "cleanup"], help="what to evaluate (cleanup needs the AI)")
-    sp.add_argument("file", help="text file with one recipe slug (or recipe address) per line")
+    sp.add_argument("feature", choices=["parse", "cleanup", "tags"],
+                    help="what to evaluate (cleanup and tags need the AI)")
+    sp.add_argument("file", nargs="?", help="text file with one recipe slug (or recipe address) per line "
+                                            "(tags: without it, the newest recipes)")
     sp.add_argument("--out", help="where to write the report (default: DATA_DIR/eval/)")
     sp.add_argument("--parser", choices=["nlp", "brute", "openai"], help="try another parser than PARSER")
     sp = sub.add_parser("set-cutoff", help="choose which recipes count as new (repairs a lost state file)")
@@ -235,6 +237,12 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.waiting_cmd(config, out)
         if command == "history":
             return c.history_cmd(config, args.slug, args.limit, out)
+        if command == "eval" and args.feature == "tags":
+            return c.eval_tags(config, Path(args.file) if args.file else None, out,
+                               report_path=Path(args.out) if args.out else None)
+        if command == "eval" and not args.file:
+            print(f"eval {args.feature} needs a list file: one recipe slug per line", file=sys.stderr)
+            return 2
         if command == "eval" and args.feature == "cleanup":
             return c.eval_cleanup(config, Path(args.file), out, report_path=Path(args.out) if args.out else None)
         if command == "eval":
