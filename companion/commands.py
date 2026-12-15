@@ -30,6 +30,7 @@ log = get_logger("cmd")
 
 OK, ERROR, REFUSED = 0, 1, 3
 LOCK_WAIT = 120  # seconds a command waits for the service to finish the recipe it is on
+APPROVED_GROUP_NAME = "approved"  # tag_names.APPROVED_GROUP
 
 
 def client_for(config: Config) -> MealieClient:
@@ -700,3 +701,68 @@ def tags_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient
     print(f"Rejected: the tag suggestion for {recipe['name']!r} is removed; the service will not ask again "
           "for this recipe (tags suggest still works). Nothing was changed in Mealie.", file=out)
     return OK
+
+
+def tags_approve_cmd(config: Config, name: str | None, out: TextIO, client: MealieClient | None = None) -> int:
+    """Approve a new name the AI asked for (no name: list the waiting ones)."""
+    from .tag_names import NameRefused, approve_name, describe_waiting, waiting_names
+    from .tagsettings import TagSettingsError
+    if not name:
+        for line in describe_waiting(waiting_names(config.data_dir)):
+            print(line, file=out)
+        return OK
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not config.dry_run:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    settings = _tag_settings_or_refuse(config, out)
+    if settings is None:
+        return REFUSED
+    mode = settings.write
+    if mode == "follow-cleanup":
+        mode = "direct" if config.cleanup else "suggest"
+    client = client or client_for(config)
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            r = approve_name(client, config.data_dir, name, write_mode=mode, ai_tag=config.ai_tag,
+                             dry_run=config.dry_run)
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    except (NameRefused, TagSettingsError) as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; undo restores it.", file=out)
+        return ERROR
+    if config.dry_run:
+        print(f"DRY_RUN is on: nothing is changed (not tags.yml, not Mealie). Approving the {r.kind} {r.name!r} "
+              "would:", file=out)
+    else:
+        print(f"Approved the {r.kind} {r.name!r}.", file=out)
+    if r.added_to_list:
+        where = "categories" if r.kind == "category" else f"the '{APPROVED_GROUP_NAME}' tag group"
+        print(f"  {'Add it' if config.dry_run else 'Added it'} to {where} in tags.yml", file=out)
+    for label, items in (("Written to (undo works)", r.written), ("Added to the waiting tag suggestion of", r.suggested),
+                         ("Skipped", r.skipped), ("FAILED (still waiting; approve again to retry)", r.failed)):
+        if items:
+            print(f"  {label}: " + "; ".join(items), file=out)
+    return ERROR if r.failed else OK
+
+
+def tags_reject_any_cmd(config: Config, target: str, out: TextIO, client: MealieClient | None = None) -> int:
+    """``tags reject``: a waiting new name if one matches, else the tag suggestion of a recipe."""
+    from .tag_names import NameRefused, reject_name
+    from .tagsettings import TagSettingsError, name_key
+    from .waiting import TagQueue
+    if name_key(target) in TagQueue(config.data_dir).new_names():
+        try:
+            item = reject_name(config.data_dir, target)
+        except (NameRefused, TagSettingsError) as exc:
+            print(f"Refused: {exc}", file=out)
+            return REFUSED
+        print(f"Rejected the new {item.get('kind', 'tag')} {item['name']!r}: it is on your never list in tags.yml "
+              "now, so the AI will not use or ask for it again. Nothing was changed in Mealie.", file=out)
+        return OK
+    return tags_reject_cmd(config, target, out, client)

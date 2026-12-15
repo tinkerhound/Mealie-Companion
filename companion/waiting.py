@@ -101,6 +101,14 @@ class TagQueue:
         data["autoAdded"] = counts
         write_json(self.path, data)
 
+    def keep_only(self, name: str, wanted_by: dict) -> None:
+        """After a partly failed approve: only these recipes still want the name."""
+        data = self._load()
+        item = data["newNames"].get(name_key(name))
+        if item is not None:
+            item["wantedBy"] = dict(wanted_by)
+            write_json(self.path, data)
+
     def drop_name(self, name: str) -> dict | None:
         """Remove a new-name item (after approve or reject); returns it."""
         data = self._load()

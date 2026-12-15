@@ -320,6 +320,22 @@ class LoopTagging(unittest.TestCase):
         comp.cycle()
         self.assertEqual([c["name"] for c in self.fake.recipes[slug]["recipeCategory"]], ["Drink"])
 
+    def test_auto_new_names_are_created_listed_and_counted(self):
+        ts.save(self.data, ts.parse({"new_names": "auto", "new_names_per_day": 1}))
+        comp = self.companion()
+        slug = self.new_recipe(comp)
+        self.ai.replies.append(json.dumps(reply(["Drink"], [], [("Highball", "tag", "style"),
+                                                                ("Shrub", "tag", "over the cap")])))
+        comp.cycle()
+        self.assertEqual(sorted(t["name"] for t in self.fake.recipes[slug]["tags"]), ["AI enhanced", "Highball"])
+        s = ts.load(self.data)
+        self.assertIn("Highball", s.keep)
+        self.assertEqual(TagQueue(self.data).auto_left(1, self.clock()), 0)
+        self.assertEqual(list(TagQueue(self.data).new_names()), ["shrub"])  # over today's cap: waits
+        from companion.history import TAG_CREATED, ActivityLog
+        entry = ActivityLog(self.data).recent()[0]
+        self.assertEqual((entry["kind"], entry["name"], entry["nameKind"]), (TAG_CREATED, "Highball", "tag"))
+
     def test_broken_tags_file_skips_tagging(self):
         comp = self.companion()
         slug = self.new_recipe(comp)

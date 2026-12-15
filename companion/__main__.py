@@ -50,9 +50,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("reject", help="drop a waiting step suggestion")
     sp.add_argument("slug")
     sp = sub.add_parser("tags", help="AI tags: sort (existing tags and categories into a proposal in tags.yml), "
-                                     "suggest <slug>, show [slug], apply <slug>, reject <slug>")
-    sp.add_argument("action", choices=["sort", "suggest", "show", "apply", "reject"])
-    sp.add_argument("slug", nargs="?", help="the recipe (suggest, show, apply, reject)")
+                                     "suggest <slug>, show [slug], apply <slug>, approve [name], "
+                                     "reject <name or slug>")
+    sp.add_argument("action", choices=["sort", "suggest", "show", "apply", "approve", "reject"])
+    sp.add_argument("slug", nargs="*", help="the recipe (suggest, show, apply), or a new name (approve, reject)")
     sp.add_argument("--again", action="store_true", help="sort again after you reviewed the last sorting")
     sub.add_parser("healthcheck", help="exit 0 if healthy (used by Docker's HEALTHCHECK)")
     sub.add_parser("test-notify", help="send one test message to NOTIFY_URL and say what is switched on")
@@ -237,17 +238,20 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.reject_cmd(config, args.slug, out)
         if command == "tags" and args.action == "sort":
             return c.tags_sort_cmd(config, args.again, out)
+        target = " ".join(args.slug).strip() if command == "tags" else ""
         if command == "tags" and args.action == "show":
-            return c.tags_show_cmd(config, args.slug, out)
-        if command == "tags" and not args.slug:
+            return c.tags_show_cmd(config, target or None, out)
+        if command == "tags" and args.action == "approve":
+            return c.tags_approve_cmd(config, target or None, out)
+        if command == "tags" and not target:
             print(f"tags {args.action} needs a recipe slug, like: tags {args.action} my-recipe", file=sys.stderr)
             return 2
         if command == "tags" and args.action == "suggest":
-            return c.tags_suggest_cmd(config, args.slug, out)
+            return c.tags_suggest_cmd(config, target, out)
         if command == "tags" and args.action == "apply":
-            return c.tags_apply_cmd(config, args.slug, out)
+            return c.tags_apply_cmd(config, target, out)
         if command == "tags" and args.action == "reject":
-            return c.tags_reject_cmd(config, args.slug, out)
+            return c.tags_reject_any_cmd(config, target, out)
     except HttpError as exc:
         get_logger().error("%s", exc)
         return 1

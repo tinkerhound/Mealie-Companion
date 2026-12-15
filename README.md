@@ -128,7 +128,20 @@ docker exec mealie-companion companion tags reject <slug>    # drop it; not aske
 **New names:** when nothing on the list fits, the AI may ask for a new tag or category (at
 most 2 per recipe). With `new_names: approve` (default) it goes on a waiting list and
 nothing is created; a different spelling of a list name or a piece of the recipe's title is
-never asked for. Commands to approve or reject waiting names come in the next beta.
+never asked for.
+
+```bash
+docker exec mealie-companion companion tags approve                 # list waiting names
+docker exec mealie-companion companion tags approve Brunch Drinks   # OK one
+docker exec mealie-companion companion tags reject Brunch Drinks    # never use it
+```
+
+**Approve** adds the name to `tags.yml` (a tag goes in the `approved` group, a category in
+`categories`) and to every recipe that wanted it, in one change each (undo works). A recipe
+with a tag suggestion waiting, or with `write: suggest`, gets it in its suggestion instead.
+Recipes that were deleted, already have it, or already have `max_categories` courses are
+skipped. **Reject** puts the name on `never`, so the AI won't use or ask for it again;
+nothing changes in Mealie. In a dry run, `approve` only shows what it would do.
 
 The word list and all tag options are in **`tags.yml`** in the data folder (on Unraid:
 `/mnt/user/appdata/mealie-companion/tags.yml`). Companion writes it with defaults the first

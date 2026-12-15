@@ -454,7 +454,7 @@ def remember_auto_names(data_dir: Path, settings: TagSettings, picks: Picks, rec
             categories.append(a["name"])
         else:
             keep.append(a["name"])
-        ActivityLog(data_dir).add(TAG_CREATED, by=by, now=now, name=a["name"], kind=a["kind"],
+        ActivityLog(data_dir).add(TAG_CREATED, by=by, now=now, name=a["name"], nameKind=a["kind"],
                                   recipe=recipe.get("name"), why=a.get("why"), mode="auto")
     TagQueue(data_dir).count_auto(len(picks.auto), now=now)
     new = replace(settings, keep=tuple(keep), categories=tuple(categories))
