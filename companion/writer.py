@@ -27,7 +27,8 @@ from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, utc_now
 
 log = get_logger("writer")
 
-MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup", "tags": "mealieCompanionTags"}
+MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup", "tags": "mealieCompanionTags",
+           "tidy": "mealieCompanionTidy"}
 WRITABLE = ("recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras")
 
 # Fields that a PATCH of other fields must leave exactly as they were.
@@ -246,10 +247,11 @@ def _last_write_time(store: SnapshotStore, recipe_id: str) -> str | None:
 
 
 def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: bool = False,
-         now: Callable[[], datetime] = utc_now) -> WriteResult:
+         deleted: dict[str, str] | None = None, now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Revert the most recent change Companion made to a recipe.
 
-    Running it again reverts the change before that, and so on.
+    Running it again reverts the change before that, and so on. ``deleted`` (id -> name): tags
+    and categories Companion itself deleted from Mealie; those the recipe had are made again.
     """
     recipe = client.get_recipe(slug_or_id)
     found = _latest_undoable(store, recipe)
@@ -262,10 +264,12 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
                           "use --force to undo anyway (later edits to these fields are lost)")
 
     changes = copy.deepcopy(snap["old"])
-    missing = _missing_ids(client, changes)
+    gone = _deleted_by_us(client, changes, deleted or {})
+    missing = _missing_ids(client, changes, ignore=set(gone))
     if missing:
         raise UndoRefused(f"Cannot undo {recipe['name']!r}: it would refer to {', '.join(missing)} "
                           "that no longer exist (Mealie would create new ones)")
+    _bring_back(client, changes, gone)
     # Keep a marker so the recipe is not processed again straight away.
     feature_key = MARKERS.get(snap["feature"])
     if feature_key:
@@ -281,7 +285,38 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     return result
 
 
-def _missing_ids(client: MealieClient, changes: dict) -> list[str]:
+def _deleted_by_us(client: MealieClient, changes: dict, deleted: dict[str, str]) -> dict[str, str]:
+    """The tags and categories in ``changes`` that Companion deleted and that are still gone."""
+    gone: dict[str, str] = {}
+    for key, items in (("tags", client.list_tags), ("recipeCategory", client.list_categories)):
+        ours = {x["id"]: x.get("name") or deleted[x["id"]] for x in changes.get(key) or [] if x.get("id") in deleted}
+        if ours:
+            there = {x["id"] for x in items()}
+            gone.update({i: n for i, n in ours.items() if i not in there})
+    return gone
+
+
+def _bring_back(client: MealieClient, changes: dict, gone: dict[str, str]) -> None:
+    """Point ``changes`` at a tag with the same name: one made since, or a new one."""
+    for key, items, create in (("tags", client.list_tags, client.create_tag),
+                               ("recipeCategory", client.list_categories, client.create_category)):
+        if not any(x.get("id") in gone for x in changes.get(key) or []):
+            continue
+        there = {x["name"].strip().casefold(): x for x in items()}
+        new = []
+        for x in changes[key]:
+            if x.get("id") in gone:
+                name = gone[x["id"]]
+                found = there.get(name.strip().casefold())
+                if found is None:
+                    log.info("Undo makes %r again (Companion had deleted it)", name)
+                    found = create(name)
+                x = {k: found.get(k) for k in ("id", "name", "slug")}
+            new.append(x)
+        changes[key] = new
+
+
+def _missing_ids(client: MealieClient, changes: dict, *, ignore: set[str] = frozenset()) -> list[str]:
     missing: list[str] = []
     lines = changes.get("recipeIngredient") or []
     if any(l.get("food") for l in lines):
@@ -292,8 +327,10 @@ def _missing_ids(client: MealieClient, changes: dict) -> list[str]:
         missing += [f"unit {l['unit'].get('name')!r}" for l in lines if l.get("unit") and l["unit"].get("id") not in units]
     if changes.get("tags"):
         tags = {t["id"] for t in client.list_tags()}
-        missing += [f"tag {t.get('name')!r}" for t in changes["tags"] if t.get("id") not in tags]
+        missing += [f"tag {t.get('name')!r}" for t in changes["tags"]
+                    if t.get("id") not in tags and t.get("id") not in ignore]
     if changes.get("recipeCategory"):
         cats = {c["id"] for c in client.list_categories()}
-        missing += [f"category {c.get('name')!r}" for c in changes["recipeCategory"] if c.get("id") not in cats]
+        missing += [f"category {c.get('name')!r}" for c in changes["recipeCategory"]
+                    if c.get("id") not in cats and c.get("id") not in ignore]
     return missing

@@ -6,13 +6,14 @@ Kinds:
 * ``steps``       a step clean-up suggestion   (stored by cleanup_feature.SuggestionStore)
 * ``tags``        a tag suggestion             (stored by tagging.TagSuggestionStore)
 * ``new-tag``     a tag or category name the AI wants that is not on the list
-* ``delete-tag``  a junk tag left on no recipe, to delete from Mealie (TAG_CLEANUP=approve)
+* ``delete-tag``  a junk tag or category left on no recipe, to delete from Mealie (TAG_CLEANUP=approve)
 
 The two tag kinds live in ``<data>/waiting/tags.json``:
 
     {"newNames":  {"<name key>": {"name", "kind": "tag"|"category", "wantedBy": {recipe id: name},
                                    "firstAt", "lastAt"}},
-     "deletes":   {"<tag id>":   {"name", "slug", "reason", "at"}}}
+     "deletes":   {"<tag id>":   {"name", "slug", "kind": "tag"|"category", "reason", "at", "told"}},
+     "keepTags":  {"<tag id>":   name}}      deletes the owner said no to: never offered again
 
 A new name wanted by several recipes is one item; approving it later adds it to tags.yml
 and to every recipe that wanted it.
@@ -60,6 +61,7 @@ class TagQueue:
         data = read_json(self.path) if self.path.exists() else {}
         data.setdefault("newNames", {})
         data.setdefault("deletes", {})
+        data.setdefault("keepTags", {})
         return data
 
     def new_names(self) -> dict:
@@ -81,12 +83,40 @@ class TagQueue:
         item["lastAt"] = at
         write_json(self.path, data)
 
-    def want_delete(self, tag: dict, *, reason: str, now: datetime | None = None) -> None:
+    def want_delete(self, tag: dict, *, reason: str, kind: str = "tag", now: datetime | None = None) -> None:
         data = self._load()
-        if tag["id"] not in data["deletes"]:
-            data["deletes"][tag["id"]] = {"name": tag["name"], "slug": tag.get("slug"), "reason": reason,
-                                          "at": (now or utc_now()).isoformat()}
+        if tag["id"] not in data["deletes"] and tag["id"] not in data["keepTags"]:
+            data["deletes"][tag["id"]] = {"name": tag["name"], "slug": tag.get("slug"), "kind": kind,
+                                          "reason": reason, "at": (now or utc_now()).isoformat()}
             write_json(self.path, data)
+
+    def set_deletes(self, unused, now: datetime | None = None) -> None:
+        """Make the delete list match what is unused now (tag_cleanup.Unused): new ones are added,
+        ones used again or gone are dropped, ones the owner keeps stay off."""
+        ids = {u.id for u in unused}
+        for tag_id in self.deletes():
+            if tag_id not in ids:
+                self.drop_delete(tag_id)
+        for u in unused:
+            self.want_delete({"id": u.id, "name": u.name, "slug": u.slug}, reason=u.reason, kind=u.kind, now=now)
+
+    def mark_told(self, ids) -> None:
+        """The owner got a message about these deletes."""
+        data = self._load()
+        for tag_id in ids:
+            if tag_id in data["deletes"]:
+                data["deletes"][tag_id]["told"] = True
+        write_json(self.path, data)
+
+    def kept_tags(self) -> dict:
+        return self._load()["keepTags"]
+
+    def keep_tag(self, tag_id: str, name: str) -> None:
+        """The owner said no to deleting it."""
+        data = self._load()
+        data["deletes"].pop(tag_id, None)
+        data["keepTags"][tag_id] = name
+        write_json(self.path, data)
 
     def auto_left(self, per_day: int, now: datetime | None = None) -> int:
         """How many new names new_names: auto may still create today (UTC day)."""
@@ -150,7 +180,7 @@ def list_waiting(data_dir: Path) -> list[Item]:
                           since=n.get("firstAt", ""), recipes=tuple(wanted)))
     for tag_id, d in queue.deletes().items():
         items.append(Item(id=f"{DELETE_TAG}:{tag_id}", kind=DELETE_TAG,
-                          title=f"Delete the tag {d['name']} from Mealie",
+                          title=f"Delete the {d.get('kind', 'tag')} {d['name']} from Mealie",
                           detail=d.get("reason", ""), since=d.get("at", "")))
     items.sort(key=lambda i: i.since)
     return items

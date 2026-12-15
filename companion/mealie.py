@@ -154,6 +154,13 @@ class MealieClient:
         data = self.http.request("POST", "/api/organizers/tags", body={"name": name}, retry=False)
         return _check(data, dict, ("id", "name", "slug"), "created tag")
 
+    def delete_tag(self, tag_id: str) -> None:
+        """Mealie also takes it off every recipe: check first that none uses it."""
+        self.http.request("DELETE", f"/api/organizers/tags/{path_part(tag_id)}", retry=True)
+
+    def delete_category(self, category_id: str) -> None:
+        self.http.request("DELETE", f"/api/organizers/categories/{path_part(category_id)}", retry=True)
+
     # --- helpers --------------------------------------------------------------------
 
     def _pages(self, path: str, params: dict, keys: tuple[str, ...], what: str) -> Iterator[dict]:

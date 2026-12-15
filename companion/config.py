@@ -30,6 +30,7 @@ NOTIFY_EVENTS = {
     "ai": "warnings",  # recipes wait for the AI / AI is back
     "review": "review",  # recipe tagged for review
     "suggestion": "review",  # clean-up suggestion waiting for approval
+    "tags": "review",  # new tag names or unused tags waiting for approval; unused tags deleted
     "processed": "activity",  # recipe parsed
     "foods": "activity",  # new foods created
 }

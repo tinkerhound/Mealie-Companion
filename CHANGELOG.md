@@ -58,6 +58,15 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   `one_of:` (at most one per recipe, such as Alcoholic / Alcohol Free / Alcohol Optional)
   and `meanings:` (short meanings the AI reads). An existing `tags.yml` gets the new drink
   names once, skipping names you already have or put in `never:`.
+- Tag clean-up (`TAG_CLEANUP`: `approve` default, `recipes`, `auto`, `off`), once the sorting
+  in `tags.yml` is reviewed: junk and duplicate tags come off each new recipe, old categories
+  become the right course or a tag, and a tag named like a course becomes the category.
+  `undo` works. `tags tidy` shows the same for recipes you already have, `tags tidy --apply`
+  does it; `existing_recipes:` in `tags.yml` can make that automatic or turn it off.
+- Tags left on no recipe wait for your OK: `tags approve --deletes`, `tags approve <name>`, or
+  `tags reject <name>` to keep one. `undo` makes a deleted tag again when a recipe needs it.
+- `NOTIFY_TAGS`: a message when new or unused tags wait for you, or were deleted (`review`
+  level). `status` and the daily summary count them too.
 ### Changed (dev)
 - New, simpler icon: the chef robot alone, with the Mealie logo on its hat.
 ### Fixed (dev)

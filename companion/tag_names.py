@@ -130,7 +130,7 @@ def approve_name(client: MealieClient, data_dir: Path, name: str, *, write_mode:
             continue
         try:
             write_picks(client, store, recipe, picks, dry_run=dry_run, ai_tag=ai_tag, model="approved by you",
-                        now=now)
+                        settings=new_settings, now=now)
         except EditedMeanwhile as exc:
             result.failed.append(f"{rname}: {exc}")
             still_waiting[rid] = rname

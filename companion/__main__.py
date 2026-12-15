@@ -50,11 +50,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("reject", help="drop a waiting step suggestion")
     sp.add_argument("slug")
     sp = sub.add_parser("tags", help="AI tags: sort (existing tags and categories into a proposal in tags.yml), "
-                                     "suggest <slug>, show [slug], apply <slug>, approve [name], "
+                                     "suggest <slug>, show [slug], apply <slug>, tidy [slug], approve [name], "
                                      "reject <name or slug>")
-    sp.add_argument("action", choices=["sort", "suggest", "show", "apply", "approve", "reject"])
+    sp.add_argument("action", choices=["sort", "suggest", "show", "apply", "tidy", "approve", "reject"])
     sp.add_argument("slug", nargs="*", help="the recipe (suggest, show, apply), or a new name (approve, reject)")
     sp.add_argument("--again", action="store_true", help="sort again after you reviewed the last sorting")
+    sp.add_argument("--apply", action="store_true", help="tidy: write the changes (without it they are only shown)")
+    sp.add_argument("--deletes", action="store_true", help="approve: delete every unused tag that waits for your OK")
     sub.add_parser("healthcheck", help="exit 0 if healthy (used by Docker's HEALTHCHECK)")
     sub.add_parser("test-notify", help="send one test message to NOTIFY_URL and say what is switched on")
     return p
@@ -241,6 +243,13 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
         target = " ".join(args.slug).strip() if command == "tags" else ""
         if command == "tags" and args.action == "show":
             return c.tags_show_cmd(config, target or None, out)
+        if command == "tags" and args.action == "tidy":
+            return c.tags_tidy_cmd(config, target or None, args.apply, out)
+        if command == "tags" and args.action == "approve" and args.deletes:
+            if target:
+                print("Use a name or --deletes, not both", file=sys.stderr)
+                return 2
+            return c.tags_delete_cmd(config, None, out)
         if command == "tags" and args.action == "approve":
             return c.tags_approve_cmd(config, target or None, out)
         if command == "tags" and not target:

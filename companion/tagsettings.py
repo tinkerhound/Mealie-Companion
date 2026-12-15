@@ -27,6 +27,7 @@ TAGS_FILE = "tags.yml"
 
 NEW_NAME_MODES = ("approve", "auto", "never")
 WRITE_MODES = ("direct", "suggest", "follow-cleanup")
+EXISTING_MODES = ("command", "auto", "never")
 SORTING_STATES = ("not-sorted", "proposed", "reviewed")
 
 
@@ -63,6 +64,11 @@ OPTIONS: tuple[Option, ...] = (
            "direct = added to the recipe at once (undo works); suggest = wait for apply; "
            "follow-cleanup = direct when CLEANUP is on, suggest when it is off.",
            choices=WRITE_MODES),
+    Option("existing_recipes", "choice", "command", "Tidy the recipes you already have",
+           "New recipes are tidied by themselves (see TAG_CLEANUP). Older ones: command = only when "
+           "you run: tags tidy (shows everything first); auto = the service does them, a few per "
+           "check; never = they stay as they are.",
+           choices=EXISTING_MODES),
     Option("sorting", "choice", "not-sorted", "Existing tags sorted",
            "not-sorted = the AI has not sorted the tags already in Mealie; proposed = it has, "
            "check keep / merge / remove below; reviewed = you checked it, clean-up may act.",
@@ -282,6 +288,7 @@ class TagSettings:
     new_names: str = "approve"
     new_names_per_day: int = 3
     write: str = "direct"
+    existing_recipes: str = "command"
     sorting: str = "not-sorted"
 
     def vocabulary(self) -> list[str]:

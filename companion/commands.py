@@ -14,7 +14,7 @@ from . import __version__
 from .catalog import Catalog
 from .config import Config
 from .health import evaluate, read_status
-from .httpclient import HttpError
+from .httpclient import AUTH, NETWORK, TIMEOUT, HttpError
 from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED, Rules
 from .log import get_logger
 from .loop import run_self_test
@@ -24,6 +24,7 @@ from .report import all_decisions, describe_line, legend, outcome_lines
 from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes, service_running, stop_writes,
                     write_lock, writes_stopped)
 from .store import SnapshotStore, utc_now, write_json
+from .tag_cleanup import deleted_names
 from .writer import UndoRefused, VerifyError, undo
 
 log = get_logger("cmd")
@@ -108,7 +109,8 @@ def undo_cmd(config: Config, slug: str, force: bool, out: TextIO, client: Mealie
     client = client or client_for(config)
     try:
         with write_lock(config.data_dir, timeout=LOCK_WAIT):
-            result = undo(client, SnapshotStore(config.data_dir), slug, force=force)
+            result = undo(client, SnapshotStore(config.data_dir), slug, force=force,
+                          deleted=deleted_names(config.data_dir))
     except Busy as exc:
         print(f"Refused: {exc}. Try again in a minute.", file=out)
         return REFUSED
@@ -232,6 +234,11 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
                   f"(AI_UNAVAILABLE={ai.get('whenDown')})", file=out)
         if service.get("suggestionsWaiting"):
             print(f"  Suggestions waiting for you: {service['suggestionsWaiting']} (see them with: show)", file=out)
+        from .waiting import TagQueue
+        queue = TagQueue(config.data_dir)
+        names, deletes = len(queue.new_names()), len(queue.deletes())
+        if names or deletes:
+            print(f"  Tags waiting for you: {names} new, {deletes} unused (see them with: tags approve)", file=out)
         for p in service.get("problems") or []:
             print(f"  Problem ({p.get('level')}): {p.get('message')}", file=out)
     stopped = writes_stopped(config.data_dir)
@@ -667,7 +674,7 @@ def tags_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient 
             recipe = client.get_recipe(slug)
             result, picks = apply_suggestion(client, SnapshotStore(config.data_dir),
                                              TagSuggestionStore(config.data_dir), recipe,
-                                             dry_run=config.dry_run, ai_tag=config.ai_tag)
+                                             dry_run=config.dry_run, ai_tag=config.ai_tag, settings=settings)
             if not config.dry_run:
                 remember_auto_names(config.data_dir, settings, picks, recipe, by="command")
     except Busy as exc:
@@ -704,13 +711,19 @@ def tags_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient
 
 
 def tags_approve_cmd(config: Config, name: str | None, out: TextIO, client: MealieClient | None = None) -> int:
-    """Approve a new name the AI asked for (no name: list the waiting ones)."""
+    """Approve a new name the AI asked for, or the delete of an unused tag (no name: list both)."""
+    from .tag_cleanup import describe_deletes, find_deletes
     from .tag_names import NameRefused, approve_name, describe_waiting, waiting_names
-    from .tagsettings import TagSettingsError
+    from .tagsettings import TagSettingsError, name_key
+    from .waiting import TagQueue
     if not name:
-        for line in describe_waiting(waiting_names(config.data_dir)):
+        queue = TagQueue(config.data_dir)
+        for line in describe_waiting(waiting_names(config.data_dir)) + describe_deletes(queue.deletes()):
             print(line, file=out)
         return OK
+    deletes = find_deletes(config.data_dir, name)
+    if deletes and name_key(name) not in TagQueue(config.data_dir).new_names():
+        return tags_delete_cmd(config, [d["id"] for d in deletes], out, client)
     stopped = writes_stopped(config.data_dir)
     if stopped and not config.dry_run:
         print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
@@ -752,7 +765,9 @@ def tags_approve_cmd(config: Config, name: str | None, out: TextIO, client: Meal
 
 
 def tags_reject_any_cmd(config: Config, target: str, out: TextIO, client: MealieClient | None = None) -> int:
-    """``tags reject``: a waiting new name if one matches, else the tag suggestion of a recipe."""
+    """``tags reject``: a waiting new name if one matches, else an unused tag waiting to be
+    deleted (it stays in Mealie), else the tag suggestion of a recipe."""
+    from .tag_cleanup import find_deletes, reject_deletes
     from .tag_names import NameRefused, reject_name
     from .tagsettings import TagSettingsError, name_key
     from .waiting import TagQueue
@@ -765,4 +780,159 @@ def tags_reject_any_cmd(config: Config, target: str, out: TextIO, client: Mealie
         print(f"Rejected the new {item.get('kind', 'tag')} {item['name']!r}: it is on your never list in tags.yml "
               "now, so the AI will not use or ask for it again. Nothing was changed in Mealie.", file=out)
         return OK
+    deletes = find_deletes(config.data_dir, target)
+    if deletes:
+        reject_deletes(config.data_dir, deletes)
+        print(f"Kept: {deletes[0]['name']!r} stays in Mealie and will not be offered for deletion again.", file=out)
+        return OK
     return tags_reject_cmd(config, target, out, client)
+
+
+# --- tag clean-up ---------------------------------------------------------------------------
+
+
+def _tidy_refused(config: Config, settings, out: TextIO) -> bool:
+    if config.tag_cleanup == "off":
+        print("Refused: TAG_CLEANUP=off, so nothing is tidied.", file=out)
+        return True
+    if not settings.cleanup_allowed:
+        print("Refused: the sorting in tags.yml is not reviewed yet. Run tags sort, check the result there, then "
+              "change it to  sorting: reviewed", file=out)
+        return True
+    return False
+
+
+def tags_tidy_cmd(config: Config, slug: str | None, apply: bool, out: TextIO,
+                  client: MealieClient | None = None) -> int:
+    """Show what tag clean-up would change (one recipe, or all), or do it with ``apply``."""
+    from .tag_cleanup import find_unused, look_for_unused, plan_recipe, was_undone, write_plan
+    from .waiting import TagQueue
+    from .writer import EditedMeanwhile
+    settings = _tag_settings_or_refuse(config, out)
+    if settings is None or _tidy_refused(config, settings, out):
+        return REFUSED
+    if not slug and settings.existing_recipes == "never":
+        print("Refused: existing_recipes is never in tags.yml. One recipe still works: tags tidy <slug>", file=out)
+        return REFUSED
+    write = apply and not config.dry_run
+    stopped = writes_stopped(config.data_dir)
+    if stopped and write:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    client = client or client_for(config)
+    own = (config.ai_tag, config.review_tag)
+    summaries = [client.get_recipe(slug)] if slug else list(client.iter_recipes())
+    counts = collections.Counter()
+    after: dict[str, dict] = {}  # recipe id -> its tags and categories once tidied
+    for s in summaries:
+        if plan_recipe(s, settings, own_tags=own).empty:
+            continue
+        label = f"{s.get('name')} ({s['slug']})"
+        try:
+            if write:
+                # Read again under the lock: the service may have just written it.
+                with write_lock(config.data_dir, timeout=LOCK_WAIT):
+                    recipe = client.get_recipe(s["id"])
+                    plan = plan_recipe(recipe, settings, own_tags=own)
+                    skip = was_undone(recipe) and not slug
+                    if not skip and not plan.empty:
+                        write_plan(client, config.data_dir, recipe, plan, settings)
+            else:
+                recipe = client.get_recipe(s["id"])
+                plan = plan_recipe(recipe, settings, own_tags=own)
+                skip = was_undone(recipe) and not slug
+        except VerifyError as exc:
+            stop_writes(config.data_dir, str(exc), utc_now())
+            print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {s['slug']}` restores it.", file=out)
+            return ERROR
+        except Busy as exc:
+            print(f"Stopped: {exc}. Run the same command again in a minute for the rest.", file=out)
+            return REFUSED
+        except (EditedMeanwhile, HttpError) as exc:
+            if isinstance(exc, HttpError) and exc.kind in (NETWORK, TIMEOUT, AUTH):
+                raise
+            print(f"{label}\n  FAILED: {exc}", file=out)
+            counts["failed"] += 1
+            continue
+        if plan.empty:
+            continue
+        print(label, file=out)
+        if skip:
+            print(f"  left alone: you undid this before (tidy it with: tags tidy {s['slug']} --apply)", file=out)
+            counts["undone"] += 1
+            continue
+        for line in plan.lines:
+            print(f"  {line}", file=out)
+        counts["tidied"] += 1
+        after[s["id"]] = {"id": s["id"], "tags": plan.keep_tags, "recipeCategory": plan.keep_categories}
+    n = f"{counts['tidied']} recipe{'s' if counts['tidied'] != 1 else ''}"
+    failed = f" {counts['failed']} failed; run it again to retry." if counts["failed"] else ""
+    if not counts["tidied"]:
+        print("Nothing to tidy." + failed, file=out)
+    elif write:
+        print(f"\nTidied {n}. Undo one with: undo <slug>.{failed}", file=out)
+    elif apply:
+        print(f"\nDRY_RUN is on: nothing is changed in Mealie. {n} would be tidied.", file=out)
+    else:
+        print(f"\nNothing is changed yet: {n} would be tidied. Do it with: tags tidy"
+              + (f" {slug}" if slug else "") + " --apply", file=out)
+    if config.tag_cleanup in ("approve", "auto"):
+        if write:
+            with write_lock(config.data_dir, timeout=LOCK_WAIT):
+                unused = look_for_unused(client, settings, own_tags=own)
+                queue = TagQueue(config.data_dir)
+                queue.set_deletes(unused)
+                unused = [u for u in unused if u.id in queue.deletes()]
+        else:
+            now_on = list(client.iter_recipes()) if slug else summaries
+            uses = collections.Counter(x.get("id") for r in now_on for key in ("tags", "recipeCategory")
+                                       for x in r.get(key) or [])
+            # Mealie's own count is from before: take off the uses we can see, so that what is
+            # left over means a recipe Companion cannot see.
+            tags, categories = ([{**x, "recipeCount": max(0, (x.get("recipeCount") or 0) - uses[x["id"]])}
+                                 for x in items] for items in (client.list_tags(), client.list_categories()))
+            recipes = [after.get(r["id"], r) for r in now_on]
+            kept = TagQueue(config.data_dir).kept_tags()
+            unused = [u for u in find_unused(tags, categories, recipes, settings, own_tags=own)
+                      if u.id not in kept]
+        if unused:
+            names = ", ".join(f"{u.name} ({u.kind})" for u in unused)
+            if config.tag_cleanup == "auto":
+                print(f"On no recipe {'now' if write else 'after that'}: {names}. The service deletes them from Mealie "
+                      "(TAG_CLEANUP=auto).", file=out)
+            elif write:
+                print(f"On no recipe now: {names}. Delete them from Mealie with: tags approve --deletes", file=out)
+            else:
+                print(f"On no recipe after that, so you could delete them from Mealie: {names}", file=out)
+    return ERROR if counts["failed"] else OK
+
+
+def tags_delete_cmd(config: Config, ids: list[str] | None, out: TextIO, client: MealieClient | None = None) -> int:
+    """Delete unused tags the owner approved (None: all that wait). Each is checked again first."""
+    from .tag_cleanup import approve_deletes
+    from .waiting import TagQueue
+    settings = _tag_settings_or_refuse(config, out)
+    if settings is None or _tidy_refused(config, settings, out):
+        return REFUSED
+    if config.tag_cleanup == "recipes":
+        print("Refused: with TAG_CLEANUP=recipes nothing is deleted from Mealie.", file=out)
+        return REFUSED
+    ids = list(TagQueue(config.data_dir).deletes()) if ids is None else ids
+    if not ids:
+        print("No unused tags waiting.", file=out)
+        return OK
+    client = client or client_for(config)
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            r = approve_deletes(client, config.data_dir, settings, ids, own_tags=(config.ai_tag, config.review_tag),
+                                dry_run=config.dry_run)
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    if config.dry_run:
+        print("DRY_RUN is on: nothing is deleted.", file=out)
+    for label, items in (("Would delete" if config.dry_run else "Deleted from Mealie", r.deleted),
+                         ("Skipped", r.skipped), ("FAILED (still waiting)", r.failed)):
+        if items:
+            print(f"{label}: " + "; ".join(items), file=out)
+    return ERROR if r.failed else OK

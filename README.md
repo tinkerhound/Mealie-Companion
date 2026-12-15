@@ -183,6 +183,7 @@ separate:
 | `new_names` | `approve` | When nothing fits: `approve` (you OK each new name), `auto`, or `never` |
 | `new_names_per_day` | `3` | Cap for `auto` |
 | `write` | `direct` | `direct` (undo works), `suggest` (wait for apply), or `follow-cleanup` |
+| `existing_recipes` | `command` | Tidying recipes you already have: `command` (when you run `tags tidy`), `auto` (the service, a few per check) or `never` |
 
 **Tidying the tags you already have:** run
 ```bash
@@ -208,6 +209,31 @@ tidying goes:
 | `approve` (default) | As `recipes`; tags left on no recipe wait for your OK to be deleted |
 | `auto` | As `recipes`, and empty junk tags are deleted from Mealie by Companion (logged) |
 
+With `AI_TAGS=true` and `DRY_RUN=false`, the service tidies each new recipe once, just before
+the AI tags it. Old categories are sorted the same way, and a tag with the name of a course
+("Drink") becomes that category. Only names on your reviewed lists, or another spelling of a
+name on them, are touched; anything else stays.
+
+**Recipes you already have** wait for you by default (`existing_recipes: command`):
+```bash
+docker exec mealie-companion companion tags tidy                # show every change, do nothing
+docker exec mealie-companion companion tags tidy --apply        # do it (undo works per recipe)
+docker exec mealie-companion companion tags tidy <slug> --apply # one recipe
+```
+A recipe you `undo` is left alone after that, unless you name it.
+
+**Unused tags** (on your lists, and on no recipe any more) wait for your OK. Each one is
+checked again just before it is deleted:
+```bash
+docker exec mealie-companion companion tags approve             # list what is waiting
+docker exec mealie-companion companion tags approve --deletes   # delete them all from Mealie
+docker exec mealie-companion companion tags approve Coal        # delete one
+docker exec mealie-companion companion tags reject Coal         # keep it, don't ask again
+```
+If you later `undo` a recipe that had a deleted tag, Companion makes the tag again. Before you
+approve, check that no Mealie cookbook or meal plan rule filters on an old tag: Companion
+does not look at those.
+
 ## Notifications
 Set `NOTIFY_URL` to get messages: ntfy (`ntfys://ntfy.sh/your-topic`), a webhook
 (`https://...`), or any [Apprise](https://github.com/caronc/apprise) URL.
@@ -218,11 +244,11 @@ out, with a message when they are fixed. `NOTIFY_LEVEL` adds more:
 |---|---|
 | `problems` | nothing more: errors only |
 | `warnings` (default) | recipe skipped, untested Mealie version, recipes waiting for the AI, AI back |
-| `review` | recipe tagged "Needs review", clean-up suggestion waiting for you |
+| `review` | recipe tagged "Needs review", clean-up suggestion waiting for you, new or unused tags waiting for you (or deleted) |
 | `activity` | every recipe parsed, new foods created |
 
 Each event also has its own switch, `auto` (follows the level), `on` or `off`:
-`NOTIFY_VERSION`, `NOTIFY_SKIPPED`, `NOTIFY_AI`, `NOTIFY_REVIEW`, `NOTIFY_SUGGESTION`,
+`NOTIFY_VERSION`, `NOTIFY_SKIPPED`, `NOTIFY_AI`, `NOTIFY_REVIEW`, `NOTIFY_SUGGESTION`, `NOTIFY_TAGS`,
 `NOTIFY_PROCESSED`, `NOTIFY_FOODS`. For example, `NOTIFY_LEVEL=warnings` with
 `NOTIFY_REVIEW=on` tells you only about recipes that need a look.
 

@@ -34,6 +34,7 @@ from .history import TAG_CREATED, ActivityLog
 from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, read_json, utc_now, write_json
+from .tag_cleanup import avoid_old, find_item
 from .tagsettings import TagSettings, name_key, save
 from .waiting import TagQueue
 from .writer import MARKERS, WriteResult, apply_change, marker_value, with_marker
@@ -343,6 +344,15 @@ class TagSuggestionStore:
             return []
         return [read_json(p) for p in sorted(self.root.glob("*.json"))]
 
+    def moved(self, before: dict, after: dict) -> None:
+        """Tag clean-up changed the recipe: a suggestion made for its old tags still fits (names
+        the recipe has by now are not added twice)."""
+        saved = self.get(before["id"])
+        if (saved and saved.get("basedOnTags") == _ids(before.get("tags"))
+                and saved.get("basedOnCategories") == _ids(before.get("recipeCategory"))):
+            self.save({**saved, "basedOnUpdatedAt": after["updatedAt"], "basedOnTags": _ids(after.get("tags")),
+                       "basedOnCategories": _ids(after.get("recipeCategory"))})
+
     def was_rejected(self, recipe_id: str) -> bool:
         """A person rejected tags for this recipe: the loop does not ask again."""
         folder = self.root / "log"
@@ -379,19 +389,15 @@ def save_suggestion(store: TagSuggestionStore, recipe: dict, picks: Picks, model
 # --- writing -----------------------------------------------------------------------------------
 
 
-def _find(items: list[dict], name: str) -> dict | None:
-    key = name_key(name)
-    return next((x for x in items if name_key(x["name"]) == key), None)
-
-
 def _resolve(client: MealieClient, names: list[str], kind: str, *, create: bool,
-             existing: list[dict] | None = None) -> tuple[list[dict], list[str]]:
-    """Mealie's tag (or category) for each name; created when missing (not in a dry run).
+             existing: list[dict] | None = None, settings: TagSettings | None = None) -> tuple[list[dict], list[str]]:
+    """Mealie's tag (or category) for each name; created when missing (not in a dry run). With
+    ``settings``, never an old name that tag clean-up replaces.
     Returns the objects and the names that were (or would be) created."""
     items = existing if existing is not None else (client.list_tags() if kind == "tag" else client.list_categories())
     out, created = [], []
     for name in names:
-        found = _find(items, name)
+        found = find_item(items, name, avoid=avoid_old(kind, settings))
         if found is None:
             created.append(name)
             if create:
@@ -405,7 +411,8 @@ def _resolve(client: MealieClient, names: list[str], kind: str, *, create: bool,
 
 
 def write_picks(client: MealieClient, store: SnapshotStore, recipe: dict, picks: Picks, *, dry_run: bool = False,
-                ai_tag: str = "", model: str = "", now: Callable[[], datetime] = utc_now) -> WriteResult:
+                ai_tag: str = "", model: str = "", settings: TagSettings | None = None,
+                now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Add the picks to the recipe in one write, with the AI tag and the marker; undo works.
     Tags and categories on the list that Mealie does not have yet are created first."""
     if picks.empty:
@@ -417,7 +424,7 @@ def write_picks(client: MealieClient, store: SnapshotStore, recipe: dict, picks:
     changes: dict = {}
     created: list[str] = []
     if tag_names:
-        tags, made = _resolve(client, tag_names, "tag", create=not dry_run)
+        tags, made = _resolve(client, tag_names, "tag", create=not dry_run, settings=settings)
         created += made
         have = {t.get("id") for t in recipe.get("tags") or []}
         have_keys = {name_key(n) for n in _names(recipe.get("tags"))}
@@ -425,7 +432,7 @@ def write_picks(client: MealieClient, store: SnapshotStore, recipe: dict, picks:
         if add:
             changes["tags"] = [dict(t) for t in recipe.get("tags") or []] + add
     if cat_names:
-        cats, made = _resolve(client, cat_names, "category", create=not dry_run)
+        cats, made = _resolve(client, cat_names, "category", create=not dry_run, settings=settings)
         created += made
         have = {c.get("id") for c in recipe.get("recipeCategory") or []}
         have_keys = {name_key(n) for n in _names(recipe.get("recipeCategory"))}
@@ -463,7 +470,7 @@ def remember_auto_names(data_dir: Path, settings: TagSettings, picks: Picks, rec
 
 
 def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: TagSuggestionStore, recipe: dict, *,
-                     dry_run: bool = False, ai_tag: str = "",
+                     dry_run: bool = False, ai_tag: str = "", settings: TagSettings | None = None,
                      now: Callable[[], datetime] = utc_now) -> tuple[WriteResult, Picks]:
     """Write a saved tag suggestion. Refuses if the recipe's tags or categories changed since."""
     saved = suggestions.get(recipe["id"])
@@ -475,7 +482,7 @@ def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: Ta
                           "made; run tags suggest again (tags reject removes the old one)")
     picks = Picks.from_data(saved)
     result = write_picks(client, store, recipe, picks, dry_run=dry_run, ai_tag=ai_tag, model=saved.get("model", ""),
-                         now=now)
+                         settings=settings, now=now)
     if not dry_run:
         suggestions.log(saved, "applied", now())
         suggestions.remove(recipe["id"])

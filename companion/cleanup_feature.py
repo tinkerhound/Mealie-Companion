@@ -135,6 +135,18 @@ class SuggestionStore:
             return []
         return [read_json(p) for p in sorted(self.root.glob("*.json"))]
 
+    def moved(self, recipe_id: str, old_updated_at: str, new_updated_at: str) -> None:
+        """Companion changed only the recipe's tags or categories: a suggestion for its steps, or
+        a rejection of one, made for the version before counts for the new one."""
+        paths = [self.path(recipe_id)]
+        if (self.root / "log").is_dir():
+            paths += (self.root / "log").glob(f"*-{recipe_id}-rejected.json")
+        for p in paths:
+            if p.exists():
+                data = read_json(p)
+                if data.get("basedOnUpdatedAt") == old_updated_at:
+                    write_json(p, {**data, "basedOnUpdatedAt": new_updated_at})
+
     def was_rejected(self, recipe_id: str, updated_at: str) -> bool:
         """True if a person rejected a suggestion for this exact version of the recipe."""
         folder = self.root / "log"

@@ -258,6 +258,16 @@ class FakeMealie:
                 return 200, self._page(tags, q)
             if method == "POST":
                 return 201, copy.deepcopy(self.add_tag(body["name"]))
+        m = re.fullmatch(r"/api/organizers/(tags|categories)/([^/]+)", path)
+        if m and method == "DELETE":  # like Mealie: it also comes off every recipe
+            table, key = (self.tags, "tags") if m.group(1) == "tags" else (self.categories, "recipeCategory")
+            found = next((x for x in table if x["id"] == m.group(2)), None)
+            if found is None:
+                return 404, {"detail": "not found"}
+            table.remove(found)
+            for r in self.recipes.values():
+                r[key] = [x for x in r[key] if x["id"] != found["id"]]
+            return 200, copy.deepcopy(found)
         return 404, {"detail": f"fake has no route for {method} {path}"}
 
     def _find_recipe(self, key):

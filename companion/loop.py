@@ -14,13 +14,18 @@ Each cycle, in order:
 After the parse stage, the AI stage (with ``AI_TAGS=true`` and/or ``CLEANUP=true``): recipes
 the parse stage finished wait in ``state.json`` for the AI pass. AI tags first: categories and
 tags from tags.yml, written directly (``write: direct``, undo works) or saved as a suggestion
-(``write: suggest``, and always in a dry run); new names wait for the owner. Then clean-up,
+(``write: suggest``, and always in a dry run); new names wait for the owner. Before the AI is
+asked, tag clean-up (tag_cleanup.py) takes junk and duplicate tags off the recipe. Then clean-up,
 which saves a suggestion for a person to approve (it never changes the recipe by itself). When the AI does not answer,
 only this stage waits; parsing goes on. ``AI_UNAVAILABLE`` says how long a recipe waits:
 ``wait-then-continue`` (up to ``AI_WAIT_HOURS``), ``wait`` (until the AI is back) or
 ``continue`` (not at all). A recipe that stops waiting is kept for ``AI_CATCH_UP`` (if on)
 and gets its AI pass once the AI is back. One alert when a recipe has waited
 ``AI_ALERT_AFTER``, one when the AI is back. The AI never makes the service unhealthy.
+
+Hourly, the tidy stage (``AI_TAGS=true``, a reviewed tags.yml, ``TAG_CLEANUP`` not off, no dry
+run): older recipes with ``existing_recipes: auto``, then tags left on no recipe, which wait for
+the owner (``approve``) or are deleted (``auto``).
 """
 
 from __future__ import annotations
@@ -46,7 +51,7 @@ from .parse_feature import DONE, ParseSettings, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, VerifyError
-from . import tagging
+from . import tag_cleanup, tagging
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -60,6 +65,8 @@ SELF_TEST_LINE = "2 cups flour"
 AI_PER_CYCLE = 3  # AI replies take seconds to minutes; keep each cycle short
 AI_RETRY_EVERY = timedelta(minutes=10)  # while the AI is down, try it again this often
 AI_ALERT_AFTER = timedelta(minutes=30)  # alert once a recipe has waited this long
+TIDY_PER_CYCLE = 5  # existing recipes tidied per cycle (existing_recipes: auto)
+TIDY_EVERY = timedelta(hours=1)  # look for unused tags (and recipes to tidy) this often
 
 
 def run_self_test(client: MealieClient, parser: str) -> str | None:
@@ -124,12 +131,14 @@ class Companion:
         self.user: dict | None = None
         self.mealie_version: str | None = None
         self.totals = {"updated": 0, "reviewTagged": 0, "nothingToDo": 0, "skipped": 0, "failed": 0,
-                       "suggestions": 0, "tagged": 0, "tagSuggestions": 0}
+                       "suggestions": 0, "tagged": 0, "tagSuggestions": 0, "tidied": 0, "tagsDeleted": 0}
         self.ai = (ai or AiClient.from_config(config)) if (config.cleanup or config.ai_tags) else None
         self.suggestions = SuggestionStore(self.data_dir)
         self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
         self.tag_queue = TagQueue(self.data_dir)
         self._tags_file_problem = ""
+        self._next_tidy: datetime | None = None  # None: at the next cycle
+        self._tidy_left_alone: set[tuple[str, str]] = set()  # (id, updatedAt): undone, locked or refused
         self.ai_down_since: datetime | None = None  # in memory: a restart tries the AI at once
         self.ai_last_error = ""
         self._ai_next_try: datetime | None = None
@@ -197,6 +206,7 @@ class Companion:
         self._parse_stage(now, report)
         if self._ai_stage_on:
             self._ai_stage(now, report)
+        self._tidy_stage(now)
         return True
 
     def _parse_stage(self, now: datetime, report: dict) -> None:
@@ -266,6 +276,7 @@ class Companion:
             raise _Abort() from None
         if self.config.ai_tags:
             try:
+                recipe = self._tidy_one(recipe)
                 recipe = self._tag_one(recipe, now)
             except _TryLater as exc:
                 log.info("AI tags for %r wait for the next cycle: %s", name, exc)
@@ -320,6 +331,159 @@ class Companion:
         self._tags_file_problem = ""
         return settings
 
+    # --- tag clean-up (no AI) -----------------------------------------------------------
+
+    @property
+    def _own_tags(self) -> tuple[str, str]:
+        return (self.config.ai_tag, self.config.review_tag)
+
+    def _tidy_settings(self):
+        """tags.yml if clean-up may write now, else None."""
+        if (not self.config.ai_tags or self.config.tag_cleanup == "off" or self.config.dry_run
+                or WRITES_STOPPED in self.problems):
+            return None
+        settings = self._tag_settings()
+        return settings if settings is not None and settings.cleanup_allowed else None
+
+    def _tidy_one(self, recipe: dict) -> dict:
+        """Take junk and duplicate tags off one recipe, once. Returns the recipe as it is now.
+        Raises _TryLater (busy, edited, writing stopped) or _Abort (Mealie is down)."""
+        if tag_cleanup.marker(recipe):
+            return recipe  # done before, or undone: what is on it now is the owner's choice
+        settings = self._tidy_settings()
+        if settings is None:
+            return recipe
+        plan = tag_cleanup.plan_recipe(recipe, settings, own_tags=self._own_tags)
+        if plan.empty:
+            return recipe
+        name = recipe.get("name") or recipe["slug"]
+        try:
+            with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                result = tag_cleanup.write_plan(self.client, self.data_dir, recipe, plan, settings, now=self.now)
+        except (Busy, EditedMeanwhile) as exc:
+            raise _TryLater(str(exc)) from None
+        except VerifyError as exc:
+            self.state.stop_writes(str(exc), self.now())
+            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            raise _TryLater("writing stopped") from None
+        except HttpError as exc:
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                self._mealie_failed(exc)
+                raise _Abort() from None
+            log.warning("Tag clean-up for %r: Mealie refused the edit (%s)", name, exc)
+            return recipe
+        self.totals["tidied"] += 1
+        self.state.count("tidied")
+        self._next_tidy = None  # it may have been the last recipe with that tag
+        return result.recipe
+
+    def _tidy_stage(self, now: datetime) -> None:
+        """Hourly, and after a recipe was tidied: the recipes the owner already had (with
+        existing_recipes: auto), then tags that are on no recipe any more."""
+        if self._next_tidy is not None and now < self._next_tidy:
+            return
+        settings = self._tidy_settings()
+        if settings is None or any(p.level == HARD for p in self.problems.values()):
+            return
+        recipes = self._call(lambda: list(self.client.iter_recipes()))
+        if settings.existing_recipes == "auto" and self._tidy_existing(recipes, settings):
+            self._next_tidy = None  # more next cycle; look for unused tags once all are done
+            return
+        self._next_tidy = now + TIDY_EVERY
+        if self.config.tag_cleanup in ("approve", "auto"):
+            self._unused_tags(settings)
+        elif self.tag_queue.deletes():
+            self.tag_queue.set_deletes([])  # the mode was changed to: never delete
+
+    def _tidy_existing(self, recipes: list[dict], settings) -> bool:
+        """Tidy a few older recipes. True if any was written (or has to wait for the next cycle)."""
+        done = 0
+        for s in recipes:
+            rid, upd = s["id"], s["updatedAt"]
+            if (rid, upd) in self._tidy_left_alone or self._still_new(s):
+                continue
+            if tag_cleanup.plan_recipe(s, settings, own_tags=self._own_tags).empty:
+                continue
+            if done >= TIDY_PER_CYCLE or self.stop.is_set():
+                return True
+            try:
+                before = self.client.get_recipe(rid)
+            except HttpError as exc:
+                if exc.kind == NOT_FOUND:
+                    continue
+                self._mealie_failed(exc)
+                raise _Abort() from None
+            if self._locked_for_us(before):
+                self._tidy_left_alone.add((rid, upd))
+                continue
+            try:
+                after = self._tidy_one(before)
+            except _TryLater as exc:
+                log.info("Tag clean-up of %r waits: %s", s.get("name"), exc)
+                return True
+            if after is before:
+                self._tidy_left_alone.add((rid, upd))
+                continue
+            done += 1
+            # Our own edit: not a reason to parse it or ask the AI about it again.
+            old, new = before["updatedAt"], after["updatedAt"]
+            if self.state.seen_at(rid) == old:
+                self.state.mark_seen(rid, new)
+            if self.state.ai_done_at(rid) == old:
+                self.state.ai_finish(rid, new)
+        return done > 0
+
+    def _still_new(self, summary: dict) -> bool:
+        """The normal stages have not finished this recipe yet; they tidy it themselves."""
+        rid = summary["id"]
+        if self.state.ai_queued(rid):
+            return True
+        new = self.config.backfill or self.state.cutoff is None or summary["createdAt"] > self.state.cutoff
+        return new and self.state.seen_at(rid) != summary["updatedAt"]
+
+    def _unused_tags(self, settings) -> None:
+        try:
+            with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                unused = self._call(lambda: tag_cleanup.look_for_unused(self.client, settings, own_tags=self._own_tags))
+                self.tag_queue.set_deletes(unused, now=self.now())
+                waiting = self.tag_queue.deletes()
+                if self.config.tag_cleanup == "auto":
+                    self._delete_tags([u for u in unused if u.id in waiting])
+                    return
+        except Busy as exc:
+            log.info("Looking for unused tags waits: %s", exc)
+            self._next_tidy = None
+            return
+        new = {i: d for i, d in waiting.items() if not d.get("told")}
+        if not new:
+            return
+        names = ", ".join(f"{d['name']} ({d.get('kind', 'tag')})" for d in new.values())
+        log.info("On no recipe any more, waiting for your OK to delete: %s", names)
+        if self.alerts.event("Mealie Companion: unused tags", f"On no recipe any more: {names}. Delete them from "
+                             "Mealie with: tags approve --deletes   or keep one with: tags reject <name>",
+                             "tags", "review"):
+            self.tag_queue.mark_told(new)
+
+    def _delete_tags(self, unused: list) -> None:
+        deleted = []
+        for item in unused:
+            try:
+                tag_cleanup.delete_unused(self.client, self.data_dir, item, by="service", now=self.now)
+            except HttpError as exc:
+                if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                    self._mealie_failed(exc)
+                    raise _Abort() from None
+                log.warning("Mealie refused to delete the %s %r (%s)", item.kind, item.name, exc)
+                continue
+            deleted.append(f"{item.name} ({item.kind})")
+        if deleted:
+            self.totals["tagsDeleted"] += len(deleted)
+            self.state.count("tagsDeleted", len(deleted))
+            self.alerts.event("Mealie Companion: unused tags deleted",
+                              f"Deleted from Mealie, on no recipe any more: {', '.join(deleted)}.", "tags", "review")
+
+    # --- AI tags ------------------------------------------------------------------------
+
     def _tag_one(self, recipe: dict, now: datetime) -> dict | None:
         """AI tags for one recipe. Returns the recipe as it is now (re-read after a write),
         None if the AI did not answer. Raises _TryLater to keep the recipe waiting."""
@@ -342,6 +506,8 @@ class Companion:
         tagging.queue_new_names(self.tag_queue, recipe, picks, now=now)
         for n in picks.new_names:
             log.info("New %s %r wanted for %r: waiting for your OK", n["kind"], n["name"], name)
+            self._note("tags", name, f"New {n['kind']} wanted for {name}: {n['name']} (OK it with: tags approve "
+                                     f"{n['name']})")
         if picks.dropped:
             log.info("AI tags for %r, left out: %s", name, "; ".join(picks.dropped))
         if picks.empty:
@@ -361,7 +527,7 @@ class Companion:
         try:
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
                 result = tagging.write_picks(self.client, self.store, recipe, picks, ai_tag=self.config.ai_tag,
-                                             model=model, now=self.now)
+                                             model=model, settings=settings, now=self.now)
         except Busy as exc:
             raise _TryLater(str(exc)) from None
         except EditedMeanwhile as exc:
@@ -652,7 +818,7 @@ class Companion:
             groups.setdefault(recipe, []).append((event, line))
 
         def level(items) -> str:
-            return "review" if any(e in ("review", "suggestion") for e, _ in items) else "activity"
+            return "review" if any(e in ("review", "suggestion", "tags") for e, _ in items) else "activity"
 
         if self.config.notify_grouping == "per-recipe":
             for recipe, items in groups.items():
@@ -686,6 +852,12 @@ class Companion:
         lines = [f"Since the last summary: {c.get('parsed', 0)} parsed, {c.get('review', 0)} tagged for review, "
                  f"{c.get('foods', 0)} new foods, {c.get('suggestions', 0)} clean-up suggestions, "
                  f"{c.get('skipped', 0)} skipped."]
+        if any(c.get(k) for k in ("tagged", "tidied", "tagsDeleted")):
+            lines.append(f"Tags: {c.get('tagged', 0)} recipes tagged, {c.get('tidied', 0)} tidied, "
+                         f"{c.get('tagsDeleted', 0)} unused tags deleted.")
+        tags = len(self.tag_queue.new_names()) + len(self.tag_queue.deletes())
+        if tags:
+            lines.append(f"Waiting for you: {tags} new or unused tag{'s' if tags != 1 else ''} (see: tags approve).")
         waiting = len(self.suggestions.waiting())
         if waiting:
             lines.append(f"Waiting for you: {waiting} clean-up suggestion{'s' if waiting != 1 else ''} (see: show).")
