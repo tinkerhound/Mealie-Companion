@@ -41,8 +41,10 @@ TASK = (
     "- 'keep': a useful tag someone would filter recipes by (an ingredient, flavour, diet, "
     "occasion, season, style). Keep it even if it is not on the word list.\n"
     "- 'merge': it means the same as a name on the word list, a category, or another existing "
-    "tag you keep (a plural, a synonym, a different spelling). Put that name in 'into', "
-    "spelled exactly as given.\n"
+    "tag you keep: a plural, a different spelling, or a SYNONYM (for example 'Beverage' and "
+    "'Drink', 'Starter' and 'Appetizer', 'Gluten-less' and 'Gluten Free'). Put that name in "
+    "'into', spelled exactly as given. Check every tag for a synonym on the word list or the "
+    "categories before you keep it.\n"
     "- 'remove': junk that does not help find recipes: words copied from a website (like "
     "'Recipe'), parts of a recipe title, or words that only make sense inside one recipe's name.\n"
     "When unsure, choose 'keep'. Give a short reason in 'why'. Use the tag names exactly as given."
@@ -86,6 +88,7 @@ class SortResult:
     decisions: list[Decision] = field(default_factory=list)
     left_alone: list[Decision] = field(default_factory=list)  # with the reason in why
     skipped: list[str] = field(default_factory=list)  # Companion's own tags, never-list names
+    clean: list[str] = field(default_factory=list)  # already spelled exactly as on the word list
     model: str = ""
 
     def of(self, action: str) -> list[Decision]:
@@ -122,7 +125,8 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
             result.skipped.append(name)
         elif key in vocab:
             if vocab[key] == name:
-                continue  # already a clean name
+                result.clean.append(name)
+                continue
             result.decisions.append(Decision(name, MERGE, vocab[key], "same name as on the word list",
                                              by="match", recipes=count))
         else:
@@ -164,12 +168,38 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
         else:
             result.decisions.append(Decision(name, action, "", why, recipes=count))
 
+    _fold_near_duplicates(result, cats)
+
     # A name something merges into is never removed.
     into = {name_key(d.into) for d in result.decisions if d.action == MERGE}
     for d in result.decisions:
         if d.action == REMOVE and name_key(d.name) in into:
             d.action, d.why = KEEP, "other tags merge into it"
     return result
+
+
+def _fold_near_duplicates(result: SortResult, cats: dict[str, str]) -> None:
+    """Kept tags that are the same name ("Drink" / "Drinks", or a category spelled another way)
+    become one: the category spelling wins, then the tag on most recipes, then the shorter name."""
+    groups: dict[str, list[Decision]] = {}
+    for d in result.decisions:
+        if d.action == KEEP:
+            groups.setdefault(name_key(d.name), []).append(d)
+    for key, group in groups.items():
+        category = cats.get(key)
+        if category is not None:
+            winner_name = category
+        else:
+            winner_name = sorted(group, key=lambda d: (-d.recipes, len(d.name), d.name))[0].name
+        for d in group:
+            if d.name != winner_name:
+                d.action, d.into, d.by = MERGE, winner_name, "match"
+                d.why = f"same name as {winner_name}"
+    # No chains: a merge into a name that is now merged itself points at the final name.
+    final = {name_key(d.name): d.into for d in result.decisions if d.action == MERGE}
+    for d in result.decisions:
+        if d.action == MERGE and name_key(d.into) in final and final[name_key(d.into)] != d.into:
+            d.into = final[name_key(d.into)]
 
 
 def apply_to_settings(settings: TagSettings, result: SortResult) -> TagSettings:
@@ -209,8 +239,10 @@ def describe(result: SortResult) -> list[str]:
     section("Merge", result.of(MERGE), lambda d: f"{d.name} -> {d.into}  ({uses(d)}; {d.why})")
     section("Remove", result.of(REMOVE), lambda d: f"{d.name}  ({uses(d)}; {d.why})")
     section("Left alone", result.left_alone, lambda d: f"{d.name}  ({d.why})")
+    if result.clean:
+        lines.append(f"Already on the word list: {', '.join(result.clean)}")
     if result.skipped:
         lines.append(f"Not sorted (Companion's own or on your never list): {', '.join(result.skipped)}")
-    if not lines:
+    if not result.decisions and not result.left_alone:
         lines.append("Nothing to sort: every tag is already a clean name.")
     return lines

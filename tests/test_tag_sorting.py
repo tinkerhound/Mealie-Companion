@@ -85,6 +85,26 @@ class SortTags(unittest.TestCase):
         # Lemonade was not kept, so nothing may merge into it; Lemony is left alone instead
         self.assertEqual({d.name: d.action for d in r.decisions}, {"Lemonade": REMOVE})
 
+    def test_real_run_near_duplicates_are_folded(self):
+        # From a real run: the AI kept Drink, Drinks and Beverage.
+        tags = [tag("Beverage"), tag("Drink"), tag("Drinks"), tag("Easy"), tag("Cookie", 2), tag("cookies", 1),
+                tag("Sippy")]
+        self.ai_server.replies.append(reply(("Beverage", KEEP, "", ""), ("Drink", KEEP, "", ""),
+                                            ("Drinks", KEEP, "", ""), ("Cookie", KEEP, "", ""),
+                                            ("cookies", KEEP, "", ""), ("Sippy", MERGE, "Drinks", "")))
+        r = sort_tags(self.ai, tags, [], self.settings)
+        got = {d.name: (d.action, d.into) for d in r.decisions}
+        self.assertEqual(got["Drinks"], (MERGE, "Drink"))   # category spelling wins
+        self.assertEqual(got["Drink"], (KEEP, ""))
+        self.assertEqual(got["cookies"], (MERGE, "Cookie"))  # more recipes wins
+        self.assertEqual(got["Sippy"], (MERGE, "Drink"))    # no chain via Drinks
+        self.assertEqual(got["Beverage"], (KEEP, ""))       # a synonym is the AI's call
+        self.assertEqual(r.clean, ["Easy"])
+        self.assertIn("Already on the word list: Easy", describe(r))
+        new = apply_to_settings(self.settings, r)
+        self.assertEqual(ts.parse(new.to_data()), new)
+        self.assertEqual(new.canonical("drinks"), "Drink")
+
     def test_never_list_is_skipped(self):
         s = ts.parse({"never": ["Junk Food"]})
         r = sort_tags(None, [tag("Junk Food")], [], s)
