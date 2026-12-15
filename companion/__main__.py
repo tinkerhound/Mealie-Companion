@@ -49,6 +49,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug")
     sp = sub.add_parser("reject", help="drop a waiting step suggestion")
     sp.add_argument("slug")
+    sp = sub.add_parser("tags", help="AI tags: 'tags sort' sorts the tags already in Mealie into a proposal "
+                                     "in tags.yml (changes nothing in Mealie)")
+    sp.add_argument("action", choices=["sort"])
+    sp.add_argument("--again", action="store_true", help="sort again after you reviewed the last sorting")
     sub.add_parser("healthcheck", help="exit 0 if healthy (used by Docker's HEALTHCHECK)")
     sub.add_parser("test-notify", help="send one test message to NOTIFY_URL and say what is switched on")
     return p
@@ -230,6 +234,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.apply_cmd(config, args.slug, out)
         if command == "reject":
             return c.reject_cmd(config, args.slug, out)
+        if command == "tags" and args.action == "sort":
+            return c.tags_sort_cmd(config, args.again, out)
     except HttpError as exc:
         get_logger().error("%s", exc)
         return 1

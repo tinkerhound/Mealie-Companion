@@ -239,7 +239,11 @@ class FakeMealie:
             return 200, self._page(copy.deepcopy(self.units), q)
         if path == "/api/organizers/tags":
             if method == "GET":
-                return 200, self._page(copy.deepcopy(self.tags), q)
+                tags = copy.deepcopy(self.tags)
+                for t in tags:  # like Mealie: how many recipes use each tag
+                    t["recipeCount"] = sum(any(x.get("id") == t["id"] for x in r.get("tags") or [])
+                                           for r in self.recipes.values())
+                return 200, self._page(tags, q)
             if method == "POST":
                 return 201, copy.deepcopy(self.add_tag(body["name"]))
         return 404, {"detail": f"fake has no route for {method} {path}"}

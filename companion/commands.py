@@ -171,6 +171,25 @@ def ai_status(config: Config, ai=None) -> str:
         return f"not reachable right now ({exc}); AI work waits, nothing else is affected"
 
 
+def tags_status(config: Config) -> str:
+    """One line about AI tags and tags.yml. Reads the file, never creates or changes it."""
+    from .tagsettings import TAGS_FILE, TagSettingsError, load
+    state = "on" if config.ai_tags else "off (AI_TAGS)"
+    path = Path(config.data_dir) / TAGS_FILE
+    if not path.exists():
+        return f"{state}; tags.yml not made yet (tags sort makes it)"
+    try:
+        settings = load(config.data_dir, create=False)
+    except TagSettingsError as exc:
+        return f"{state}; tags.yml PROBLEM: " + "; ".join(exc.problems)
+    except ImportError:
+        return f"{state}; tags.yml cannot be read (PyYAML missing)"
+    sorting = {"not-sorted": "existing tags not sorted yet (run: tags sort)",
+               "proposed": "sorting proposed, waiting for your review in tags.yml",
+               "reviewed": "sorting reviewed"}[settings.sorting]
+    return f"{state}; tags.yml OK, {len(settings.vocabulary())} tags on the list, {sorting}"
+
+
 def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=None) -> int:
     client = client or client_for(config)
     code = OK
@@ -191,6 +210,7 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
         print(f"  FAILED: {exc}", file=out)
         code = ERROR
     print(f"  AI:         {ai_status(config, ai)}", file=out)
+    print(f"  AI tags:    {tags_status(config)}", file=out)
 
     print("\nService", file=out)
     service = read_status(Path(config.data_dir) / STATUS_FILE)
@@ -487,3 +507,60 @@ def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path |
     print(f"Full report: {report_path}", file=out)
     return OK if counts["passed"] + counts["failed the checks"] + counts["unusable reply"] \
         + counts["no changes needed"] else ERROR
+
+
+# --- AI tags --------------------------------------------------------------------------------
+
+
+def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient | None = None, ai=None) -> int:
+    """Sort the tags already in Mealie into keep / merge / remove, as a proposal in tags.yml.
+    Changes nothing in Mealie."""
+    from .ai import AiBadReply, AiUnavailable
+    from .history import TAGS_SORTED, ActivityLog
+    from .tag_sorting import KEEP, MERGE, REMOVE, apply_to_settings, describe, sort_tags
+    from .tagsettings import TAGS_FILE, TagSettingsError, load, save
+    if ai is None and not config.ai_on:
+        print("Refused: the AI is off. Set AI_BASE_URL and AI_MODEL to sort tags.", file=out)
+        return REFUSED
+    ai = _ai_or_refuse(config, out, ai)
+    path = Path(config.data_dir) / TAGS_FILE
+    try:
+        settings = load(config.data_dir)
+    except TagSettingsError as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    if settings.sorting == "reviewed" and not again:
+        print(f"Refused: you already reviewed the sorting in {path}. To sort again, run: tags sort --again "
+              "(it replaces keep / merge / remove for the tags it sorts, and asks for a new review).", file=out)
+        return REFUSED
+    client = client or client_for(config)
+    tags = client.list_tags()
+    recipes = list(client.iter_recipes())
+    print(f"Asking the AI to sort {len(tags)} tags (this can take a minute)...", file=out)
+    try:
+        result = sort_tags(ai, tags, recipes, settings, own_tags=(config.ai_tag, config.review_tag))
+    except AiUnavailable as exc:
+        print(f"Not now: {exc}", file=out)
+        return ERROR
+    except AiBadReply as exc:
+        print(f"Thrown away: {exc}. Nothing was saved. Try again.", file=out)
+        return REFUSED
+    for line in describe(result):
+        print(line, file=out)
+    if not result.decisions:
+        print("\nNothing to write. Nothing in Mealie was changed.", file=out)
+        return OK
+    try:
+        new = apply_to_settings(settings, result)
+        from .tagsettings import parse
+        parse(new.to_data(), path)  # the same checks as when the file is read
+    except TagSettingsError as exc:
+        print(f"\nNot saved: the result would not pass the checks: {exc}", file=out)
+        return REFUSED
+    save(config.data_dir, new)
+    ActivityLog(config.data_dir).add(TAGS_SORTED, by="command", model=result.model,
+                                     keep=len(result.of(KEEP)), merge=len(result.of(MERGE)),
+                                     remove=len(result.of(REMOVE)), leftAlone=len(result.left_alone))
+    print(f"\nWritten to {path} as a proposal (sorting: proposed). Nothing in Mealie was changed.\n"
+          "Read keep / merge / remove there, fix anything, then change it to  sorting: reviewed", file=out)
+    return OK

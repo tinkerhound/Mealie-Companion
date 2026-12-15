@@ -4,3 +4,5 @@
 apprise>=1.6,<2
 # Time zones for NOTIFY_SUMMARY_TIME (the slim image may not include them). Pure Python.
 tzdata>=2024.1
+# tags.yml (AI tags settings). Pure Python fallback; apprise already pulls it in.
+PyYAML>=6,<7

@@ -1,0 +1,92 @@
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from companion import history as h
+from companion.store import UNDONE, WRITTEN, SnapshotStore
+
+T0 = datetime(2026, 12, 14, 23, 0, tzinfo=timezone.utc)
+RID = "1f0c3a2e-aaaa-bbbb-cccc-0123456789ab"
+RID2 = "2f0c3a2e-aaaa-bbbb-cccc-0123456789ab"
+
+
+class Activity(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.log = h.ActivityLog(self.data)
+
+    def test_add_and_recent(self):
+        self.log.add(h.TAG_CREATED, name="AI enhanced", now=T0)
+        self.log.add(h.NAME_APPROVED, by="command", name="Brunch", now=T0 + timedelta(minutes=1))
+        recent = self.log.recent()
+        self.assertEqual([e["kind"] for e in recent], [h.NAME_APPROVED, h.TAG_CREATED])
+        self.assertEqual(recent[0]["by"], "command")
+        self.assertEqual(self.log.recent(kind=h.TAG_CREATED)[0]["name"], "AI enhanced")
+        self.assertEqual(len(self.log.recent(limit=1)), 1)
+
+    def test_unknown_kind_or_by(self):
+        with self.assertRaises(ValueError):
+            self.log.add("party")
+        with self.assertRaises(ValueError):
+            self.log.add(h.TAG_DELETED, by="someone")
+
+    def test_damaged_line_skipped(self):
+        self.log.add(h.TAG_DELETED, name="Coal", now=T0)
+        with open(self.log.path, "a") as f:
+            f.write("{half a line\n")
+        self.log.add(h.TAG_DELETED, name="Lump", now=T0)
+        self.assertEqual([e["name"] for e in self.log.recent()], ["Lump", "Coal"])
+
+    def test_rotation(self):
+        old = h.MAX_BYTES
+        h.MAX_BYTES = 200
+        self.addCleanup(setattr, h, "MAX_BYTES", old)
+        for n in range(10):
+            self.log.add(h.TAG_DELETED, name=f"t{n}", now=T0)
+        self.assertTrue((self.log.folder / "activity.1.jsonl").exists())
+        self.assertEqual(self.log.recent()[0]["name"], "t9")
+        self.assertGreater(len(self.log.recent()), 1)  # reads the old file too
+
+
+class Changes(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.store = SnapshotStore(self.data)
+
+    def snap(self, rid, feature, status, at):
+        return self.store.save({"feature": feature, "recipeId": rid, "slug": f"r-{rid[:2]}", "name": f"R {rid[:2]}",
+                                "status": status}, at)
+
+    def test_empty(self):
+        self.assertEqual(h.recipe_changes(self.data), [])
+
+    def test_newest_first_and_undo_next(self):
+        self.snap(RID, "parse", WRITTEN, T0)
+        self.snap(RID, "cleanup", UNDONE, T0 + timedelta(minutes=1))
+        self.snap(RID, "undo", WRITTEN, T0 + timedelta(minutes=2))
+        self.snap(RID2, "parse", WRITTEN, T0 + timedelta(minutes=3))
+        changes = h.recipe_changes(self.data)
+        self.assertEqual([c.feature for c in changes], ["parse", "undo", "cleanup", "parse"])
+        nxt = {(c.recipe_id, c.feature) for c in changes if c.undo_next}
+        self.assertEqual(nxt, {(RID, "parse"), (RID2, "parse")})
+        self.assertTrue(changes[0].at.startswith("2026-12-14T23:03"))
+        self.assertEqual(len(h.recipe_changes(self.data, limit=2)), 2)
+        json.dumps([c.to_data() for c in changes])  # plain data for the web page
+
+    def test_snapshot_by_id(self):
+        self.snap(RID, "parse", WRITTEN, T0)
+        cid = h.recipe_changes(self.data)[0].id
+        self.assertEqual(h.snapshot(self.data, cid)["feature"], "parse")
+        for bad in (f"{RID}/../x.json", "../../etc/passwd", f"{RID}/nothing.json", "x/y.json"):
+            with self.assertRaises((KeyError, ValueError)):
+                h.snapshot(self.data, bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

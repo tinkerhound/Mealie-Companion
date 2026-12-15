@@ -1,0 +1,128 @@
+"""Waiting for the owner: everything that needs an OK, in one list.
+
+For the ``waiting`` command now and the web page later (one list, Approve / Reject buttons).
+
+Kinds:
+* ``steps``       a step clean-up suggestion   (stored by cleanup_feature.SuggestionStore)
+* ``new-tag``     a tag or category name the AI wants that is not on the list
+* ``delete-tag``  a junk tag left on no recipe, to delete from Mealie (TAG_CLEANUP=approve)
+
+The two tag kinds live in ``<data>/waiting/tags.json``:
+
+    {"newNames":  {"<name key>": {"name", "kind": "tag"|"category", "wantedBy": {recipe id: name},
+                                   "firstAt", "lastAt"}},
+     "deletes":   {"<tag id>":   {"name", "slug", "reason", "at"}}}
+
+A new name wanted by several recipes is one item; approving it later adds it to tags.yml
+and to every recipe that wanted it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from .cleanup_feature import SuggestionStore
+from .store import read_json, utc_now, write_json
+from .tagsettings import name_key
+
+STEPS = "steps"
+NEW_TAG = "new-tag"
+DELETE_TAG = "delete-tag"
+TAGS_FILE = "tags.json"
+
+
+@dataclass(frozen=True)
+class Item:
+    id: str  # "<kind>:<key>", stable, safe in a web address
+    kind: str
+    title: str
+    detail: str
+    since: str
+    recipes: tuple[str, ...] = ()  # names of the recipes involved
+
+    def to_data(self) -> dict:
+        d = dict(self.__dict__)
+        d["recipes"] = list(self.recipes)
+        return d
+
+
+class TagQueue:
+    """New tag names and tag deletes waiting for the owner."""
+
+    def __init__(self, data_dir: Path):
+        self.path = Path(data_dir) / "waiting" / TAGS_FILE
+
+    def _load(self) -> dict:
+        data = read_json(self.path) if self.path.exists() else {}
+        data.setdefault("newNames", {})
+        data.setdefault("deletes", {})
+        return data
+
+    def new_names(self) -> dict:
+        return self._load()["newNames"]
+
+    def deletes(self) -> dict:
+        return self._load()["deletes"]
+
+    def want_name(self, name: str, *, kind: str, recipe_id: str, recipe_name: str,
+                  now: datetime | None = None) -> None:
+        """Remember that a recipe wants a name that is not on the list (one item per name)."""
+        if kind not in ("tag", "category"):
+            raise ValueError(f"unknown kind {kind!r}")
+        at = (now or utc_now()).isoformat()
+        data = self._load()
+        item = data["newNames"].setdefault(name_key(name), {"name": name.strip(), "kind": kind,
+                                                            "wantedBy": {}, "firstAt": at})
+        item["wantedBy"][recipe_id] = recipe_name
+        item["lastAt"] = at
+        write_json(self.path, data)
+
+    def want_delete(self, tag: dict, *, reason: str, now: datetime | None = None) -> None:
+        data = self._load()
+        if tag["id"] not in data["deletes"]:
+            data["deletes"][tag["id"]] = {"name": tag["name"], "slug": tag.get("slug"), "reason": reason,
+                                          "at": (now or utc_now()).isoformat()}
+            write_json(self.path, data)
+
+    def drop_name(self, name: str) -> dict | None:
+        """Remove a new-name item (after approve or reject); returns it."""
+        data = self._load()
+        item = data["newNames"].pop(name_key(name), None)
+        if item is not None:
+            write_json(self.path, data)
+        return item
+
+    def drop_delete(self, tag_id: str) -> dict | None:
+        data = self._load()
+        item = data["deletes"].pop(tag_id, None)
+        if item is not None:
+            write_json(self.path, data)
+        return item
+
+
+def list_waiting(data_dir: Path) -> list[Item]:
+    """Everything waiting for the owner, oldest first."""
+    items: list[Item] = []
+    for s in SuggestionStore(data_dir).waiting():
+        n_old = len(s.get("oldSteps") or [])
+        n_new = len(s.get("newSteps") or [])
+        counts = f" ({n_old} steps -> {n_new})" if n_old or n_new else ""
+        items.append(Item(id=f"{STEPS}:{s['recipeId']}", kind=STEPS,
+                          title=f"Clearer steps for {s.get('name') or s.get('slug')}",
+                          detail=f"Suggested by {s.get('model', 'the AI')}{counts}",
+                          since=s.get("createdAt", ""), recipes=(s.get("name") or "",)))
+    queue = TagQueue(data_dir)
+    for key, n in queue.new_names().items():
+        wanted = list(n.get("wantedBy", {}).values())
+        items.append(Item(id=f"{NEW_TAG}:{key}", kind=NEW_TAG,
+                          title=f"New {n.get('kind', 'tag')}: {n['name']}",
+                          detail=f"Wanted by {len(wanted)} recipe{'s' if len(wanted) != 1 else ''}",
+                          since=n.get("firstAt", ""), recipes=tuple(wanted)))
+    for tag_id, d in queue.deletes().items():
+        items.append(Item(id=f"{DELETE_TAG}:{tag_id}", kind=DELETE_TAG,
+                          title=f"Delete the tag {d['name']} from Mealie",
+                          detail=d.get("reason", ""), since=d.get("at", "")))
+    items.sort(key=lambda i: i.since)
+    return items

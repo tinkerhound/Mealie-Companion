@@ -37,6 +37,13 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   off), `NOTIFY_GROUPING` (per check or per recipe) and an optional daily summary
   (`NOTIFY_SUMMARY`, `NOTIFY_SUMMARY_TIME`). Errors are always sent.
 - `test-notify` command: sends one test message to `NOTIFY_URL`.
+- AI tags, first part (needs the AI): `tags.yml` in the data folder holds the tag word
+  list and every AI tags option, with comments; `never:` lists names the AI must not use.
+  `tags sort` sorts the tags already in Mealie into keep, merge and remove as a proposal in
+  `tags.yml` (changes nothing in Mealie); `tags sort --again` after a review. `status`
+  shows whether `tags.yml` reads correctly. Tagging new recipes comes in a later beta.
+### Changed (dev)
+- New, simpler icon: the chef robot alone, with the Mealie logo on its hat.
 ### Fixed (dev)
 - An "AI waiting" or "AI is back" alert that failed to send is tried again instead of
   being lost.

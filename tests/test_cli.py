@@ -138,6 +138,22 @@ class CliTest(unittest.TestCase):
         self.assertIn("Running:    no", out)
         self.assertNotIn("c@example.test", out)  # never the user's email
         self.assertFalse((self.data / "state.json").exists(), "status changes nothing")
+        self.assertIn("AI tags:    off (AI_TAGS); tags.yml not made yet", out)
+        self.assertFalse((self.data / "tags.yml").exists(), "status does not make tags.yml")
+
+    def test_status_tags_file(self):
+        try:
+            import yaml  # noqa: F401
+        except ImportError:
+            self.skipTest("PyYAML not installed")
+        path = self.data / "tags.yml"
+        path.write_text("max_tags: 0\n")
+        code, out = self.cli("status")
+        self.assertIn("tags.yml PROBLEM: max_tags must be from 1 to 20", out)
+        path.write_text("sorting: proposed\n")
+        code, out = self.cli("status")
+        self.assertIn("tags.yml OK", out)
+        self.assertIn("waiting for your review", out)
 
     def test_status_self_test_failure(self):
         wrong = self.fake._parse("2 cups flour")

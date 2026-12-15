@@ -70,6 +70,17 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(load_config({**BASE, "AI_TAG": " Tidied "}).ai_tag, "Tidied")
         self.assertEqual(load_config({**BASE, "AI_TAG": ""}).ai_tag, "")
 
+    def test_ai_tags_settings(self):
+        c = load_config(BASE)
+        self.assertEqual((c.ai_tags, c.tag_cleanup), (False, "approve"))
+        ai = {**BASE, "AI_BASE_URL": "http://ai.test:11434/v1", "AI_MODEL": "m"}
+        c = load_config({**ai, "AI_TAGS": "true", "TAG_CLEANUP": "Auto"})
+        self.assertEqual((c.ai_tags, c.tag_cleanup), (True, "auto"))
+        self.assertEqual(c.summary()["TAG_CLEANUP"], "auto")
+        found = "\n".join(problems({**BASE, "AI_TAGS": "true", "TAG_CLEANUP": "sometimes"}))
+        self.assertIn("AI_TAGS=true needs the AI", found)
+        self.assertIn("TAG_CLEANUP must be one of", found)
+
     def test_ai_down_settings(self):
         c = load_config(BASE)
         self.assertEqual((c.ai_unavailable, c.ai_wait_hours, c.ai_catch_up), ("wait-then-continue", 6, True))

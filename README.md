@@ -60,7 +60,7 @@ with a unit round to the nearest quarter (1/4 cup, 1/4 tsp), and to whole number
 Companion works fully **without AI**: leave `AI_BASE_URL` and `AI_MODEL` empty.
 Parsing, the review tag, undo, health and alerts don't need it.
 
-AI-only extras (step clean-up now; tag suggestions and food matching planned) need an
+AI-only extras (step clean-up now; AI tags in development; food matching planned) need an
 OpenAI-compatible server, such as a local [Ollama](https://ollama.com). Set `AI_BASE_URL`
 (for example `http://192.168.1.20:11434/v1`) and `AI_MODEL`.
 `companion status` shows whether the AI can be reached.
@@ -104,6 +104,56 @@ try the AI before writing anything (`AI_DURING_DRY_RUN=false` turns that off). O
 Read the "Check before approving" lines: for example, an amount the AI copied from the
 ingredient list into a step. It is right today, but step text does not scale when you
 change the servings in Mealie.
+
+### AI tags and categories (in development, AI on)
+With `AI_TAGS=true`, the AI gives each new recipe a category (the course: Main, Dessert,
+Drink ...) and a few tags (holiday, season, cuisine, diet, effort, main ingredient,
+occasion). It picks from a word list, so you don't end up with "Dessert", "Desserts" and
+"dessert".
+
+The word list and all tag options are in **`tags.yml`** in the data folder (on Unraid:
+`/mnt/user/appdata/mealie-companion/tags.yml`). Companion writes it with defaults the first
+time; every option has a comment above it.
+
+**Add your own tags:** open `tags.yml` in any text editor and add a name to a group:
+```yaml
+tags:
+  holiday: ["Christmas", "Easter", "Remembrance Day"]   # added at the end
+  family: ["Grandma's", "Sunday Dinner"]                # a new group of your own
+```
+Keep the quotes and commas. Group names are only for you; any name you add can be used.
+To add a **category**, add it to `categories:`. To stop the AI using or suggesting a name,
+put it in `never:`. `companion status` shows whether the file reads correctly and names
+any mistake; a file with a mistake is never overwritten.
+
+| Option in `tags.yml` | Default | What it does |
+|---|---|---|
+| `max_categories` | `2` | Most categories per recipe |
+| `holidays_as_categories`, `cuisine_as_categories` | `false` | Also use those tags as categories |
+| `max_tags` | `6` | Most tags the AI adds to one recipe |
+| `new_names` | `approve` | When nothing fits: `approve` (you OK each new name), `auto`, or `never` |
+| `new_names_per_day` | `3` | Cap for `auto` |
+| `write` | `direct` | `direct` (undo works), `suggest` (wait for apply), or `follow-cleanup` |
+
+**Tidying the tags you already have:** run
+```bash
+docker exec mealie-companion companion tags sort
+```
+The AI sorts your existing tags once into keep, merge ("Drinks" into "Drink") and remove
+(junk from recipe websites, like "Recipe"). Names that only differ in spelling from the
+word list are merged without asking the AI. A tag the AI is unsure about, or answers for
+in a way that breaks the rules, is left alone and listed. The result goes into `tags.yml`
+as a proposal (`sorting: proposed`); **nothing in Mealie changes**. Read `keep`, `merge`
+and `remove`, fix anything, then change it to `sorting: reviewed`. To sort again after
+that, run `tags sort --again`. Then the Docker setting `TAG_CLEANUP` decides how far
+tidying goes:
+
+| `TAG_CLEANUP` | What happens |
+|---|---|
+| `off` | No tidying |
+| `recipes` | Junk tags come off each recipe and duplicates are swapped (undo works); nothing is deleted from Mealie |
+| `approve` (default) | As `recipes`; tags left on no recipe wait for your OK to be deleted |
+| `auto` | As `recipes`, and empty junk tags are deleted from Mealie by Companion (logged) |
 
 ## Notifications
 Set `NOTIFY_URL` to get messages: ntfy (`ntfys://ntfy.sh/your-topic`), a webhook

@@ -34,6 +34,9 @@ NOTIFY_EVENTS = {
     "foods": "activity",  # new foods created
 }
 NOTIFY_SWITCHES = ("auto", "on", "off")
+# TAG_CLEANUP: off | recipes (fix tags on each recipe, never delete from Mealie) |
+# approve (same, plus empty tags wait for the owner's OK to delete) | auto (deletes them itself)
+TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
 NOTIFY_GROUPINGS = ("per-check", "per-recipe")
 
 _TRUE = {"1", "true", "yes", "on"}
@@ -77,6 +80,8 @@ class Config:
     ai_wait_hours: int = 6
     ai_catch_up: bool = True
     ai_during_dry_run: bool = True
+    ai_tags: bool = False
+    tag_cleanup: str = "approve"
     notify_level: str = "warnings"
     notify_switches: dict = field(default_factory=lambda: {e: "auto" for e in NOTIFY_EVENTS})
     notify_grouping: str = "per-check"
@@ -123,6 +128,8 @@ class Config:
             "AI_WAIT_HOURS": str(self.ai_wait_hours),
             "AI_CATCH_UP": str(self.ai_catch_up).lower(),
             "AI_DURING_DRY_RUN": str(self.ai_during_dry_run).lower(),
+            "AI_TAGS": str(self.ai_tags).lower(),
+            "TAG_CLEANUP": self.tag_cleanup,
             "NOTIFY_LEVEL": self.notify_level,
             **{f"NOTIFY_{e.upper()}": self.notify_switches.get(e, "auto") for e in NOTIFY_EVENTS},
             "NOTIFY_GROUPING": self.notify_grouping,
@@ -314,6 +321,13 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         ai_unavailable = "wait-then-continue"
     ai_wait_hours = as_int("AI_WAIT_HOURS", 6, 1, unit="hours")
     cleanup = as_bool("CLEANUP", False)
+    ai_tags = as_bool("AI_TAGS", False)
+    if ai_tags and not (ai_url and ai_model):
+        problems.append("AI_TAGS=true needs the AI: set AI_BASE_URL and AI_MODEL, or set AI_TAGS=false")
+    tag_cleanup = (get("TAG_CLEANUP") or "approve").lower()
+    if tag_cleanup not in TAG_CLEANUP_MODES:
+        problems.append(f"TAG_CLEANUP must be one of {', '.join(TAG_CLEANUP_MODES)}, got {tag_cleanup!r}")
+        tag_cleanup = "approve"
     if cleanup and not (ai_url and ai_model):
         problems.append("CLEANUP=true needs the AI: set AI_BASE_URL and AI_MODEL, or set CLEANUP=false")
 
@@ -345,6 +359,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         ai_wait_hours=ai_wait_hours,
         ai_catch_up=as_bool("AI_CATCH_UP", True),
         ai_during_dry_run=as_bool("AI_DURING_DRY_RUN", True),
+        ai_tags=ai_tags,
+        tag_cleanup=tag_cleanup,
         notify_level=notify_level,
         notify_switches=notify_switches,
         notify_grouping=notify_grouping,
