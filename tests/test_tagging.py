@@ -32,8 +32,12 @@ except ImportError:
     HAVE_YAML = False
 
 
-def reply(categories=(), tags=(), new=()):
-    return {"categories": list(categories), "tags": list(tags),
+def time(hands_on=20, total=60, evening=60, overnight=False):
+    return {"handsOnMinutes": hands_on, "totalMinutes": total, "eveningMinutes": evening, "overnight": overnight}
+
+
+def reply(categories=(), tags=(), new=(), **times):
+    return {"time": time(**times), "categories": list(categories), "tags": list(tags),
             "newNames": [{"name": n, "kind": k, "why": w} for n, k, w in new]}
 
 

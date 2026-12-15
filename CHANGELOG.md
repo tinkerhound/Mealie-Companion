@@ -73,7 +73,16 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   (`history <slug>`, `--limit`), with the tags put on or taken off and the `undo` command.
 - `eval tags` command: shows which categories and tags the AI would give your recipes (the
   newest 30, or a list file) and writes a report. Saves and changes nothing.
+- Tags about time: new `Quick Prep` (little work, then it waits by itself, such as overnight
+  oats) and `Overnight`. The AI estimates the times, they are checked against the recipe's
+  steps, and `Quick`, `Quick Prep` and `Overnight` follow from them; `Easy` and `Weeknight` are
+  taken back when the recipe is too much work or too long. Limits in `tags.yml`:
+  `quick_minutes`, `quick_prep_minutes`, `easy_minutes`, `easy_ingredients`,
+  `weeknight_minutes`. An existing `tags.yml` gets the new names and meanings by itself.
 ### Changed (dev)
+- AI tags: a second category only when the recipe says it is served both ways; seasons, holidays
+  and occasions only when the recipe points to one.
+- A name the AI picked and also asked for as new is no longer listed as left out.
 - New, simpler icon: the chef robot alone, with the Mealie logo on its hat.
 ### Fixed (dev)
 - An "AI waiting" or "AI is back" alert that failed to send is tried again instead of

@@ -310,7 +310,9 @@ class Service(Base):
                          ai=AiClient(config.ai_base_url, config.ai_model, timeout=2))
 
     def reply(self, categories=(), tags=()):
-        self.ai.replies.append(json.dumps({"categories": list(categories), "tags": list(tags), "newNames": []}))
+        self.ai.replies.append(json.dumps({
+            "time": {"handsOnMinutes": 20, "totalMinutes": 60, "eveningMinutes": 60, "overnight": False},
+            "categories": list(categories), "tags": list(tags), "newNames": []}))
 
     def chats(self):
         return sum(1 for r in self.ai.requests if r["path"] == "/v1/chat/completions")

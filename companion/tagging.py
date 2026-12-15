@@ -12,6 +12,9 @@ What the checks enforce, whatever the AI says:
   course is not added (the category says it). At most ``max_tags`` added; at most one name
   of each ``one_of`` group on the recipe.
 * Names already on the recipe are not added again. Companion's own tags are never picked.
+* Tags about time (Quick, Quick Prep, Overnight) are not the AI's pick: it estimates the times
+  and timing.py decides, after checking them against the recipe's text. Easy and Weeknight are
+  taken back when the times don't fit.
 * A name on neither list is a **new name**: with ``new_names: approve`` it waits for the
   owner (waiting.TagQueue); ``auto`` adds it (at most ``new_names_per_day``); ``never`` drops it.
   A near-duplicate of a known name, junk, or a piece of the recipe's title is dropped.
@@ -36,6 +39,7 @@ from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, read_json, utc_now, write_json
 from .tag_cleanup import avoid_old, find_item
 from .tagsettings import TagSettings, name_key, save
+from .timing import TIME_SCHEMA, Times, decided_tags, is_decided_here, read_times, time_problem
 from .waiting import TagQueue
 from .writer import MARKERS, WriteResult, apply_change, marker_value, with_marker
 
@@ -48,11 +52,21 @@ MAX_NEW_NAME_LEN = 30
 
 TASK = """You label one home recipe for the Mealie app, using the owner's lists.
 
-- "categories": the course of the dish, from "courses" only. Most recipes have one; never
-  more than "maxCategories".
+- "time": first work out how long the recipe takes. Use the times in its steps.
+  "handsOnMinutes": minutes someone is busy (cutting, mixing, stirring), not waiting.
+  "totalMinutes": from starting to eating, with all baking, simmering, rising and chilling.
+  "overnight": true if it has to sit overnight or 6 hours or more (not slow-cooker time).
+  "eveningMinutes": minutes on the day it is eaten, after any overnight wait or slow-cooker
+  hours. Overnight oats: handsOnMinutes 5, totalMinutes 485, overnight true, eveningMinutes 2.
+- "categories": the course of the dish, from "courses" only. Give exactly one, the course it is
+  mainly served as. A second one only if the recipe itself says it is also served that way:
+  a side dish is not also a Main, a bread is not also a Breakfast. Never more than
+  "maxCategories".
 - "tags": names from "tagList" that someone would filter this recipe by (holiday, season,
   cuisine, diet, effort, main ingredient, occasion, kind of drink). Only names that clearly
-  fit; fewer is better than wrong. Never more than "maxTags".
+  fit; fewer is better than wrong. Never more than "maxTags". A season, holiday or occasion
+  only if the recipe's name, description or steps point to it. Skip a tag that would fit
+  almost any recipe.
 - "meanings" explains some names: follow it. "oneOf": pick at most one name of each group.
 - Do not repeat names in "hasCategories" or "hasTags".
 - "newNames": only when an important label is missing from both lists, at most 2, each with
@@ -63,8 +77,9 @@ Spell every name exactly as in the lists."""
 PICK_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["categories", "tags", "newNames"],
+    "required": ["time", "categories", "tags", "newNames"],
     "properties": {
+        "time": TIME_SCHEMA,
         "categories": {"type": "array", "items": {"type": "string"}},
         "tags": {"type": "array", "items": {"type": "string"}},
         "newNames": {
@@ -121,12 +136,13 @@ def request_data(recipe: dict, settings: TagSettings, *, own_tags=()) -> dict:
             "ingredients": [line for line in (ingredient_line(i) for i in recipe.get("recipeIngredient") or [])
                             if line],
             "steps": steps,
+            "times": {k: recipe[k] for k in ("prepTime", "performTime", "totalTime") if recipe.get(k)},
         },
         "hasCategories": _names(recipe.get("recipeCategory")),
         "hasTags": [n for n in _names(recipe.get("tags")) if name_key(n) not in own],
         "courses": settings.category_choices(),
-        "tagList": settings.vocabulary(),
-        "meanings": dict(settings.meanings),
+        "tagList": [n for n in settings.vocabulary() if not is_decided_here(n, settings)],
+        "meanings": {n: m for n, m in settings.meanings.items() if not is_decided_here(n, settings)},
         "oneOf": one_of,
         "maxCategories": settings.max_categories,
         "maxTags": settings.max_tags,
@@ -144,6 +160,7 @@ class Picks:
     new_names: list[dict] = field(default_factory=list)  # {"name", "kind", "why"} not on the list
     auto: list[dict] = field(default_factory=list)  # new names added now (new_names: auto)
     dropped: list[str] = field(default_factory=list)  # what the checks threw away, and why
+    times: Times | None = None  # how long the recipe takes
 
     @property
     def empty(self) -> bool:
@@ -151,12 +168,14 @@ class Picks:
 
     def to_data(self) -> dict:
         return {"categories": self.categories, "tags": self.tags, "newNames": self.new_names,
-                "auto": self.auto, "dropped": self.dropped}
+                "auto": self.auto, "dropped": self.dropped,
+                "times": self.times.to_data() if self.times else None}
 
     @classmethod
     def from_data(cls, data: dict) -> "Picks":
         return cls(list(data.get("categories") or []), list(data.get("tags") or []),
-                   list(data.get("newNames") or []), list(data.get("auto") or []), list(data.get("dropped") or []))
+                   list(data.get("newNames") or []), list(data.get("auto") or []), list(data.get("dropped") or []),
+                   Times.from_data(data.get("times")))
 
 
 def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=(),
@@ -178,7 +197,11 @@ def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=()
     def drop(name: str, why: str) -> None:
         picks.dropped.append(f"{name}: {why}")
 
-    tag_names = list(reply.get("tags") or [])
+    picks.times = read_times(reply.get("time"), recipe)
+    ingredients = sum(bool(line) and not line.startswith("[")
+                      for line in (ingredient_line(i) for i in recipe.get("recipeIngredient") or []))
+    by_time = decided_tags(picks.times, settings)
+    tag_names = by_time + list(reply.get("tags") or [])
     for raw in reply.get("categories") or []:
         name = str(raw).strip()
         if not name:
@@ -221,6 +244,10 @@ def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=()
         if key in course_keys:
             drop(tag, "is a category (the course says it)")
             continue
+        problem = "" if tag in by_time else time_problem(tag, picks.times, ingredients, settings)
+        if problem:
+            drop(tag, problem)
+            continue
         group = next((g for g in settings.one_of if key in {name_key(n) for n in g}), None)
         if group is not None:
             taken = {name_key(n) for n in group} & (has_tags | {name_key(t) for t in picks.tags})
@@ -244,6 +271,8 @@ def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=()
         if not name or key in seen:
             continue
         seen.add(key)
+        if settings.canonical(name) in picks.tags or settings.canonical_category(name) in picks.categories:
+            continue  # asked for as new, but it was picked from the list too
         problem = _new_name_problem(name, kind, settings, title_key, has_tags | has_cats | own)
         if problem:
             drop(name, problem)
@@ -505,6 +534,8 @@ def describe(name: str, picks: Picks, *, model: str = "", based_on: str = "") ->
     out = [f"{name}" + (f"  (by {model})" if model else "")]
     out.append("  Categories to add: " + (", ".join(picks.categories) or "none"))
     out.append("  Tags to add:       " + (", ".join(picks.tags) or "none"))
+    if picks.times:
+        out.append(f"  Time:              {picks.times.words()}")
     if picks.auto:
         out.append("  New names, added now (new_names: auto): "
                    + ", ".join(f"{a['name']} ({a['kind']})" for a in picks.auto))

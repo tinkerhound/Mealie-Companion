@@ -51,7 +51,7 @@ class NewSettings(unittest.TestCase):
                       "meanings": {"Shrub": "a vinegar drink syrup"},
                       "category_merge": {"Beverages": "Drink"}, "category_to_tag": {"Cocktail": "Drink",
                                                                                      "Odd": ""},
-                      "category_remove": ["Recipes"], "version": 2})
+                      "category_remove": ["Recipes"], "version": ts.VERSION})
         self.assertEqual(s.separate, (("Cake", "Dessert"),))
         self.assertEqual(s.canonical_category("beverage"), "Drink")
         self.assertIsNone(s.canonical_category("Cocktail"))  # becomes a tag, not a course
@@ -92,7 +92,7 @@ class NewSettings(unittest.TestCase):
             self.assertEqual(ts.load(Path(tmp)), s)
             text = (Path(tmp) / ts.TAGS_FILE).read_text()
             self.assertIn("category_to_tag:", text)
-            self.assertIn("version: 2", text)
+            self.assertIn(f"version: {ts.VERSION}", text)
 
 
 class SortCategories(unittest.TestCase):

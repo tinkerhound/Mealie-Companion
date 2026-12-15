@@ -172,6 +172,19 @@ any mistake; a file with a mistake is never overwritten.
 - crafted: `Cocktail` (with alcohol), `Mocktail` (without) or `Craft Soda`; a plain drink
   gets none of them
 
+**Fast can mean two things:** ready soon, or little work and then waiting. The AI estimates the
+times, Companion checks them against the times written in the steps, and these tags follow:
+
+| Tag | When | For example |
+|---|---|---|
+| `Quick` | ready within `quick_minutes` (30), waiting included | an omelette |
+| `Quick Prep` | at most `quick_prep_minutes` (15) of work, then it cooks, chills or rises by itself | overnight oats, slow cooker, no-knead bread |
+| `Overnight` | has to sit overnight, or 6 hours or more | overnight oats, a long marinade |
+| `Easy` | the AI's pick, but never with more than `easy_minutes` (30) of work or `easy_ingredients` (10) | |
+| `Weeknight` | the AI's pick, but never with more than `weeknight_minutes` (45) on the evening itself; what you did the day before, or slow-cooker hours, don't count | |
+
+Change the numbers in `tags.yml`. To never get one of these tags, put it in `never:`.
+
 **Similar is not the same.** Names in one `separate:` group are never merged into each
 other, whatever the AI thinks (Cocktail stays apart from Drink). `meanings:` gives the AI a
 short meaning for names it could mix up. Add your own lines to both:
@@ -188,6 +201,7 @@ separate:
 | `max_categories` | `2` | Most categories per recipe |
 | `holidays_as_categories`, `cuisine_as_categories` | `false` | Also use those tags as categories |
 | `max_tags` | `6` | Most tags the AI adds to one recipe |
+| `quick_minutes`, `quick_prep_minutes`, `easy_minutes`, `easy_ingredients`, `weeknight_minutes` | `30`, `15`, `30`, `10`, `45` | Limits for the tags about time (above) |
 | `new_names` | `approve` | When nothing fits: `approve` (you OK each new name), `auto`, or `never` |
 | `new_names_per_day` | `3` | Cap for `auto` |
 | `write` | `direct` | `direct` (undo works), `suggest` (wait for apply), or `follow-cleanup` |

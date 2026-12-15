@@ -53,6 +53,18 @@ OPTIONS: tuple[Option, ...] = (
     Option("max_tags", "int", 6, "Tags per recipe",
            "The most tags the AI adds to one recipe. Tags already on it don't count.",
            minimum=1, maximum=20),
+    Option("quick_minutes", "int", 30, "Quick",
+           "The tag Quick: ready to eat within this many minutes, waiting included.", minimum=5, maximum=240),
+    Option("quick_prep_minutes", "int", 15, "Quick Prep",
+           "The tag Quick Prep: at most this many minutes of work, then it cooks, chills or rises by "
+           "itself (overnight oats, slow cooker, no-knead bread).", minimum=1, maximum=120),
+    Option("easy_minutes", "int", 30, "Easy: minutes of work",
+           "The tag Easy is not given when a recipe needs more minutes of work than this.", minimum=5, maximum=240),
+    Option("easy_ingredients", "int", 10, "Easy: ingredients",
+           "The tag Easy is not given when a recipe has more ingredients than this.", minimum=1, maximum=50),
+    Option("weeknight_minutes", "int", 45, "Weeknight",
+           "The tag Weeknight is not given when a recipe needs more minutes than this on the evening itself. "
+           "An overnight marinade or slow-cooker hours before that don't count.", minimum=5, maximum=240),
     Option("new_names", "choice", "approve", "New tag names",
            "When nothing on the list fits: approve = suggest it and wait for your OK; "
            "auto = create it (up to new_names_per_day); never = only use the list.",
@@ -82,9 +94,26 @@ _KNOWN_KEYS = set(_OPTION) | set(_LIST_KEYS) | set(_GROUP_KEYS) | set(_MAP_KEYS)
 
 # The file's layout version. A file without one (made before drinks were added) gets the
 # default groups that came later, once, when it is read; the owner's own changes stay.
-VERSION = 2
+VERSION = 3
 ADDED_IN: dict[int, dict[str, tuple[str, ...]]] = {
     2: {"drink": ("Alcoholic", "Alcohol Optional", "Cocktail", "Mocktail", "Craft Soda")},
+    3: {"effort": ("Quick Prep", "Overnight")},
+}
+# Meanings and 'separate' groups that came later, added the same way.
+MEANINGS_IN: dict[int, dict[str, str]] = {
+    3: {
+        "Easy": "a few simple steps that need no skill or close timing",
+        "Quick": "ready to eat soon after you start (see quick_minutes)",
+        "Quick Prep": "little work, then it cooks, chills or rises by itself (see quick_prep_minutes)",
+        "Overnight": "has to sit overnight, or 6 hours or more, before it is ready",
+        "Make Ahead": "made the day before or earlier, then served as it is or only reheated or baked",
+        "Weeknight": "a dinner that is fast on the evening itself, even if something was prepared the day "
+                     "before or it was in the slow cooker all day",
+        "Brunch": "a late-morning meal, such as an egg dish, waffles or a breakfast casserole",
+    },
+}
+SEPARATE_IN: dict[int, tuple[tuple[str, ...], ...]] = {
+    3: (("Quick", "Quick Prep"), ("Make Ahead", "Overnight")),
 }
 
 DEFAULT_CATEGORIES = ("Breakfast", "Main", "Side", "Soup", "Salad", "Dessert", "Snack", "Drink",
@@ -102,7 +131,8 @@ DEFAULT_TAGS: dict[str, tuple[str, ...]] = {
                 "Vietnamese"),
     "diet": ("Vegetarian", "Vegan", "Gluten Free", "Dairy Free", "Alcohol Free"),
     "drink": ADDED_IN[2]["drink"],
-    "effort": ("Easy", "Quick", "Make Ahead", "Slow Cooker", "One Pot", "Freezer Friendly"),
+    "effort": ("Easy", "Quick", "Make Ahead", "Slow Cooker", "One Pot", "Freezer Friendly",
+               *ADDED_IN[3]["effort"]),
     "main ingredient": ("Chicken", "Beef", "Pork", "Fish", "Seafood", "Pasta", "Rice", "Potato",
                         "Chocolate", "Fruit", "Vegetables"),
     "occasion": ("Weeknight", "Party", "Kid Friendly", "Brunch", "BBQ"),
@@ -111,6 +141,7 @@ DEFAULT_TAGS: dict[str, tuple[str, ...]] = {
 DEFAULT_SEPARATE: tuple[tuple[str, ...], ...] = (
     ("Drink", "Cocktail", "Mocktail", "Craft Soda"),
     ("Alcoholic", "Alcohol Free", "Alcohol Optional"),
+    *SEPARATE_IN[3],
 )
 # The AI gives a recipe at most one name from each group.
 DEFAULT_ONE_OF: tuple[tuple[str, ...], ...] = (
@@ -125,6 +156,7 @@ DEFAULT_MEANINGS: dict[str, str] = {
     "Cocktail": "a crafted mixed drink with alcohol",
     "Mocktail": "a crafted mixed drink without alcohol",
     "Craft Soda": "a homemade soda, or a syrup to make one",
+    **MEANINGS_IN[3],
 }
 HOLIDAY_GROUP = "holiday"
 CUISINE_GROUP = "cuisine"
@@ -285,6 +317,11 @@ class TagSettings:
     holidays_as_categories: bool = False
     cuisine_as_categories: bool = False
     max_tags: int = 6
+    quick_minutes: int = 30
+    quick_prep_minutes: int = 15
+    easy_minutes: int = 30
+    easy_ingredients: int = 10
+    weeknight_minutes: int = 45
     new_names: str = "approve"
     new_names_per_day: int = 3
     write: str = "direct"
@@ -495,12 +532,14 @@ def parse(data: Any, path: Path = Path(TAGS_FILE)) -> TagSettings:
 
 
 def _upgrade(settings: TagSettings) -> TagSettings:
-    """Add the default groups that came after the file's version, skipping names already on
-    the list or on 'never'. Nothing is removed."""
+    """Add the default names, meanings and 'separate' groups that came after the file's version,
+    skipping names the owner already has anywhere (on the list, merged, removed, never).
+    Nothing is removed."""
     if settings.version >= VERSION:
         return settings
     tags = dict(settings.tags)
     known = {name_key(n) for n in settings.vocabulary()} | {name_key(n) for n in settings.never}
+    known |= {name_key(n) for n in (*settings.remove, *settings.merge)}
     for version in sorted(ADDED_IN):
         if version <= settings.version:
             continue
@@ -509,7 +548,12 @@ def _upgrade(settings: TagSettings) -> TagSettings:
             if new:
                 tags[group] = tuple(tags.get(group, ())) + new
                 known |= {name_key(n) for n in new}
-    return replace(settings, tags=tags, version=VERSION)
+    meanings, separate = dict(settings.meanings), list(settings.separate)
+    explained = {name_key(n) for n in meanings}
+    for version in (v for v in range(settings.version + 1, VERSION + 1)):
+        meanings.update({n: m for n, m in MEANINGS_IN.get(version, {}).items() if name_key(n) not in explained})
+        separate += [g for g in SEPARATE_IN.get(version, ()) if g not in separate]
+    return replace(settings, tags=tags, meanings=meanings, separate=tuple(separate), version=VERSION)
 
 
 def _yaml():
