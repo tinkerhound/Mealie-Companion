@@ -288,6 +288,9 @@ class FakeMealie:
             if key == "tags":
                 value = [next((t for t in self.tags if t["id"] == tag.get("id")), None) or self.add_tag(tag["name"])
                          for tag in value]
+            if key == "recipeCategory":
+                value = [next((c for c in self.categories if c["id"] == cat.get("id")), None)
+                         or self.add_category(cat["name"]) for cat in value]
             recipe[key] = value
         # Like Mealie 3.33: every save re-creates the steps, each with a new id.
         recipe["recipeInstructions"] = [{**step, "id": new_id()} for step in recipe.get("recipeInstructions") or []]

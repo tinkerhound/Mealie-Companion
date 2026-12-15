@@ -146,6 +146,10 @@ class MealieClient:
         data = self.http.request("POST", "/api/foods", body=body, retry=False)
         return _check(data, dict, ("id", "name"), "created food")
 
+    def create_category(self, name: str) -> dict:
+        data = self.http.request("POST", "/api/organizers/categories", body={"name": name}, retry=False)
+        return _check(data, dict, ("id", "name", "slug"), "created category")
+
     def create_tag(self, name: str) -> dict:
         data = self.http.request("POST", "/api/organizers/tags", body={"name": name}, retry=False)
         return _check(data, dict, ("id", "name", "slug"), "created tag")

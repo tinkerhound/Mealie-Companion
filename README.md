@@ -60,7 +60,7 @@ with a unit round to the nearest quarter (1/4 cup, 1/4 tsp), and to whole number
 Companion works fully **without AI**: leave `AI_BASE_URL` and `AI_MODEL` empty.
 Parsing, the review tag, undo, health and alerts don't need it.
 
-AI-only extras (step clean-up now; AI tags in development; food matching planned) need an
+AI-only extras (step clean-up and AI tags now; food matching planned) need an
 OpenAI-compatible server, such as a local [Ollama](https://ollama.com). Set `AI_BASE_URL`
 (for example `http://192.168.1.20:11434/v1`) and `AI_MODEL`.
 `companion status` shows whether the AI can be reached.
@@ -105,11 +105,30 @@ Read the "Check before approving" lines: for example, an amount the AI copied fr
 ingredient list into a step. It is right today, but step text does not scale when you
 change the servings in Mealie.
 
-### AI tags and categories (in development, AI on)
+### AI tags and categories (beta, AI on)
 With `AI_TAGS=true`, the AI gives each new recipe a category (the course: Main, Dessert,
 Drink ...) and a few tags (holiday, season, cuisine, diet, effort, main ingredient,
-occasion). It picks from a word list, so you don't end up with "Dessert", "Desserts" and
-"dessert".
+occasion, kind of drink). It picks from a word list, so you don't end up with "Dessert",
+"Desserts" and "dessert".
+
+What the checks make sure of, whatever the AI says: only names from the list, spelled as
+there; at most `max_categories` courses and `max_tags` new tags; one name per `one_of`
+group; nothing from `never` or `remove`; nothing the recipe already has. They are written
+in one change together with the `AI enhanced` tag, so `undo <slug>` takes them all off
+again. Tags or categories on the list that Mealie doesn't have yet are created. In a dry
+run, or with `write: suggest` in `tags.yml`, they are saved as a suggestion instead:
+
+```bash
+docker exec mealie-companion companion tags suggest <slug>   # ask now, for any recipe
+docker exec mealie-companion companion tags show [<slug>]    # what is waiting
+docker exec mealie-companion companion tags apply <slug>     # write it (undo works)
+docker exec mealie-companion companion tags reject <slug>    # drop it; not asked again
+```
+
+**New names:** when nothing on the list fits, the AI may ask for a new tag or category (at
+most 2 per recipe). With `new_names: approve` (default) it goes on a waiting list and
+nothing is created; a different spelling of a list name or a piece of the recipe's title is
+never asked for. Commands to approve or reject waiting names come in the next beta.
 
 The word list and all tag options are in **`tags.yml`** in the data folder (on Unraid:
 `/mnt/user/appdata/mealie-companion/tags.yml`). Companion writes it with defaults the first

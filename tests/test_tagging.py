@@ -1,0 +1,345 @@
+"""AI tags: the checks, writing with undo, suggestions, the commands and the loop pass."""
+
+import contextlib
+import dataclasses
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from companion import tagsettings as ts
+from companion.__main__ import main
+from companion.ai import AiClient
+from companion.config import Config
+from companion.loop import Companion
+from companion.mealie import MealieClient
+from companion.store import SnapshotStore
+from companion.tagging import (MAX_STEP_CHARS, NothingToAdd, Picks, TagsRefused, TagSuggestionStore,
+                               apply_suggestion, check_picks, is_tagged, reject_suggestion, request_data,
+                               save_suggestion, write_picks)
+from companion.waiting import TAGS, TagQueue, list_waiting
+from companion.writer import undo
+from tests.fake_ai import FakeAI
+from tests.fake_mealie import TOKEN, FakeMealie
+from tests.test_loop import Clock, Recorder
+
+try:
+    import yaml  # noqa: F401
+    HAVE_YAML = True
+except ImportError:
+    HAVE_YAML = False
+
+
+def reply(categories=(), tags=(), new=()):
+    return {"categories": list(categories), "tags": list(tags),
+            "newNames": [{"name": n, "kind": k, "why": w} for n, k, w in new]}
+
+
+def recipe(name="Gin Fizz", tags=(), categories=()):
+    return {"id": "r1", "slug": "r", "name": name, "updatedAt": "u1",
+            "tags": [{"id": t.lower(), "name": t, "slug": t.lower()} for t in tags],
+            "recipeCategory": [{"id": c.lower(), "name": c, "slug": c.lower()} for c in categories],
+            "recipeIngredient": [{"display": "2 oz gin"}], "recipeInstructions": [{"text": "Shake."}],
+            "extras": {}}
+
+
+class CheckPicks(unittest.TestCase):
+    def setUp(self):
+        self.s = ts.parse({"category_merge": {"Beverages": "Drink"}, "keep": ["Lavender"],
+                           "remove": ["Recipe"], "never": ["Boozy"]})
+
+    def check(self, r, rec=None, **kw):
+        return check_picks(r, rec or recipe(), self.s, own_tags=("AI enhanced", "Needs review"), **kw)
+
+    def test_list_names_spelled_as_on_the_list(self):
+        p = self.check(reply(["drinks"], ["cocktails", "summer", "alcoholic"]))
+        self.assertEqual((p.categories, p.tags), (["Drink"], ["Cocktail", "Summer", "Alcoholic"]))
+        self.assertEqual(p.dropped, [])
+
+    def test_category_merge_and_tag_given_as_category(self):
+        p = self.check(reply(["Beverages", "Cocktail"], []))
+        self.assertEqual((p.categories, p.tags), (["Drink"], ["Cocktail"]))
+
+    def test_category_limit_counts_courses_already_on_the_recipe(self):
+        p = self.check(reply(["Drink", "Snack", "Dessert"]), recipe(categories=["Snack", "Cocktail"]))
+        # Snack is on it (1 course; Cocktail is not a course): room for one more
+        self.assertEqual(p.categories, ["Drink"])
+        self.assertEqual(p.dropped, ["Dessert: more than 2 categories"])
+
+    def test_tag_limit_one_of_and_course_as_tag(self):
+        self.s = dataclasses.replace(self.s, max_tags=2)
+        p = self.check(reply([], ["Drink", "Alcoholic", "Alcohol Free", "Summer", "Easy"]))
+        self.assertEqual(p.tags, ["Alcoholic", "Summer"])
+        self.assertEqual(p.dropped, ["Drink: is a category (the course says it)",
+                                     "Alcohol Free: only one of Alcoholic, Alcohol Free, Alcohol Optional",
+                                     "Easy: more than 2 tags"])
+
+    def test_one_of_counts_tags_already_on_the_recipe(self):
+        p = self.check(reply([], ["Alcohol Optional", "Lavender"]), recipe(tags=["alcohol-free"]))
+        self.assertEqual(p.tags, ["Lavender"])
+        self.assertIn("Alcohol Optional: only one of", p.dropped[0])
+
+    def test_never_remove_own_and_already_there(self):
+        p = self.check(reply([], ["Boozy", "Recipe", "AI enhanced", "needs review", "summers", "Easy"]),
+                       recipe(tags=["Summer"]))
+        self.assertEqual(p.tags, ["Easy"])
+        self.assertEqual(p.dropped, ["Boozy: on the never list", "Recipe: on the remove list"])
+        self.assertEqual(p.new_names, [])
+
+    def test_new_names_wait_and_are_checked(self):
+        p = self.check(reply([], ["Fizz"], [("Brunch Drinks", "tag", "x"), ("Gin Fizz", "tag", "title"),
+                                            ("Desserts", "category", "dupe"), ("Gin", "tag", "spirit"),
+                                            ("Highball", "tag", "style"), ("Sour", "tag", "one too many")]))
+        # "Fizz" (a tag not on the list) is a new name too; "Gin" is one word of the title: fine
+        self.assertEqual([n["name"] for n in p.new_names], ["Fizz", "Brunch Drinks"])
+        self.assertEqual(p.dropped, ["Gin Fizz: taken from the recipe's title",
+                                     "Desserts: a different spelling of a list name",
+                                     "Gin: more than 2 new names", "Highball: more than 2 new names",
+                                     "Sour: more than 2 new names"])
+        self.assertTrue(p.empty)
+
+    def test_new_names_never_and_auto(self):
+        self.s = dataclasses.replace(self.s, new_names="never")
+        p = self.check(reply([], ["Fizz"], [("Highball", "tag", "style")]))
+        self.assertEqual((p.new_names, p.auto), ([], []))
+        self.assertEqual(p.dropped, ["Fizz: not on the list (new_names: never)"])
+        self.s = dataclasses.replace(self.s, new_names="auto")
+        p = self.check(reply([], [], [("Highball", "tag", "style"), ("Shrub", "tag", "x")]), auto_left=1)
+        self.assertEqual([a["name"] for a in p.auto], ["Highball"])
+        self.assertEqual([n["name"] for n in p.new_names], ["Shrub"])  # over today's cap: waits
+        self.assertFalse(p.empty)
+
+    def test_request_data(self):
+        r = recipe(tags=["AI enhanced", "Summer"])
+        r["recipeInstructions"] = [{"text": "x" * 1000}, {"text": "y" * 1000}, {"text": "never sent"}]
+        d = request_data(r, self.s, own_tags=("AI enhanced",))
+        self.assertEqual(d["hasTags"], ["Summer"])
+        self.assertIn("Craft Soda", d["tagList"])
+        self.assertNotIn("Boozy", d["tagList"])
+        self.assertIn("Drink", d["courses"])
+        self.assertEqual(d["oneOf"], [["Alcoholic", "Alcohol Free", "Alcohol Optional"]])
+        self.assertIn("Cocktail", d["meanings"])
+        self.assertEqual(sum(map(len, d["recipe"]["steps"])), MAX_STEP_CHARS)
+        self.assertEqual((d["maxCategories"], d["maxTags"], d["newNamesAllowed"]), (2, 6, True))
+
+
+class Writing(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeMealie().start()
+        self.addCleanup(self.fake.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.client = MealieClient(self.fake.url, TOKEN, timeout=2, retries=0, sleep=lambda s: None)
+        self.store = SnapshotStore(self.data)
+        self.drink = self.fake.add_category("Drink")
+        self.summer = self.fake.add_tag("Summer")
+        r = self.fake.add_recipe("Gin Fizz", ["2 oz gin"], steps=["Shake."])
+        self.fake.recipes[r["slug"]]["tags"] = [self.summer]
+        self.slug = r["slug"]
+
+    def get(self):
+        return self.client.get_recipe(self.slug)
+
+    def test_write_creates_missing_names_adds_ai_tag_and_undo_restores(self):
+        before = self.get()
+        picks = Picks(categories=["Drink"], tags=["Cocktail", "Summer"])
+        result = write_picks(self.client, self.store, before, picks, ai_tag="AI enhanced")
+        after = self.get()
+        self.assertEqual(sorted(t["name"] for t in after["tags"]), ["AI enhanced", "Cocktail", "Summer"])
+        self.assertEqual([c["name"] for c in after["recipeCategory"]], ["Drink"])
+        self.assertEqual(len(self.fake.categories), 1)  # Drink existed: not created again
+        self.assertTrue(is_tagged(after))
+        snap = json.loads(result.snapshot.read_text())
+        self.assertEqual(snap["createdNames"], ["Cocktail", "AI enhanced"])
+        undo(self.client, self.store, self.slug)
+        back = self.get()
+        self.assertEqual([t["name"] for t in back["tags"]], ["Summer"])
+        self.assertEqual(back["recipeCategory"], [])
+        self.assertTrue(is_tagged(back))  # the marker stays: not tagged again by itself
+
+    def test_dry_run_creates_nothing(self):
+        result = write_picks(self.client, self.store, self.get(), Picks(categories=["Main"], tags=["Easy"]),
+                             dry_run=True, ai_tag="AI enhanced")
+        self.assertTrue(result.dry_run)
+        self.assertEqual(self.fake.count("POST") + self.fake.count("PATCH"), 0)
+        self.assertEqual([c["name"] for c in result.body["recipeCategory"]], ["Main"])
+
+    def test_nothing_to_add(self):
+        with self.assertRaises(NothingToAdd):
+            write_picks(self.client, self.store, self.get(), Picks(new_names=[{"name": "X", "kind": "tag"}]))
+
+    def test_suggestion_apply_and_reject(self):
+        sugg = TagSuggestionStore(self.data)
+        save_suggestion(sugg, self.get(), Picks(categories=["Drink"]), "m")
+        self.fake.recipes[self.slug]["tags"] = []  # someone changed the tags meanwhile
+        with self.assertRaises(TagsRefused):
+            apply_suggestion(self.client, self.store, sugg, self.get())
+        self.fake.recipes[self.slug]["tags"] = [self.summer]
+        self.fake.recipes[self.slug]["description"] = "edited"  # other edits don't matter
+        apply_suggestion(self.client, self.store, sugg, self.get(), ai_tag="")
+        self.assertEqual([c["name"] for c in self.get()["recipeCategory"]], ["Drink"])
+        self.assertIsNone(sugg.get(self.get()["id"]))
+        save_suggestion(sugg, self.get(), Picks(tags=["Easy"]), "m")
+        reject_suggestion(sugg, self.get())
+        self.assertTrue(sugg.was_rejected(self.get()["id"]))
+        with self.assertRaises(NothingToAdd):
+            save_suggestion(sugg, self.get(), Picks(), "m")
+
+
+@unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeMealie().start()
+        self.addCleanup(self.fake.stop)
+        self.ai = FakeAI().__enter__()
+        self.addCleanup(self.ai.__exit__)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DATA_DIR": str(self.data),
+                    "LOG_LEVEL": "WARNING", "AI_BASE_URL": self.ai.url, "AI_MODEL": "fake-model"}
+        self.slug = self.fake.add_recipe("Gin Fizz", ["2 oz gin"], steps=["Shake."])["slug"]
+
+    def cli(self, *argv, **env):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = main(list(argv), {**self.env, **env})
+        return code, out.getvalue()
+
+    def test_suggest_show_apply(self):
+        self.ai.replies.append(json.dumps(reply(["Drink"], ["Cocktail", "Alcoholic"], [("Highball", "tag", "style")])))
+        code, out = self.cli("tags", "suggest", self.slug)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Categories to add: Drink", out)
+        self.assertIn("Tags to add:       Cocktail, Alcoholic", out)
+        self.assertIn("New names waiting for your OK: Highball (tag: style)", out)
+        self.assertEqual(self.fake.count("PATCH") + self.fake.count("POST"), 0)
+        self.assertEqual(list(TagQueue(self.data).new_names()), ["highball"])
+        self.assertIn(TAGS, [i.kind for i in list_waiting(self.data)])
+        code, out = self.cli("tags", "show")
+        self.assertIn("gin-fizz: Gin Fizz (Drink, Cocktail, Alcoholic)", out)
+        code, out = self.cli("tags", "apply", self.slug, DRY_RUN="true")
+        self.assertEqual(code, 0, out)
+        self.assertIn("DRY_RUN is on", out)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        code, out = self.cli("tags", "apply", self.slug)
+        self.assertEqual(code, 0, out)
+        r = self.fake.recipes[self.slug]
+        self.assertEqual(sorted(t["name"] for t in r["tags"]), ["AI enhanced", "Alcoholic", "Cocktail"])
+        self.assertEqual([c["name"] for c in r["recipeCategory"]], ["Drink"])
+        code, out = self.cli("undo", self.slug)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.fake.recipes[self.slug]["tags"], [])
+
+    def test_reject_nothing_and_missing_slug(self):
+        self.ai.replies.append(json.dumps(reply([], ["Nope"])))  # only a new name: nothing to add
+        code, out = self.cli("tags", "suggest", self.slug)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Nothing to add", out)
+        code, out = self.cli("tags", "reject", self.slug)
+        self.assertEqual(code, 3, out)
+        code, out = self.cli("tags", "apply")
+        self.assertEqual(code, 2, out)
+        code, out = self.cli("tags", "suggest", self.slug, AI_BASE_URL="", AI_MODEL="")
+        self.assertEqual(code, 3, out)
+
+    def test_broken_tags_file_refused(self):
+        (self.data / ts.TAGS_FILE).write_text("max_tags: 0\n")
+        code, out = self.cli("tags", "suggest", self.slug)
+        self.assertEqual(code, 3, out)
+        self.assertIn("max_tags", out)
+        self.assertEqual(self.ai.requests, [])
+
+
+@unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
+class LoopTagging(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeMealie().start()
+        self.addCleanup(self.fake.stop)
+        self.ai = FakeAI().__enter__()
+        self.addCleanup(self.ai.__exit__)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.clock = Clock()
+        self.fake.add_unit("cup", "cups", standard=(1, "cup"))
+        self.fake.add_food("flour")
+        self.config = Config(mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0,
+                             stale_seconds=1800, poll_seconds=120, ai_tags=True, ai_base_url=self.ai.url,
+                             ai_model="fake-model")
+
+    def companion(self, **changes):
+        config = dataclasses.replace(self.config, **changes)
+        client = MealieClient(self.fake.url, TOKEN, timeout=2, retries=0, sleep=lambda s: None)
+        return Companion(config, client, notifier=Recorder(), now=self.clock,
+                         ai=AiClient(config.ai_base_url, config.ai_model, timeout=2))
+
+    def new_recipe(self, comp):
+        comp.cycle()
+        return self.fake.add_recipe("Flour Drink", ["2 cups flour"], steps=["Mix."])["slug"]
+
+    def test_direct_write(self):
+        comp = self.companion()
+        slug = self.new_recipe(comp)
+        self.ai.replies.append(json.dumps(reply(["Drink"], ["Easy"], [("Weird", "tag", "x")])))
+        comp.cycle()
+        r = self.fake.recipes[slug]
+        self.assertEqual(sorted(t["name"] for t in r["tags"]), ["AI enhanced", "Easy"])
+        self.assertEqual([c["name"] for c in r["recipeCategory"]], ["Drink"])
+        self.assertIn("weird", TagQueue(self.data).new_names())
+        self.assertEqual(json.loads((self.data / "state.json").read_text())["aiWaiting"], {})
+        chats = len(self.ai.requests)
+        comp.cycle()
+        comp.cycle()
+        self.assertEqual(len(self.ai.requests), chats)  # not asked again after its own write
+
+    def test_dry_run_and_suggest_mode_save_a_suggestion(self):
+        for changes, write in (({"dry_run": True}, "direct"), ({}, "suggest")):
+            with self.subTest(changes=changes, write=write):
+                ts.save(self.data, ts.parse({"write": write}))
+                comp = self.companion(**changes)
+                slug = self.new_recipe(comp)
+                self.ai.replies.append(json.dumps(reply(["Drink"], [])))
+                comp.cycle()
+                self.assertEqual(self.fake.recipes[slug]["recipeCategory"], [])
+                rid = self.fake.recipes[slug]["id"]
+                self.assertEqual(TagSuggestionStore(self.data).get(rid)["categories"], ["Drink"])
+                self.fake.recipes.pop(slug)
+
+    def test_ai_down_recipe_waits(self):
+        comp = self.companion()
+        slug = self.new_recipe(comp)
+        self.ai.down = True
+        comp.cycle()
+        self.assertEqual(len(json.loads((self.data / "state.json").read_text())["aiWaiting"]), 1)
+        self.ai.down = False
+        self.ai.replies.append(json.dumps(reply(["Drink"], [])))
+        self.clock.advance(11 * 60)
+        comp.cycle()
+        self.assertEqual([c["name"] for c in self.fake.recipes[slug]["recipeCategory"]], ["Drink"])
+
+    def test_broken_tags_file_skips_tagging(self):
+        comp = self.companion()
+        slug = self.new_recipe(comp)
+        (self.data / ts.TAGS_FILE).write_text("max_tags: 0\n")
+        comp.cycle()
+        self.assertEqual(self.ai.requests, [])
+        self.assertEqual(self.fake.recipes[slug]["tags"], [])
+        self.assertTrue(comp.status()["healthy"])
+
+    def test_tags_then_cleanup_suggestion_on_the_new_version(self):
+        comp = self.companion(cleanup=True)
+        slug = self.new_recipe(comp)
+        self.ai.replies.append(json.dumps(reply(["Drink"], [])))
+        self.ai.replies.append(json.dumps({"steps": [{"text": "Mix well.", "from": [1]}], "additions": ["well"]}))
+        comp.cycle()
+        r = self.fake.recipes[slug]
+        self.assertEqual([c["name"] for c in r["recipeCategory"]], ["Drink"])
+        saved = json.loads(next((self.data / "suggestions").glob("*.json")).read_text())
+        self.assertEqual(saved["basedOnUpdatedAt"], r["updatedAt"])  # made after the tag write
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -578,3 +578,125 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
           "Read keep / merge / remove and the category_ lines there, fix anything, then change it to  "
           "sorting: reviewed", file=out)
     return OK
+
+
+def _tag_settings_or_refuse(config: Config, out: TextIO):
+    from .tagsettings import TagSettingsError, load
+    try:
+        return load(config.data_dir)
+    except TagSettingsError as exc:
+        print(f"Refused: {exc}", file=out)
+        return None
+
+
+def tags_suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, ai=None) -> int:
+    """Ask the AI for categories and tags for one recipe and save them as a suggestion.
+    Changes nothing in Mealie (new names go on the waiting list)."""
+    from .ai import AiBadReply, AiUnavailable
+    from .tagging import NothingToAdd, TagSuggestionStore, describe, make_picks, queue_new_names, save_suggestion
+    from .waiting import TagQueue
+    if ai is None and not config.ai_on:
+        print("Refused: the AI is off. Set AI_BASE_URL and AI_MODEL to use AI tags.", file=out)
+        return REFUSED
+    ai = _ai_or_refuse(config, out, ai)
+    settings = _tag_settings_or_refuse(config, out)
+    if settings is None:
+        return REFUSED
+    client = client or client_for(config)
+    recipe = client.get_recipe(slug)
+    queue = TagQueue(config.data_dir)
+    print(f"Asking the AI about {recipe['name']!r} (this can take a minute)...", file=out)
+    try:
+        picks, model = make_picks(ai, recipe, settings, own_tags=(config.ai_tag, config.review_tag),
+                                  auto_left=queue.auto_left(settings.new_names_per_day))
+    except AiUnavailable as exc:
+        print(f"Not now: {exc}", file=out)
+        return ERROR
+    except AiBadReply as exc:
+        print(f"Thrown away: {exc}. Try again.", file=out)
+        return REFUSED
+    queue_new_names(queue, recipe, picks)
+    for line in describe(recipe["name"], picks, model=model):
+        print(line, file=out)
+    try:
+        save_suggestion(TagSuggestionStore(config.data_dir), recipe, picks, model)
+    except NothingToAdd:
+        print("\nNothing to add from the list. Nothing was saved or changed.", file=out)
+        return OK
+    print(f"\nNothing is changed yet. Apply with: tags apply {recipe['slug']}   or drop it: "
+          f"tags reject {recipe['slug']}", file=out)
+    return OK
+
+
+def tags_show_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient | None = None) -> int:
+    from .tagging import Picks, TagSuggestionStore, describe
+    store = TagSuggestionStore(config.data_dir)
+    if not slug:
+        waiting = store.waiting()
+        if not waiting:
+            print("No tag suggestions waiting.", file=out)
+        for s in waiting:
+            names = (s.get("categories") or []) + (s.get("tags") or [])
+            print(f"  {s.get('slug')}: {s.get('name')} ({', '.join(names) or 'new names only'})", file=out)
+        return OK
+    recipe = (client or client_for(config)).get_recipe(slug)
+    saved = store.get(recipe["id"])
+    if not saved:
+        print(f"No tag suggestion waiting for {recipe['name']!r}. Make one with: tags suggest {recipe['slug']}",
+              file=out)
+        return REFUSED
+    for line in describe(recipe["name"], Picks.from_data(saved), model=saved.get("model", ""),
+                         based_on=saved.get("basedOnUpdatedAt", "")):
+        print(line, file=out)
+    return OK
+
+
+def tags_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    from .tagging import TagsRefused, TagSuggestionStore, apply_suggestion, remember_auto_names
+    client = client or client_for(config)
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not config.dry_run:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    settings = _tag_settings_or_refuse(config, out)
+    if settings is None:
+        return REFUSED
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            recipe = client.get_recipe(slug)
+            result, picks = apply_suggestion(client, SnapshotStore(config.data_dir),
+                                             TagSuggestionStore(config.data_dir), recipe,
+                                             dry_run=config.dry_run, ai_tag=config.ai_tag)
+            if not config.dry_run:
+                remember_auto_names(config.data_dir, settings, picks, recipe, by="command")
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    except TagsRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
+        return ERROR
+    names = ", ".join(picks.categories + picks.tags + [a["name"] for a in picks.auto])
+    if config.dry_run:
+        print(f"DRY_RUN is on: nothing is changed in Mealie. {recipe['name']!r} would get: {names}. "
+              "The suggestion is kept.", file=out)
+        return OK
+    tagged = f" and the tag {config.ai_tag!r}" if config.ai_tag else ""
+    print(f"Applied: {recipe['name']} got {names}{tagged}. Undo with: undo {recipe['slug']}", file=out)
+    return OK
+
+
+def tags_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    from .tagging import TagsRefused, TagSuggestionStore, reject_suggestion
+    recipe = (client or client_for(config)).get_recipe(slug)
+    try:
+        reject_suggestion(TagSuggestionStore(config.data_dir), recipe)
+    except TagsRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    print(f"Rejected: the tag suggestion for {recipe['name']!r} is removed; the service will not ask again "
+          "for this recipe (tags suggest still works). Nothing was changed in Mealie.", file=out)
+    return OK

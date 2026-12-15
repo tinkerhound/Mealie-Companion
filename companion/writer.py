@@ -27,8 +27,8 @@ from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, utc_now
 
 log = get_logger("writer")
 
-MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup"}
-WRITABLE = ("recipeIngredient", "recipeInstructions", "tags", "extras")
+MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup", "tags": "mealieCompanionTags"}
+WRITABLE = ("recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras")
 
 # Fields that a PATCH of other fields must leave exactly as they were.
 STABLE_FIELDS = ("id", "slug", "name", "description", "recipeServings", "recipeYield", "recipeYieldQuantity",
@@ -140,9 +140,9 @@ def verify_answer(sent: dict, before: dict, after: dict) -> list[str]:
             problems += _compare_ingredients(value, got or [])
         elif key == "recipeInstructions":
             problems += _compare_steps(value, got or [])
-        elif key == "tags":
+        elif key in ("tags", "recipeCategory"):
             if sorted(_ids(value)) != sorted(_ids(got)):
-                problems.append("tags differ")
+                problems.append(f"{key} differ")
         elif key == "extras":
             if {k: str(v) for k, v in value.items()} != {k: str(v) for k, v in (got or {}).items()}:
                 problems.append("extras differ")
@@ -293,4 +293,7 @@ def _missing_ids(client: MealieClient, changes: dict) -> list[str]:
     if changes.get("tags"):
         tags = {t["id"] for t in client.list_tags()}
         missing += [f"tag {t.get('name')!r}" for t in changes["tags"] if t.get("id") not in tags]
+    if changes.get("recipeCategory"):
+        cats = {c["id"] for c in client.list_categories()}
+        missing += [f"category {c.get('name')!r}" for c in changes["recipeCategory"] if c.get("id") not in cats]
     return missing

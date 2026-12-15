@@ -49,9 +49,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug")
     sp = sub.add_parser("reject", help="drop a waiting step suggestion")
     sp.add_argument("slug")
-    sp = sub.add_parser("tags", help="AI tags: 'tags sort' sorts the tags already in Mealie into a proposal "
-                                     "in tags.yml (changes nothing in Mealie)")
-    sp.add_argument("action", choices=["sort"])
+    sp = sub.add_parser("tags", help="AI tags: sort (existing tags and categories into a proposal in tags.yml), "
+                                     "suggest <slug>, show [slug], apply <slug>, reject <slug>")
+    sp.add_argument("action", choices=["sort", "suggest", "show", "apply", "reject"])
+    sp.add_argument("slug", nargs="?", help="the recipe (suggest, show, apply, reject)")
     sp.add_argument("--again", action="store_true", help="sort again after you reviewed the last sorting")
     sub.add_parser("healthcheck", help="exit 0 if healthy (used by Docker's HEALTHCHECK)")
     sub.add_parser("test-notify", help="send one test message to NOTIFY_URL and say what is switched on")
@@ -236,6 +237,17 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.reject_cmd(config, args.slug, out)
         if command == "tags" and args.action == "sort":
             return c.tags_sort_cmd(config, args.again, out)
+        if command == "tags" and args.action == "show":
+            return c.tags_show_cmd(config, args.slug, out)
+        if command == "tags" and not args.slug:
+            print(f"tags {args.action} needs a recipe slug, like: tags {args.action} my-recipe", file=sys.stderr)
+            return 2
+        if command == "tags" and args.action == "suggest":
+            return c.tags_suggest_cmd(config, args.slug, out)
+        if command == "tags" and args.action == "apply":
+            return c.tags_apply_cmd(config, args.slug, out)
+        if command == "tags" and args.action == "reject":
+            return c.tags_reject_cmd(config, args.slug, out)
     except HttpError as exc:
         get_logger().error("%s", exc)
         return 1

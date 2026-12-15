@@ -4,6 +4,7 @@ For the ``waiting`` command now and the web page later (one list, Approve / Reje
 
 Kinds:
 * ``steps``       a step clean-up suggestion   (stored by cleanup_feature.SuggestionStore)
+* ``tags``        a tag suggestion             (stored by tagging.TagSuggestionStore)
 * ``new-tag``     a tag or category name the AI wants that is not on the list
 * ``delete-tag``  a junk tag left on no recipe, to delete from Mealie (TAG_CLEANUP=approve)
 
@@ -28,6 +29,7 @@ from .store import read_json, utc_now, write_json
 from .tagsettings import name_key
 
 STEPS = "steps"
+TAGS = "tags"
 NEW_TAG = "new-tag"
 DELETE_TAG = "delete-tag"
 TAGS_FILE = "tags.json"
@@ -86,6 +88,19 @@ class TagQueue:
                                           "at": (now or utc_now()).isoformat()}
             write_json(self.path, data)
 
+    def auto_left(self, per_day: int, now: datetime | None = None) -> int:
+        """How many new names new_names: auto may still create today (UTC day)."""
+        day = (now or utc_now()).date().isoformat()
+        return max(0, per_day - int(self._load().get("autoAdded", {}).get(day, 0)))
+
+    def count_auto(self, n: int, now: datetime | None = None) -> None:
+        day = (now or utc_now()).date().isoformat()
+        data = self._load()
+        counts = {d: c for d, c in data.get("autoAdded", {}).items() if d >= day}  # only today is kept
+        counts[day] = int(counts.get(day, 0)) + n
+        data["autoAdded"] = counts
+        write_json(self.path, data)
+
     def drop_name(self, name: str) -> dict | None:
         """Remove a new-name item (after approve or reject); returns it."""
         data = self._load()
@@ -113,6 +128,11 @@ def list_waiting(data_dir: Path) -> list[Item]:
                           title=f"Clearer steps for {s.get('name') or s.get('slug')}",
                           detail=f"Suggested by {s.get('model', 'the AI')}{counts}",
                           since=s.get("createdAt", ""), recipes=(s.get("name") or "",)))
+    from .tagging import TagSuggestionStore  # here: tagging imports this module
+    for s in TagSuggestionStore(data_dir).waiting():
+        names = (s.get("categories") or []) + (s.get("tags") or [])
+        items.append(Item(id=f"{TAGS}:{s['recipeId']}", kind=TAGS, title=f"Tags for {s.get('name') or s.get('slug')}",
+                          detail=", ".join(names), since=s.get("createdAt", ""), recipes=(s.get("name") or "",)))
     queue = TagQueue(data_dir)
     for key, n in queue.new_names().items():
         wanted = list(n.get("wantedBy", {}).values())

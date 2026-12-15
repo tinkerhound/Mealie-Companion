@@ -11,9 +11,11 @@ Each cycle, in order:
 6. Process at most ``MAX_PER_CYCLE`` recipes, unless a hard problem blocks writing.
 7. Send alerts that are due, save ``state.json``, write ``status.json``.
 
-After the parse stage, the AI stage (only with ``CLEANUP=true``): recipes the parse stage
-finished wait in ``state.json`` for the AI pass, which saves a clean-up suggestion for a
-person to approve (it never changes the recipe by itself). When the AI does not answer,
+After the parse stage, the AI stage (with ``AI_TAGS=true`` and/or ``CLEANUP=true``): recipes
+the parse stage finished wait in ``state.json`` for the AI pass. AI tags first: categories and
+tags from tags.yml, written directly (``write: direct``, undo works) or saved as a suggestion
+(``write: suggest``, and always in a dry run); new names wait for the owner. Then clean-up,
+which saves a suggestion for a person to approve (it never changes the recipe by itself). When the AI does not answer,
 only this stage waits; parsing goes on. ``AI_UNAVAILABLE`` says how long a recipe waits:
 ``wait-then-continue`` (up to ``AI_WAIT_HOURS``), ``wait`` (until the AI is back) or
 ``continue`` (not at all). A recipe that stops waiting is kept for ``AI_CATCH_UP`` (if on)
@@ -44,6 +46,9 @@ from .parse_feature import DONE, ParseSettings, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, VerifyError
+from . import tagging
+from .tagsettings import TagSettingsError, load as load_tag_settings
+from .waiting import TagQueue
 
 log = get_logger("loop")
 
@@ -89,6 +94,10 @@ class _Abort(Exception):
     """Mealie stopped answering, or the token was rejected, in the middle of a cycle."""
 
 
+class _TryLater(Exception):
+    """This recipe's AI pass waits for the next cycle (the recipe was busy or edited)."""
+
+
 class Companion:
     def __init__(self, config: Config, client: MealieClient, *, notifier=None, now=utc_now,
                  stop: threading.Event | None = None, ai: AiClient | None = None, tz=None):
@@ -115,9 +124,12 @@ class Companion:
         self.user: dict | None = None
         self.mealie_version: str | None = None
         self.totals = {"updated": 0, "reviewTagged": 0, "nothingToDo": 0, "skipped": 0, "failed": 0,
-                       "suggestions": 0}
-        self.ai = (ai or AiClient.from_config(config)) if config.cleanup else None
+                       "suggestions": 0, "tagged": 0, "tagSuggestions": 0}
+        self.ai = (ai or AiClient.from_config(config)) if (config.cleanup or config.ai_tags) else None
         self.suggestions = SuggestionStore(self.data_dir)
+        self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
+        self.tag_queue = TagQueue(self.data_dir)
+        self._tags_file_problem = ""
         self.ai_down_since: datetime | None = None  # in memory: a restart tries the AI at once
         self.ai_last_error = ""
         self._ai_next_try: datetime | None = None
@@ -252,7 +264,19 @@ class Companion:
                 return True
             self._mealie_failed(exc)
             raise _Abort() from None
+        if self.config.ai_tags:
+            try:
+                recipe = self._tag_one(recipe, now)
+            except _TryLater as exc:
+                log.info("AI tags for %r wait for the next cycle: %s", name, exc)
+                return True  # stays waiting; the AI did answer
+            if recipe is None:
+                return False  # the AI is down
         upd = recipe["updatedAt"]
+        if not self.config.cleanup:
+            self._ai_answered(now)
+            self.state.ai_finish(rid, upd)
+            return True
         if (is_cleaned(recipe) or self.suggestions.get(rid)
                 or self.suggestions.was_rejected(rid, upd)):
             self.state.ai_finish(rid, upd)
@@ -278,6 +302,85 @@ class Companion:
         self._ai_answered(now)
         self.state.ai_finish(rid, upd)
         return True
+
+    def _tag_settings(self):
+        """tags.yml, read for each recipe (edits count at the next check). None if it is broken."""
+        try:
+            settings = load_tag_settings(self.data_dir)
+        except TagSettingsError as exc:
+            if str(exc) != self._tags_file_problem:
+                log.warning("AI tags paused: %s", exc)
+            self._tags_file_problem = str(exc)
+            return None
+        except ImportError:
+            if not self._tags_file_problem:
+                log.warning("AI tags paused: PyYAML is missing, tags.yml cannot be read")
+            self._tags_file_problem = "PyYAML missing"
+            return None
+        self._tags_file_problem = ""
+        return settings
+
+    def _tag_one(self, recipe: dict, now: datetime) -> dict | None:
+        """AI tags for one recipe. Returns the recipe as it is now (re-read after a write),
+        None if the AI did not answer. Raises _TryLater to keep the recipe waiting."""
+        rid, name = recipe["id"], recipe.get("name") or recipe["slug"]
+        if tagging.is_tagged(recipe) or self.tag_suggestions.get(rid) or self.tag_suggestions.was_rejected(rid):
+            return recipe
+        settings = self._tag_settings()
+        if settings is None:
+            return recipe  # nothing tagged; the file problem shows in status and the log
+        own = (self.config.ai_tag, self.config.review_tag)
+        try:
+            picks, model = tagging.make_picks(self.ai, recipe, settings, own_tags=own,
+                                              auto_left=self.tag_queue.auto_left(settings.new_names_per_day, now))
+        except AiUnavailable as exc:
+            self._ai_failed(str(exc), now)
+            return None
+        except AiBadReply as exc:
+            log.info("AI tags for %r: %s", name, exc)
+            return recipe
+        tagging.queue_new_names(self.tag_queue, recipe, picks, now=now)
+        for n in picks.new_names:
+            log.info("New %s %r wanted for %r: waiting for your OK", n["kind"], n["name"], name)
+        if picks.dropped:
+            log.info("AI tags for %r, left out: %s", name, "; ".join(picks.dropped))
+        if picks.empty:
+            log.info("AI tags for %r: nothing to add", name)
+            return recipe
+        mode = settings.write
+        if mode == "follow-cleanup":
+            mode = "direct" if self.config.cleanup else "suggest"
+        if self.config.dry_run or WRITES_STOPPED in self.problems:
+            mode = "suggest"
+        added = ", ".join(picks.categories + picks.tags + [a["name"] for a in picks.auto])
+        if mode == "suggest":
+            tagging.save_suggestion(self.tag_suggestions, recipe, picks, model, now=self.now)
+            self.totals["tagSuggestions"] += 1
+            log.info("Tag suggestion waiting for %r (%s): see it with `tags show %s`", name, added, recipe["slug"])
+            return recipe
+        try:
+            with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                result = tagging.write_picks(self.client, self.store, recipe, picks, ai_tag=self.config.ai_tag,
+                                             model=model, now=self.now)
+        except Busy as exc:
+            raise _TryLater(str(exc)) from None
+        except EditedMeanwhile as exc:
+            raise _TryLater(str(exc)) from None
+        except VerifyError as exc:
+            self.state.stop_writes(str(exc), self.now())
+            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            raise _TryLater("writing stopped") from None
+        except HttpError as exc:
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                self._mealie_failed(exc)
+                raise _Abort() from None
+            log.warning("AI tags for %r: Mealie refused the edit (%s)", name, exc)
+            return recipe
+        tagging.remember_auto_names(self.data_dir, settings, picks, recipe, now=now)
+        self.totals["tagged"] += 1
+        self.state.count("tagged")
+        log.info("Tagged %r: %s (undo with: undo %s)", name, added, recipe["slug"])
+        return result.recipe
 
     def _ai_failed(self, error: str, now: datetime) -> None:
         if self.ai_down_since is None:

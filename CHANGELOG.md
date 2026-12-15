@@ -42,6 +42,13 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   `tags sort` sorts the tags already in Mealie into keep, merge and remove as a proposal in
   `tags.yml` (changes nothing in Mealie); `tags sort --again` after a review. `status`
   shows whether `tags.yml` reads correctly. Tagging new recipes comes in a later beta.
+- AI tags (`AI_TAGS=true`, needs the AI): each new recipe gets a category (the course) and
+  tags from the word list in `tags.yml`, checked (list only, limits, `one_of`, `never`,
+  nothing twice) and written in one change with the `AI enhanced` tag; `undo` takes them
+  off. In a dry run or with `write: suggest`, saved as a suggestion: `tags suggest`,
+  `tags show`, `tags apply`, `tags reject`. New names wait on a list (`new_names: approve`),
+  or are created with `auto` (daily cap). Runs before the step clean-up when both are on.
+  Unraid template: `AI_TAGS` field.
 - `tags sort` also sorts the categories already in Mealie: merge into a course, become a
   tag (with the course its recipes get), keep as a new course, or remove.
 - `tags.yml`: a `drink` tag group (Alcoholic, Alcohol Optional, Cocktail, Mocktail, Craft
