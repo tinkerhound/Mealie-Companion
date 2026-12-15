@@ -80,6 +80,19 @@ class CheckPicks(unittest.TestCase):
                                      "Alcohol Optional: only one of Alcoholic, Alcohol Free, Alcohol Optional",
                                      "Easy: more than 2 tags"])
 
+    def test_tags_that_contradict_the_recipe(self):
+        def tags(rec, courses, *names):
+            return self.check(reply(courses, names, hands_on=10, total=40, evening=40), rec).tags
+
+        plain = {**recipe("Corn"), "recipeIngredient": [{"display": "1 cup corn"}]}
+        self.assertEqual(tags(plain, ["Dessert"], "Weeknight", "Brunch"), ["Quick Prep"])
+        self.assertEqual(tags(plain, ["Main"], "Weeknight"), ["Quick Prep", "Weeknight"])
+        self.assertEqual(tags(plain, ["Breakfast"], "Brunch"), ["Quick Prep", "Brunch"])
+        self.assertEqual(tags({**plain, "description": "Great for brunch."}, ["Bread"], "Brunch"),
+                         ["Quick Prep", "Brunch"])
+        self.assertEqual(tags(plain, ["Drink"], "Cocktail", "Alcoholic", "Mocktail"), ["Quick Prep", "Mocktail"])
+        self.assertEqual(tags(recipe(), ["Drink"], "Mocktail", "Cocktail"), ["Quick Prep", "Cocktail"])
+
     def test_one_of_counts_tags_already_on_the_recipe(self):
         p = self.check(reply([], ["Alcohol Optional", "Lavender"]), recipe(tags=["alcohol-free"]))
         self.assertEqual(p.tags, ["Lavender"])

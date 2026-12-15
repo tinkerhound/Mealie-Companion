@@ -17,6 +17,8 @@ What the checks enforce, whatever the AI says:
   taken back when the times don't fit, Make Ahead when the recipe's text doesn't support it.
 * Diet tags (Gluten Free, Vegetarian ...) are taken back when an ingredient or a step doesn't
   fit, or might not (diets.py).
+* Weeknight needs a dinner course (Main, Soup or Salad), Brunch a Breakfast or the word brunch, and
+  Cocktail / Mocktail / Alcoholic must agree with the ingredients (``_misfit``).
 * A name on neither list is a **new name**: with ``new_names: approve`` it waits for the
   owner (waiting.TagQueue); ``auto`` adds it (at most ``new_names_per_day``); ``never`` drops it.
   A near-duplicate of a known name, junk, or a piece of the recipe's title is dropped.
@@ -256,7 +258,9 @@ def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=()
             continue
         problem = "" if tag in by_time else (time_problem(tag, picks.times, ingredients, settings)
                                              or make_ahead_problem(tag, picks.times, recipe, settings)
-                                             or diet_problem(tag, recipe, settings))
+                                             or diet_problem(tag, recipe, settings)
+                                             or _misfit(tag, courses_on | {name_key(c) for c in picks.categories},
+                                                        recipe, settings))
         if problem:
             drop(tag, problem)
             continue
@@ -306,6 +310,30 @@ def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=()
         else:
             picks.new_names.append(entry)
     return picks
+
+
+def _misfit(tag: str, courses: set[str], recipe: dict, settings: TagSettings) -> str:
+    """Why a tag contradicts the recipe's course or ingredients, or "". ``courses``: name keys."""
+    def is_(*names: str) -> bool:
+        return name_key(tag) in {name_key(settings.canonical(n) or n) for n in names}
+
+    def has_course(*names: str) -> bool:
+        return bool(courses & {name_key(settings.canonical_category(n) or n) for n in names})
+
+    if is_("Weeknight") and courses and not has_course("Main", "Soup", "Salad"):
+        return "not a dinner"
+    if is_("Brunch") and not has_course("Breakfast"):
+        text = " ".join([recipe.get("name") or "", recipe.get("description") or "",
+                         *(s.get("text") or "" for s in recipe.get("recipeInstructions") or [])])
+        if "brunch" not in text.casefold():
+            return "not a breakfast, and the recipe doesn't mention brunch"
+    if is_("Cocktail", "Alcoholic", "Mocktail"):
+        alcohol = diet_problem("Alcohol Free", recipe, settings)  # "" = surely none
+        if is_("Mocktail"):
+            return alcohol if alcohol.startswith(("the ingredients have", "a step names")) else ""
+        if not alcohol:
+            return "no alcohol in the ingredients"
+    return ""
 
 
 def _new_name_problem(name: str, kind: str, settings: TagSettings, title_key: str, on_recipe: set[str]) -> str:

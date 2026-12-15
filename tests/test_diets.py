@@ -92,6 +92,31 @@ class Diets(unittest.TestCase):
                                      "Nut Free: Companion can't check this diet"])
 
 
+class ManyIngredients(unittest.TestCase):
+    """Several hundred real-world lines: none may slip through, and plain food must pass."""
+
+    def test_lines(self):
+        tags = {"G": ["Gluten Free"], "D": ["Dairy Free", "Vegan"], "M": ["Vegetarian", "Vegan"], "E": ["Vegan"],
+                "A": ["Alcohol Free"]}
+        every = sorted({t for names in tags.values() for t in names})
+        s, slipped, strict = ts.TagSettings(), [], []
+        for row in (Path(__file__).parent / "diet_lines.txt").read_text(encoding="utf-8").splitlines():
+            if row.startswith("#"):
+                continue
+            kinds, line = row.split("|", 1)
+            if kinds == "-":
+                strict += [(t, line) for t in every if diet_problem(t, recipe(line), s)]
+            else:
+                slipped += [(t, line) for k in kinds for t in tags[k] if not diet_problem(t, recipe(line), s)]
+        self.assertEqual(slipped, [])
+        self.assertEqual(strict, [])
+
+    def test_unknown_words(self):
+        for line in ("1 cup Zorblax", "2 cups farine", "1 cup potato Zorblax", "a"):
+            with self.subTest(line):
+                self.assertIn("not sure about", diet_problem("Gluten Free", recipe(line), ts.TagSettings()))
+
+
 class MakeAhead(unittest.TestCase):
     def problem(self, *steps, times=None, **extra):
         return make_ahead_problem("Make Ahead", times, recipe("1 egg", steps=steps, **extra), ts.TagSettings())

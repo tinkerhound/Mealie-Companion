@@ -1,0 +1,774 @@
+# Ingredient lines for test_diets.py. Before the |: what the line contains or may contain
+# (G gluten, D dairy, M meat or fish, E egg or honey, A alcohol), or - when it fits every diet.
+G|2 cups AP flour
+G|1 cup self-raising flour
+G|1 cup plain flour
+G|1 cup 00 flour
+G|1 cup strong white flour
+G|1 cup pastry flour
+G|flour for dusting
+G|1 cup vital wheat gluten
+G|1/2 cup wheat germ
+G|1 cup cracked wheat
+G|1 cup freekeh
+G|1 cup pearl barley
+G|1 cup einkorn flour
+G|1 cup emmer
+G|1 cup orzo
+G|1 pound ziti
+G|1 pound bucatini
+G|1 pound cavatappi
+G|1 pound angel hair
+G|8 oz egg noodles
+GD|1 box mac and cheese
+G|8 oz shells
+G|8 oz elbows
+G|1 lb bow ties
+G|1 lb ditalini
+G|12 manicotti
+G|12 cannelloni tubes
+G|1 lb pappardelle
+G|8 oz rice-a-roni
+G|1 package lo mein
+G|1 package chow mein
+G|1 package wonton wrappers
+G|12 egg roll wrappers
+G|4 English muffins
+G|1 sleeve saltines
+G|1 sleeve Ritz crackers
+G|2 cups Rice Krispies
+G|2 cups corn flakes
+G|2 cups Chex mix
+G|1 cup Grape-Nuts
+G|2 cups Cheerios
+G|1 package Biscoff
+G|1 cup speculoos
+G|12 digestives
+G|24 Nilla wafers
+G|1 package golden Oreos
+G|1 angel food cake
+G|1 tube crescent rolls
+G|1 can refrigerated biscuits
+G|2 cups Bisquick
+G|1 cup Jiffy mix
+G|1 cup tempura batter
+G|1 cup shake and bake
+G|1/4 cup soya sauce
+G|1/4 cup shoyu
+G|1/4 cup ponzu
+G|1 tbsp teriyaki sauce
+G|1 tbsp malt vinegar
+G|1 tbsp barley malt syrup
+G|1 cup Ovaltine
+G|2 tbsp brewer's yeast
+G|1 bottle Guinness
+G|12 oz lager
+G|1 can cream of chicken soup
+G|1 can condensed tomato soup
+G|1 can tomato soup
+G|1 envelope onion soup mix
+G|1 packet taco seasoning
+G|1 packet gravy mix
+G|1 cube vegetable bouillon
+G|4 cups vegetable stock
+G|2 cups breadcrumbs
+G|2 cups bread crumbs
+G|1 loaf French bread
+G|1 sourdough starter
+G|6 hoagie rolls
+G|6 kaiser rolls
+G|6 hamburger buns
+G|4 pitas
+G|2 sheets puff pastry
+G|1 graham cracker crust
+G|1 pie shell
+G|1 deep dish pie crust
+G|1 package phyllo
+G|6 taco shells
+G|6 wraps
+G|1 cup matzah meal
+G|1 cup tabbouleh
+G|1 cup seitan
+G|1 package veggie burgers
+G|1 lb Beyond Meat
+G|12 frozen meatballs
+G|1 package communion wafers
+G|12 ice cream cones
+G|1 pkg ladyfingers
+G|1 cup fried onions
+G|1 cup crispy fried onions
+G|12 perogies
+G|12 pierogies
+G|12 potstickers
+G|12 gyoza
+G|1 cup instant oats
+G|1 cup oat flour
+G|1 cup oat milk
+G|1 cup toasted muesli
+G|4 waffles
+G|1 cup farina
+G|1 cup gluten free flour or all purpose
+G|1 cup gluten-free or regular flour
+G|1 cup regular flour (or use gluten-free)
+G|1 cup almond flour plus 2 tbsp wheat flour
+G|1 cup rice flour + 1 cup all-purpose flour
+G|1 cup brownies, crumbled
+G|1 batch pizza dough
+G|1 lb gnocchi
+D|1 cup whole milk
+D|1 cup 2% milk
+D|1 cup skim milk
+D|1 cup evaporated milk
+D|1 can condensed milk
+D|1/2 cup powdered milk
+D|1/2 cup milk powder
+D|1 cup heavy cream
+D|1 cup whipping cream
+D|1 cup sour cream
+D|8 oz cream cheese
+D|1 cup creme fraiche
+D|1 cup crème fraîche
+D|1 cup Greek yogurt
+D|1 cup cottage cheese
+D|1 stick butter
+D|1 stick unsalted butter, softened
+D|1 cup browned butter
+D|1 cup butter-flavored shortening
+D|1 cup ghee
+D|1 cup margarine
+D|1 cup butter or margarine
+D|1 cup butter/margarine
+D|1/2 cup parm
+D|1/2 cup Parmigiano-Reggiano
+D|1/2 cup asiago
+D|1/2 cup Swiss
+D|1/2 cup colby jack
+D|1/2 cup fontina
+D|1/2 cup manchego
+D|4 oz burrata
+D|4 oz bocconcini
+D|4 oz havarti
+D|4 oz Boursin
+D|4 oz blue cheese crumbles
+D|4 oz gorgonzola
+D|4 oz roquefort
+D|4 oz stilton
+D|4 oz camembert
+D|4 oz cotija
+D|4 oz muenster
+D|4 oz marble cheddar
+D|4 oz cheez whiz
+D|1 cup cheese curds
+D|1 cup white chocolate
+D|1 cup milk chocolate
+D|12 caramels
+D|1 cup butterscotch chips
+D|1 cup peanut butter cups
+D|1 cup Reese's Pieces
+D|1 cup M&Ms
+D|1 cup Nutella
+D|1 scoop protein powder
+D|1 scoop whey protein
+D|1 cup half-and-half
+D|1 cup half & half
+D|1 cup eggnog
+D|1 cup lactose-free milk
+D|1 cup goat milk
+D|1 tub Cool Whip
+D|1 cup ranch dressing
+D|1 box instant pudding
+D|1 cup vanilla ice cream
+D|1 cup ice-cream
+D|1 cup sherbet
+D|1 cup tzatziki
+D|1 cup labneh
+D|1 cup paneer
+D|1 cup skyr
+D|1 cup cream, whipped
+D|1 cup coffee creamer
+D|1 cup Baileys
+D|1 cup hollandaise
+D|1 cup mashed potatoes
+D|1 cup Alfredo sauce
+D|1 cup vodka sauce
+D|1 cup kefir
+D|1 cup Cheetos
+D|1 cup hot chocolate mix
+D|1 cup dairy-free milk or regular milk
+D|1 cup vegan or regular butter
+D|1 cup (2 sticks) butter
+M|1 lb ground chuck
+M|1 lb hamburger
+M|1 lb mince
+M|1 lb ground round
+M|2 lb roast
+M|2 lb pot roast
+M|1 lb tenderloin
+M|1 lb flank
+M|1 lb stew meat
+M|1 rotisserie chicken
+M|2 drumsticks
+M|2 thighs
+M|2 boneless skinless breasts
+M|1 lb cutlets
+M|1 lb ribs
+M|1 rack baby back ribs
+M|1 lb pastrami
+M|1 lb corned beef
+M|1 lb bologna
+M|1 lb deli meat
+M|1 lb mortadella
+M|1 lb capicola
+M|1 lb soppressata
+M|1 lb 'nduja
+M|1 lb andouille
+M|1 lb smokies
+M|1 can Spam
+M|1 lb brats
+M|1 lb hot dogs
+M|1 lb jerky
+M|1 can SPAM
+M|1 lb elk
+M|1 lb guanciale
+M|1 lb speck
+M|1 lb chorizo
+M|1 lb lardons
+M|1 lb back bacon
+M|1 lb peameal
+M|2 tbsp bacon bits
+M|2 tbsp bacon grease
+M|1 lb snapper
+M|1 lb mahi mahi
+M|1 lb sea bass
+M|1 lb catfish
+M|1 lb swordfish
+M|1 lb perch
+M|1 lb walleye
+M|1 lb arctic char
+M|1 lb sole
+M|1 lb flounder
+M|1 lb mackerel
+M|1 lb herring
+M|1 lb lox
+M|1 lb crayfish
+M|1 lb octopus
+M|1 lb eel
+M|1 tbsp caviar
+M|1 tbsp roe
+M|1 tbsp fish sauce
+M|1 tbsp nam pla
+M|1 tbsp dashi
+M|1 tbsp bonito flakes
+M|1 tbsp shrimp paste
+M|1 tbsp anchovy paste
+M|2 tbsp Worcestershire sauce
+M|2 cups beef broth
+M|2 cups bone broth
+M|1 beef bouillon cube
+M|1 tbsp Better Than Bouillon
+M|1 tbsp demi-glace
+M|1 cup lard
+M|1 packet unflavored gelatin
+M|1 box Jell-O
+M|1 cup marshmallow fluff
+M|1 cup gummy bears
+M|1 cup Caesar dressing
+M|1 cup kimchi
+M|1 can refried beans
+M|1 ham hock
+M|1 turkey leg
+M|2 chicken breasts or tofu
+M|1 lb sweetbreads
+M|1 lb tripe
+M|1 lb kidney
+M|1 escargot
+M|2 cups vegetable or chicken broth
+M|2 cups vegetable or beef stock
+E|2 eggs
+E|2 large egg whites
+E|1 egg, beaten
+E|3 yolks
+E|1 cup mayo
+E|1 cup Miracle Whip
+E|1 cup aioli
+E|1 cup meringue
+E|1 cup egg substitute
+E|1 cup Egg Beaters
+E|2 tbsp honey
+E|1 cup tartar sauce
+E|1 cup brioche
+E|1 tbsp royal jelly
+E|1 tbsp bee pollen
+E|1 cup lemon curd
+E|1 cup fresh pasta
+E|8 oz egg noodles
+A|1 cup dry white wine
+A|1 cup cooking wine
+A|1 cup burgundy
+A|1 cup merlot
+A|1 cup pinot noir
+A|1 cup chardonnay
+A|1 cup rosé
+A|1 cup cabernet
+A|1 cup moscato
+A|1 cup riesling
+A|1 cup port
+A|1 cup port wine
+A|1 cup Guinness
+A|1 cup IPA
+A|1 cup hard seltzer
+A|1 oz spiced rum
+A|1 oz Malibu
+A|1 oz Jack Daniels
+A|1 oz Captain Morgan
+A|1 oz Grand Marnier
+A|1 oz creme de menthe
+A|1 oz crème de cacao
+A|1 oz St-Germain
+A|1 oz elderflower liqueur
+A|1 oz Chartreuse
+A|1 oz Jägermeister
+A|1 oz peach schnapps
+A|1 oz pisco
+A|1 oz cachaca
+A|1 oz cachaça
+A|1 oz Pimm's
+A|1 oz Galliano
+A|1 oz Drambuie
+A|1 oz maraschino liqueur
+A|1 oz Angostura
+A|1 oz grappa
+A|1 oz pastis
+A|1 oz Pernod
+A|1 oz applejack
+A|1 oz calvados
+A|1 oz armagnac
+A|1 oz sloe gin
+A|1 oz Everclear
+A|1 oz Fireball
+A|1 cup mead
+A|1 cup hard cider
+A|1 cup shaoxing wine
+A|1 cup mirin
+A|1 cup sake
+A|1 oz Tia Maria
+A|1 oz Midori
+A|1 oz blue curaçao
+A|1 oz Lillet
+A|1 cup champagne or sparkling water
+A|rum, to taste
+A|1 White Claw
+A|1 cup Clamato and vodka
+-|1 cup almond flour
+-|1 cup gluten-free flour blend
+-|1 cup cassava flour
+-|1 cup cornmeal
+-|1 cup polenta
+-|1 cup quinoa
+-|2 cups cooked rice
+-|1 cup cornstarch
+-|1 cup corn starch
+-|1 cup sugar
+-|1 cup icing sugar
+-|1 cup confectioners' sugar
+-|1 cup brown sugar
+-|2 tbsp maple syrup
+-|1 tsp vanilla extract
+-|1 tsp baking powder
+-|1 tsp cream of tartar
+-|1 tsp active dry yeast
+-|1 cup coconut milk
+-|1 can coconut cream
+-|1 cup almond milk
+-|1 cup soy milk
+-|1 cup cashew cream
+-|1 cup peanut butter
+-|1 cup almond butter
+-|1 cup apple butter
+-|1 butternut squash
+-|1 head butter lettuce
+-|1 can butter beans
+-|1 cup cocoa powder
+-|2 tbsp cocoa butter
+-|1 lb tofu
+-|1 lb mushrooms
+-|8 oz oyster mushrooms
+-|2 beefsteak tomatoes
+-|1 eggplant
+-|1 tbsp red wine vinegar
+-|1 tbsp rice wine vinegar
+-|1 tbsp apple cider vinegar
+-|1 cup apple cider
+-|1 cup ginger ale
+-|1 cup root beer
+-|2 ribs celery
+-|2 celery ribs, chopped
+-|1 cup chickpeas
+-|1 cup kidney beans
+-|1 cup lentils
+-|1 cup tomato sauce
+-|1 cup salsa
+-|1 cup olive oil
+-|1 cup vegetable shortening
+-|1 cup water
+-|1 honeydew melon
+-|1 Honeycrisp apple
+-|1 cup rolled rice noodles
+-|12 corn tortillas
+-|1 tbsp tamari
+-|1 tbsp coconut aminos
+-|1 cup raspberries
+-|1 sprig rosemary
+-|1 tbsp ginger
+-|1 cup green beans
+-|1 large potato
+GD|1 cup creamed corn
+-|1 tsp liquid smoke
+-|1 bunch cilantro
+-|1 cup pineapple chunks
+-|1 tbsp mustard
+-|1 can black beans
+-|1 cup shredded coconut
+G|1 package corn dogs
+G|1 box cornbread mix
+G|2 cups cornbread, crumbled
+G|1 bag onion rings
+G|1 box rice pilaf
+G|1 fruitcake
+G|1 package fish sticks
+G|1 package chicken nuggets
+G|1 lb popcorn chicken
+G|2 crab cakes
+G|1 cup malted milk balls
+G|1 cup oyster crackers
+G|1 cup Fruit Loops
+G|1 cup rice cereal
+G|1 loaf garlic bread
+G|1 cup bread pudding
+G|1 cup candy bars, chopped
+G|1 Kit Kat
+G|1 cup cookie butter
+G|1 cup spring roll wrappers
+G|1 cup coconut macaroons
+G|1 package ramen noodles
+G|1 cup chicken strips
+G|1 cup teriyaki chicken
+G|1 cup Kraft Dinner
+G|1 package flour tortillas (or corn)
+G|1 cup instant rice mix
+G|1 cup bean sprouts and udon
+G|1 can chili
+G|1 can baked beans
+G|1 cup enchilada sauce
+G|1 tbsp Old Bay
+G|1 cup curry sauce
+G|1 cup farine tout usage
+G|1 cup Mehl
+G|1 cup durum
+D|1 cup garlic butter
+D|1 cup rice pudding
+D|1 bag cheese sticks
+D|1 cup potato salad
+D|1 can tomato bisque
+D|1 cup Irish coffee creamer
+D|1 cup scalloped potatoes
+D|1 cup cream of mushroom
+D|1 cup malted milk powder
+D|1 cup coleslaw
+D|1 cup creamy peanut sauce
+D|1 cup spinach dip
+D|1 cup tiramisu
+D|1 cup cheesecake
+D|1 cup beurre
+D|1 cup lait
+D|1 cup candy melts
+D|1 bag Skor bits
+D|1 bag toffee bits
+D|1 cup Cadbury mini eggs
+D|1 cup Smarties
+D|1 loaf garlic bread
+D|1 cup pesto
+D|1 cup honey butter
+D|1 cup garlic bread
+M|1 tbsp green curry paste
+M|1 tbsp Thai red curry paste
+M|1 cup coconut shrimp
+M|1 package candy corn
+M|1 bag jelly beans
+M|1 bag fruit snacks
+M|1 can pork and beans
+M|1 can baked beans
+M|1 can bean with bacon soup
+M|1 package onion soup mix
+M|1 cup au jus
+M|1 cup tomato-clam juice
+M|1 cup Clamato
+M|1 can chili
+M|1 box stuffing
+M|1 cup rice cooked in broth
+M|1 box lemon Jello
+M|1 cup poutine sauce
+M|1 tbsp XO sauce
+M|1 cup poulet
+E|1 cup challah
+E|1 cup honeycomb
+E|1 cup coleslaw
+E|1 cup potato salad
+E|1 cup garlic aioli
+E|1 cup marshmallow
+E|1 cup pancakes
+A|1 cup hard lemonade
+A|1 cup coffee liqueur
+A|1 cup Irish coffee
+A|1 cup long island iced tea
+A|1 cup spiked cider
+A|1 cup blackberry brandy
+A|1 oz peach vodka
+A|1 cup mulled wine
+A|1 cup wine cooler
+A|1 cup rum raisins
+A|1 oz spiced apple whisky
+A|1 oz Kahlúa
+A|1 oz Curaçao
+A|1 oz orange bitters
+A|1 cup sparkling rosé
+A|1 oz Bacardi
+A|1 oz Smirnoff
+A|1 oz limoncello
+A|1 cup cherries in kirsch
+A|1 cup Caesar mix with vodka
+-|1 cup granulated sugar
+-|1/2 tsp kosher salt
+-|Salt and pepper to taste
+-|1 (15 ounce) can black beans, drained and rinsed
+-|2 cups fresh blueberries
+-|1 large onion, finely chopped
+-|3 cloves garlic, minced
+-|1/4 cup extra-virgin olive oil
+-|1 lime, juiced
+-|1 cup chopped walnuts
+-|1 tsp ground cinnamon
+-|1 (14 oz) can diced tomatoes
+-|1 lb baby potatoes, halved
+-|2 cups frozen peas
+-|1 tbsp lavender buds
+-|handful of mint leaves
+-|1 cup ice cubes
+-|1 sweet potato
+-|2 tbsp chia seeds
+-|1 cup pure maple syrup
+G|1 cup Wheat Thins
+G|1 tub cookie dough
+G|1 cup Stove Top
+G|1 lb linguini
+G|1 cup acini di pepe
+G|1 lb tagliolini
+G|1 cup pearl couscous
+G|1 can SpaghettiOs
+G|1 cup Panko crumbs
+G|1 cup cake crumbs
+G|4 pork pies
+G|4 sausage rolls
+G|1 cup Triscuits
+G|1 cup crushed pretzels
+G|1 cup Twix
+G|1 cup Maltesers
+G|1 cup Whoppers
+G|8 crumpets
+G|8 scones
+G|1 cup rye crisps
+G|1 cup Weetabix
+G|1 cup digestive biscuits
+G|4 tostadas
+G|1 cup Hamburger Helper
+G|1 lb breaded shrimp
+G|1 lb beer battered cod
+G|1 cup beef stew, canned
+G|1 cup black bean sauce
+G|1 cup oyster sauce
+G|1 cup HP sauce
+G|2 cups flour, sifted
+G|1 cup white whole wheat
+G|1 cup cream-style soup
+G|1 cup plain or seasoned stuffing
+D|1 cup white sauce
+D|1 cup clotted cream
+D|1 cup dry milk
+D|1 cup nonfat dry milk
+D|1 cup half n half
+D|1 cup Philadelphia
+D|1 cup Philly cream cheese
+D|1 cup mozz
+D|1 cup cheesy potatoes
+D|1 cup Halo Top
+D|2 Laughing Cow wedges
+D|1 cup queso fresco
+D|1 cup Velveeta
+D|1 cup Rolos
+D|1 cup Hershey's Kisses
+D|1 cup Kraft singles
+D|1 cup junket
+D|1 cup cajeta
+D|1 cup ganache
+D|1 cup rice or buttered noodles
+D|1 cup fat-free milk
+D|1 cup nonfat yogurt
+D|1 cup Becel
+D|1 cup Imperial
+M|1 lb pulled pork
+M|1 lb smoked turkey
+M|1 lb carnitas
+M|1 lb gyro meat
+M|1 lb foie gras
+M|1 lb surimi
+M|1 lb squid ink pasta
+M|1 lb ground sirloin
+M|1 cup bolognese
+M|1 cup chili con carne
+M|1 cup meat sauce
+M|1 lb oxtail
+M|1 lb pigs feet
+M|1 cup isinglass
+M|1 cup aspic
+M|1 can sardines in tomato sauce
+M|1 cup rendered duck fat
+M|1 cup schmaltz
+M|1 package Knox
+M|1 can clams
+M|1 cup puttanesca
+M|1 lb ahi
+M|1 lb basa
+M|1 lb monkfish
+E|1 cup egg wash
+E|1 cup Hellmann's
+E|1 cup custard
+E|1 cup egg roll dough
+E|1 cup bearnaise
+E|1 cup zabaglione
+E|1 cup Kewpie
+E|1 cup remoulade
+A|1 cup Chianti
+A|1 cup claret
+A|1 cup Bud Light
+A|1 cup Corona
+A|1 oz Hennessy
+A|1 oz aquavit
+A|1 oz ouzo
+A|1 oz arak
+A|1 cup cooking sherry
+A|1 oz creme de cassis
+A|1 oz Benedictine
+A|1 oz Hpnotiq
+A|1 oz gold tequila
+A|1 cup malbec
+A|1 cup zinfandel
+A|1 cup madeira
+A|1 cup lambrusco
+A|1 oz Tito's
+A|1 oz Cynar
+A|1 cup kombucha, hard
+A|1 cup Mike's
+A|1 oz advocaat
+A|1 cup red or white wine
+-|3 tablespoons extra virgin olive oil, divided
+-|1 (28-ounce) can crushed tomatoes
+-|1 teaspoon smoked paprika
+-|1/2 teaspoon freshly ground black pepper
+-|1 medium yellow onion, diced
+-|2 large carrots, peeled and sliced
+-|1 bunch fresh cilantro, roughly chopped
+-|1 cup dried green lentils, rinsed
+-|1 (13.5 oz) can full-fat coconut milk
+-|1 1/2 cups long-grain white rice
+-|1 tbsp fresh lemon juice
+-|1 tbsp lime zest
+-|2 cups cauliflower florets
+-|1 tsp garlic powder
+-|1 tsp onion powder
+-|1 tsp chili powder
+-|1 tsp red pepper flakes
+-|2 bay leaves
+-|1 tbsp tomato paste
+-|2 cups baby spinach
+-|1 red bell pepper, seeded and diced
+-|1 pound firm tofu, pressed
+-|2 tbsp sesame oil
+-|1/4 cup toasted sesame seeds
+-|2 cups fresh rhubarb, chopped
+-|1/2 cup fresh basil leaves
+-|3/4 cup packed light brown sugar
+-|2 tsp pure vanilla extract
+-|club soda
+-|lemon slices for garnish
+-|1 cup frozen mixed berries
+-|2 ripe avocados
+-|4 green onions, thinly sliced
+-|1-inch piece fresh ginger, grated
+-|1 jalapeño, minced
+-|1 cup simple syrup
+-|1/2 cup natural peanut butter
+-|1 medium head cauliflower
+-|1 cup unsweetened almond milk
+-|1 tablespoon dried lavender flowers
+G|1 package soy curls in soy sauce
+G|1 cup soy glaze
+G|1 cup simple syrup cake
+G|1 cup maple oat clusters
+G|1 cup chicken wings, breaded
+G|1 lb seasoned chicken breast
+G|1 cup Swedish fish
+G|1 cup corn bread
+G|1 lb fresh fettuccini
+G|1 cup rice crispy treats
+G|1 can corned beef hash
+G|1 lb turkey burgers
+G|1 cup cream of celery
+G|1 cup smoked beer sausage
+G|1 cup instant potato flakes
+G|1 lb ham glaze
+G|1 cup Ritz, crushed
+G|1 cup bread flour
+G|1 cup white bread, cubed
+G|4 slices sandwich thins
+D|1 lb chicken cordon bleu
+D|1 cup maple butter
+D|1 cup cream, cold
+D|1 cup coconut whipped cream or dairy cream
+D|1 cup quiche
+D|1 cup potato gratin
+D|1 cup chocolate milk
+D|1 cup bread with cheese
+D|1 cup flour mixed with milk powder
+D|1 cup whole ricotta
+D|1 cup white cheddar
+D|1 cup sweet cream
+D|1 cup non dairy creamer or milk
+M|1 cup rice with chicken
+M|1 lb smoked salmon
+M|1 cup seafood mix
+M|1 cup bean and bacon
+M|1 cup cracklings
+M|1 cup pasta with clams
+M|1 lb bone-in thighs
+M|1 cup wheat pasta, with meatballs
+M|1 cup soy chorizo
+M|1 cup lamb
+M|1 bone
+E|1 cup potato bread with egg wash
+E|1 cup hot honey
+E|1 large white
+E|1 cup raw honey
+A|1 cup fruit punch, spiked
+A|1 cup rum cake
+A|1 cup cooking spirits
+A|1 cup white zinfandel
+A|1 cup dark rum
+A|1 cup orange liqueur
+A|1 cup sweet vermouth
+A|1 cup coconut rum
+A|1 cup strong cider
+A|1 cup blackberry wine
+-|1½ cups sugar
+-|¼ tsp salt
+-|½ cup confectioners’ sugar
+-|250g rice
