@@ -4,11 +4,13 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from companion.__main__ import main
 from companion.ai import AiClient
 from companion.history import TAGS_SORTED, ActivityLog
 from companion.tag_sorting import KEEP, MERGE, REMOVE, apply_to_settings, describe, sort_tags
+from companion import tag_sorting as sorting_mod
 from companion import tagsettings as ts
 from tests.fake_ai import FakeAI
 from tests.fake_mealie import TOKEN, FakeMealie
@@ -178,6 +180,29 @@ class SortCommand(unittest.TestCase):
         code, out = self.cli("tags", "sort", "--again")
         self.assertEqual(code, 0, out)
         self.assertEqual(ts.load(self.data).sorting, "proposed")
+
+    def test_edits_made_while_the_ai_was_sorting(self):
+        real = sorting_mod.sort_tags
+
+        def sort_and_edit(sorting, max_tags):
+            def run(*a, **kw):
+                result = real(*a, **kw)
+                ts.save(self.data, ts.parse({"sorting": sorting, "max_tags": max_tags}))  # the owner, meanwhile
+                return result
+            return mock.patch.object(sorting_mod, "sort_tags", run)
+
+        self.ai.replies.append(reply(("Coal", REMOVE, "", "part of a title")))
+        with sort_and_edit("not-sorted", 9):
+            code, out = self.cli("tags", "sort")
+        self.assertEqual(code, 0, out)
+        s = ts.load(self.data)
+        self.assertEqual((s.max_tags, s.remove, s.sorting), (9, ("Coal",), "proposed"))
+        self.ai.replies.append(reply(("Coal", KEEP, "", "fine")))
+        with sort_and_edit("reviewed", 8):
+            code, out = self.cli("tags", "sort")
+        self.assertEqual(code, 3, out)
+        self.assertIn("set to reviewed in the meantime", out)
+        self.assertEqual(ts.load(self.data).sorting, "reviewed")
 
     def test_ai_off_or_down(self):
         code, out = self.cli("tags", "sort", AI_BASE_URL="", AI_MODEL="")

@@ -43,7 +43,7 @@ from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, read_json, utc_now, write_json
 from .tag_cleanup import avoid_old, find_item
-from .tagsettings import TagSettings, name_key, save
+from .tagsettings import TagSettings, TagSettingsError, load, locked, name_key, save
 from .timing import (TIME_SCHEMA, Times, decided_tags, is_decided_here, make_ahead_problem, read_times,
                      time_problem)
 from .waiting import TagQueue
@@ -521,21 +521,28 @@ def write_picks(client: MealieClient, store: SnapshotStore, recipe: dict, picks:
 def remember_auto_names(data_dir: Path, settings: TagSettings, picks: Picks, recipe: dict, *,
                         by: str = "service", now: datetime | None = None) -> TagSettings:
     """After a write: new names added with new_names: auto go on the list in tags.yml, are
-    counted for today, and logged."""
+    counted for today, and logged. tags.yml is read again first: ``settings`` is from before the
+    AI was asked, and the owner may have edited the file since."""
     if not picks.auto:
         return settings
-    keep = list(settings.keep)
-    categories = list(settings.categories)
     for a in picks.auto:
-        if a["kind"] == "category":
-            categories.append(a["name"])
-        else:
-            keep.append(a["name"])
         ActivityLog(data_dir).add(TAG_CREATED, by=by, now=now, name=a["name"], nameKind=a["kind"],
                                   recipe=recipe.get("name"), why=a.get("why"), mode="auto")
     TagQueue(data_dir).count_auto(len(picks.auto), now=now)
-    new = replace(settings, keep=tuple(keep), categories=tuple(categories))
-    save(data_dir, new)
+    names = ", ".join(a["name"] for a in picks.auto)
+    try:
+        with locked(data_dir):
+            now_on = load(data_dir)
+            keep = [a["name"] for a in picks.auto if a["kind"] != "category" and now_on.canonical(a["name"]) is None
+                    and not now_on.is_blocked(a["name"])]
+            categories = [a["name"] for a in picks.auto if a["kind"] == "category"
+                          and now_on.canonical_category(a["name"]) is None and not now_on.is_blocked(a["name"])]
+            new = replace(now_on, keep=now_on.keep + tuple(keep), categories=now_on.categories + tuple(categories))
+            if new != now_on:
+                save(data_dir, new)
+    except TagSettingsError as exc:
+        log.warning("New on the recipe but not added to the list: %s. %s", names, exc)
+        return settings
     return new
 
 

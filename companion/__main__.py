@@ -14,6 +14,7 @@ from typing import Mapping
 from . import __version__
 from .config import ConfigError, load_config
 from .log import get_logger, setup_logging
+from .store import Busy
 
 
 def _positive(text: str) -> int:
@@ -108,6 +109,13 @@ def drop_privileges(env: Mapping[str, str], data_dir: Path | None = None) -> Non
 # --- commands -------------------------------------------------------------------------
 
 
+def _settings_source(config) -> str:
+    from . import settings
+    if settings.exists(config.data_dir):
+        return f"{settings.settings_path(config.data_dir)} and {settings.SECRETS_FILE}"
+    return "Docker (copied to the data folder when the service starts)"
+
+
 def healthcheck(env: Mapping[str, str] | None = None) -> int:
     """Docker HEALTHCHECK. Reads only status.json, so it needs no token and no network."""
     from .health import evaluate, read_status
@@ -121,21 +129,21 @@ def healthcheck(env: Mapping[str, str] | None = None) -> int:
     return 0 if healthy else 1
 
 
-def run(config) -> int:
+def run(config, env: Mapping[str, str]) -> int:
     import signal
     import threading
 
+    from .config import check_notify_url
     from .log import add_secrets
     from .loop import Companion
     from .mealie import MealieClient
-    from .notify import make_notifier
     from .state import AlreadyRunning, acquire_lock
 
     log = get_logger()
     try:
-        notifier = make_notifier(config.notify_url)
-    except ValueError as exc:
-        log.error("NOTIFY_URL: %s", exc)
+        notifier = check_notify_url(config)
+    except ConfigError as exc:
+        log.error("%s", "; ".join(exc.problems))
         return 1
     add_secrets(getattr(notifier, "secrets", []))
     try:
@@ -145,6 +153,12 @@ def run(config) -> int:
         return 1
     except OSError as exc:
         log.error("Cannot use the data folder %s: %s", config.data_dir, exc)
+        return 1
+    try:
+        config = _settle_settings(config, env, log)
+    except (ConfigError, Busy, OSError) as exc:
+        log.error("Cannot save the settings in %s: %s", config.data_dir, exc)
+        lock.close()
         return 1
 
     stop = threading.Event()
@@ -164,6 +178,27 @@ def run(config) -> int:
     finally:
         lock.close()
     return 0
+
+
+def _settle_settings(config, env: Mapping[str, str], log):
+    """First start: copy the Docker values into the data folder. Always: say which Docker values
+    are ignored, and warn when one says something else than the files."""
+    from . import settings
+    from .config import copy_docker_values, leftover_docker_values, load_saved
+
+    copied = copy_docker_values(config)
+    settings.tighten(config.data_dir)
+    if copied:
+        config = load_saved(config.data_dir)
+        log.info("First start with settings files: your Docker values, the token included, are copied to %s and %s. "
+                 "Change settings there from now on.", settings.settings_path(config.data_dir), settings.SECRETS_FILE)
+    left, differ = leftover_docker_values(env, config)
+    if left:
+        log.info("These Docker values are not used any more; you can remove them: %s", ", ".join(left))
+    if differ:
+        log.warning("Ignored, but different from the settings in use: %s. Change them in %s instead.",
+                    ", ".join(differ), settings.settings_path(config.data_dir))
+    return config
 
 
 def test_notify(config) -> int:
@@ -204,7 +239,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
 
     try:
         config = load_config(env)  # as root, so a root-only token file can still be read
-    except ConfigError as exc:
+    except (ConfigError, Busy) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     drop_privileges(env, config.data_dir if command == "run" else None)
@@ -212,11 +247,12 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     setup_logging(config.log_level, config.secrets())
     if command == "config":
         print(f"Mealie Companion {__version__}: settings are valid")
+        print(f"  {'Read from':<19} {_settings_source(config)}")
         for key, value in config.summary().items():
             print(f"  {key:<19} {value}")
         return 0
     if command == "run":
-        return run(config)
+        return run(config, env)
     if command == "test-notify":
         return test_notify(config)
 
@@ -286,6 +322,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     except HttpError as exc:
         get_logger().error("%s", exc)
         return 1
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return c.REFUSED
     raise AssertionError(f"unhandled command {command}")
 
 

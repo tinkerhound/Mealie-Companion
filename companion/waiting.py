@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .cleanup_feature import SuggestionStore
-from .store import read_json, utc_now, write_json
+from .store import file_lock, read_json, utc_now, write_json
 from .tagsettings import name_key
 
 STEPS = "steps"
@@ -72,53 +72,63 @@ class TagQueue:
     def deletes(self) -> dict:
         return self._load()["deletes"]
 
+    def _lock(self):
+        """Held from reading to writing, so two writers (service, command, web page) can't lose
+        each other's change."""
+        return file_lock(self.path)
+
     def want_name(self, name: str, *, kind: str, recipe_id: str, recipe_name: str,
                   now: datetime | None = None) -> None:
         """Remember that a recipe wants a name that is not on the list (one item per name)."""
         if kind not in ("tag", "category"):
             raise ValueError(f"unknown kind {kind!r}")
         at = (now or utc_now()).isoformat()
-        data = self._load()
-        item = data["newNames"].setdefault(name_key(name), {"name": name.strip(), "kind": kind,
-                                                            "wantedBy": {}, "firstAt": at})
-        item["wantedBy"][recipe_id] = recipe_name
-        item["lastAt"] = at
-        write_json(self.path, data)
+        with self._lock():
+            data = self._load()
+            item = data["newNames"].setdefault(name_key(name), {"name": name.strip(), "kind": kind,
+                                                                "wantedBy": {}, "firstAt": at})
+            item["wantedBy"][recipe_id] = recipe_name
+            item["lastAt"] = at
+            write_json(self.path, data)
 
     def want_delete(self, tag: dict, *, reason: str, kind: str = "tag", now: datetime | None = None) -> None:
-        data = self._load()
-        if tag["id"] not in data["deletes"] and tag["id"] not in data["keepTags"]:
-            data["deletes"][tag["id"]] = {"name": tag["name"], "slug": tag.get("slug"), "kind": kind,
-                                          "reason": reason, "at": (now or utc_now()).isoformat()}
-            write_json(self.path, data)
+        with self._lock():
+            data = self._load()
+            if tag["id"] not in data["deletes"] and tag["id"] not in data["keepTags"]:
+                data["deletes"][tag["id"]] = {"name": tag["name"], "slug": tag.get("slug"), "kind": kind,
+                                              "reason": reason, "at": (now or utc_now()).isoformat()}
+                write_json(self.path, data)
 
     def set_deletes(self, unused, now: datetime | None = None) -> None:
         """Make the delete list match what is unused now (tag_cleanup.Unused): new ones are added,
         ones used again or gone are dropped, ones the owner keeps stay off."""
         ids = {u.id for u in unused}
-        for tag_id in self.deletes():
-            if tag_id not in ids:
-                self.drop_delete(tag_id)
-        for u in unused:
-            self.want_delete({"id": u.id, "name": u.name, "slug": u.slug}, reason=u.reason, kind=u.kind, now=now)
+        with self._lock():
+            for tag_id in self.deletes():
+                if tag_id not in ids:
+                    self.drop_delete(tag_id)
+            for u in unused:
+                self.want_delete({"id": u.id, "name": u.name, "slug": u.slug}, reason=u.reason, kind=u.kind, now=now)
 
     def mark_told(self, ids) -> None:
         """The owner got a message about these deletes."""
-        data = self._load()
-        for tag_id in ids:
-            if tag_id in data["deletes"]:
-                data["deletes"][tag_id]["told"] = True
-        write_json(self.path, data)
+        with self._lock():
+            data = self._load()
+            for tag_id in ids:
+                if tag_id in data["deletes"]:
+                    data["deletes"][tag_id]["told"] = True
+            write_json(self.path, data)
 
     def kept_tags(self) -> dict:
         return self._load()["keepTags"]
 
     def keep_tag(self, tag_id: str, name: str) -> None:
         """The owner said no to deleting it."""
-        data = self._load()
-        data["deletes"].pop(tag_id, None)
-        data["keepTags"][tag_id] = name
-        write_json(self.path, data)
+        with self._lock():
+            data = self._load()
+            data["deletes"].pop(tag_id, None)
+            data["keepTags"][tag_id] = name
+            write_json(self.path, data)
 
     def auto_left(self, per_day: int, now: datetime | None = None) -> int:
         """How many new names new_names: auto may still create today (UTC day)."""
@@ -127,34 +137,36 @@ class TagQueue:
 
     def count_auto(self, n: int, now: datetime | None = None) -> None:
         day = (now or utc_now()).date().isoformat()
-        data = self._load()
-        counts = {d: c for d, c in data.get("autoAdded", {}).items() if d >= day}  # only today is kept
-        counts[day] = int(counts.get(day, 0)) + n
-        data["autoAdded"] = counts
-        write_json(self.path, data)
+        with self._lock():
+            data = self._load()
+            counts = {d: c for d, c in data.get("autoAdded", {}).items() if d >= day}  # only today is kept
+            counts[day] = int(counts.get(day, 0)) + n
+            data["autoAdded"] = counts
+            write_json(self.path, data)
 
     def keep_only(self, name: str, wanted_by: dict) -> None:
         """After a partly failed approve: only these recipes still want the name."""
-        data = self._load()
-        item = data["newNames"].get(name_key(name))
-        if item is not None:
-            item["wantedBy"] = dict(wanted_by)
-            write_json(self.path, data)
+        with self._lock():
+            data = self._load()
+            item = data["newNames"].get(name_key(name))
+            if item is not None:
+                item["wantedBy"] = dict(wanted_by)
+                write_json(self.path, data)
 
     def drop_name(self, name: str) -> dict | None:
         """Remove a new-name item (after approve or reject); returns it."""
-        data = self._load()
-        item = data["newNames"].pop(name_key(name), None)
-        if item is not None:
-            write_json(self.path, data)
-        return item
+        return self._drop("newNames", name_key(name))
 
     def drop_delete(self, tag_id: str) -> dict | None:
-        data = self._load()
-        item = data["deletes"].pop(tag_id, None)
-        if item is not None:
-            write_json(self.path, data)
-        return item
+        return self._drop("deletes", tag_id)
+
+    def _drop(self, kind: str, key: str) -> dict | None:
+        with self._lock():
+            data = self._load()
+            item = data[kind].pop(key, None)
+            if item is not None:
+                write_json(self.path, data)
+            return item
 
 
 def list_waiting(data_dir: Path) -> list[Item]:

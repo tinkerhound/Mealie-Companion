@@ -1,0 +1,253 @@
+"""Every Companion setting in one list: default, check, label, help and group.
+
+``OPTIONS`` is the one source for the defaults in ``Config``, the checks in ``load_config``,
+the text of ``settings.yml`` and, later, the form on the web page, so they can't disagree.
+The options for AI tags are separate: see ``tagsettings.py`` and ``tags.yml``.
+
+Values arrive as text, from Docker or from ``settings.yml``, and go through the same ``check``.
+Error messages never contain the value of a secret.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlsplit
+
+from .lines import RANGE_MODES
+
+PARSERS = ("nlp", "brute", "openai")
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+AI_UNAVAILABLE_MODES = ("wait-then-continue", "wait", "continue")
+NOTIFY_LEVELS = ("problems", "warnings", "review", "activity")  # each includes the ones before
+# Per-event switches (auto = follows NOTIFY_LEVEL) and the level each event belongs to.
+NOTIFY_EVENTS = {
+    "version": "warnings",  # untested Mealie version
+    "skipped": "warnings",  # recipe skipped after repeated failures
+    "ai": "warnings",  # recipes wait for the AI / AI is back
+    "review": "review",  # recipe tagged for review
+    "suggestion": "review",  # clean-up suggestion waiting for approval
+    "tags": "review",  # new tag names or unused tags waiting for approval; unused tags deleted
+    "processed": "activity",  # recipe parsed
+    "foods": "activity",  # new foods created
+}
+NOTIFY_SWITCHES = ("auto", "on", "off")
+# TAG_CLEANUP: off | recipes (fix tags on each recipe, never delete from Mealie) |
+# approve (same, plus empty tags wait for the owner's OK to delete) | auto (deletes them itself)
+TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
+NOTIFY_GROUPINGS = ("per-check", "per-recipe")
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+
+# Groups, in the order they are shown.
+MEALIE, PARSING, CLEANUP, TAGS, AI, NOTIFICATIONS, ADVANCED = GROUPS = (
+    "Mealie", "Parsing", "Clean-up", "Tags", "AI", "Notifications", "Advanced")
+
+
+class ConfigError(Exception):
+    """One or more settings are missing or invalid."""
+
+    def __init__(self, problems: list[str], where: str = ""):
+        self.problems = problems
+        super().__init__(f"Invalid settings{' in ' + where if where else ''}:\n"
+                         + "\n".join(f"  - {p}" for p in problems))
+
+
+@dataclass(frozen=True)
+class Option:
+    key: str  # the name in settings.yml, in Docker and in every message
+    group: str
+    kind: str  # int, float, bool, choice, text, url, time
+    default: Any
+    label: str
+    help: str
+    choices: tuple[str, ...] = ()
+    minimum: int | None = None
+    unit: str = "seconds"  # for int
+    secret: bool = False  # kept in secrets.yml, never shown
+    empty_is_off: bool = False  # set to nothing = off (otherwise nothing = the default)
+
+    @property
+    def field(self) -> str:
+        """The name in ``Config`` (the NOTIFY_<event> switches share one field)."""
+        return {"MEALIE_TOKEN": "token"}.get(self.key, self.key.lower())
+
+    @property
+    def event(self) -> str | None:
+        """The event of a NOTIFY_<event> switch, else None."""
+        return _EVENT_KEYS.get(self.key)
+
+
+_EVENT_KEYS = {f"NOTIFY_{e.upper()}": e for e in NOTIFY_EVENTS}
+_EVENT_TEXT = {
+    "version": ("Untested Mealie version", "Mealie was updated to a version Companion was not tested with."),
+    "skipped": ("Recipe skipped", "A recipe was skipped after repeated failures."),
+    "ai": ("AI not answering", "Recipes wait for the AI, and when it is back."),
+    "review": ("Recipe needs a look", "A recipe got the review tag."),
+    "suggestion": ("Step suggestion waiting", "Clearer steps for a recipe wait for your OK."),
+    "tags": ("Tags waiting", "New tag names or unused tags wait for your OK, or unused tags were deleted."),
+    "processed": ("Recipe parsed", "Every recipe Companion parsed."),
+    "foods": ("New foods", "Companion created new foods in Mealie."),
+}
+
+OPTIONS: tuple[Option, ...] = (
+    Option("MEALIE_URL", MEALIE, "url", "", "Mealie address",
+           "Where Companion reaches Mealie, without /api at the end. Example: http://192.168.1.10:9925"),
+    Option("MEALIE_TOKEN", MEALIE, "text", "", "Mealie token",
+           "API token of the Mealie user Companion works as.", secret=True),
+
+    Option("PARSER", PARSING, "choice", "nlp", "Ingredient parser",
+           "The parser Mealie uses: nlp, brute, or openai (Mealie's own AI parser).", choices=PARSERS),
+    Option("RANGES", PARSING, "choice", "text", "Amounts like 4-5 cups",
+           "text = leave the line as written; low, middle, middle-exact, high = use that amount and keep the "
+           "range in the note. middle rounds to kitchen steps.", choices=RANGE_MODES),
+    Option("MIN_CONFIDENCE", PARSING, "float", 0.85, "Lowest confidence",
+           "Ingredients the parser is less sure about than this (0 to 1) get the recipe the review tag."),
+    Option("REVIEW_TAG", PARSING, "text", "Needs review", "Review tag",
+           "Put on recipes that need a look. The tag must exist in Mealie. Empty = no tag.", empty_is_off=True),
+    Option("CREATE_FOODS", PARSING, "bool", False, "Create missing foods",
+           "Add foods Mealie does not know yet. The Mealie user needs the right to manage group data."),
+    Option("BACKFILL", PARSING, "bool", False, "Include older recipes",
+           "Also work on recipes that were in Mealie before Companion."),
+
+    Option("CLEANUP", CLEANUP, "bool", False, "Suggest clearer steps",
+           "Ask the AI for clearer steps for each new recipe. You approve each one. Needs the AI."),
+
+    Option("AI_TAGS", TAGS, "bool", False, "AI tags",
+           "Give new recipes a category and tags from the list in tags.yml. Needs the AI."),
+    Option("TAG_CLEANUP", TAGS, "choice", "approve", "Tidy tags",
+           "After you reviewed the sorting in tags.yml: off; recipes = take junk and double tags off recipes; "
+           "approve = also ask you before deleting unused ones; auto = also delete unused ones without asking.",
+           choices=TAG_CLEANUP_MODES),
+
+    Option("AI_BASE_URL", AI, "url", "", "AI address",
+           "Any OpenAI-compatible server, for example a local Ollama: http://192.168.1.20:11434/v1. "
+           "Empty = AI off."),
+    Option("AI_MODEL", AI, "text", "", "AI model", "The model's name on that server, for example qwen3:8b."),
+    Option("AI_API_KEY", AI, "text", "", "AI key", "Only if your AI server asks for one.", secret=True),
+    Option("AI_TIMEOUT_SECONDS", AI, "int", 180, "Longest AI answer",
+           "Seconds to wait for one answer, loading the model included.", minimum=10),
+    Option("AI_TAG", AI, "text", "AI enhanced", "AI tag",
+           "Put on a recipe when an AI change is written to it. Empty = no tag.", empty_is_off=True),
+    Option("AI_UNAVAILABLE", AI, "choice", "wait-then-continue", "When the AI does not answer",
+           "Parsing always goes on. wait-then-continue = recipes wait for the AI up to AI_WAIT_HOURS; "
+           "wait = until it is back; continue = they don't wait.", choices=AI_UNAVAILABLE_MODES),
+    Option("AI_WAIT_HOURS", AI, "int", 6, "Wait for the AI", "Hours a recipe waits, with wait-then-continue.",
+           minimum=1, unit="hours"),
+    Option("AI_CATCH_UP", AI, "bool", True, "Catch up later",
+           "Recipes that went on without the AI get their AI work once it is back."),
+    Option("AI_DURING_DRY_RUN", AI, "bool", True, "AI in a dry run",
+           "Also make AI suggestions while DRY_RUN is on. They change nothing in Mealie."),
+
+    Option("NOTIFY_URL", NOTIFICATIONS, "text", "", "Where to send messages",
+           "ntfy, a webhook or any Apprise address. Example: ntfys://ntfy.sh/your-topic", secret=True),
+    Option("NOTIFY_LEVEL", NOTIFICATIONS, "choice", "warnings", "What to send",
+           "Each level adds to the one before: problems, warnings, review (something waits for you), "
+           "activity (everything).", choices=NOTIFY_LEVELS),
+    *(Option(key, NOTIFICATIONS, "choice", "auto", _EVENT_TEXT[event][0],
+             f"{_EVENT_TEXT[event][1]} auto = follows NOTIFY_LEVEL (from {NOTIFY_EVENTS[event]}).",
+             choices=NOTIFY_SWITCHES) for key, event in _EVENT_KEYS.items()),
+    Option("NOTIFY_GROUPING", NOTIFICATIONS, "choice", "per-check", "Messages about recipes",
+           "per-check = one message per check; per-recipe = one per recipe.", choices=NOTIFY_GROUPINGS),
+    Option("NOTIFY_SUMMARY", NOTIFICATIONS, "bool", False, "Daily summary", "One message a day with the totals."),
+    Option("NOTIFY_SUMMARY_TIME", NOTIFICATIONS, "time", "08:00", "Time of the summary",
+           "24-hour time, in the container's time zone (TZ)."),
+
+    Option("DRY_RUN", ADVANCED, "bool", False, "Dry run", "Show what would change, but change nothing in Mealie."),
+    Option("POLL_SECONDS", ADVANCED, "int", 120, "Check every", "Seconds between two checks for new recipes.",
+           minimum=10),
+    Option("SETTLE_SECONDS", ADVANCED, "int", 60, "Leave new recipes alone for",
+           "Seconds without edits before Companion touches a new recipe.", minimum=0),
+    Option("STALE_SECONDS", ADVANCED, "int", 1800, "Unhealthy after",
+           "Seconds without reaching Mealie before Companion counts as unhealthy. Longer than POLL_SECONDS.",
+           minimum=60),
+    Option("LOG_LEVEL", ADVANCED, "choice", "INFO", "Log detail", "How much the log shows.", choices=LOG_LEVELS),
+)
+BY_KEY = {o.key: o for o in OPTIONS}
+SECRET_KEYS = tuple(o.key for o in OPTIONS if o.secret)
+PLAIN_KEYS = tuple(o.key for o in OPTIONS if not o.secret)
+# Docker can also give these two as a file; only used when the values are copied.
+FILE_KEYS = {"MEALIE_TOKEN_FILE": "MEALIE_TOKEN", "AI_API_KEY_FILE": "AI_API_KEY"}
+
+
+def default(key: str) -> Any:
+    return BY_KEY[key].default
+
+
+def check(o: Option, raw: str | None) -> Any:
+    """The value for this text. None or empty text = the default. Raises ValueError with a
+    message for the owner."""
+    if raw is None:
+        return o.default
+    raw = raw.strip()
+    if not raw:
+        return "" if o.empty_is_off else o.default
+    if o.kind == "int":
+        try:
+            value = int(raw)
+        except ValueError:
+            raise ValueError(f"{o.key} must be a whole number of {o.unit}, got {raw!r}") from None
+        if o.minimum is not None and value < o.minimum:
+            raise ValueError(f"{o.key} must be at least {o.minimum}, got {value}")
+        return value
+    if o.kind == "float":
+        try:
+            number = float(raw)
+        except ValueError:
+            raise ValueError(f"{o.key} must be a number between 0 and 1, got {raw!r}") from None
+        if not 0 < number <= 1:
+            raise ValueError(f"{o.key} must be above 0 and at most 1, got {number}")
+        return number
+    if o.kind == "bool":
+        if raw.lower() in _TRUE:
+            return True
+        if raw.lower() in _FALSE:
+            return False
+        raise ValueError(f"{o.key} must be true or false, got {raw!r}")
+    if o.kind == "choice":
+        for c in o.choices:
+            if c.lower() == raw.lower():
+                return c
+        raise ValueError(f"{o.key} must be one of {', '.join(o.choices)}, got {raw!r}")
+    if o.kind == "time":
+        hh, _, mm = raw.partition(":")
+        if not (hh.isdecimal() and mm.isdecimal() and len(mm) == 2 and int(hh) <= 23 and int(mm) <= 59):
+            raise ValueError(f"{o.key} must be a time like 08:00 (24-hour), got {raw!r}")
+        return f"{int(hh):02d}:{mm}"
+    if o.kind == "url":
+        return _check_base_url(o.key, raw)
+    if o.key == "NOTIFY_URL" and "://" not in raw:
+        raise ValueError("NOTIFY_URL must start with a scheme such as ntfys://, https:// or discord://")
+    return raw
+
+
+def _check_base_url(name: str, value: str) -> str:
+    try:
+        parts = urlsplit(value)
+        parts.port  # a bad port raises here
+    except ValueError:
+        raise ValueError(f"{name} is not a valid address, got {value!r}") from None
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError(f"{name} must start with http:// or https:// and name a host, got {value!r}")
+    if parts.query or parts.fragment:
+        raise ValueError(f"{name} must not contain ? or #")
+    value = value.rstrip("/")
+    if name == "MEALIE_URL" and value.endswith("/api"):
+        raise ValueError("MEALIE_URL is the base address, without /api at the end")
+    if name == "AI_BASE_URL" and value.endswith("/chat/completions"):
+        raise ValueError("AI_BASE_URL is the base address (for example http://host:11434/v1), "
+                         "without /chat/completions")
+    return value
+
+
+def as_text(value: Any) -> str:
+    """A checked value as text that ``check`` reads back to the same value."""
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def as_yaml(o: Option, value: Any) -> str:
+    """The same for a YAML line; text is quoted (a JSON string is valid YAML)."""
+    text = as_text(value)
+    return json.dumps(text, ensure_ascii=False) if o.kind in ("text", "url", "time") else text

@@ -23,7 +23,7 @@ from .log import get_logger
 from .mealie import MealieClient
 from .store import SnapshotStore, utc_now
 from .tagging import Picks, TagSuggestionStore, suggestion_data, write_picks
-from .tagsettings import TagSettings, load, name_key, save
+from .tagsettings import TagSettings, load, locked, name_key, save
 from .waiting import TagQueue
 from .writer import EditedMeanwhile
 
@@ -90,11 +90,11 @@ def approve_name(client: MealieClient, data_dir: Path, name: str, *, write_mode:
     queue = TagQueue(data_dir)
     item = _find(queue, name)
     kind = item.get("kind", "tag")
-    settings = load(data_dir)
-    new_settings, spelled, added = _with_name(settings, item["name"], kind)
+    with locked(data_dir):
+        new_settings, spelled, added = _with_name(load(data_dir), item["name"], kind)
+        if added and not dry_run:
+            save(data_dir, new_settings)
     result = ApproveResult(spelled, kind, added_to_list=added)
-    if added and not dry_run:
-        save(data_dir, new_settings)
     store = SnapshotStore(data_dir)
     suggestions = TagSuggestionStore(data_dir)
     still_waiting: dict[str, str] = {}
@@ -160,9 +160,10 @@ def reject_name(data_dir: Path, name: str, *, now: Callable[[], datetime] = utc_
     Changes nothing in Mealie. Raises NameRefused, TagSettingsError."""
     queue = TagQueue(data_dir)
     item = _find(queue, name)
-    settings = load(data_dir)
-    if not settings.is_blocked(item["name"]):
-        save(data_dir, replace(settings, never=settings.never + (item["name"],)))
+    with locked(data_dir):
+        settings = load(data_dir)
+        if not settings.is_blocked(item["name"]):
+            save(data_dir, replace(settings, never=settings.never + (item["name"],)))
     queue.drop_name(item["name"])
     ActivityLog(data_dir).add(NAME_REJECTED, by="command", now=now(), name=item["name"], nameKind=item.get("kind"),
                               recipes=list((item.get("wantedBy") or {}).values()))

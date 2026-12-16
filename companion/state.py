@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from .store import read_json, utc_now, write_json
+from .store import Busy, read_json, utc_now, write_json
 
 STATE_FILE = "state.json"
 STATUS_FILE = "status.json"
@@ -64,10 +64,6 @@ def resume_writes(data_dir: Path) -> bool:
 
 class AlreadyRunning(Exception):
     pass
-
-
-class Busy(Exception):
-    """Another process is changing a recipe right now."""
 
 
 @contextmanager

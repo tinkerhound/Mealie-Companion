@@ -575,7 +575,7 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
     from .history import TAGS_SORTED, ActivityLog
     from .tag_sorting import (KEEP, MERGE, REMOVE, TO_TAG, apply_categories, apply_to_settings, describe,
                               describe_categories, sort_categories, sort_tags)
-    from .tagsettings import TAGS_FILE, TagSettingsError, load, save
+    from .tagsettings import TAGS_FILE, TagSettingsError, load, locked, parse, save
     if ai is None and not config.ai_on:
         print("Refused: the AI is off. Set AI_BASE_URL and AI_MODEL to sort tags.", file=out)
         return REFUSED
@@ -615,13 +615,19 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
         print("\nNothing to write. Nothing in Mealie was changed.", file=out)
         return OK
     try:
-        new = apply_categories(apply_to_settings(settings, result), cat_result)
-        from .tagsettings import parse
-        parse(new.to_data(), path)  # the same checks as when the file is read
+        with locked(config.data_dir):
+            # Read again: the AI took a while, and the owner may have edited the file since.
+            latest = load(config.data_dir)
+            if latest.sorting == "reviewed" and settings.sorting != "reviewed":
+                print(f"\nNot saved: {path} was set to reviewed in the meantime. To sort again, run: "
+                      "tags sort --again", file=out)
+                return REFUSED
+            new = apply_categories(apply_to_settings(latest, result), cat_result)
+            parse(new.to_data(), path)  # the same checks as when the file is read
+            save(config.data_dir, new)
     except TagSettingsError as exc:
         print(f"\nNot saved: the result would not pass the checks: {exc}", file=out)
         return REFUSED
-    save(config.data_dir, new)
     ActivityLog(config.data_dir).add(TAGS_SORTED, by="command", model=result.model,
                                      keep=len(result.of(KEEP)), merge=len(result.of(MERGE)),
                                      remove=len(result.of(REMOVE)), leftAlone=len(result.left_alone),

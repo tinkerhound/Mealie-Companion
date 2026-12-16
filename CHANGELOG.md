@@ -85,12 +85,19 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   taken back when the recipe is too much work or too long. Limits in `tags.yml`:
   `quick_minutes`, `quick_prep_minutes`, `easy_minutes`, `easy_ingredients`,
   `weeknight_minutes`. An existing `tags.yml` gets the new names and meanings by itself.
+- Settings files: at the first start the Docker values, the token included, are copied to
+  `settings.yml` and `secrets.yml` (mode 0600) in the data folder. Changes there are used at the
+  next check, without a restart; a value that isn't valid is refused and the old settings stay.
 ### Changed (dev)
+- **Docker values are ignored once `settings.yml` exists**, except `PUID`, `PGID`, `TZ` and the
+  data folder. The log lists the ones you can remove and warns when one differs from the file.
 - AI tags: a second category only when the recipe says it is served both ways; seasons, holidays
   and occasions only when the recipe points to one.
 - A name the AI picked and also asked for as new is no longer listed as left out.
 - New, simpler icon: the chef robot alone, with the Mealie logo on its hat.
 ### Fixed (dev)
+- An edit of `tags.yml` made while the AI was busy is no longer overwritten when Companion adds a
+  new name or finishes `tags sort`. Changes to `tags.yml` and the waiting list use a lock.
 - An "AI waiting" or "AI is back" alert that failed to send is tried again instead of
   being lost.
 - `AI_DURING_DRY_RUN` (default true): with `DRY_RUN=true` the service still saves clean-up

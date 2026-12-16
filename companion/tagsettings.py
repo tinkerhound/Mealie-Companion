@@ -1,8 +1,8 @@
 """AI tags settings: ``<data>/tags.yml``.
 
 The word list and the options for AI tags and categories live in one file, not in Docker
-settings, so the Docker template stays short. Docker keeps only ``AI_TAGS`` (on/off) and
-``TAG_CLEANUP`` (the clean-up mode). The file is written with the defaults on first use; the
+settings. ``settings.yml`` keeps only ``AI_TAGS`` (on/off) and ``TAG_CLEANUP`` (the
+clean-up mode). The file is written with the defaults on first use; the
 owner edits it in any text editor, and later the Companion web page edits the same file.
 
 ``OPTIONS`` describes every simple option (type, default, choices, help text). It is the one
@@ -16,12 +16,12 @@ Mealie once into keep / merge / remove and writes that here as a proposal
 
 from __future__ import annotations
 
-import os
 import re
-import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+
+from .store import file_lock, write_text
 
 TAGS_FILE = "tags.yml"
 
@@ -203,7 +203,7 @@ def render(settings: "TagSettings") -> str:
     lines = [
         "# Mealie Companion: AI tags and categories.",
         "# Edit with any text editor; changes are read at the next check.",
-        "# Docker settings: AI_TAGS (on/off) and TAG_CLEANUP. Everything else is here.",
+        "# AI_TAGS (on/off) and TAG_CLEANUP are in settings.yml. Everything else is here.",
         "",
         "# Categories = what kind of dish (the course).",
         f"categories: {_flow(settings.categories)}",
@@ -562,6 +562,12 @@ def _yaml():
     return yaml
 
 
+def locked(data_dir: Path):
+    """Hold this from ``load`` to ``save`` when changing tags.yml, so a change someone else makes
+    in between is not lost. Never while waiting for the AI or Mealie."""
+    return file_lock(Path(data_dir) / TAGS_FILE)
+
+
 def load(data_dir: Path, *, create: bool = True) -> TagSettings:
     """Read ``<data>/tags.yml``; write the defaults first when it does not exist yet.
 
@@ -569,9 +575,12 @@ def load(data_dir: Path, *, create: bool = True) -> TagSettings:
     """
     path = Path(data_dir) / TAGS_FILE
     if not path.exists():
-        if create:
-            _write_text(path, default_text())
-        return TagSettings()
+        if not create:
+            return TagSettings()
+        with locked(data_dir):
+            if not path.exists():  # else: someone else just made it, read theirs
+                write_text(path, default_text())
+                return TagSettings()
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -590,23 +599,7 @@ def save(data_dir: Path, settings: TagSettings) -> Path:
     """Write the settings (used by commands and the web page). The standard comments are
     written again; comments the owner added by hand are not kept."""
     path = Path(data_dir) / TAGS_FILE
-    _write_text(path, render(settings))
+    with locked(data_dir):
+        write_text(path, render(settings))
     return path
 
-
-def _write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(tmp, 0o640)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except FileNotFoundError:
-            pass
-        raise

@@ -7,10 +7,14 @@ Later steps add the cutoff, skip list, lock file, status and suggestions here.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import tempfile
+import threading
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -28,16 +32,70 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class Busy(Exception):
+    """Another process or thread is using the file (or changing a recipe) right now."""
+
+
+LOCK_WAIT = 10  # seconds; these locks are held for milliseconds
+_held = threading.local()  # lock files this thread holds already
+
+
+@contextmanager
+def file_lock(path: Path, *, timeout: float | None = None, create: bool = True):
+    """Only one process or thread reads, changes and writes ``path`` at a time.
+
+    Uses a lock file beside it (``.<name>.lock``), because ``path`` itself is replaced on every
+    write. A thread that holds the lock may take it again. ``create=False``: without a lock file
+    there is nothing to wait for, and none is made.
+    """
+    lock = path.with_name(f".{path.name}.lock")
+    held = _held.__dict__.setdefault("paths", set())
+    key = os.path.abspath(lock)
+    if key in held:
+        yield
+        return
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    try:
+        f = open(lock, "a+" if create else "r", encoding="utf-8")
+    except FileNotFoundError:
+        if create:
+            raise
+        yield
+        return
+    timeout = LOCK_WAIT if timeout is None else timeout
+    with f:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise Busy(f"{path.name} is being changed by something else (waited {timeout:g} s)") from None
+                time.sleep(0.05)
+        held.add(key)
+        try:
+            yield
+        finally:
+            held.discard(key)
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
 def write_json(path: Path, data: Any) -> None:
+    write_text(path, json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True))
+
+
+def write_text(path: Path, text: str, mode: int = 0o640) -> None:
     """Write via a temporary file and rename, so a crash never leaves half a file."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False, sort_keys=True)
+            f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp, 0o640)
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         try:

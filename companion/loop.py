@@ -1,5 +1,8 @@
 """The service: one cycle every ``POLL_SECONDS``.
 
+Before each cycle: if settings.yml or secrets.yml changed, use the new settings; if they are not
+valid, keep the old ones and say so (a warning, not a stop).
+
 Each cycle, in order:
 1. Check Mealie (``/api/app/about``) and the token (``/api/users/self``).
 2. First start only: choose the cutoff (the newest recipe's ``createdAt``, Mealie's own clock).
@@ -36,15 +39,16 @@ from pathlib import Path
 
 from . import TESTED_MEALIE_VERSIONS, __version__
 from .catalog import Catalog, normalize
-from .config import Config
-from .health import (ADDRESS, CYCLE_ERROR, HARD, SELF_TEST, SOFT, STATE, TOKEN, UNREACHABLE, VERSION, WARNING,
+from . import settings as settings_files
+from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved
+from .health import (ADDRESS, CYCLE_ERROR, HARD, SELF_TEST, SETTINGS, SOFT, STATE, TOKEN, UNREACHABLE, VERSION, WARNING,
                      WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
 from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, is_cleaned, suggest)
 from .lines import Rules
 from .report import review_reason
-from .log import get_logger
+from .log import add_secrets, get_logger
 from .mealie import MealieClient
 from .notify import notify_policy
 from .parse_feature import DONE, ParseSettings, is_marked, process_recipe
@@ -66,6 +70,7 @@ AI_PER_CYCLE = 3  # AI replies take seconds to minutes; keep each cycle short
 AI_RETRY_EVERY = timedelta(minutes=10)  # while the AI is down, try it again this often
 AI_ALERT_AFTER = timedelta(minutes=30)  # alert once a recipe has waited this long
 TIDY_PER_CYCLE = 5  # existing recipes tidied per cycle (existing_recipes: auto)
+SETTINGS_QUIET = 2  # seconds a settings file must be unchanged before it is read
 TIDY_EVERY = timedelta(hours=1)  # look for unused tags (and recipes to tidy) this often
 
 
@@ -97,6 +102,17 @@ def run_self_test(client: MealieClient, parser: str) -> str | None:
     return None
 
 
+def _parse_settings(config: Config) -> ParseSettings:
+    return ParseSettings(parser=config.parser,
+                         rules=Rules(config.min_confidence, config.create_foods, config.ranges),
+                         review_tag=config.review_tag, dry_run=config.dry_run)
+
+
+def _ai_settings(config: Config) -> tuple:
+    return (config.cleanup or config.ai_tags, config.ai_base_url, config.ai_model, config.ai_api_key,
+            config.ai_timeout_seconds)
+
+
 class _Abort(Exception):
     """Mealie stopped answering, or the token was rejected, in the middle of a cycle."""
 
@@ -107,18 +123,19 @@ class _TryLater(Exception):
 
 class Companion:
     def __init__(self, config: Config, client: MealieClient, *, notifier=None, now=utc_now,
-                 stop: threading.Event | None = None, ai: AiClient | None = None, tz=None):
+                 stop: threading.Event | None = None, ai: AiClient | None = None, tz=None,
+                 make_client=None):
         self.config = config
         self.client = client
+        self._make_client = make_client or (lambda c: MealieClient(c.mealie_url, c.token))
+        self._settings_seen = settings_files.NO_FILES  # so the first cycle reads the files once more
         self.now = now
         self.stop = stop or threading.Event()
         self.data_dir = Path(config.data_dir)
         self.store = SnapshotStore(self.data_dir)
         self.state = State.load(self.data_dir)
         self.alerts = Alerts(notifier, self.state.alerted, log, notify_policy(config))
-        self.settings = ParseSettings(parser=config.parser,
-                                      rules=Rules(config.min_confidence, config.create_foods, config.ranges),
-                                      review_tag=config.review_tag, dry_run=config.dry_run)
+        self.settings = _parse_settings(config)
         self.problems: dict[str, Problem] = {}
         self.started_at = now()
         self.last_good: datetime | None = None
@@ -164,6 +181,7 @@ class Companion:
         log.info("Stopped")
 
     def cycle(self) -> dict:
+        self._check_settings()
         now = self.now()
         report = {"at": iso(now), "good": False, "new": 0, "ready": 0, "processed": 0, "errors": 0}
         try:
@@ -187,6 +205,65 @@ class Companion:
             log.error("Cannot save %s: %s", self.state.path, exc)
         self.write_status()
         return report
+
+    # --- settings changed while running ------------------------------------------------
+
+    def _check_settings(self) -> None:
+        """Use changed settings from here on. Not valid: keep the old ones, raise a warning."""
+        seen = settings_files.version(self.data_dir)  # before reading: a later change is seen next time
+        if seen == self._settings_seen:
+            return
+        if settings_files.age(self.data_dir) < SETTINGS_QUIET:
+            # An editor may still be writing. Half a file could look valid, with defaults
+            # (DRY_RUN off) for the missing half.
+            self.stop.wait(SETTINGS_QUIET)
+            if settings_files.version(self.data_dir) != seen:
+                return  # still changing: next cycle
+        try:
+            new = load_saved(self.data_dir)
+            url_changed = new.notify_url != self.config.notify_url
+            notifier = check_notify_url(new) if url_changed else self.alerts.notifier
+        except Busy:
+            return  # being saved right now: next cycle
+        except ConfigError as exc:
+            self._settings_seen = seen
+            self._raise(SETTINGS, WARNING, "The changed settings are not used, the old ones stay: "
+                                           + "; ".join(exc.problems))
+            return
+        except Exception as exc:  # a bug: the old settings are still good
+            log.exception("Reading the settings failed")
+            self._settings_seen = seen
+            self._raise(SETTINGS, WARNING, f"The settings could not be read, the old ones stay ({type(exc).__name__})")
+            return
+        self._settings_seen = seen
+        settings_files.tighten(self.data_dir)
+        add_secrets(new.secrets() + list(getattr(notifier, "secrets", [])))
+        changes = describe_changes(self.config, new)
+        if changes:
+            log.info("New settings in use: %s", "; ".join(changes))
+            self._use(new, notifier)
+        self._clear(SETTINGS)
+
+    def _use(self, new: Config, notifier) -> None:
+        old, self.config = self.config, new
+        get_logger().setLevel(new.log_level)
+        self.alerts.notifier, self.alerts.allowed = notifier, notify_policy(new)
+        if (old.mealie_url, old.token) != (new.mealie_url, new.token):
+            self.client = self._make_client(new)
+            self.user = self.mealie_version = None
+            self._next_self_test = None
+        if old.parser != new.parser:
+            self._next_self_test = None
+        parse_settings = _parse_settings(new)
+        if parse_settings != self.settings:
+            self.settings = parse_settings
+            self._dry_seen.clear()  # after a dry run these recipes are still to do
+        if _ai_settings(old) != _ai_settings(new):
+            self.ai = AiClient.from_config(new) if (new.cleanup or new.ai_tags) else None
+            self.ai_down_since = self._ai_next_try = None  # try the new one at once
+            self.ai_last_error = ""
+        self._next_tidy = None
+        self._tidy_left_alone.clear()
 
     def _cycle(self, now: datetime, report: dict) -> bool:
         self._check_mealie()
@@ -605,7 +682,7 @@ class Companion:
     def _mealie_failed(self, exc: HttpError) -> None:
         if exc.kind == AUTH or (exc.kind == FORBIDDEN and exc.path == "/api/users/self"):
             self._raise(TOKEN, HARD, f"Mealie rejected the token ({exc}). Create a new API token for the "
-                                     "Companion user and restart the container.")
+                                     "Companion user and put it in secrets.yml (MEALIE_TOKEN).")
         elif exc.kind in (REDIRECT, NOT_FOUND):
             self._raise(ADDRESS, HARD, f"MEALIE_URL does not look like Mealie's API address ({exc})")
         else:

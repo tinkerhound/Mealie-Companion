@@ -2,8 +2,9 @@
 # Unraid users: see the README for the Docker template instead.
 #
 # API token: put MEALIE_TOKEN=<your token> in .env (create it in Mealie: User > API Tokens).
-# More private option: remove MEALIE_TOKEN from .env and uncomment the two lines below,
-# so the token lives only in a file.
+# Or remove MEALIE_TOKEN from .env and uncomment the two lines below to give it as a file.
+# Either way Companion copies it to data/secrets.yml at the first start; after that you can
+# remove it here.
 services:
   mealie-companion:
     build: .

@@ -35,6 +35,27 @@ curl -o /boot/config/plugins/dockerMan/templates-user/my-mealie-companion.xml ht
 ```
 A Community Applications listing is planned.
 
+## Settings
+At its first start, Companion copies the settings you gave Docker into two files in the data
+folder. From then on it reads only those files:
+
+| File | What is in it |
+|---|---|
+| `settings.yml` | every setting, with a short explanation and its default |
+| `secrets.yml` | the Mealie token, `NOTIFY_URL` and `AI_API_KEY`; readable only by Companion's user |
+
+- Edit them with any text editor. Changes are used at the next check, without a restart.
+- A value that isn't valid is refused: the old settings stay, and the log (and an alert, if
+  `NOTIFY_URL` is set) says what is wrong.
+- **Changing these settings in Docker does nothing after the first start.** The log lists the
+  Docker values you can remove, and warns when one differs from the file. Only `PUID`, `PGID`,
+  `TZ` and the data folder stay Docker settings.
+- To copy the Docker values again, stop the container, delete `settings.yml` and start it.
+  Secrets already in `secrets.yml` are kept.
+- `companion config` shows the settings in use, secrets hidden.
+
+A web page for the settings is planned.
+
 ## Ingredient ranges
 Mealie stores one amount per ingredient, so a line like "4-5 cups water" cannot be saved as
 a range. The `RANGES` setting decides what happens:
@@ -229,7 +250,7 @@ word list are merged without asking the AI. A tag the AI is unsure about, or ans
 in a way that breaks the rules, is left alone and listed. The result goes into `tags.yml`
 as a proposal (`sorting: proposed`); **nothing in Mealie changes**. Read `keep`, `merge`,
 `remove` and the `category_` lines, fix anything, then change it to `sorting: reviewed`. To sort again after
-that, run `tags sort --again`. Then the Docker setting `TAG_CLEANUP` decides how far
+that, run `tags sort --again`. Then the setting `TAG_CLEANUP` decides how far
 tidying goes:
 
 | `TAG_CLEANUP` | What happens |
