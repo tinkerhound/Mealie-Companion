@@ -3,18 +3,34 @@
 {% block body %}
 <a class="skip" href="#content">Skip to the page</a>
 <header>
+<form class="burger" method="post" action="{{ url_for('view') }}">{{ parts.token() }}
+<input type="hidden" name="back" value="{{ page }}">
+<button class="ib" name="menu" value="{{ 'full' if slim else 'slim' }}" aria-expanded="{{ 'false' if slim else 'true' }}" aria-label="{{ 'Show' if slim else 'Hide' }} menu names" title="{{ 'Show' if slim else 'Hide' }} menu names">{{ parts.icon('menu') }}</button></form>
 <img src="{{ asset('bot.svg') }}" alt="">
 <b>Mealie Companion</b>
-<span class="av" aria-hidden="true">{{ person.name[:1]|upper }}</span><span class="un">{{ person.name }}</span>
-<form method="post" action="{{ url_for('sign_out') }}">{{ parts.token() }}
-<button class="ib" aria-label="Sign out" title="Sign out">{{ parts.icon('out') }}</button></form>
+<button class="me" type="button" popovertarget="me" aria-label="Your menu, {{ person.name }}"><span class="av" aria-hidden="true">{{ person.name[:1]|upper }}</span><span class="un">{{ person.name }}</span></button>
 </header>
+<div id="me" popover>
+<p class="strong">{{ person.name }}</p>
+<form method="post" action="{{ url_for('view') }}">{{ parts.token() }}
+<input type="hidden" name="back" value="{{ page }}">
+<p class="soft sm" id="look">Appearance</p>
+<div class="seg" role="group" aria-labelledby="look">
+{% for value, label in (('auto', 'Auto'), ('light', 'Light'), ('dark', 'Dark')) %}
+<button name="theme" value="{{ value }}" aria-pressed="{{ 'true' if theme == value else 'false' }}">{{ label }}</button>
+{% endfor %}
+</div></form>
+<form method="post" action="{{ url_for('sign_out') }}">{{ parts.token() }}
+<button class="b">{{ parts.icon('out') }}Sign out</button></form>
+</div>
 <nav aria-label="Menu">
-<a href="{{ url_for('home_page') }}"{% if page == 'home_page' %} class="on" aria-current="page"{% endif %}>{{ parts.icon('home') }}<span>Home</span></a>
-<a href="{{ mealie_link }}" target="_blank" rel="noopener noreferrer">{{ parts.icon('mealie') }}<span>Mealie</span></a>
+<a title="Home" href="{{ url_for('home_page') }}"{% if page == 'home_page' %} class="on" aria-current="page"{% endif %}>{{ parts.icon('home') }}<span class="lb">Home</span></a>
+<hr>
+<a title="Mealie" href="{{ mealie_link }}" target="_blank" rel="noopener noreferrer">{{ parts.icon('mealie') }}<span class="lb">Mealie</span></a>
 </nav>
 <main class="app" id="content"><div>
 <h1>{{ title }}</h1>
 {% block content %}{% endblock %}
+{{ parts.legal() }}
 </div></main>
 {% endblock %}

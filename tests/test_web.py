@@ -414,6 +414,41 @@ class ProtectionTests(WebTest):
             self.assertNotRegex(text, r"<script|<style|\sstyle=|\son\w+=|src=\"http", file.name)
         self.assertNotRegex((folder / "static" / "style.css").read_text(), r"@import|url\(")
 
+    def test_appearance_and_menu_are_kept_in_the_browser(self):
+        self.connected()
+        b = self.signed_in()
+        self.assertNotIn("data-theme", b.get("/").text)
+        r = b.post("/view", {"theme": "dark", "back": "connect"}, page="/")
+        self.assertEqual((r.status_code, r.headers["Location"]), (303, "/connect"))
+        b.post("/view", {"menu": "slim"}, page="/")
+        text = b.get("/").text
+        self.assertIn('data-theme="dark"', text)
+        self.assertIn('class="slim"', text)
+        b.post("/sign-out", {}, page="/")
+        self.assertIn('data-theme="dark"', b.get("/sign-in").text)  # also when signed out
+        self.assertEqual(self.signed_in().get("/").text.count("data-theme"), 0)  # another browser
+        r = b.sign_in("alex")
+        for bad in ({"theme": "<script>"}, {"menu": "x"}):
+            r = b.post("/view", {**bad, "back": "//evil.example"}, page="/")
+            self.assertEqual((r.headers["Location"], r.headers.getlist("Set-Cookie")), ("/", []))
+        b.post("/view", {"theme": "auto", "menu": "full"}, page="/")
+        self.assertNotIn("data-theme", b.get("/").text)
+        self.assertNotIn('class="slim"', b.get("/").text)
+
+    def test_license_and_source_on_every_page(self):
+        self.connected()
+        for page in (self.browser().get("/sign-in"), self.signed_in().get("/"), self.signed_in("robin").get("/"),
+                     self.browser().get("/nothing-here")):
+            if page.status_code != 302:
+                self.assertIn("AGPL-3.0 license", page.text)
+                self.assertIn("Source code", page.text)
+
+    def test_both_dark_blocks_are_the_same(self):
+        css = (Path(main_mod.__file__).parent / "web/static/style.css").read_text()
+        blocks = re.findall(r"\{(color-scheme:dark;[^}]*)\}", css)
+        self.assertEqual(len(blocks), 2)
+        self.assertEqual(*blocks)
+
     def test_crash_shows_no_details(self):
         self.connected()
         b = self.signed_in()

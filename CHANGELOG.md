@@ -97,6 +97,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
     5 at which Mealie locks an account. `NOTIFY_SIGNIN`: a message about it (`warnings` level).
   - Home: the state of Companion, Mealie and the AI, what is waiting, and the latest changes.
     "Connect again" when Mealie no longer accepts the token.
+  - A menu under your name with light, dark or automatic colours and Sign out; a button that makes
+    the side menu narrow. Both are kept per browser.
+  - The license, a link to the source code and "no warranty" at the bottom of every page.
   - For a reverse proxy: `PUBLIC_ADDRESS` and `TRUSTED_PROXY`; `MEALIE_LINK` for the links to
     Mealie. `WEB_PORT` (Docker) changes the port or turns the page off.
   - Unraid template: the port and a WebUI entry.

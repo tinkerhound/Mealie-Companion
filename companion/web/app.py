@@ -18,6 +18,12 @@ log = get_logger("web")
 
 SESSION_COOKIE = "companion_session"
 FORM_COOKIE = "companion_form"
+THEME_COOKIE = "companion_theme"
+MENU_COOKIE = "companion_menu"
+THEMES = ("auto", "light", "dark")  # auto = as the device
+MENUS = ("full", "slim")
+YEAR = 365 * 24 * 3600
+BACK = {"home_page", "connect"}  # pages the view buttons can return to
 SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 
@@ -113,7 +119,9 @@ def create_app(site: Site) -> Flask:
     def for_every_page():
         config = g.get("config")
         browser = g.get("browser", "")
-        return {"form_token": site.forms.make(browser), "person": g.get("person"), "page": request.endpoint,
+        theme = request.cookies.get(THEME_COOKIE)
+        return {"theme": theme if theme in THEMES else "auto", "slim": request.cookies.get(MENU_COOKIE) == "slim",
+                "form_token": site.forms.make(browser), "person": g.get("person"), "page": request.endpoint,
                 "mealie_link": site.mealie_link(config) if config and g.get("person") else "",
                 "asset": lambda name: url_for("static", filename=name, v=marks[name])}
 
@@ -156,6 +164,16 @@ def create_app(site: Site) -> Flask:
         site.sessions.drop(g.sid)
         response = redirect(url_for("sign_in"), 303)
         response.delete_cookie(SESSION_COOKIE, path="/")
+        return response
+
+    @app.post("/view")
+    def view():
+        """Light or dark, and the menu with or without names. Kept in this browser only."""
+        back = request.form.get("back", "")
+        response = redirect(url_for(back if back in BACK else "home_page"), 303)
+        for field, cookie, allowed in (("theme", THEME_COOKIE, THEMES), ("menu", MENU_COOKIE, MENUS)):
+            if request.form.get(field) in allowed:
+                set_cookie(response, cookie, request.form[field], max_age=YEAR)
         return response
 
     # --- home ---------------------------------------------------------------------------------

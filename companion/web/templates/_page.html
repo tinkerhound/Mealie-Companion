@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en"{% if theme != "auto" %} data-theme="{{ theme }}"{% endif %}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -7,7 +7,7 @@
 <link rel="icon" href="{{ asset('icon.svg') }}" type="image/svg+xml">
 <link rel="stylesheet" href="{{ asset('style.css') }}">
 </head>
-<body>
+<body{% if slim %} class="slim"{% endif %}>
 {% block body %}{% endblock %}
 </body>
 </html>

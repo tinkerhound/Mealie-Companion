@@ -2,6 +2,7 @@
 {% set paths = {
   'home': 'M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10',
   'mealie': 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+  'menu': 'M4 6h16M4 12h16M4 18h16',
   'out': 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9'} %}
 <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
 {% endmacro %}
@@ -22,4 +23,12 @@
 <input id="token" name="token" type="password" autocomplete="off">
 <p class="soft sm">Make one in Mealie under your profile, API Tokens. Leave the name and password empty.</p>
 </details>
+{% endmacro %}
+
+{% macro legal() %}
+{# AGPL-3.0, section 13: if you run a changed version, point "Source code" at your own source. #}
+<footer>
+<p>© 2026 TinkerHound. Free software under the <a href="https://github.com/tinkerhound/Mealie-Companion/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0 license</a>, without any warranty.</p>
+<p><a href="https://github.com/tinkerhound/Mealie-Companion" target="_blank" rel="noopener noreferrer">Source code</a> · A separate project, not part of Mealie.</p>
+</footer>
 {% endmacro %}

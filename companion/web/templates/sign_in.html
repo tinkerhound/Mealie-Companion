@@ -1,5 +1,6 @@
 {% extends "_solo.html" %}
 {% block title %}{{ "Now sign in yourself" if finishing else "Sign in" }}{% endblock %}
+{% block heading %}{{ "Now sign in yourself" if finishing else "Mealie Companion" }}{% endblock %}
 {% block content %}
 <form class="card" method="post">{{ parts.token() }}
 {% if finishing %}
@@ -13,6 +14,6 @@
 <input id="name" name="name" value="{{ name }}" autocomplete="username" autocapitalize="none" spellcheck="false" required>
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
-<button class="b p">Sign in</button>
+<button class="b p">{{ "Finish" if finishing else "Sign in" }}</button>
 </form>
 {% endblock %}
