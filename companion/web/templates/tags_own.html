@@ -1,0 +1,52 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}{{ title }} · Tags{% endblock %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5;url={{ here }}">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('tags') }}">Tags</a></p>{% endblock %}
+{% macro form(t, id, new) %}
+<form method="post" data-settings action="{{ here }}">{{ parts.token() }}
+<input type="hidden" name="seen_tags" value="{{ seen_tags }}">
+{% if new %}<input type="hidden" name="new" value="yes">
+<label for="{{ id }}-name">Name</label>
+<input id="{{ id }}-name" name="name" value="{{ t.name }}" maxlength="30" autocomplete="off" placeholder="Sunday Dinner">
+{% else %}<input type="hidden" name="name" value="{{ t.name }}">{% endif %}
+<label for="{{ id }}-meaning">When does it fit?</label>
+<input id="{{ id }}-meaning" name="meaning" value="{{ t.meaning }}" maxlength="200" autocomplete="off" placeholder="a big roast or stew for the whole family">
+<p class="soft sm">In your own words. The AI reads this.</p>
+<div class="pick left" role="radiogroup" aria-label="Who uses this tag?">
+{% for value, word in modes.items() %}<label><input type="radio" name="mode" value="{{ value }}"{% if t.mode == value %} checked{% endif %}><span>{{ word }}</span></label>
+{% endfor %}
+</div>
+{% if t.diet %}<p class="soft sm">This tag says something about a diet or an allergy. Companion can't check that against the ingredients, so the AI always asks first.</p>{% endif %}
+<div class="row end">
+{% if not new %}<button class="b" name="do" value="remove">Remove</button>{% endif %}
+{% if ai_on %}<button class="b" name="do" value="try">Try it on my recipes</button>{% endif %}
+<button class="b p" name="do" value="save">{{ 'Add tag' if new else 'Save' }}</button></div>
+</form>
+{% endmacro %}
+{% block content %}
+<p class="soft">{{ about }}</p>
+{% if saved %}<p class="good" role="status">Saved. Companion uses it for the next recipe.</p>{% endif %}
+{% if removed %}<p class="good" role="status">Removed from your list. Recipes that have the tag keep it.</p>{% endif %}
+{{ parts.problem(problem) }}
+{% if job and job.running %}
+{{ parts.progress(job, 'Trying “' ~ job.about.tag.name ~ '” on your newest recipes') }}
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% elif job %}
+<div class="card list" role="status"><div><span class="strong">“{{ job.about.tag.name }}”: {{ job.result | selectattr('would') | list | length }} of {{ job.result | length }} recipes would get it</span><p class="soft sm">Only a try: nothing was saved or changed.</p></div>
+{% for r in job.result %}<div class="row"><span class="grow">{{ r.name }}{% if r.why %} <span class="soft sm">({{ r.why }})</span>{% endif %}</span><span class="pill{{ ' ok' if r.would }}">{{ r.word }}</span></div>
+{% endfor %}
+</div>
+{% endif %}
+<div class="card"><h2>Add a tag</h2>
+<p class="soft sm">Tags about a diet or an allergy, like Nut Free, are never added without your OK: Companion can't check them.</p>
+{{ form(draft, 'new', true) }}</div>
+{% if own %}<h2>Your tags</h2>{% endif %}
+{% for t in own %}
+<details class="adv own"{% if t.open %} open{% endif %}>
+<summary><span class="strong">{{ t.name }}</span><span class="pill">{{ 'Switched off' if t.off else t.word }}</span></summary>
+<div class="in">{{ form(t, 'own' ~ loop.index, false) }}</div>
+</details>
+{% endfor %}
+{% endif %}
+{% endblock %}

@@ -648,7 +648,8 @@ class SettingsTests(WebTest):
             self.assertIn('aria-current="page"', text)
             self.assertEqual(b.raw_post(f"/settings/{slug}", self.form(b, slug)).headers["Location"], f"/settings/{slug}")
             self.assertIn(f'href="/settings/{slug}"', b.get("/settings").text)
-        self.assertCountEqual(shown, [o.key for o in OPTIONS if o.key not in ("MEALIE_URL", "MEALIE_TOKEN")])
+        self.assertCountEqual(shown, [o.key for o in OPTIONS if o.key not in ("MEALIE_URL", "MEALIE_TOKEN", "AI_TAGS",
+                                                                              "TAG_CLEANUP")])  # on /tags/options
         self.assertEqual(b.get("/settings/nothing").status_code, 404)
         self.assertLessEqual(MORE, set(BY_KEY))
 
@@ -677,7 +678,7 @@ class SettingsTests(WebTest):
         self.assertIn("&lt;b&gt;7", r.text)
         self.assertIn('id="e-MIN_CONFIDENCE"', r.text)
         self.assertIn("\u201cLowest confidence\u201d must be a number", r.text)
-        self.assertIn("<details open>", r.text)
+        self.assertIn('<details class="adv" open>', r.text)
         self.assertEqual(load_saved(self.data).parser, "nlp")
 
     def test_only_this_group_can_be_changed(self):

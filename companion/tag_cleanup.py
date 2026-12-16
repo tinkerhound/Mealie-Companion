@@ -78,7 +78,7 @@ def _course(settings: TagSettings, name: str) -> str:
 
 def tag_swap(name: str, settings: TagSettings, *, own_tags: Iterable[str] = ()) -> Swap | None:
     """What clean-up does with a tag; None = it stays."""
-    if not name or _has_key([t for t in own_tags if t], name) or settings.is_blocked(name):
+    if not name or _has_key([t for t in own_tags if t], name) or settings.is_blocked(name) or settings.is_by_hand(name):
         return None
     if settings.is_junk(name):
         return Swap(why="on your remove list")

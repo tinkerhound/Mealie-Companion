@@ -62,8 +62,8 @@ folder. From then on it reads only those files:
 
 ## Web page (beta)
 `http://<your server>:9926` shows whether Companion, Mealie and the AI are fine, what is waiting
-for you and the latest changes. Settings, approving and undo on the page are planned; until then
-use the files and commands below.
+for you and the latest changes. **Settings** and **Tags** have their own pages. Approving and undo on the
+page are planned; until then use the commands below.
 
 - **Sign in with your own Mealie account.** Only Mealie admins get in for now. Companion passes the
   password on to Mealie once and never stores or logs it. Accounts with single sign-on can't sign
@@ -213,7 +213,20 @@ The word list and all tag options are in **`tags.yml`** in the data folder (on U
 `/mnt/user/appdata/mealie-companion/tags.yml`). Companion writes it with defaults the first
 time; every option has a comment above it.
 
-**Add your own tags:** open `tags.yml` in any text editor and add a name to a group:
+**On the web page**, all of this is under **Tags**:
+- **Options:** AI tags on or off, tidying, new names and the limits.
+- **Tag list:** switch tags off that you never want. Recipes that have them keep them.
+- **Own tags:** a name, plus "When does it fit?" in your own words for the AI. Choose for each tag: the AI
+  adds it, the AI asks first (a suggestion waits for your OK), or only by hand (Companion never adds,
+  merges or removes it). "Try it on my recipes" shows which of your 10 newest recipes would get it, and changes
+  nothing.
+- **Existing tags:** let the AI sort the tags already in Mealie, and check its list.
+
+**Diet and allergy tags of your own** ("Nut Free", "Keto"): Companion can only check Vegetarian, Vegan, Gluten
+Free, Dairy Free and Alcohol Free against the ingredients. Any other name like that is never added without
+your OK for each recipe. The AI can be wrong: do not rely on such a tag for an allergy.
+
+**Or in the file:** open `tags.yml` in any text editor and add a name to a group:
 ```yaml
 tags:
   holiday: ["Christmas", "Easter", "Remembrance Day"]   # added at the end
@@ -286,7 +299,8 @@ course is kept, and junk is removed. Names that only differ in spelling from the
 word list are merged without asking the AI. A tag the AI is unsure about, or answers for
 in a way that breaks the rules, is left alone and listed. The result goes into `tags.yml`
 as a proposal (`sorting: proposed`); **nothing in Mealie changes**. Read `keep`, `merge`,
-`remove` and the `category_` lines, fix anything, then change it to `sorting: reviewed`. To sort again after
+`remove` and the `category_` lines, fix anything, then change it to `sorting: reviewed` (or do all of it on
+the page Tags, Existing tags). To sort again after
 that, run `tags sort --again`. Then the setting `TAG_CLEANUP` decides how far
 tidying goes:
 

@@ -1,0 +1,20 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}{{ title }} · Tags{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('tags') }}">Tags</a></p>{% endblock %}
+{% block content %}
+<p class="soft">{{ about }} Switch off what you never want. Recipes that already have a tag keep it.</p>
+{% if saved %}<p class="good" role="status">Saved. Companion uses it for the next recipe.</p>{% endif %}
+{% for text in problems %}{{ parts.problem(text) }}{% endfor %}
+<form method="post" data-settings action="{{ here }}">{{ parts.token() }}
+<input type="hidden" name="seen_tags" value="{{ seen_tags }}">
+{% for group in groups %}
+<fieldset class="card"><legend class="strong">{{ group.title }}</legend><span class="soft sm">{{ group.on }} of {{ group.tags | length }} on</span>
+<div class="chips">
+{% for t in group.tags %}<label{% if t.meaning %} title="{{ t.meaning }}"{% endif %}><input type="checkbox" name="on" value="{{ t.name }}"{% if t.on %} checked{% endif %}><span>{{ t.name }}</span></label>
+{% endfor %}
+</div></fieldset>
+{% endfor %}
+<div class="save stay card"><span class="soft sm" data-unsaved role="status"></span><button class="b p">Save</button></div>
+</form>
+{% endblock %}

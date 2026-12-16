@@ -572,10 +572,9 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
     Tags: keep / merge / remove. Categories: merge into a course / become a tag / keep / remove.
     Changes nothing in Mealie."""
     from .ai import AiBadReply, AiUnavailable
-    from .history import TAGS_SORTED, ActivityLog
-    from .tag_sorting import (KEEP, MERGE, REMOVE, TO_TAG, apply_categories, apply_to_settings, describe,
-                              describe_categories, sort_categories, sort_tags)
-    from .tagsettings import TAGS_FILE, TagSettingsError, load, locked, parse, save
+    from .tag_sorting import (AlreadyReviewed, describe, describe_categories, save_proposal, sort_categories,
+                              sort_tags)
+    from .tagsettings import TAGS_FILE, TagSettingsError, load
     if ai is None and not config.ai_on:
         print("Refused: the AI is off. Set AI_BASE_URL and AI_MODEL to sort tags.", file=out)
         return REFUSED
@@ -611,30 +610,16 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
     print("\nTags", file=out)
     for line in describe(result):
         print(f"  {line}", file=out)
-    if not result.decisions and not cat_result.decisions:
-        print("\nNothing to write. Nothing in Mealie was changed.", file=out)
-        return OK
     try:
-        with locked(config.data_dir):
-            # Read again: the AI took a while, and the owner may have edited the file since.
-            latest = load(config.data_dir)
-            if latest.sorting == "reviewed" and settings.sorting != "reviewed":
-                print(f"\nNot saved: {path} was set to reviewed in the meantime. To sort again, run: "
-                      "tags sort --again", file=out)
-                return REFUSED
-            new = apply_categories(apply_to_settings(latest, result), cat_result)
-            parse(new.to_data(), path)  # the same checks as when the file is read
-            save(config.data_dir, new)
+        if not save_proposal(config.data_dir, settings, cat_result, result, by="command"):
+            print("\nNothing to write. Nothing in Mealie was changed.", file=out)
+            return OK
+    except AlreadyReviewed:
+        print(f"\nNot saved: {path} was set to reviewed in the meantime. To sort again, run: tags sort --again", file=out)
+        return REFUSED
     except TagSettingsError as exc:
         print(f"\nNot saved: the result would not pass the checks: {exc}", file=out)
         return REFUSED
-    ActivityLog(config.data_dir).add(TAGS_SORTED, by="command", model=result.model,
-                                     keep=len(result.of(KEEP)), merge=len(result.of(MERGE)),
-                                     remove=len(result.of(REMOVE)), leftAlone=len(result.left_alone),
-                                     categoriesMerge=len(cat_result.of(MERGE)),
-                                     categoriesToTag=len(cat_result.of(TO_TAG)),
-                                     categoriesKeep=len(cat_result.of(KEEP)),
-                                     categoriesRemove=len(cat_result.of(REMOVE)))
     print(f"\nWritten to {path} as a proposal (sorting: proposed). Nothing in Mealie was changed.\n"
           "Read keep / merge / remove and the category_ lines there, fix anything, then change it to  "
           "sorting: reviewed", file=out)
@@ -763,7 +748,7 @@ def eval_tags(config: Config, file: Path | None, out: TextIO, *, report_path: Pa
         else:
             body += describe(recipe["name"], picks)[1:]
             cats = has_cats + picks.categories + [a["name"] for a in picks.auto if a["kind"] == "category"]
-            tags = has_tags + picks.tags + [a["name"] for a in picks.auto if a["kind"] == "tag"]
+            tags = has_tags + picks.tags + picks.ask + [a["name"] for a in picks.auto if a["kind"] == "tag"]
             used.update(set(cats + tags))
             asked_for.update(f"{n['name']} ({n['kind']})" for n in picks.new_names)
             counts["would be tagged" if not picks.empty else "nothing to add"] += 1

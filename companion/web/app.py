@@ -11,7 +11,10 @@ from werkzeug.exceptions import HTTPException
 
 from ..config import ConfigError, SettingsChanged
 from ..log import get_logger
-from . import home, settings_page
+from ..options import TAGS
+from ..tag_sorting import sorting_notes
+from ..tagsettings import TagSettingsError
+from . import home, settings_page, tags_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -41,7 +44,7 @@ HEADERS = {
 def create_app(site: Site) -> Flask:
     here = Path(__file__).parent
     app = Flask("companion.web", root_path=str(here), static_folder="static", template_folder="templates")
-    app.config.update(MAX_CONTENT_LENGTH=64 * 1024, MAX_FORM_PARTS=50)
+    app.config.update(MAX_CONTENT_LENGTH=256 * 1024, MAX_FORM_PARTS=50)
     app.jinja_env.trim_blocks = app.jinja_env.lstrip_blocks = True
     # In the address of each file, so a browser gets the new one after an update.
     marks = {f.name: hashlib.sha256(f.read_bytes()).hexdigest()[:10] for f in (here / "static").iterdir()
@@ -122,7 +125,7 @@ def create_app(site: Site) -> Flask:
         browser = g.get("browser", "")
         theme = request.cookies.get(THEME_COOKIE)
         return {"theme": theme if theme in THEMES else "auto", "here": request.path,
-                "settings_menu": settings_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"), "page": request.endpoint,
+                "settings_menu": settings_page.MENU, "tags_menu": tags_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"), "page": request.endpoint,
                 "mealie_link": site.mealie_link(config, g.near) if config and g.get("person") else "",
                 "asset": lambda name: url_for("static", filename=name, v=marks[name])}
 
@@ -170,7 +173,8 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("settings"),
+        pages = {url_for("connect"), url_for("settings"), url_for("tags"),
+                 *(url_for(m["page"]) for m in tags_page.MENU),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
         back = request.form.get("back", "")
         response = redirect(back if back in pages else url_for("home_page"), 303)
@@ -205,7 +209,8 @@ def create_app(site: Site) -> Flask:
 
     @app.get("/settings")
     def settings():
-        return render_template("settings_list.html", title="Settings")
+        return render_template("settings_list.html", title="Settings", items=[
+            {**m, "url": url_for("settings_group", slug=m["slug"])} for m in settings_page.MENU])
 
     @app.route("/settings/<slug>", methods=["GET", "POST"])
     def settings_group(slug: str):
@@ -237,10 +242,148 @@ def create_app(site: Site) -> Flask:
                 except Refused as exc:
                     problems, status = [str(exc)], exc.status
         return render_template(
-            "settings.html", title="Settings", slug=slug, group=group, about=settings_page.ABOUT[group],
+            "settings.html", title=group, slug=slug, about=settings_page.ABOUT[group],
             fields=settings_page.fields(group, config, typed=typed, errors=errors), problems=problems, seen=g.seen,
             mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm,
             saved="saved" in request.args and request.method == "GET"), status
+
+    # --- tags ---------------------------------------------------------------------------------------
+
+    CHANGED = "Not saved: the tags were changed somewhere else in the meantime. These are the new ones. Make your change again."
+
+    def just(what: str) -> bool:
+        return what in request.args and request.method == "GET"
+
+    def tags_view(template: str, page: str, status: int = 200, **values):
+        about = next(m for m in tags_page.MENU if m["page"] == page)
+        return render_template(template, title=about["name"], about=about["about"], **values), status
+
+    @app.get("/tags")
+    def tags():
+        return render_template("settings_list.html", title="Tags",
+                               items=[{**m, "url": url_for(m["page"])} for m in tags_page.MENU])
+
+    @app.route("/tags/options", methods=["GET", "POST"])
+    def tags_options():
+        """AI_TAGS and TAG_CLEANUP from settings.yml, with the options of tags.yml."""
+        config, typed, errors, problems, status = g.config, None, {}, [], 200
+        tag_typed, tag_errors = None, {}
+        tags, seen = site.tags()
+        if request.method == "POST":
+            typed, changes = settings_page.read_form(TAGS, request.form, config)
+            tag_typed = tags_page.read_options(request.form)
+            try:
+                after = tags_page.with_options(tags, tag_typed)
+                if request.form.get("seen_tags", "") != seen:
+                    raise SettingsChanged(CHANGED)
+                if changes:
+                    site.save_settings(changes, request.form.get("seen", ""))
+                if after != tags:
+                    site.save_tags(lambda now: tags_page.with_options(now, tag_typed), seen)
+                return redirect(url_for("tags_options", saved=1), 303)
+            except SettingsChanged:
+                config, typed, tag_typed, problems, status = site.config(), None, None, [CHANGED], 409
+                g.seen = site.mark()
+                tags, seen = site.tags()
+            except TagSettingsError as exc:
+                (tag_errors, problems), status = tags_page.by_option(exc.problems), 400
+            except ConfigError as exc:
+                (errors, problems), status = settings_page.by_field(TAGS, exc.problems), 400
+            except Refused as exc:
+                problems, status = [str(exc)], exc.status
+        fields = (settings_page.fields(TAGS, config, typed=typed, errors=errors)
+                  + tags_page.option_fields(tags, typed=tag_typed, errors=tag_errors))
+        return tags_view("settings.html", "tags_options", status, fields=fields, problems=problems, seen=g.seen,
+                         seen_tags=seen, saved=just("saved"))
+
+    @app.route("/tags/list", methods=["GET", "POST"])
+    def tags_list():
+        problems, status = [], 200
+        if request.method == "POST":
+            on = request.form.getlist("on")
+            try:
+                site.save_tags(lambda now: tags_page.with_switched(now, on), request.form.get("seen_tags", ""))
+                return redirect(url_for("tags_list", saved=1), 303)
+            except SettingsChanged:
+                problems, status = [CHANGED], 409
+            except TagSettingsError as exc:
+                problems, status = [tags_page.in_words(p) for p in exc.problems], 400
+        tags, seen = site.tags()
+        return tags_view("tags_list.html", "tags_list", status, groups=tags_page.tag_groups(tags), seen_tags=seen,
+                         problems=problems, saved=just("saved"))
+
+    @app.route("/tags/own", methods=["GET", "POST"])
+    def tags_own():
+        config, problem, status, draft, edited = g.config, "", 200, None, None
+        if request.method == "POST":
+            typed, do, new = tags_page.read_own(request.form), request.form.get("do"), request.form.get("new") == "yes"
+            seen = request.form.get("seen_tags", "")
+            try:
+                if do == "try":
+                    site.try_tag(config, typed, new)
+                    return redirect(url_for("tags_own"), 303)
+                if do == "remove":
+                    site.save_tags(lambda now: tags_page.without_own(now, typed["name"]), seen)
+                else:
+                    site.save_tags(lambda now: tags_page.with_own(now, typed, new=new, reserved=(
+                        config.ai_tag, config.review_tag)), seen)
+                site.jobs.forget("try")
+                return redirect(url_for("tags_own", **{"removed" if do == "remove" else "saved": 1}), 303)
+            except SettingsChanged:
+                problem, status = CHANGED, 409
+            except tags_page.TagProblem as exc:
+                problem, status = str(exc), 400
+            except TagSettingsError as exc:
+                problem, status = "; ".join(tags_page.in_words(p) for p in exc.problems), 400
+            except Refused as exc:
+                problem, status = str(exc), exc.status
+            draft, edited = (typed, None) if new else (None, typed)
+        tags, seen = site.tags()
+        job = site.jobs.of("try")
+        if job and draft is None and edited is None:  # what was tried is still in the form
+            draft, edited = (job.about["tag"], None) if job.about["new"] else (None, job.about["tag"])
+        own = [{**t, **(edited if edited and edited["name"] == t["name"] else {}),
+                "open": bool(edited and edited["name"] == t["name"])} for t in tags_page.own_tags(tags)]
+        return tags_view("tags_own.html", "tags_own", status, own=own, modes=tags_page.MODES, seen_tags=seen, job=job,
+                         draft=draft or {"name": "", "meaning": "", "mode": tags_page.AUTO}, problem=problem,
+                         ai_on=config.ai_on, saved=just("saved"), removed=just("removed"))
+
+    @app.route("/tags/existing", methods=["GET", "POST"])
+    def tags_existing():
+        config, problem, status = g.config, "", 200
+        tags, seen = site.tags()
+        rows = tags_page.rows(tags, sorting_notes(site.data_dir))
+        if request.method == "POST":
+            do = request.form.get("do")
+            try:
+                if do == "sort":
+                    site.sort_tags(config)
+                    return redirect(url_for("tags_existing"), 303)
+                if request.form.get("seen_tags", "") != seen:
+                    raise SettingsChanged(CHANGED)
+                rows = tags_page.read_rows(rows, request.form)
+                site.save_tags(lambda now: tags_page.with_rows(now, rows, reviewed=do == "reviewed"), seen)
+                site.jobs.forget("sort")
+                return redirect(url_for("tags_existing", saved=1), 303)
+            except SettingsChanged:
+                problem, status = CHANGED, 409
+                tags, seen = site.tags()
+                rows = tags_page.rows(tags, sorting_notes(site.data_dir))
+            except tags_page.TagProblem as exc:
+                problem, status = str(exc), 400
+            except TagSettingsError as exc:
+                problem, status = "; ".join(tags_page.in_words(p) for p in exc.problems), 400
+            except Refused as exc:
+                problem, status = str(exc), exc.status
+        notes = sorting_notes(site.data_dir)
+        return tags_view("tags_existing.html", "tags_existing", status, state=tags.sorting, sections=tags_page.sections(rows),
+                         names=tags.vocabulary(), courses=tags.category_choices(), left=notes.get("leftAlone") or [],
+                         job=site.jobs.of("sort"), seen_tags=seen, problem=problem, ai_on=config.ai_on,
+                         ai_tags=config.ai_tags, cleanup=config.tag_cleanup, dry_run=config.dry_run, saved=just("saved"))
+
+    @app.errorhandler(Refused)
+    def refused(exc: Refused):
+        return message("That did not work", str(exc), exc.status)
 
     # --- first start ----------------------------------------------------------------------------
 

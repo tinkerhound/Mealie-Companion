@@ -9,6 +9,15 @@
 </div>
 <nav aria-label="Menu">
 <a title="Home" href="{{ url_for('home_page') }}"{% if page == 'home_page' %} class="on" aria-current="page"{% endif %}>{{ parts.icon('home') }}<span class="lb">Home</span></a>
+{% set in_tags = page in ('tags', 'tags_options', 'tags_list', 'tags_own', 'tags_existing') %}
+<a class="wide{{ ' on' if in_tags }}" href="{{ url_for(tags_menu[0].page) }}"{% if in_tags %} aria-expanded="true"{% endif %}>{{ parts.icon('tags') }}<span class="lb">Tags</span></a>
+<a class="phone{{ ' on' if in_tags }}" href="{{ url_for('tags') }}">{{ parts.icon('tags') }}<span class="lb">Tags</span></a>
+{% if in_tags %}
+<div class="sub">
+{% for m in tags_menu %}<a href="{{ url_for(m.page) }}"{% if page == m.page %} class="on" aria-current="page"{% endif %}>{{ m.name }}</a>
+{% endfor %}
+</div>
+{% endif %}
 {% set in_settings = page in ('settings', 'settings_group') %}
 {# On a computer the groups unfold below; on a phone they are a page of their own. #}
 <a class="wide{{ ' on' if in_settings }}" href="{{ url_for('settings_group', slug=settings_menu[0].slug) }}"{% if in_settings %} aria-expanded="true"{% endif %}>{{ parts.icon('settings') }}<span class="lb">Settings</span></a>
@@ -38,6 +47,7 @@
 <button class="b">{{ parts.icon('out') }}Sign out</button></form>
 </div>
 <main class="app" id="content"><div>
+{% block above %}{% endblock %}
 <h1>{{ title }}</h1>
 {% block content %}{% endblock %}
 {{ parts.legal() }}

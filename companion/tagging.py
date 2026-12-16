@@ -19,6 +19,9 @@ What the checks enforce, whatever the AI says:
   fit, or might not (diets.py).
 * Weeknight needs a dinner course (Main, Soup or Salad), Brunch a Breakfast or the word brunch, and
   Cocktail / Mocktail / Alcoholic must agree with the ingredients (``_misfit``).
+* A tag that asks first (``ask_first``, or a diet or allergy Companion can't check, like Nut Free)
+  is never written by itself: it waits as a suggestion (``Picks.ask``). Names on ``by_hand`` are
+  never picked.
 * A name on neither list is a **new name**: with ``new_names: approve`` it waits for the
   owner (waiting.TagQueue); ``auto`` adds it (at most ``new_names_per_day``); ``never`` drops it.
   A near-duplicate of a known name, junk, or a piece of the recipe's title is dropped.
@@ -43,7 +46,7 @@ from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, read_json, utc_now, write_json
 from .tag_cleanup import avoid_old, find_item
-from .tagsettings import TagSettings, TagSettingsError, load, locked, name_key, save
+from .tagsettings import TagSettings, TagSettingsError, claims_diet, load, locked, name_key, save
 from .timing import (TIME_SCHEMA, Times, decided_tags, is_decided_here, make_ahead_problem, read_times,
                      time_problem)
 from .waiting import TagQueue
@@ -150,7 +153,7 @@ def request_data(recipe: dict, settings: TagSettings, *, own_tags=()) -> dict:
         "hasTags": [n for n in _names(recipe.get("tags")) if name_key(n) not in own],
         "courses": settings.category_choices(),
         "tagList": [n for n in settings.vocabulary() if not is_decided_here(n, settings)],
-        "meanings": {n: m for n, m in settings.meanings.items() if not is_decided_here(n, settings)},
+        "meanings": {n: m for n, m in settings.meanings.items() if not is_decided_here(n, settings) and not settings.is_by_hand(n)},
         "oneOf": one_of,
         "maxCategories": settings.max_categories,
         "maxTags": settings.max_tags,
@@ -169,10 +172,20 @@ class Picks:
     auto: list[dict] = field(default_factory=list)  # new names added now (new_names: auto)
     dropped: list[str] = field(default_factory=list)  # what the checks threw away, and why
     times: Times | None = None  # how long the recipe takes
+    ask: list[str] = field(default_factory=list)  # tags that fit, but only with the owner's OK
+
+    @property
+    def writes(self) -> bool:
+        """There is something to add without asking."""
+        return bool(self.categories or self.tags or self.auto)
 
     @property
     def empty(self) -> bool:
-        return not (self.categories or self.tags or self.auto)
+        return not (self.writes or self.ask)
+
+    def all_asked(self) -> "Picks":
+        """For a suggestion, where the owner OKs everything at once."""
+        return replace(self, tags=self.tags + self.ask, ask=[])
 
     def to_data(self) -> dict:
         return {"categories": self.categories, "tags": self.tags, "newNames": self.new_names,
@@ -190,6 +203,13 @@ def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=()
                 auto_left: int = 0) -> Picks:
     """Turn the AI's answer into what may be added. ``auto_left``: new names that may still be
     created today (new_names: auto)."""
+    picks = _check_picks(reply, recipe, settings, own_tags=own_tags, auto_left=auto_left)
+    picks.ask = [t for t in picks.tags if settings.asks_first(t)]
+    picks.tags = [t for t in picks.tags if t not in picks.ask]
+    return picks
+
+
+def _check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags, auto_left: int) -> Picks:
     picks = Picks()
     own = {name_key(n) for n in own_tags if n}
     has_cats = {name_key(n) for n in _names(recipe.get("recipeCategory"))}
@@ -298,7 +318,7 @@ def check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags=()
             drop(name, f"more than {MAX_NEW_PER_RECIPE} new names")
             continue
         entry = {"name": name, "kind": kind if kind in ("tag", "category") else "tag", "why": why}
-        if settings.new_names == "auto" and auto_left > 0:
+        if settings.new_names == "auto" and auto_left > 0 and not claims_diet(name):
             if entry["kind"] == "category" and len(picks.categories) >= room_cats:
                 drop(name, f"more than {settings.max_categories} categories")
                 continue
@@ -342,6 +362,8 @@ def _new_name_problem(name: str, kind: str, settings: TagSettings, title_key: st
         return "not a usable name"
     if settings.is_blocked(name):
         return "on the never list"
+    if settings.is_by_hand(name):
+        return "only by hand"
     if settings.is_junk(name) or any(name_key(n) == key for n in settings.category_remove):
         return "on the remove list"
     if key in on_recipe:
@@ -451,7 +473,7 @@ def save_suggestion(store: TagSuggestionStore, recipe: dict, picks: Picks, model
                     now: Callable[[], datetime] = utc_now) -> dict:
     if picks.empty:
         raise NothingToAdd(f"Nothing to add to {recipe.get('name')!r}")
-    data = suggestion_data(recipe, picks, model, now())
+    data = suggestion_data(recipe, picks.all_asked(), model, now())
     store.save(data)
     return data
 
@@ -485,7 +507,7 @@ def write_picks(client: MealieClient, store: SnapshotStore, recipe: dict, picks:
                 now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Add the picks to the recipe in one write, with the AI tag and the marker; undo works.
     Tags and categories on the list that Mealie does not have yet are created first."""
-    if picks.empty:
+    if not picks.writes:
         raise NothingToAdd(f"Nothing to add to {recipe.get('name')!r}")
     tag_names = picks.tags + [a["name"] for a in picks.auto if a["kind"] == "tag"]
     cat_names = picks.categories + [a["name"] for a in picks.auto if a["kind"] == "category"]
@@ -582,6 +604,8 @@ def describe(name: str, picks: Picks, *, model: str = "", based_on: str = "") ->
     out = [f"{name}" + (f"  (by {model})" if model else "")]
     out.append("  Categories to add: " + (", ".join(picks.categories) or "none"))
     out.append("  Tags to add:       " + (", ".join(picks.tags) or "none"))
+    if picks.ask:
+        out.append("  Only with your OK: " + ", ".join(picks.ask))
     if picks.times:
         out.append(f"  Time:              {picks.times.words()}")
     if picks.auto:

@@ -1,7 +1,7 @@
 {% extends "_app.html" %}
 {% block content %}
 <div class="card list">
-{% for m in settings_menu %}<a class="go" href="{{ url_for('settings_group', slug=m.slug) }}"><span class="strong">{{ m.name }}</span><span class="soft sm">{{ m.about }}</span></a>
+{% for m in items %}<a class="go" href="{{ m.url }}"><span class="strong">{{ m.name }}</span><span class="soft sm">{{ m.about }}</span></a>
 {% endfor %}
 </div>
 {% endblock %}

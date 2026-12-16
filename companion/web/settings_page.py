@@ -17,21 +17,19 @@ ABOUT = {
     MEALIE: "Where your recipes live, and where links to them go.",
     PARSING: "How ingredient lines are read.",
     CLEANUP: "Clearer steps, always with your OK.",
-    TAGS: "Tags and categories for new recipes. The word list is in tags.yml.",
     AI: "The AI server Companion asks. Without one, everything else keeps working.",
     NOTIFICATIONS: "Messages to your phone or another service.",
     WEB: "Opening this page, and signing in to it.",
     ADVANCED: "Whether Companion changes anything, and how often it looks.",
 }
-SLUGS = {g.lower().replace(" ", "-"): g for g in GROUPS}
+SLUGS = {g.lower().replace(" ", "-"): g for g in GROUPS if g != TAGS}  # those are on the Tags pages
 MENU = [{"slug": slug, "name": g, "about": ABOUT[g]} for slug, g in SLUGS.items()]
 
 # Set by connecting (the Connect page), never typed into a settings form.
 CONNECTION = ("MEALIE_URL", "MEALIE_TOKEN")
-# Rarely needed: behind "More options".
-MORE = {"MEALIE_LINK_HOME", "MIN_CONFIDENCE", "REVIEW_TAG", "AI_TIMEOUT_SECONDS", "AI_TAG", "AI_UNAVAILABLE",
-        "AI_WAIT_HOURS", "AI_CATCH_UP", "AI_DURING_DRY_RUN", "NOTIFY_GROUPING", "NOTIFY_SUMMARY_TIME",
-        "SIGNIN_TRIES", "SIGNIN_WAIT_MINUTES", "SETTLE_SECONDS", "STALE_SECONDS", "LOG_LEVEL",
+# What most people never touch: in the closed "Advanced options" box. Everything else is always in view.
+MORE = {"MEALIE_LINK_HOME", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_UNAVAILABLE", "AI_WAIT_HOURS", "AI_CATCH_UP",
+        "AI_DURING_DRY_RUN", "SIGNIN_TRIES", "SIGNIN_WAIT_MINUTES", "STALE_SECONDS", "LOG_LEVEL",
         *(f"NOTIFY_{e.upper()}" for e in NOTIFY_EVENTS)}
 
 _KEYS = re.compile(r"\b(" + "|".join(sorted(BY_KEY, key=len, reverse=True)) + r")\b")

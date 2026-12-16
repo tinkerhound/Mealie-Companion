@@ -87,7 +87,7 @@ OPTIONS: tuple[Option, ...] = (
            choices=SORTING_STATES),
 )
 _OPTION = {o.key: o for o in OPTIONS}
-_LIST_KEYS = ("categories", "keep", "remove", "never", "category_remove")
+_LIST_KEYS = ("categories", "keep", "remove", "never", "category_remove", "ask_first", "by_hand")
 _GROUP_KEYS = ("separate", "one_of")
 _MAP_KEYS = ("merge", "category_merge", "category_to_tag", "meanings")
 _KNOWN_KEYS = set(_OPTION) | set(_LIST_KEYS) | set(_GROUP_KEYS) | set(_MAP_KEYS) | {"tags", "version"}
@@ -158,6 +158,7 @@ DEFAULT_MEANINGS: dict[str, str] = {
     "Craft Soda": "a homemade soda, or a syrup to make one",
     **MEANINGS_IN[3],
 }
+OWN_GROUP = "own"  # the owner's own tags (the page "Own tags")
 HOLIDAY_GROUP = "holiday"
 CUISINE_GROUP = "cuisine"
 
@@ -256,6 +257,12 @@ def render(settings: "TagSettings") -> str:
         "# Names the AI must never use or suggest. A new name you reject is added here.",
         f"never: {_flow(settings.never)}",
         "",
+        "# The AI may suggest these, but you OK each one. Names about diets or allergies that Companion",
+        "# can't check (Nut Free, Keto) always work like this, also when they are not listed here.",
+        f"ask_first: {_flow(settings.ask_first)}",
+        "# Only you use these: Companion never adds, merges or removes them.",
+        f"by_hand: {_flow(settings.by_hand)}",
+        "",
         "# File layout version (leave as it is).",
         f"version: {settings.version}",
         "",
@@ -285,6 +292,25 @@ def name_key(name: str) -> str:
     return s
 
 
+# The diet tags diets.py checks against the ingredients.
+CHECKED_DIETS = DEFAULT_TAGS["diet"]
+_AVOIDED = (r"(?:gluten|wheat|dairy|milk|lactose|egg|nut|peanut|soy|fish|shellfish|seafood|sesame|mustard|meat|pork|"
+            r"sugar|salt|sodium|carb|alcohol)s?")
+_CLAIMS = (r"\b(?:vegan|vegetarian|pescatarian|plant[- ]based|keto\w*|paleo|whole ?30|\w*fodmap|allerg\w*|c(?:o)?eliac|"
+           r"\w*intoleran\w*|diabet\w*|halal|kosher|safe|pregnan\w*|low(?:er)?[- ](?:carb|sodium|salt|sugar|fat|calorie)s?|"
+           rf"(?:no|without)(?: added| any)? {_AVOIDED}|(?:gluten|dairy|egg|nut|meat|sugar|salt)less)\b")
+_CLAIM_NAME = re.compile(rf"free\b|{_CLAIMS}")
+_CLAIM_TEXT = re.compile(rf"\b(?:{_AVOIDED}[- ]?|\w+-)free\b|{_CLAIMS}")
+
+
+def claims_diet(name: str, meaning: str = "") -> bool:
+    """True if the name, or what its owner wrote about it, says something about a diet or an
+    allergy that Companion cannot check ("Nut Free", "Keto")."""
+    if name_key(name) in {name_key(d) for d in CHECKED_DIETS}:
+        return False
+    return bool(_CLAIM_NAME.search(name_key(name)) or _CLAIM_TEXT.search(meaning.casefold()))
+
+
 def near_duplicate(a: str, b: str) -> bool:
     return name_key(a) == name_key(b)
 
@@ -312,6 +338,8 @@ class TagSettings:
     category_merge: dict = field(default_factory=dict)  # old category -> course with the same meaning
     category_to_tag: dict = field(default_factory=dict)  # old category -> its course ("" = none); becomes a tag
     category_remove: tuple[str, ...] = ()
+    ask_first: tuple[str, ...] = ()  # the AI may suggest these; the owner OKs each one
+    by_hand: tuple[str, ...] = ()  # Companion never adds, merges or removes these
     version: int = VERSION
     max_categories: int = 2
     holidays_as_categories: bool = False
@@ -333,7 +361,7 @@ class TagSettings:
         out: list[str] = []
         seen: set[str] = set()
         for name in [n for names in self.tags.values() for n in names] + list(self.keep):
-            if name_key(name) not in seen and not self.is_blocked(name):
+            if name_key(name) not in seen and not self.is_blocked(name) and not self.is_by_hand(name):
                 seen.add(name_key(name))
                 out.append(name)
         return out
@@ -350,7 +378,7 @@ class TagSettings:
         """The clean name for ``name``: a merge target, or the list entry it nearly matches.
         None when it is not on the list (a new name) or marked for removal."""
         key = name_key(name)
-        if self.is_blocked(name):
+        if self.is_blocked(name) or self.is_by_hand(name):
             return None
         for variant, target in self.merge.items():
             if name_key(variant) == key:
@@ -388,6 +416,28 @@ class TagSettings:
         """On the 'never' list: not used, not suggested, even if a recipe already has it."""
         return any(name_key(n) == name_key(name) for n in self.never)
 
+    def is_by_hand(self, name: str) -> bool:
+        """Only people put this tag on a recipe or take it off."""
+        return any(name_key(n) == name_key(name) for n in self.by_hand)
+
+    def asks_first(self, name: str) -> bool:
+        """The AI may suggest this tag, but a person OKs it for each recipe: the owner said so, or
+        it claims something about a diet or an allergy that Companion can't check."""
+        if any(name_key(n) == name_key(name) for n in self.ask_first):
+            return True
+        if any(name_key(self.canonical(d) or d) == name_key(name) for d in CHECKED_DIETS):
+            return False
+        return claims_diet(name, self.own_meaning(name))
+
+    def own(self) -> tuple[str, ...]:
+        return tuple(self.tags.get(OWN_GROUP, ()))
+
+    def own_meaning(self, name: str) -> str:
+        """What the owner wrote about one of their own tags, else ""."""
+        if not any(name_key(n) == name_key(name) for n in self.own()):
+            return ""
+        return next((m for n, m in self.meanings.items() if name_key(n) == name_key(name)), "")
+
     def is_junk(self, name: str) -> bool:
         return any(name_key(r) == name_key(name) for r in self.remove)
 
@@ -412,6 +462,8 @@ class TagSettings:
         data["category_merge"] = dict(self.category_merge)
         data["category_to_tag"] = dict(self.category_to_tag)
         data["category_remove"] = list(self.category_remove)
+        data["ask_first"] = list(self.ask_first)
+        data["by_hand"] = list(self.by_hand)
         data["version"] = self.version
         return data
 
@@ -462,7 +514,7 @@ def parse(data: Any, path: Path = Path(TAGS_FILE)) -> TagSettings:
         values["categories"] = names("categories", data["categories"])
         if not values["categories"]:
             problems.append("categories must list at least one category")
-    for key in ("keep", "remove", "never", "category_remove"):
+    for key in ("keep", "remove", "never", "category_remove", "ask_first", "by_hand"):
         if key in data:
             values[key] = names(key, data[key])
 
@@ -539,7 +591,7 @@ def _upgrade(settings: TagSettings) -> TagSettings:
         return settings
     tags = dict(settings.tags)
     known = {name_key(n) for n in settings.vocabulary()} | {name_key(n) for n in settings.never}
-    known |= {name_key(n) for n in (*settings.remove, *settings.merge)}
+    known |= {name_key(n) for n in (*settings.remove, *settings.merge, *settings.by_hand)}
     for version in sorted(ADDED_IN):
         if version <= settings.version:
             continue

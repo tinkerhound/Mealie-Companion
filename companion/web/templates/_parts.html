@@ -2,6 +2,7 @@
 {% set paths = {
   'home': 'M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10',
   'mealie': 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+  'tags': 'M3 12V4h8l10 10-8 8L3 12zM7.5 8.5v.01',
   'settings': 'M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4M17 5v4M7 15v4M11 15v4',
   'out': 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9'} %}
 <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
@@ -38,4 +39,39 @@
 <p>© 2026 TinkerHound. Free software under the <a href="https://github.com/tinkerhound/Mealie-Companion/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0 license</a>, without any warranty.</p>
 <p><a href="https://github.com/tinkerhound/Mealie-Companion" target="_blank" rel="noopener noreferrer">Source code</a> · A separate project, not part of Mealie.</p>
 </footer>
+{% endmacro %}
+
+{# One setting: the name and its help, beside the control. #}
+{% macro field(f) %}
+<div class="f" id="{{ f.key }}">
+<div class="t">
+{% if f.kind == 'choice' %}<span class="strong" id="l-{{ f.key }}">{{ f.label }}</span>
+{% else %}<label for="i-{{ f.key }}">{{ f.label }}</label>{% endif %}
+<p class="soft sm" id="h-{{ f.key }}">{{ f.help }}</p>
+{% if f.error %}<p class="error sm" id="e-{{ f.key }}" role="alert">{{ f.error }}</p>{% endif %}
+</div>
+{% set about %}h-{{ f.key }}{% if f.error %} e-{{ f.key }}{% endif %}{% endset %}
+<div class="c">
+{% if f.kind == 'bool' %}
+<input class="sw" type="checkbox" role="switch" id="i-{{ f.key }}" name="{{ f.key }}" value="true" aria-describedby="{{ about }}"{% if f.value == 'true' %} checked{% endif %}>
+{% elif f.kind == 'choice' %}
+<div class="pick" role="radiogroup" aria-labelledby="l-{{ f.key }}" aria-describedby="{{ about }}">
+{% for c in f.choices %}<label><input type="radio" name="{{ f.key }}" value="{{ c }}"{% if f.value == c %} checked{% endif %}><span>{{ c }}</span></label>
+{% endfor %}
+</div>
+{% elif f.kind == 'secret' %}
+<input id="i-{{ f.key }}" name="{{ f.key }}" type="password" autocomplete="new-password" aria-describedby="{{ about }}" placeholder="{{ 'Saved. Type a new one to replace it' if f.saved else 'Not set' }}">
+{% if f.saved %}<label class="check"><input type="checkbox" name="remove_{{ f.key }}"> Remove the saved one</label>{% endif %}
+{% else %}
+<input id="i-{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" inputmode="{{ f.mode }}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{{ about }}"{% if f.error %} aria-invalid="true"{% endif %}>
+{% endif %}
+</div>
+</div>
+{% endmacro %}
+
+{# Work in the background: the page loads itself again until it is done. #}
+{% macro progress(job, text) %}
+<div class="card" role="status"><p class="strong">{{ text }}</p>
+{% if job.total %}<p>{{ job.done }} of {{ job.total }} recipes done.</p><progress max="{{ job.total }}" value="{{ job.done }}"></progress>{% else %}<progress></progress>{% endif %}
+<p class="soft sm">This can take a few minutes. You can leave this page and come back.</p></div>
 {% endmacro %}

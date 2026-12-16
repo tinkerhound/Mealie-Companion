@@ -378,6 +378,29 @@ class LoopTagging(unittest.TestCase):
         comp.cycle()
         self.assertEqual(len(self.ai.requests), chats)  # not asked again after its own write
 
+    def test_own_tag_that_asks_first_waits_and_the_rest_is_written(self):
+        ts.save(self.data, ts.parse({"tags": {"effort": ["Easy"], "own": ["Nut Free"]}, "version": ts.VERSION}))
+        comp = self.companion()
+        comp.cycle()
+        for tags, written in ((["Easy", "Nut Free"], ["AI enhanced", "Easy"]), (["Nut Free"], [])):
+            with self.subTest(tags=tags):
+                slug = self.fake.add_recipe("Flour Drink", ["2 cups flour"], steps=["Mix."])["slug"]
+                self.ai.replies.append(json.dumps(reply([], tags)))
+                comp.cycle()
+                recipe = self.fake.recipes[slug]
+                self.assertEqual(sorted(t["name"] for t in recipe["tags"]), written)
+                self.assertEqual(TagSuggestionStore(self.data).get(recipe["id"])["tags"], ["Nut Free"])
+                chats = len(self.ai.requests)
+                comp.cycle()
+                self.assertEqual(len(self.ai.requests), chats)  # not asked again
+                client = MealieClient(self.fake.url, TOKEN, timeout=2, retries=0)
+                apply_suggestion(client, SnapshotStore(self.data), TagSuggestionStore(self.data),
+                                 client.get_recipe(slug), ai_tag="AI enhanced")
+                self.assertIn("Nut Free", [t["name"] for t in self.fake.recipes[slug]["tags"]])
+                comp.cycle()
+                self.assertEqual(len(self.ai.requests), chats)
+                self.fake.recipes.pop(slug)
+
     def test_dry_run_and_suggest_mode_save_a_suggestion(self):
         for changes, write in (({"dry_run": True}, "direct"), ({}, "suggest")):
             with self.subTest(changes=changes, write=write):

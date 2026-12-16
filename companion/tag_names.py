@@ -62,6 +62,8 @@ def _with_name(settings: TagSettings, name: str, kind: str) -> tuple[TagSettings
     """The settings with ``name`` on the list, the list's spelling, and whether it was added."""
     if settings.is_blocked(name):
         raise NameRefused(f"{name!r} is on your never list in tags.yml; take it off there first")
+    if kind != "category" and settings.is_by_hand(name):
+        raise NameRefused(f"{name!r} is one of your own tags, and only used by hand")
     if kind == "category":
         known = settings.canonical_category(name)
         if known:

@@ -597,9 +597,13 @@ class Companion:
             mode = "suggest"
         added = ", ".join(picks.categories + picks.tags + [a["name"] for a in picks.auto])
         if mode == "suggest":
+            added = ", ".join([n for n in (added, *picks.ask) if n])
             tagging.save_suggestion(self.tag_suggestions, recipe, picks, model, now=self.now)
             self.totals["tagSuggestions"] += 1
             log.info("Tag suggestion waiting for %r (%s): see it with `tags show %s`", name, added, recipe["slug"])
+            return recipe
+        if not picks.writes:
+            self._ask_about_tags(recipe, picks, model)
             return recipe
         try:
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
@@ -623,7 +627,17 @@ class Companion:
         self.totals["tagged"] += 1
         self.state.count("tagged")
         log.info("Tagged %r: %s (undo with: undo %s)", name, added, recipe["slug"])
+        if picks.ask:
+            self._ask_about_tags(result.recipe, picks, model)
         return result.recipe
+
+    def _ask_about_tags(self, recipe: dict, picks: tagging.Picks, model: str) -> None:
+        """Tags the AI may not add by itself (Nut Free): a suggestion for the recipe as it is now."""
+        name, tags = recipe.get("name") or recipe["slug"], ", ".join(picks.ask)
+        tagging.save_suggestion(self.tag_suggestions, recipe, tagging.Picks(ask=picks.ask), model, now=self.now)
+        self.totals["tagSuggestions"] += 1
+        log.info("%s for %r needs your OK: see it with `tags show %s`", tags, name, recipe["slug"])
+        self._note("tags", name, f"{tags} for {name}: only with your OK (see it with: tags show {recipe['slug']})")
 
     def _ai_failed(self, error: str, now: datetime) -> None:
         if self.ai_down_since is None:

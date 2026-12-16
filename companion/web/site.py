@@ -7,10 +7,11 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
-from .. import TESTED_MEALIE_VERSIONS
+from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
 from .. import settings as files
+from ..ai import AiBadReply, AiClient, AiUnavailable
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
 from ..httpclient import AUTH, FORBIDDEN, HttpError, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT
 from ..log import add_secrets, get_logger
@@ -18,7 +19,11 @@ from ..mealie import MealieClient, sign_in
 from ..notify import notify_policy
 from ..options import BY_KEY, check, default
 from ..store import Busy, read_json, utc_now, write_json
+from ..tag_cleanup import plan_recipe, tidied_copy
+from ..tagsettings import TagSettings, TagSettingsError
+from . import tags_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
+from .jobs import Job, JobFailed, Jobs
 
 log = get_logger("web")
 
@@ -27,6 +32,7 @@ TOKEN_NAME = "Mealie Companion"
 TIMEOUT_S = 10  # a page should not hang longer on Mealie
 SETUP_MINUTES = 60
 SETUP_TRIES, SETUP_WAIT = 5, 15 * 60
+TRY_RECIPES = 10  # "Try it": how many of the newest recipes
 ALERT_EVERY = 3600  # at most one message an hour about wrong passwords
 
 
@@ -53,6 +59,8 @@ class Site:
         self.sessions = Sessions(clock)
         self.forms = FormTokens()
         self.limit = TryLimit(clock)
+        self.jobs = Jobs()
+        self.make_ai = AiClient.from_config  # tests put a fake here
         self.code_limit = TryLimit(clock)
         self.setup_code = new_setup_code()
         self.connected = threading.Event()  # set when setup has saved the connection
@@ -102,6 +110,120 @@ class Site:
         with self._save_lock:
             self._saved(save, explain=False)
         log.info("Settings saved on the web page: %s", ", ".join(changes))
+
+    # --- tags.yml -----------------------------------------------------------------------------
+
+    def tags(self) -> tuple[TagSettings, str]:
+        """(tags.yml, what stands for this version of it). Never makes the file. Raises Refused."""
+        mark = self._tags_mark()
+        try:
+            return tagsettings.load(self.data_dir, create=False), mark
+        except TagSettingsError as exc:
+            raise Refused("There is a mistake in tags.yml, so this page can't show it. Fix it in a text editor: "
+                          + "; ".join(exc.problems), 500) from None
+
+    def _tags_mark(self) -> str:
+        try:
+            return hashlib.sha256((self.data_dir / tagsettings.TAGS_FILE).read_bytes()).hexdigest()[:32]
+        except OSError:
+            return "none"
+
+    def save_tags(self, change: Callable[[TagSettings], TagSettings], seen: str) -> None:
+        """Change tags.yml. Raises SettingsChanged (someone else was first), TagSettingsError (every
+        problem), Refused, and what ``change`` raises."""
+        path = self.data_dir / tagsettings.TAGS_FILE
+        try:
+            with self._save_lock, tagsettings.locked(self.data_dir):
+                if self._tags_mark() != seen:
+                    raise SettingsChanged("The tags were changed somewhere else in the meantime.")
+                before = tagsettings.load(self.data_dir, create=False)
+                after = tagsettings.parse(change(before).to_data(), path)
+                if after != before:
+                    tagsettings.save(self.data_dir, after)
+                    log.info("Tags saved on the web page")
+        except Busy:
+            raise Refused("Companion is busy. Try again in a minute.", 503) from None
+        except OSError as exc:
+            log.error("Cannot save the tags: %s", exc)
+            raise Refused("Companion can't write to its data folder. The log says why.", 500) from None
+
+    def _ask_ai(self, kind: str, config: Config, work: Callable[[Job, AiClient, MealieClient], Any], **about: Any) -> None:
+        """Ask the AI in the background; the page shows how far it is."""
+        if not config.ai_on:
+            raise Refused("This needs the AI. Set it up under Settings, AI.", 409)
+        ai, client = self.make_ai(config), MealieClient(config.mealie_url, config.token)
+
+        def run(job: Job) -> Any:
+            try:
+                return work(job, ai, client)
+            except AiUnavailable:
+                raise JobFailed("The AI does not answer. Is its server running? Nothing was changed.") from None
+            except AiBadReply:
+                raise JobFailed("The AI gave an answer Companion can't use. Nothing was changed. Try again.") from None
+            except HttpError as exc:
+                raise JobFailed(self._mealie_trouble(exc)) from None
+            except TagSettingsError as exc:
+                raise JobFailed("Nothing was saved: " + "; ".join(exc.problems)) from None
+            except Busy:
+                raise JobFailed("Companion was busy, so nothing was saved. Try again in a minute.") from None
+
+        if not self.jobs.start(kind, run, **about):
+            raise Refused("The AI is still busy with another question from these pages. Try again when it is done.", 409)
+
+    def sort_tags(self, config: Config) -> None:
+        """Let the AI sort the tags and categories in Mealie again, as a proposal in tags.yml."""
+        settings, _ = self.tags()
+
+        def work(job: Job, ai: AiClient, client: MealieClient) -> dict:
+            tags, categories, recipes = client.list_tags(), client.list_categories(), list(client.iter_recipes())
+            own = (config.ai_tag, config.review_tag)
+            by_category = tag_sorting.sort_categories(ai, categories, recipes, settings)
+            by_tag = tag_sorting.sort_tags(ai, tags, recipes, settings, own_tags=own)
+            try:
+                wrote = tag_sorting.save_proposal(self.data_dir, settings, by_category, by_tag, by="web")
+            except tag_sorting.AlreadyReviewed:
+                raise JobFailed("Not saved: someone marked the sorting as right in the meantime.") from None
+            return {"wrote": wrote}
+
+        self._ask_ai("sort", config, work)
+
+    def try_tag(self, config: Config, tag: Mapping[str, str], new: bool) -> None:
+        """Which of the newest recipes would get this own tag? Asks exactly as for a new recipe.
+        Saves nothing and changes nothing in Mealie."""
+        own = (config.ai_tag, config.review_tag)
+        if tag["mode"] == tags_page.HAND:
+            raise Refused("There is nothing to try: the AI never uses a tag that is only by hand.")
+        settings = tags_page.with_own(self.tags()[0], tag, new=new, reserved=own)
+        key = tagsettings.name_key(tag["name"])
+        tidy = config.tag_cleanup != "off" and settings.cleanup_allowed
+
+        def has(names) -> bool:
+            return any(tagsettings.name_key(n) == key for n in names)
+
+        def work(job: Job, ai: AiClient, client: MealieClient) -> list[dict]:
+            wanted = list(client.iter_recipes())[-TRY_RECIPES:][::-1]
+            job.total, out = len(wanted), []
+            for r in wanted:
+                recipe = client.get_recipe(r["id"])
+                row = {"name": recipe["name"], "slug": recipe["slug"], "would": False, "word": "No", "why": ""}
+                out.append(row)
+                if has(t.get("name") or "" for t in recipe.get("tags") or []):
+                    row["word"] = "Has it already"
+                else:
+                    if tidy:
+                        recipe = tidied_copy(recipe, plan_recipe(recipe, settings, own_tags=own))
+                    try:
+                        picks, _ = tagging.make_picks(ai, recipe, settings, own_tags=own)
+                    except AiBadReply:
+                        row["word"] = "No usable answer"
+                    else:
+                        row["would"] = has(picks.tags + picks.ask)
+                        row["word"] = "Yes" if row["would"] else "No"
+                        row["why"] = next((d.split(": ", 1)[1] for d in picks.dropped if has([d.split(": ", 1)[0]])), "")
+                job.done += 1
+            return out
+
+        self._ask_ai("try", config, work, tag=dict(tag), new=new)
 
     # --- the Mealie connection --------------------------------------------------------------
 

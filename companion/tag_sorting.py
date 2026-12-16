@@ -21,11 +21,14 @@ Rules the checks enforce, whatever the AI says:
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Iterable
 
 from .ai import AiClient
+from .history import TAGS_SORTED, ActivityLog
 from .log import get_logger
-from .tagsettings import TagSettings, name_key
+from .store import read_json, utc_now, write_json
+from .tagsettings import TAGS_FILE, TagSettings, load, locked, name_key, parse, save
 
 log = get_logger("tags")
 
@@ -148,7 +151,7 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
         name = tag["name"]
         key = name_key(name)
         count = int(tag.get("recipeCount") or 0)
-        if key in own or settings.is_blocked(name):
+        if key in own or settings.is_blocked(name) or settings.is_by_hand(name):
             result.skipped.append(name)
         elif key in vocab:
             if vocab[key] == name:
@@ -276,7 +279,7 @@ def describe(result: SortResult) -> list[str]:
     if result.clean:
         lines.append(f"Already on the word list: {', '.join(result.clean)}")
     if result.skipped:
-        lines.append(f"Not sorted (Companion's own or on your never list): {', '.join(result.skipped)}")
+        lines.append(f"Not sorted (Companion's own, only by hand, or on your never list): {', '.join(result.skipped)}")
     if not result.decisions and not result.left_alone:
         lines.append("Nothing to sort: every tag is already a clean name.")
     return lines
@@ -428,3 +431,47 @@ def describe_categories(result: SortResult) -> list[str]:
     if not result.decisions and not result.left_alone and not result.clean:
         lines.append("No categories in Mealie yet.")
     return lines
+
+
+# --- saving ------------------------------------------------------------------------------------
+
+NOTES_FILE = "tag-sorting.json"  # why the AI sorted each name as it did, for the review on the web page
+
+
+class AlreadyReviewed(Exception):
+    """The owner marked the sorting as reviewed while the AI was working."""
+
+
+def save_proposal(data_dir: Path, before: TagSettings, cat_result: SortResult, result: SortResult, *, by: str) -> bool:
+    """Write both results into tags.yml as a proposal. ``before``: the settings the AI was asked
+    with. False if there is nothing to write. Raises AlreadyReviewed, TagSettingsError."""
+    if not result.decisions and not cat_result.decisions:
+        return False
+    with locked(data_dir):
+        # Read again: the AI took a while, and the owner may have edited the file since.
+        latest = load(data_dir)
+        if latest.sorting == "reviewed" and before.sorting != "reviewed":
+            raise AlreadyReviewed()
+        new = apply_categories(apply_to_settings(latest, result), cat_result)
+        parse(new.to_data(), Path(data_dir) / TAGS_FILE)  # the same checks as when the file is read
+        save(data_dir, new)
+    write_json(Path(data_dir) / NOTES_FILE, {
+        "at": utc_now().isoformat(), "model": result.model or cat_result.model,
+        "tags": {d.name: {"why": d.why, "recipes": d.recipes} for d in result.decisions},
+        "categories": {d.name: {"why": d.why, "recipes": d.recipes} for d in cat_result.decisions},
+        "leftAlone": [{"name": d.name, "why": d.why} for d in cat_result.left_alone + result.left_alone]})
+    ActivityLog(data_dir).add(TAGS_SORTED, by=by, model=result.model,
+                              keep=len(result.of(KEEP)), merge=len(result.of(MERGE)),
+                              remove=len(result.of(REMOVE)), leftAlone=len(result.left_alone),
+                              categoriesMerge=len(cat_result.of(MERGE)), categoriesToTag=len(cat_result.of(TO_TAG)),
+                              categoriesKeep=len(cat_result.of(KEEP)), categoriesRemove=len(cat_result.of(REMOVE)))
+    return True
+
+
+def sorting_notes(data_dir: Path) -> dict:
+    """What ``save_proposal`` noted; empty if there is nothing usable."""
+    try:
+        notes = read_json(Path(data_dir) / NOTES_FILE)
+    except (OSError, ValueError):
+        return {}
+    return notes if isinstance(notes, dict) else {}

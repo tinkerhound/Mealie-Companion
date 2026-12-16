@@ -102,6 +102,12 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   - Settings: every option of `settings.yml` in groups, with a short explanation. Mistakes are shown at the
     field and save nothing; keys and tokens can be replaced but are never shown; turning the dry run off asks first.
     The Mealie address can be changed by connecting again.
+    What most people need is always in view; the rest is in a closed box "Advanced options".
+  - Tags: the tag options, the tag list (switch tags off), your own tags, and the check of how the AI sorted the
+    tags already in Mealie, which can be started there too.
+  - Own tags: explain in your own words when a tag fits. The AI adds it, asks first, or leaves it to you
+    (`ask_first` and `by_hand` in `tags.yml`). "Try it" shows which recent recipes would get it. A tag about a diet or
+    an allergy that Companion can't check (Nut Free, Keto) always waits for your OK, however it got on the list.
   - Links to Mealie: its public address, its home address, or by where you are (`MEALIE_LINK_USE`).
   - A side menu with your name at the bottom: light, dark or automatic colours (kept per browser) and Sign out.
   - Small, quick animations for menus, buttons and page changes; none if your device asks for less motion.

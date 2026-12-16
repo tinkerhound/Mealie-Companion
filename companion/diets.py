@@ -227,7 +227,8 @@ def diet_problem(tag: str, recipe: dict, settings: TagSettings) -> str:
     key = name_key(tag)
     diet = next((d for d in DIETS if key in (name_key(d.name), name_key(settings.canonical(d.name) or d.name))), None)
     if diet is None:
-        return "Companion can't check this diet" if re.search(r"\bfree$", key) else ""
+        # On the list: a person OKs it for each recipe (TagSettings.asks_first). A new name: no.
+        return "Companion can't check this diet" if re.search(r"\bfree$", key) and not settings.canonical(tag) else ""
     lines = [line for line in (ingredient_line(i) for i in recipe.get("recipeIngredient") or [])
              if line and not line.startswith("[")]
     if not lines:

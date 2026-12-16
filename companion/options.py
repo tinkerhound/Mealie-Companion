@@ -131,9 +131,9 @@ OPTIONS: tuple[Option, ...] = (
            "Ask the AI for clearer steps for each new recipe. You approve each one. Needs the AI."),
 
     Option("AI_TAGS", TAGS, "bool", False, "AI tags",
-           "Give new recipes a category and tags from the list in tags.yml. Needs the AI."),
+           "Give new recipes a category and tags from the tag list. Needs the AI."),
     Option("TAG_CLEANUP", TAGS, "choice", "approve", "Tidy tags",
-           "After you reviewed the sorting in tags.yml: off; recipes = take junk and double tags off recipes; "
+           "After you checked the list of existing tags: off; recipes = take junk and double tags off recipes; "
            "approve = also ask you before deleting unused ones; auto = also delete unused ones without asking.",
            choices=TAG_CLEANUP_MODES),
 

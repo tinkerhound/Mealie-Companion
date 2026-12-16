@@ -1,0 +1,60 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}{{ title }} · Tags{% endblock %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5;url={{ here }}">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('tags') }}">Tags</a></p>{% endblock %}
+{% macro sort_button(text, kind) %}
+<form method="post" action="{{ here }}">{{ parts.token() }}<button class="b {{ kind }}" name="do" value="sort">{{ text }}</button></form>
+{% endmacro %}
+{% block content %}
+<p class="soft">{{ about }}</p>
+{% if saved %}<p class="good" role="status">Saved.</p>{% endif %}
+{{ parts.problem(problem) }}
+{% if job and job.running %}
+{{ parts.progress(job, 'The AI is sorting your tags and categories') }}
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and not job.result.wrote %}<p class="good" role="status">Nothing to sort: every tag already has a clean name.</p>{% endif %}
+{% if state == 'not-sorted' %}
+<div class="card"><h2>Not sorted yet</h2>
+<p>The AI can look at the tags and categories already in Mealie, and propose what to keep, merge (Drinks into Drink) and take off (junk from websites). It only makes a list: you check it here first.</p>
+{% if ai_on %}{{ sort_button('Sort my tags', 'p') }}{% else %}<p>This needs the AI. <a href="{{ url_for('settings_group', slug='ai') }}">Set up the AI</a></p>{% endif %}
+</div>
+{% else %}
+<div class="card">
+{% if state == 'proposed' %}<h2>Please check this list</h2>
+<p>This is the AI's proposal. Nothing happens until you press <span class="strong">This is right, use it</span> at the bottom.</p>
+{% else %}<h2>You checked this list</h2>
+<p>{% if not ai_tags %}Nothing happens yet: “AI tags” is off.{% elif cleanup == 'off' %}Nothing happens: “Tidy tags” is off.{% elif dry_run %}Nothing changes yet: the dry run is on.{% else %}Companion tidies each new recipe with it.{% endif %} <a href="{{ url_for('tags_options') }}">Open the options</a></p>{% endif %}
+</div>
+{% endif %}
+{% if sections %}
+<form method="post" data-settings action="{{ here }}">{{ parts.token() }}
+<input type="hidden" name="seen_tags" value="{{ seen_tags }}">
+<datalist id="tag-names">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>
+<datalist id="category-names">{% for n in courses %}<option value="{{ n }}">{% endfor %}</datalist>
+{% for s in sections %}
+<details class="card sort"{% if not s.closed %} open{% endif %}><summary><h2>{{ s.title }}</h2><span class="pill">{{ s.rows | length }}</span></summary>
+{% for r in s.rows %}
+<div class="f"><div class="t"><span class="strong" id="{{ r.id }}">{{ r.name }}</span>{% if r.kind == 'category' %} <span class="pill">Category</span>{% endif %}
+<p class="soft sm">{% if r.recipes is number %}{{ r.recipes }} recipe{{ '' if r.recipes == 1 else 's' }}{% endif %}{% if r.why %}{{ '. ' if r.recipes is number }}{{ r.why[:1] | upper }}{{ r.why[1:] }}{% endif %}</p>
+{% if r.error %}<p class="error sm" role="alert">{{ r.error }}</p>{% endif %}</div>
+<div class="c"><div class="pick" role="radiogroup" aria-labelledby="{{ r.id }}">
+{% for value, word in r.choices %}<label><input type="radio" name="{{ r.id }}.do" value="{{ value }}"{% if r.do == value %} checked{% endif %}><span>{{ word }}</span></label>
+{% endfor %}
+</div>
+<input class="into" name="{{ r.id }}.into" value="{{ r.into }}" list="{{ r.kind }}-names" autocomplete="off" aria-label="{{ 'Category for the recipes of' if r.kind == 'category' else 'Name to merge into, for' }} {{ r.name }}" placeholder="{{ 'Category' if r.kind == 'category' else 'Into which tag?' }}"></div></div>
+{% endfor %}
+</details>
+{% endfor %}
+{% if left %}<details class="adv"><summary><span class="strong">Not sorted by the AI</span><span class="pill">{{ left | length }}</span></summary>
+{% for d in left %}<div class="f"><div class="t"><span class="strong">{{ d.name }}</span><p class="soft sm">{{ d.why }}</p></div></div>{% endfor %}</details>{% endif %}
+<div class="save stay card"><span class="soft sm" data-unsaved role="status"></span>
+{% if state == 'proposed' %}<button class="b" name="do" value="save">Save for later</button><button class="b p" name="do" value="reviewed">This is right, use it</button>
+{% else %}<button class="b p" name="do" value="save">Save</button>{% endif %}</div>
+</form>
+{% endif %}
+{% if state != 'not-sorted' and ai_on %}<div class="card"><h2>Sort again</h2>
+<p>For tags that came later. The AI's new answers replace what you see here, and tidying waits until you have checked the list again.</p>
+{{ sort_button('Sort again', '') }}</div>{% endif %}
+{% endif %}
+{% endblock %}
