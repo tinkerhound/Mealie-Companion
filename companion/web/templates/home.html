@@ -1,4 +1,5 @@
 {% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
 {% block content %}
 {% if connected %}<p class="good" role="status">Connected again. Companion uses it at its next check.</p>{% endif %}
 <div class="big {{ head.tone }}"><img src="{{ asset('icon.svg') }}" alt=""><div><h2>{{ head.title }}</h2><p>{{ head.text }}</p></div></div>
@@ -12,7 +13,7 @@
 <div class="card row"><div class="grow"><span class="pill bad">Problem</span> Mealie does not accept Companion's token any more, so nothing happens until you connect it again.</div><a class="b p" href="{{ url_for('connect') }}">Connect again</a></div>
 {% endif %}
 {% if dry_run %}
-<div class="card tint"><span class="strong">Dry run is on.</span> Companion only shows what it would do. To turn it off, set <code>DRY_RUN: false</code> in <code>settings.yml</code>.</div>
+<div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Companion only shows what it would do.</div><a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a></div>
 {% endif %}
 <div class="stat">
 {% for c in cards %}<div class="card"><h3>{{ c.title }}</h3><span class="pill {{ c.tone }}">{{ c.word }}</span>{% if c.note %} <span class="soft sm">{{ c.note }}</span>{% endif %}</div>
@@ -34,7 +35,7 @@
 <h2>Latest changes</h2>
 {% if changes %}
 <div class="card list">
-{% for c in changes %}<div class="row"><div class="grow"><div class="strong">{% if c.link %}<a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</div>{% if c.what %}<div class="sm">{{ c.what }}</div>{% endif %}<div class="soft sm">{{ c.at }}</div></div>{% if c.state %}<span class="pill">{{ c.state }}</span>{% endif %}</div>
+{% for c in changes %}<div class="row"><div class="grow"><div class="strong">{% if c.link %}<a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</div>{% if c.what %}<div class="sm">{{ c.what }}</div>{% endif %}<div class="soft sm">{{ c.at }}</div></div>{{ parts.bubbles(c) }}</div>
 {% endfor %}
 </div>
 {% else %}

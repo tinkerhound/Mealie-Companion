@@ -76,14 +76,15 @@ use the files and commands below.
 - A restart signs everyone out. `WEB_PORT=off` in Docker turns the page off.
 
 **Through a reverse proxy (beta, not tested yet):** never forward the port itself to the internet, because
-passwords would travel unencrypted. Use a subdomain of its own with https, and set in
-`settings.yml`:
+passwords would travel unencrypted. Use a subdomain of its own with https, and set these on the
+Settings page (or in `settings.yml`):
 
 | Setting | Example | Why |
 |---|---|---|
 | `PUBLIC_ADDRESS` | `https://companion.example.com` | Companion refuses names it does not know |
 | `TRUSTED_PROXY` | `172.18.0.5` or `172.18.0.0/16` | the proxy's address, so Companion sees the real visitor |
-| `MEALIE_LINK` | `https://recipes.example.com` | where the links to Mealie go |
+| `MEALIE_LINK` | `https://recipes.example.com` | Mealie's public address, for the links to Mealie |
+| `MEALIE_LINK_USE` | `public`, `home` or `auto` | which address those links open; `auto` = home address on your home network, otherwise the public one |
 
 The proxy must pass on the `Host` header and set `X-Forwarded-For` and `X-Forwarded-Proto`. The
 first setup only works from your home network. For fail2ban and the like, each failed sign-in is

@@ -98,6 +98,8 @@ class Change:
     undo_next: bool  # True for the change ``undo <slug>`` would revert now
     detail: str = ""  # tags and categories put on or taken off: "+Main, -Coal"
     undoes: str = ""  # for an undo: the feature it took back
+    added: tuple[str, ...] = ()  # the same names as in ``detail``, as lists for the web page
+    removed: tuple[str, ...] = ()
 
     def to_data(self) -> dict:
         return dict(self.__dict__)
@@ -135,10 +137,11 @@ def recipe_changes(data_dir: Path, limit: int | None = 100) -> list[Change]:
 
 def _change(path: Path, snap: dict, undo_next: bool = False) -> Change:
     folder = path.parent.name
+    detail, added, removed = _tag_changes(snap)
     return Change(id=f"{folder}/{path.name}", at=_stamp(path.name), recipe_id=snap.get("recipeId", folder),
                   slug=snap.get("slug", ""), name=snap.get("name") or "", feature=snap.get("feature", ""),
-                  status=snap.get("status", ""), undo_next=undo_next, detail=_tag_changes(snap),
-                  undoes=_feature_of(snap.get("undoes") or ""))
+                  status=snap.get("status", ""), undo_next=undo_next, detail=detail,
+                  undoes=_feature_of(snap.get("undoes") or ""), added=added, removed=removed)
 
 
 def latest_changes(data_dir: Path, limit: int, *, since: datetime | None = None) -> list[Change]:
@@ -174,16 +177,23 @@ def _feature_of(file_name: str) -> str:
     return file_name.removesuffix(".json").rsplit("-", 1)[-1] if file_name else ""
 
 
-def _tag_changes(snap: dict) -> str:
-    """Categories and tags a change put on (+) or took off (-)."""
+def _tag_changes(snap: dict) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+    """Categories and tags a change put on or took off: ("+Main, -Coal", ("Main",), ("Coal",)).
+
+    A name on both lists (a category that became a tag) says which is which in the lists."""
     old, sent = snap.get("old") or {}, snap.get("sent") or {}
-    out = []
-    for key in ("recipeCategory", "tags"):
+    out, added, removed = [], [], []
+    for key, kind in (("recipeCategory", "category"), ("tags", "tag")):
         if key not in sent:
             continue
         before, after = ([x.get("name") or "?" for x in side.get(key) or []] for side in (old, sent))
-        out += [f"+{n}" for n in after if n not in before] + [f"-{n}" for n in before if n not in after]
-    return ", ".join(out)
+        on, off = [n for n in after if n not in before], [n for n in before if n not in after]
+        out += [f"+{n}" for n in on] + [f"-{n}" for n in off]
+        added += [(n, kind) for n in on]
+        removed += [(n, kind) for n in off]
+    both = {n for n, _ in added} & {n for n, _ in removed}
+    on, off = (tuple(f"{n} ({kind})" if n in both else n for n, kind in side) for side in (added, removed))
+    return ", ".join(out), on, off
 
 
 # --- in words, for the history command ------------------------------------------------------

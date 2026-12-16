@@ -2,10 +2,17 @@
 {% set paths = {
   'home': 'M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10',
   'mealie': 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
-  'menu': 'M4 6h16M4 12h16M4 18h16',
+  'settings': 'M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4M17 5v4M7 15v4M11 15v4',
   'out': 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9'} %}
 <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
 {% endmacro %}
+
+{# What a change put on and took off, and its state. Always the word, never only the colour. #}
+{% macro bubbles(c) %}{% if c.added or c.removed or c.state %}<div class="bubbles">
+{% if c.added %}<span class="pill ok">Added: {{ c.added }}</span>{% endif %}
+{% if c.removed %}<span class="pill bad">Removed: {{ c.removed }}</span>{% endif %}
+{% if c.state %}<span class="pill">{{ c.state }}</span>{% endif %}
+</div>{% endif %}{% endmacro %}
 
 {% macro token() %}<input type="hidden" name="form_token" value="{{ form_token }}">{% endmacro %}
 

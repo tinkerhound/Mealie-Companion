@@ -1,6 +1,7 @@
 """The web page against the fake Mealie: first start, sign-in, Home, connect again."""
 
 import contextlib
+import html
 import io
 import json
 import re
@@ -10,19 +11,22 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 from companion import __main__ as main_mod
-from companion.config import NotSetUp, copy_docker_values, load_config, load_saved
+from companion.config import NotSetUp, copy_docker_values, load_config, load_saved, save_changes
 from companion.history import TAG_DELETED, ActivityLog
 from companion.log import get_logger
+from companion.options import BY_KEY, OPTIONS
 from companion.state import acquire_lock, iso
 from companion.store import WRITTEN, SnapshotStore, write_json
 from companion.waiting import TagQueue
 from companion.web import start_web, web_port
 from companion.web.app import FORM_COOKIE, SESSION_COOKIE, create_app
+from companion.web.settings_page import MORE, SLUGS
 from companion.web.site import Site
 from tests.fake_mealie import TOKEN, FakeMealie
 from tests.test_web_guard import Clock
@@ -414,26 +418,23 @@ class ProtectionTests(WebTest):
             self.assertNotRegex(text, r"<script(?! src=\"\{\{ asset\()|<style|\sstyle=|\son\w+=|src=\"http", file.name)
         self.assertNotRegex((folder / "static" / "style.css").read_text(), r"@import|url\(")
 
-    def test_appearance_and_menu_are_kept_in_the_browser(self):
+    def test_appearance_is_kept_in_the_browser(self):
         self.connected()
         b = self.signed_in()
         self.assertNotIn("data-theme", b.get("/").text)
-        r = b.post("/view", {"theme": "dark", "back": "connect"}, page="/")
-        self.assertEqual((r.status_code, r.headers["Location"]), (303, "/connect"))
-        b.post("/view", {"menu": "slim"}, page="/")
+        r = b.post("/view", {"theme": "dark", "back": "/settings/ai"}, page="/")
+        self.assertEqual((r.status_code, r.headers["Location"]), (303, "/settings/ai"))
         text = b.get("/").text
         self.assertIn('data-theme="dark"', text)
-        self.assertIn('class="slim"', text)
         b.post("/sign-out", {}, page="/")
         self.assertIn('data-theme="dark"', b.get("/sign-in").text)  # also when signed out
         self.assertEqual(self.signed_in().get("/").text.count("data-theme"), 0)  # another browser
         r = b.sign_in("alex")
-        for bad in ({"theme": "<script>"}, {"menu": "x"}):
+        for bad in ({"theme": "<script>"}, {"menu": "slim"}):
             r = b.post("/view", {**bad, "back": "//evil.example"}, page="/")
             self.assertEqual((r.headers["Location"], r.headers.getlist("Set-Cookie")), ("/", []))
-        b.post("/view", {"theme": "auto", "menu": "full"}, page="/")
+        b.post("/view", {"theme": "auto"}, page="/")
         self.assertNotIn("data-theme", b.get("/").text)
-        self.assertNotIn('class="slim"', b.get("/").text)
 
     def test_license_and_source_on_every_page(self):
         self.connected()
@@ -506,6 +507,23 @@ class HomeTests(WebTest):
         self.assertIn("Failed, nothing changed", page)
         self.assertIn("Connected", page)
         self.assertNotIn("Dry run is on", page)
+
+    def test_added_and_removed_bubbles(self):
+        self.status()
+        tags = {"old": {"tags": [{"name": "Coal"}, {"name": "<b>Old</b>"}]}, "sent": {"tags": [{"name": "Main"}]}}
+        self.snapshot("r1", "Lemon Orzo", NOW, "tags", status="undone", **tags)
+        page = self.home()
+        self.assertIn('<span class="pill ok">Added: Main</span>', page)
+        self.assertIn('<span class="pill bad">Removed: Coal, &lt;b&gt;Old&lt;/b&gt;</span>', page)
+        self.assertIn('<span class="pill">Undone since</span>', page)
+        self.assertNotIn("+Main", page)
+
+    def test_failed_change_has_no_bubbles(self):
+        self.status()
+        self.snapshot("r1", "Lemon Orzo", NOW, "tags", status="failed", sent={"tags": [{"name": "Main"}]})
+        page = self.home()
+        self.assertIn("Failed, nothing changed", page)
+        self.assertNotIn("Added:", page)
 
     def test_own_mealie_link(self):
         self.status()
@@ -601,6 +619,169 @@ class ConnectAgainTests(HomeTests):
 
 for _name in [n for n in dir(HomeTests) if n.startswith("test_")]:
     setattr(ConnectAgainTests, _name, None)
+
+
+class SettingsTests(WebTest):
+    def form(self, b, slug, **changes):
+        """The form as a browser sends it, with some fields changed (None: switched off)."""
+        text = b.get(f"/settings/{slug}").text
+        data = {}
+        for tag in re.findall(r"<input[^>]*>", text[text.index("data-settings"):]):
+            a = dict(re.findall(r'(\w+)="([^"]*)"', tag))
+            if a.get("type") in ("radio", "checkbox") and not re.search(r"\schecked>", tag):
+                continue
+            if "name" in a:
+                data[a["name"]] = html.unescape(a.get("value", "on" if a.get("type") == "checkbox" else ""))
+        data.update(changes)
+        return {k: v for k, v in data.items() if v is not None}
+
+    def save(self, b, slug, **changes):
+        return b.raw_post(f"/settings/{slug}", self.form(b, slug, **changes))
+
+    def test_every_option_is_on_one_page(self):
+        self.connected()
+        b = self.signed_in()
+        shown = []
+        for slug in SLUGS:
+            text = b.get(f"/settings/{slug}").text
+            shown += re.findall(r'<div class="f" id="(\w+)"', text)
+            self.assertIn('aria-current="page"', text)
+            self.assertEqual(b.raw_post(f"/settings/{slug}", self.form(b, slug)).headers["Location"], f"/settings/{slug}")
+            self.assertIn(f'href="/settings/{slug}"', b.get("/settings").text)
+        self.assertCountEqual(shown, [o.key for o in OPTIONS if o.key not in ("MEALIE_URL", "MEALIE_TOKEN")])
+        self.assertEqual(b.get("/settings/nothing").status_code, 404)
+        self.assertLessEqual(MORE, set(BY_KEY))
+
+    def test_only_admins(self):
+        self.connected()
+        for path in ("/settings", "/settings/ai"):
+            self.assertEqual(self.signed_in("robin").get(path).status_code, 403)
+            self.assertEqual(self.browser().get(path).headers["Location"], "/sign-in")
+
+    def test_save(self):
+        self.connected(POLL_SECONDS="77")
+        b = self.signed_in()
+        r = self.save(b, "parsing", PARSER="brute", CREATE_FOODS="true", REVIEW_TAG="")
+        self.assertEqual((r.status_code, r.headers["Location"]), (303, "/settings/parsing?saved=1"))
+        c = load_saved(self.data)
+        self.assertEqual((c.parser, c.create_foods, c.review_tag, c.poll_seconds), ("brute", True, "", 77))
+        self.assertIn("Saved.", b.get("/settings/parsing?saved=1").text)
+        self.save(b, "parsing", CREATE_FOODS=None)
+        self.assertFalse(load_saved(self.data).create_foods)
+
+    def test_mistakes_stay_in_the_form_and_save_nothing(self):
+        self.connected()
+        b = self.signed_in()
+        r = self.save(b, "parsing", MIN_CONFIDENCE="<b>7", PARSER="brute")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("&lt;b&gt;7", r.text)
+        self.assertIn('id="e-MIN_CONFIDENCE"', r.text)
+        self.assertIn("\u201cLowest confidence\u201d must be a number", r.text)
+        self.assertIn("<details open>", r.text)
+        self.assertEqual(load_saved(self.data).parser, "nlp")
+
+    def test_only_this_group_can_be_changed(self):
+        self.connected()
+        b = self.signed_in()
+        self.save(b, "parsing", PARSER="brute", LOG_LEVEL="DEBUG", MEALIE_URL="http://evil.example")
+        c = load_saved(self.data)
+        self.assertEqual((c.parser, c.log_level, c.mealie_url), ("brute", "INFO", self.fake.url))
+
+    def test_secrets_are_never_shown(self):
+        self.connected(AI_BASE_URL="http://ai.test/v1", AI_MODEL="m", AI_API_KEY="old-ai-key-123")
+        b = self.signed_in()
+        for slug in SLUGS:
+            text = b.get(f"/settings/{slug}").text
+            self.assertNotIn("old-ai-key-123", text)
+            self.assertNotIn(TOKEN, text)
+        self.save(b, "ai", AI_MODEL="m2")
+        self.assertEqual(load_saved(self.data).ai_api_key, "old-ai-key-123")
+        r = self.save(b, "ai", AI_BASE_URL="http://other.test/v1")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("\u201cAI key\u201d must be entered again", r.text)
+        r = self.save(b, "ai", AI_API_KEY="new-ai-key-456", AI_TIMEOUT_SECONDS="x")
+        self.assertNotIn("new-ai-key-456", r.text)
+        self.save(b, "ai", AI_BASE_URL="http://other.test/v1", AI_API_KEY="new-ai-key-456")
+        self.assertEqual(load_saved(self.data).ai_api_key, "new-ai-key-456")
+        self.save(b, "ai", remove_AI_API_KEY="on")
+        self.assertEqual(load_saved(self.data).ai_api_key, "")
+        self.assertNotIn("ai-key", self.logs.getvalue())
+
+    def test_changed_somewhere_else(self):
+        self.connected()
+        b = self.signed_in()
+        data = self.form(b, "parsing", PARSER="brute")
+        save_changes(self.data, {"RANGES": "low"})
+        r = b.raw_post("/settings/parsing", data)
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("changed somewhere else", r.text)
+        self.assertEqual((load_saved(self.data).parser, load_saved(self.data).ranges), ("nlp", "low"))
+        self.assertEqual(self.save(b, "parsing", PARSER="brute").status_code, 303)
+
+    def test_turning_the_dry_run_off_asks_first(self):
+        self.connected(DRY_RUN="true")
+        b = self.signed_in()
+        self.assertIn('href="/settings/running#DRY_RUN"', b.get("/").text)
+        r = self.save(b, "running", DRY_RUN=None, POLL_SECONDS="60")
+        self.assertIn("Turn the dry run off?", r.text)
+        self.assertIn('value="60"', r.text)
+        self.assertTrue(load_saved(self.data).dry_run)
+        self.assertEqual(self.save(b, "running", DRY_RUN=None, confirm="yes").status_code, 303)
+        self.assertFalse(load_saved(self.data).dry_run)
+        self.assertEqual(self.save(b, "running", DRY_RUN="true").status_code, 303)  # on needs no question
+
+    def test_public_address_cannot_lock_you_out(self):
+        self.connected(PUBLIC_ADDRESS="https://companion.example.test")
+        b = self.browser(base="https://companion.example.test")
+        b.sign_in("alex")
+        r = self.save(b, "web-page", PUBLIC_ADDRESS="https://other.example.test")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("lock you out", r.text)
+        self.assertEqual(self.save(self.signed_in(), "web-page", PUBLIC_ADDRESS="").status_code, 303)
+
+    def test_forms_need_their_token(self):
+        self.connected()
+        b = self.signed_in()
+        self.assertEqual(b.raw_post("/settings/parsing", {"PARSER": "brute"}).status_code, 400)
+        self.assertEqual(load_saved(self.data).parser, "nlp")
+
+    def test_mealie_at_another_address(self):
+        self.connected(POLL_SECONDS="77")
+        b = self.signed_in()
+        self.assertIn(self.fake.url, b.get("/settings/mealie").text)
+        other = self.fake.url.replace("127.0.0.1", "localhost")
+        self.assertNotEqual(other, self.fake.url)
+        login = {"name": "companion", "password": "bot-password"}
+        self.assertEqual(b.post("/connect", {**login, "url": "ftp://x"}).status_code, 400)
+        self.assertEqual(load_saved(self.data).mealie_url, self.fake.url)
+        self.assertEqual(b.post("/connect", {**login, "url": other}).status_code, 303)
+        c = load_saved(self.data)
+        self.assertEqual((c.mealie_url, c.poll_seconds), (other, 77))
+        self.assertIn(c.token, self.fake.tokens)
+
+    def test_links_to_mealie(self):
+        public, home = "https://recipes.example.test", "http://10.0.0.2:9925"
+        site = self.connected()
+        c = load_saved(self.data)
+        for use, link, link_home, at_home, want in (
+                ("public", public, "", True, public), ("public", "", "", False, c.mealie_url),
+                ("public", "", home, False, home), ("home", public, home, False, home),
+                ("home", public, "", False, c.mealie_url), ("auto", public, home, True, home),
+                ("auto", public, home, False, public), ("auto", "", "", False, c.mealie_url)):
+            config = replace(c, mealie_link_use=use, mealie_link=link, mealie_link_home=link_home)
+            self.assertEqual(site.mealie_link(config, at_home), want, (use, link, link_home, at_home))
+
+    def test_automatic_link_by_visitor(self):
+        self.connected(MEALIE_LINK="https://recipes.example.test", MEALIE_LINK_USE="auto", TRUSTED_PROXY="172.18.0.5",
+                       PUBLIC_ADDRESS="https://companion.example.test")
+        link = 'href="https://recipes.example.test"'
+        self.assertNotIn(link, self.signed_in().get("/").text)
+        b = self.browser("172.18.0.5", "https://companion.example.test")
+        away = {"X-Forwarded-For": "8.8.8.8", "X-Forwarded-Proto": "https"}
+        b.sign_in("alex", **away)
+        self.assertIn(link, b.get("/", **away).text)
+        self.assertNotIn(link, b.get("/", **{**away, "X-Forwarded-For": "10.0.0.50"}).text)
+        self.assertIn(link, b.get("/").text)  # the proxy does not say who: count as away
 
 
 class ServiceTests(WebTest):

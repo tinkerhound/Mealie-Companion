@@ -1,0 +1,56 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro field(f) %}
+<div class="f" id="{{ f.key }}">
+<div class="t">
+{% if f.kind == 'choice' %}<span class="strong" id="l-{{ f.key }}">{{ f.label }}</span>
+{% else %}<label for="i-{{ f.key }}">{{ f.label }}</label>{% endif %}
+<p class="soft sm" id="h-{{ f.key }}">{{ f.help }}</p>
+{% if f.error %}<p class="error sm" id="e-{{ f.key }}" role="alert">{{ f.error }}</p>{% endif %}
+</div>
+{% set about %}h-{{ f.key }}{% if f.error %} e-{{ f.key }}{% endif %}{% endset %}
+<div class="c">
+{% if f.kind == 'bool' %}
+<input class="sw" type="checkbox" role="switch" id="i-{{ f.key }}" name="{{ f.key }}" value="true" aria-describedby="{{ about }}"{% if f.value == 'true' %} checked{% endif %}>
+{% elif f.kind == 'choice' %}
+<div class="pick" role="radiogroup" aria-labelledby="l-{{ f.key }}" aria-describedby="{{ about }}">
+{% for c in f.choices %}<label><input type="radio" name="{{ f.key }}" value="{{ c }}"{% if f.value == c %} checked{% endif %}><span>{{ c }}</span></label>
+{% endfor %}
+</div>
+{% elif f.kind == 'secret' %}
+<input id="i-{{ f.key }}" name="{{ f.key }}" type="password" autocomplete="new-password" aria-describedby="{{ about }}" placeholder="{{ 'Saved. Type a new one to replace it' if f.saved else 'Not set' }}">
+{% if f.saved %}<label class="check"><input type="checkbox" name="remove_{{ f.key }}"> Remove the saved one</label>{% endif %}
+{% else %}
+<input id="i-{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" inputmode="{{ f.mode }}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{{ about }}"{% if f.error %} aria-invalid="true"{% endif %}>
+{% endif %}
+</div>
+</div>
+{% endmacro %}
+{% block content %}
+<p class="phone"><a href="{{ url_for('settings') }}">All settings</a></p>
+{% if saved %}<p class="good" role="status">Saved. Companion uses it at its next check.</p>{% endif %}
+{% for text in problems %}{{ parts.problem(text) }}{% endfor %}
+<form class="card" method="post" data-settings action="{{ url_for('settings_group', slug=slug) }}">{{ parts.token() }}
+<input type="hidden" name="seen" value="{{ seen }}">
+<h2>{{ group }}</h2>
+<p class="soft">{{ about }}</p>
+{% if mealie_url %}
+<div class="f"><div class="t"><span class="strong">Mealie address</span><p class="soft sm">Where Companion reaches Mealie. Another address means signing in there again.</p></div>
+<div class="c"><span>{{ mealie_url }}</span><a class="b" href="{{ url_for('connect') }}">Change or connect again</a></div></div>
+{% endif %}
+{% for f in fields if not f.more %}{{ field(f) }}{% endfor %}
+{% set more = fields | selectattr('more') | list %}
+{% if more %}
+<details{% if more | selectattr('error') | list %} open{% endif %}>
+<summary>More options ({{ more | length }})</summary>
+{% for f in more %}{{ field(f) }}{% endfor %}
+</details>
+{% endif %}
+{% if confirm %}
+<div class="ask" role="alert"><p><span class="strong">Turn the dry run off?</span> Companion then really changes recipes in Mealie. Each change can be undone.</p>
+<div class="row"><button class="b p" name="confirm" value="yes">Turn it off and save</button><a class="b" href="{{ url_for('settings_group', slug=slug) }}">Keep it on</a></div></div>
+{% else %}
+<div class="save"><span class="soft sm" data-unsaved role="status"></span><button class="b p">Save</button></div>
+{% endif %}
+</form>
+{% endblock %}

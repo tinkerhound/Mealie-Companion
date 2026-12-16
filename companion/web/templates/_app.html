@@ -6,12 +6,19 @@
 <div class="brand">
 <img src="{{ asset('bot.svg') }}" alt="">
 <b class="lb">Mealie<br>Companion</b>
-<form class="burger" data-view method="post" action="{{ url_for('view') }}">{{ parts.token() }}
-<input type="hidden" name="back" value="{{ page }}">
-<button class="ib" name="menu" value="{{ 'full' if slim else 'slim' }}" aria-expanded="{{ 'false' if slim else 'true' }}" aria-label="{{ 'Show' if slim else 'Hide' }} menu names" title="{{ 'Show' if slim else 'Hide' }} menu names">{{ parts.icon('menu') }}</button></form>
 </div>
 <nav aria-label="Menu">
 <a title="Home" href="{{ url_for('home_page') }}"{% if page == 'home_page' %} class="on" aria-current="page"{% endif %}>{{ parts.icon('home') }}<span class="lb">Home</span></a>
+{% set in_settings = page in ('settings', 'settings_group') %}
+{# On a computer the groups unfold below; on a phone they are a page of their own. #}
+<a class="wide{{ ' on' if in_settings }}" href="{{ url_for('settings_group', slug=settings_menu[0].slug) }}"{% if in_settings %} aria-expanded="true"{% endif %}>{{ parts.icon('settings') }}<span class="lb">Settings</span></a>
+<a class="phone{{ ' on' if in_settings }}" href="{{ url_for('settings') }}">{{ parts.icon('settings') }}<span class="lb">Settings</span></a>
+{% if in_settings %}
+<div class="sub">
+{% for m in settings_menu %}<a href="{{ url_for('settings_group', slug=m.slug) }}"{% if slug == m.slug %} class="on" aria-current="page"{% endif %}>{{ m.name }}</a>
+{% endfor %}
+</div>
+{% endif %}
 <hr>
 <a title="Mealie" href="{{ mealie_link }}" target="_blank" rel="noopener noreferrer">{{ parts.icon('mealie') }}<span class="lb">Mealie</span></a>
 </nav>
@@ -20,7 +27,7 @@
 <div id="me" popover>
 <p class="strong">{{ person.name }}</p>
 <form data-view method="post" action="{{ url_for('view') }}">{{ parts.token() }}
-<input type="hidden" name="back" value="{{ page }}">
+<input type="hidden" name="back" value="{{ here }}">
 <p class="soft sm" id="look">Appearance</p>
 <div class="seg" role="group" aria-labelledby="look">
 {% for value, label in (('auto', 'Auto'), ('light', 'Light'), ('dark', 'Dark')) %}

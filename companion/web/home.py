@@ -11,7 +11,7 @@ from ..health import (ADDRESS, HARD, SOFT, TOKEN, UNREACHABLE, evaluate, parse_t
 from ..history import (FEATURE_WORDS, STATUS_WORDS, ActivityLog, Change, describe_event, latest_changes, when)
 from ..log import get_logger
 from ..state import STATUS_FILE
-from ..store import WRITTEN
+from ..store import FAILED, WRITTEN
 from ..waiting import list_waiting
 
 log = get_logger("web")
@@ -140,12 +140,14 @@ def _rows(changes: list[Change], events: list[dict], now: datetime, tz, mealie: 
         what = FEATURE_WORDS.get(c.feature, c.feature)
         if c.feature == "undo":
             what = f"undone: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undone"
+        done = c.status != FAILED  # a failed change put nothing on and took nothing off
         rows.append((c.at, {
-            "title": c.name or c.slug, "what": _first_big(what) + (f": {c.detail}" if c.detail else ""),
+            "title": c.name or c.slug, "what": _first_big(what),
+            "added": ", ".join(c.added) if done else "", "removed": ", ".join(c.removed) if done else "",
             "link": f"{mealie}/g/{quote(group, safe='')}/r/{quote(c.slug, safe='')}" if group and c.slug else "",
             "state": _first_big(STATUS_WORDS.get(c.status, ""))}))
     for e in events:
-        rows.append((e.get("at", ""), {"title": describe_event(e), "what": "", "link": "", "state": ""}))
+        rows.append((e.get("at", ""), {"title": describe_event(e), "what": "", "added": "", "removed": "", "link": "", "state": ""}))
     oldest = datetime.min.replace(tzinfo=timezone.utc)
     rows.sort(key=lambda r: when(r[0]) or oldest, reverse=True)
     return [{**row, "at": day_and_time(at, now, tz)} for at, row in rows[:SHOWN_CHANGES]]

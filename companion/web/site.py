@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 from datetime import datetime
@@ -10,7 +11,7 @@ from typing import Any, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS
 from .. import settings as files
-from ..config import Config, ConfigError, check_notify_url, finish_setup, load_saved, save_changes
+from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
 from ..httpclient import AUTH, FORBIDDEN, HttpError, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT
 from ..log import add_secrets, get_logger
 from ..mealie import MealieClient, sign_in
@@ -77,6 +78,30 @@ class Site:
         add_secrets(config.secrets())
         self._config, self._version = config, seen
         return config
+
+    def mark(self) -> str:
+        """Stands for the saved settings a form was made from, to notice a change in between."""
+        return self._mark(self._version)
+
+    @staticmethod
+    def _mark(version: Any) -> str:
+        return hashlib.sha256(repr(version).encode()).hexdigest()[:32]
+
+    def save_settings(self, changes: Mapping[str, str], seen: str) -> None:
+        """Save what was changed on a settings page. Raises ConfigError (every problem),
+        SettingsChanged (someone else was first) or Refused."""
+        add_secrets([v for k, v in changes.items() if k in BY_KEY and BY_KEY[k].secret and v])
+
+        def save() -> Config:
+            now = files.version(self.data_dir)
+            if self._mark(now) != seen:
+                load_saved(self.data_dir)  # a mistake in the file: say that instead
+                raise SettingsChanged("The settings were changed somewhere else in the meantime.")
+            return save_changes(self.data_dir, changes, expected=now)
+
+        with self._save_lock:
+            self._saved(save, explain=False)
+        log.info("Settings saved on the web page: %s", ", ".join(changes))
 
     # --- the Mealie connection --------------------------------------------------------------
 
@@ -261,13 +286,19 @@ class Site:
                           502) from None
 
     def connect_again(self, config: Config, form: Mapping[str, str], address: str) -> None:
-        """A new token for the same Mealie; all other settings stay."""
-        old = self.connection(config)
-        token, user, more = self._new_token(config.mealie_url, form, address)
+        """A new token, for the same Mealie or at another address; all other settings stay."""
+        old, url = self.connection(config), config.mealie_url
+        if form.get("url", "").strip() not in ("", url):
+            typed: dict[str, Any] = {}
+            self.setup_address(typed, form["url"])
+            url = typed["url"].rstrip("/")
+        token, user, more = self._new_token(url, form, address)
         with self._save_lock:
-            self._saved(lambda: save_changes(self.data_dir, {"MEALIE_TOKEN": token}))
-            self._remember(config.mealie_url, user, **more)
+            self._saved(lambda: save_changes(self.data_dir, {"MEALIE_URL": url, "MEALIE_TOKEN": token}))
+            self._remember(url, user, **more)
         log.info("Connected to Mealie again as %s", user["username"])
+        if url != config.mealie_url:
+            return  # the old address may be gone: its token stays there
         if old.get("tokenId") and old.get("userId") == user["id"] and old["tokenId"] != more.get("tokenId"):
             try:
                 self._client(config.mealie_url, token).delete_api_token(old["tokenId"])
@@ -275,10 +306,12 @@ class Site:
                 log.info("The old token stays in Mealie (%s)", exc.kind)
 
     @staticmethod
-    def _saved(save) -> Config:
+    def _saved(save, *, explain: bool = True) -> Config:
         try:
             return save()
         except ConfigError as exc:
+            if not explain:  # the caller shows each problem at its field
+                raise
             raise Refused("Not saved: " + "; ".join(exc.problems)) from None
         except Busy:
             raise Refused("Companion is busy. Try again in a minute.", 503) from None
@@ -357,8 +390,12 @@ class Site:
 
     # --- links ----------------------------------------------------------------------------------
 
-    def mealie_link(self, config: Config) -> str:
-        return config.mealie_link or config.mealie_url
+    @staticmethod
+    def mealie_link(config: Config, at_home: bool) -> str:
+        """The Mealie address for this visitor's browser (MEALIE_LINK_USE)."""
+        home = config.mealie_link_home or config.mealie_url
+        use_home = config.mealie_link_use == "home" or (config.mealie_link_use == "auto" and at_home)
+        return home if use_home else config.mealie_link or home
 
     def today_start(self) -> datetime:
         local = self.now().astimezone(self.tz)

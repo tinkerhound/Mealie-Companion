@@ -2,8 +2,11 @@
 {% block content %}
 <p class="soft">Companion gets a new token from Mealie. All other settings stay the same.</p>
 <form class="card narrow" method="post">{{ parts.token() }}
-<p>Sign in at {{ url }} with the Mealie account Companion should work as, not your own.</p>
 {{ parts.problem(error) }}
+<label for="url">Mealie address</label>
+<input id="url" name="url" value="{{ url }}" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false">
+<p class="soft sm">Only change this if the same Mealie moved to another address.</p>
+<p>Sign in with the Mealie account Companion should work as, not your own.</p>
 {{ parts.companion_account(name) }}
 <button class="b p">Connect</button>
 <a class="b" href="{{ url_for('home_page') }}">Cancel</a>

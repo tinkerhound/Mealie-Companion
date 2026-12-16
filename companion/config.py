@@ -79,6 +79,8 @@ class Config:
     notify_summary: bool = default("NOTIFY_SUMMARY")
     notify_summary_time: str = default("NOTIFY_SUMMARY_TIME")
     mealie_link: str = default("MEALIE_LINK")
+    mealie_link_use: str = default("MEALIE_LINK_USE")
+    mealie_link_home: str = default("MEALIE_LINK_HOME")
     public_address: str = default("PUBLIC_ADDRESS")
     trusted_proxy: str = default("TRUSTED_PROXY")
     signin_tries: int = default("SIGNIN_TRIES")
@@ -138,7 +140,9 @@ class Config:
             **{f"NOTIFY_{e.upper()}": self.notify_switches.get(e, "auto") for e in NOTIFY_EVENTS},
             "NOTIFY_GROUPING": self.notify_grouping,
             "NOTIFY_SUMMARY": (f"on at {self.notify_summary_time}" if self.notify_summary else "off"),
-            "MEALIE_LINK": self.mealie_link or "(the Mealie address)",
+            "MEALIE_LINK": self.mealie_link or "(none)",
+            "MEALIE_LINK_USE": self.mealie_link_use,
+            "MEALIE_LINK_HOME": self.mealie_link_home or "(the Mealie address)",
             "PUBLIC_ADDRESS": self.public_address or "(none)",
             "TRUSTED_PROXY": self.trusted_proxy or "(none)",
             "SIGNIN_TRIES": str(self.signin_tries),

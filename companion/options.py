@@ -39,13 +39,15 @@ NOTIFY_SWITCHES = ("auto", "on", "off")
 # approve (same, plus empty tags wait for the owner's OK to delete) | auto (deletes them itself)
 TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
 NOTIFY_GROUPINGS = ("per-check", "per-recipe")
+# Which Mealie address links open; auto = by where the visitor is.
+LINK_MODES = ("public", "home", "auto")
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
 # Groups, in the order they are shown.
 MEALIE, PARSING, CLEANUP, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GROUPS = (
-    "Mealie", "Parsing", "Clean-up", "Tags", "AI", "Notifications", "Web page", "Advanced")
+    "Mealie", "Parsing", "Clean-up", "Tags", "AI", "Notifications", "Web page", "Running")
 
 
 class ConfigError(Exception):
@@ -101,9 +103,15 @@ OPTIONS: tuple[Option, ...] = (
            "Where Companion reaches Mealie, without /api at the end. Example: http://192.168.1.10:9925"),
     Option("MEALIE_TOKEN", MEALIE, "text", "", "Mealie token",
            "API token of the Mealie user Companion works as.", secret=True),
-    Option("MEALIE_LINK", MEALIE, "url", "", "Mealie link",
-           "What the Mealie button and recipe links on the web page open, for example https://recipes.example.com. "
-           "Empty = the Mealie address."),
+    Option("MEALIE_LINK", MEALIE, "url", "", "Public address of Mealie",
+           "The address that also works away from home, for example https://recipes.example.com. Empty = links "
+           "open the home address."),
+    Option("MEALIE_LINK_USE", MEALIE, "choice", "public", "Links to Mealie open",
+           "For the Mealie button and the recipe links: public = the public address; home = the home address; "
+           "auto = the home address while you are on your home network, otherwise the public one.",
+           choices=LINK_MODES),
+    Option("MEALIE_LINK_HOME", MEALIE, "url", "", "Home address of Mealie",
+           "Only if your browser needs another address at home than Companion does. Empty = the Mealie address."),
 
     Option("PARSER", PARSING, "choice", "nlp", "Ingredient parser",
            "The parser Mealie uses: nlp, brute, or openai (Mealie's own AI parser).", choices=PARSERS),

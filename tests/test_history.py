@@ -79,6 +79,17 @@ class Changes(unittest.TestCase):
         self.assertEqual(len(h.recipe_changes(self.data, limit=2)), 2)
         json.dumps([c.to_data() for c in changes])  # plain data for the web page
 
+    def test_added_and_removed(self):
+        named = lambda *names: [{"name": n} for n in names]
+        self.store.save({"feature": "tidy", "recipeId": RID, "slug": "r", "name": "R", "status": WRITTEN,
+                         "old": {"recipeCategory": named("Soup", "Main"), "tags": named("Coal", "Easy")},
+                         "sent": {"recipeCategory": named("Main", "Dinner"), "tags": named("Easy", "Soup")}}, T0)
+        c = h.recipe_changes(self.data)[0]
+        self.assertEqual(c.detail, "+Dinner, -Soup, +Soup, -Coal")  # the history command keeps its text
+        self.assertEqual(c.added, ("Dinner", "Soup (tag)"))
+        self.assertEqual(c.removed, ("Soup (category)", "Coal"))
+        self.assertIn("(+Dinner, -Soup, +Soup, -Coal)", h.describe_change(c))
+
     def test_snapshot_by_id(self):
         self.snap(RID, "parse", WRITTEN, T0)
         cid = h.recipe_changes(self.data)[0].id

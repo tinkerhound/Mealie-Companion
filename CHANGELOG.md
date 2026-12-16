@@ -95,15 +95,18 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   - Sign in with your Mealie account (admins only for now). After 3 wrong passwords a name or
     visitor waits 15 minutes (`SIGNIN_TRIES`, `SIGNIN_WAIT_MINUTES`), and Companion stays below the
     5 at which Mealie locks an account. `NOTIFY_SIGNIN`: a message about it (`warnings` level).
-  - Home: the state of Companion, Mealie and the AI, what is waiting, and the latest changes.
+  - Home: the state of Companion, Mealie and the AI, what is waiting, and the latest changes
+    (tags and categories a change added or removed are shown in green and red).
     The edge of the top box glows green, amber or red with the state. "Connect again" when Mealie no longer
     accepts the token.
-  - A side menu that can be made narrow, with your name at the bottom: light, dark or automatic
-    colours and Sign out. Both are kept per browser.
+  - Settings: every option of `settings.yml` in groups, with a short explanation. Mistakes are shown at the
+    field and save nothing; keys and tokens can be replaced but are never shown; turning the dry run off asks first.
+    The Mealie address can be changed by connecting again.
+  - Links to Mealie: its public address, its home address, or by where you are (`MEALIE_LINK_USE`).
+  - A side menu with your name at the bottom: light, dark or automatic colours (kept per browser) and Sign out.
   - Small, quick animations for menus, buttons and page changes; none if your device asks for less motion.
   - The license, a link to the source code and "no warranty" at the bottom of every page.
-  - For a reverse proxy: `PUBLIC_ADDRESS` and `TRUSTED_PROXY`; `MEALIE_LINK` for the links to
-    Mealie. `WEB_PORT` (Docker) changes the port or turns the page off.
+  - For a reverse proxy: `PUBLIC_ADDRESS` and `TRUSTED_PROXY`. `WEB_PORT` (Docker) changes the port or turns the page off.
   - Unraid template: the port and a WebUI entry.
 ### Changed (dev)
 - **Docker values are ignored once `settings.yml` exists**, except `PUID`, `PGID`, `TZ` and the

@@ -6,11 +6,12 @@ import hashlib
 import secrets
 from pathlib import Path
 
-from flask import Flask, Response, g, redirect, render_template, request, url_for
+from flask import Flask, Response, abort, g, redirect, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
+from ..config import ConfigError, SettingsChanged
 from ..log import get_logger
-from . import home
+from . import home, settings_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -19,11 +20,8 @@ log = get_logger("web")
 SESSION_COOKIE = "companion_session"
 FORM_COOKIE = "companion_form"
 THEME_COOKIE = "companion_theme"
-MENU_COOKIE = "companion_menu"
 THEMES = ("auto", "light", "dark")  # auto = as the device
-MENUS = ("full", "slim")
 YEAR = 365 * 24 * 3600
-BACK = {"home_page", "connect"}  # pages the view buttons can return to
 SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 
@@ -55,6 +53,7 @@ def create_app(site: Site) -> Flask:
     @app.before_request
     def look_at_the_request():
         g.config = config = site.config()
+        g.seen = site.mark()
         g.person, g.sid = None, ""
         public = config.public_address if config else ""
         g.browser = request.cookies.get(FORM_COOKIE, "")
@@ -68,6 +67,8 @@ def create_app(site: Site) -> Flask:
         at_public = bool(public) and split_host(request.host)[0] == public_host(public)
         g.https = v.https or (at_public and public.startswith("https://"))
         g.at_home = v.at_home and not at_public
+        # For links only: at the public address, only if the proxy told us who is visiting.
+        g.near = v.at_home and (not at_public or bool(head.get("X-Forwarded-For")) and not v.untrusted_proxy)
         if not host_allowed(request.host, public):
             return message("Unknown address", "Companion does not know the address you used. Open it with your "
                            "server's IP address, or put this address in PUBLIC_ADDRESS in settings.yml.", 421)
@@ -120,9 +121,9 @@ def create_app(site: Site) -> Flask:
         config = g.get("config")
         browser = g.get("browser", "")
         theme = request.cookies.get(THEME_COOKIE)
-        return {"theme": theme if theme in THEMES else "auto", "slim": request.cookies.get(MENU_COOKIE) == "slim",
-                "form_token": site.forms.make(browser), "person": g.get("person"), "page": request.endpoint,
-                "mealie_link": site.mealie_link(config) if config and g.get("person") else "",
+        return {"theme": theme if theme in THEMES else "auto", "here": request.path,
+                "settings_menu": settings_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"), "page": request.endpoint,
+                "mealie_link": site.mealie_link(config, g.near) if config and g.get("person") else "",
                 "asset": lambda name: url_for("static", filename=name, v=marks[name])}
 
     def message(title: str, text: str, status: int):
@@ -168,12 +169,13 @@ def create_app(site: Site) -> Flask:
 
     @app.post("/view")
     def view():
-        """Light or dark, and the menu with or without names. Kept in this browser only."""
+        """Light or dark. Kept in this browser only."""
+        pages = {url_for("connect"), url_for("settings"),
+                 *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
         back = request.form.get("back", "")
-        response = redirect(url_for(back if back in BACK else "home_page"), 303)
-        for field, cookie, allowed in (("theme", THEME_COOKIE, THEMES), ("menu", MENU_COOKIE, MENUS)):
-            if request.form.get(field) in allowed:
-                set_cookie(response, cookie, request.form[field], max_age=YEAR)
+        response = redirect(back if back in pages else url_for("home_page"), 303)
+        if request.form.get("theme") in THEMES:
+            set_cookie(response, THEME_COOKIE, request.form["theme"], max_age=YEAR)
         return response
 
     # --- home ---------------------------------------------------------------------------------
@@ -182,7 +184,7 @@ def create_app(site: Site) -> Flask:
     def home_page():
         config = g.config
         view = home.build(site.data_dir, config, now=site.now(), tz=site.tz, today=site.today_start(),
-                          mealie=site.mealie_link(config), group=site.connection(config).get("groupSlug") or "")
+                          mealie=site.mealie_link(config, g.near), group=site.connection(config).get("groupSlug") or "")
         return render_template("home.html", title="Home", connected="connected" in request.args, **view)
 
     @app.route("/connect", methods=["GET", "POST"])
@@ -195,8 +197,50 @@ def create_app(site: Site) -> Flask:
                 error, status = str(exc), exc.status
             else:
                 return redirect(url_for("home_page", connected=1), 303)
-        return render_template("connect.html", title="Connect again", error=error, url=g.config.mealie_url,
+        return render_template("connect.html", title="Connect again", error=error,
+                               url=request.form.get("url", g.config.mealie_url),
                                name=request.form.get("name", "")), status
+
+    # --- settings -------------------------------------------------------------------------------
+
+    @app.get("/settings")
+    def settings():
+        return render_template("settings_list.html", title="Settings")
+
+    @app.route("/settings/<slug>", methods=["GET", "POST"])
+    def settings_group(slug: str):
+        group = settings_page.SLUGS.get(slug)
+        if group is None:
+            abort(404)
+        config, typed, errors, problems, status, confirm = g.config, None, {}, [], 200, False
+        if request.method == "POST":
+            typed, changes = settings_page.read_form(group, request.form, config)
+            if not changes:
+                return redirect(url_for("settings_group", slug=slug), 303)
+            if changes.get("DRY_RUN") == "false" and request.form.get("confirm") != "yes":
+                confirm = True
+            elif "PUBLIC_ADDRESS" in changes and not host_allowed(request.host, changes["PUBLIC_ADDRESS"]):
+                errors, status = {"PUBLIC_ADDRESS": "You opened this page with this address, so changing it would "
+                                  "lock you out. Open Companion with your server's IP address first."}, 400
+            else:
+                try:
+                    site.save_settings(changes, request.form.get("seen", ""))
+                    return redirect(url_for("settings_group", slug=slug, saved=1), 303)
+                except SettingsChanged:
+                    config, typed, status = site.config(), None, 409
+                    g.seen = site.mark()
+                    problems = ["Not saved: the settings were changed somewhere else in the meantime. These are the "
+                                "new ones. Make your change again."]
+                except ConfigError as exc:
+                    errors, problems = settings_page.by_field(group, exc.problems)
+                    status = 400
+                except Refused as exc:
+                    problems, status = [str(exc)], exc.status
+        return render_template(
+            "settings.html", title="Settings", slug=slug, group=group, about=settings_page.ABOUT[group],
+            fields=settings_page.fields(group, config, typed=typed, errors=errors), problems=problems, seen=g.seen,
+            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm,
+            saved="saved" in request.args and request.method == "GET"), status
 
     # --- first start ----------------------------------------------------------------------------
 
