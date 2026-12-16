@@ -96,9 +96,11 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
     visitor waits 15 minutes (`SIGNIN_TRIES`, `SIGNIN_WAIT_MINUTES`), and Companion stays below the
     5 at which Mealie locks an account. `NOTIFY_SIGNIN`: a message about it (`warnings` level).
   - Home: the state of Companion, Mealie and the AI, what is waiting, and the latest changes.
-    "Connect again" when Mealie no longer accepts the token.
-  - A menu under your name with light, dark or automatic colours and Sign out; a button that makes
-    the side menu narrow. Both are kept per browser.
+    The edge of the top box glows green, amber or red with the state. "Connect again" when Mealie no longer
+    accepts the token.
+  - A side menu that can be made narrow, with your name at the bottom: light, dark or automatic
+    colours and Sign out. Both are kept per browser.
+  - Small, quick animations for menus, buttons and page changes; none if your device asks for less motion.
   - The license, a link to the source code and "no warranty" at the bottom of every page.
   - For a reverse proxy: `PUBLIC_ADDRESS` and `TRUSTED_PROXY`; `MEALIE_LINK` for the links to
     Mealie. `WEB_PORT` (Docker) changes the port or turns the page off.

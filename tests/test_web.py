@@ -407,11 +407,11 @@ class ProtectionTests(WebTest):
         self.assertEqual(self.browser().get("/sign-in").headers["Cache-Control"], "no-store")
 
     def test_pages_fit_the_content_policy(self):
-        """No scripts, inline styles or outside files: the browser would refuse them."""
+        """No inline scripts or styles, no outside files: the browser would refuse them."""
         folder = Path(main_mod.__file__).parent / "web"
         for file in (folder / "templates").glob("*.html"):
             text = file.read_text()
-            self.assertNotRegex(text, r"<script|<style|\sstyle=|\son\w+=|src=\"http", file.name)
+            self.assertNotRegex(text, r"<script(?! src=\"\{\{ asset\()|<style|\sstyle=|\son\w+=|src=\"http", file.name)
         self.assertNotRegex((folder / "static" / "style.css").read_text(), r"@import|url\(")
 
     def test_appearance_and_menu_are_kept_in_the_browser(self):
@@ -442,6 +442,15 @@ class ProtectionTests(WebTest):
             if page.status_code != 302:
                 self.assertIn("AGPL-3.0 license", page.text)
                 self.assertIn("Source code", page.text)
+
+    def test_script_only_from_our_own_file(self):
+        self.connected()
+        r = self.signed_in().get("/")
+        self.assertIn("script-src 'self';", r.headers["Content-Security-Policy"])
+        src = re.search(r'<script src="([^"]+)" defer></script>', r.text).group(1)
+        file = self.browser().get(src)
+        self.assertIn("javascript", file.headers["Content-Type"])
+        file.close()
 
     def test_both_dark_blocks_are_the_same(self):
         css = (Path(main_mod.__file__).parent / "web/static/style.css").read_text()
@@ -477,6 +486,7 @@ class HomeTests(WebTest):
     def test_nothing_yet(self):
         page = self.home()
         self.assertIn("Starting", page)
+        self.assertIn('class="big start"', page)
         self.assertIn("Nothing is waiting", page)
         self.assertIn("has not changed anything yet", page)
 
@@ -489,6 +499,7 @@ class HomeTests(WebTest):
         self.snapshot("r4", "Failed Pie", NOW - timedelta(hours=3), status="failed")
         page = self.home()
         self.assertIn("All good", page)
+        self.assertIn('class="big ok"', page)
         self.assertIn("Last check 1 minute ago. 2 recipes changed today.", page)
         self.assertIn(f'href="{self.fake.url}/g/home/r/lemon-orzo"', page)
         self.assertIn("Yesterday, 18:00", page)
@@ -536,6 +547,7 @@ class HomeTests(WebTest):
         self.status(lastGoodCycle=iso(NOW - timedelta(hours=2)), lastCycle={"at": iso(NOW - timedelta(hours=2))})
         page = self.home()
         self.assertIn("Something is wrong", page)
+        self.assertIn('class="big bad"', page)
         self.assertIn("no good cycle for 120 min", page)
         self.assertIn("Last check 2 hours ago", page)
 

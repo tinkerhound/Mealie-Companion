@@ -91,7 +91,7 @@ def _done_today(changes: list[Change], today: datetime) -> int:
 def _head(status: dict | None, problems: list[dict], done: int, now: datetime) -> dict:
     if status is None:
         return {"title": "Starting", "text": "The first check is not finished yet. Reload this page in a minute.",
-                "more": []}
+                "more": [], "tone": "start"}
     healthy, reasons = evaluate(status, now)
     last = parse_time((status.get("lastCycle") or {}).get("at")) or parse_time(status.get("updatedAt"))
     if status.get("lastCycle"):
@@ -102,8 +102,9 @@ def _head(status: dict | None, problems: list[dict], done: int, now: datetime) -
         text += f" {done} recipe{'s' if done != 1 else ''} changed today."
     said = {p.get("message") for p in problems}
     more = [r for r in reasons if r not in said]  # for example: no check for an hour
-    title = "Something is wrong" if not healthy else "Needs a look" if problems else "All good"
-    return {"title": title, "text": text, "more": more}
+    title, tone = (("Something is wrong", "bad") if not healthy else ("Needs a look", "look") if problems
+                   else ("All good", "ok"))
+    return {"title": title, "text": text, "more": more, "tone": tone}
 
 
 def _mealie_card(status: dict | None, codes: set) -> dict:

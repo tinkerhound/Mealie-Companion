@@ -27,8 +27,8 @@ BACK = {"home_page", "connect"}  # pages the view buttons can return to
 SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 
-# No scripts at all, nothing from outside, never inside a frame.
-CSP = ("default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; "
+# Only our own script file, no inline scripts, nothing from outside, never inside a frame.
+CSP = ("default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; "
        "frame-ancestors 'none'; base-uri 'none'")
 HEADERS = {
     "Content-Security-Policy": CSP,

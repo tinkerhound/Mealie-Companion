@@ -6,6 +6,7 @@
 <title>{% block title %}{{ title }}{% endblock %} · Mealie Companion</title>
 <link rel="icon" href="{{ asset('icon.svg') }}" type="image/svg+xml">
 <link rel="stylesheet" href="{{ asset('style.css') }}">
+<script src="{{ asset('page.js') }}" defer></script>
 </head>
 <body{% if slim %} class="slim"{% endif %}>
 {% block body %}{% endblock %}
