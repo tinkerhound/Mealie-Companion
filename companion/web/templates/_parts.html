@@ -1,0 +1,25 @@
+{% macro icon(name) %}
+{% set paths = {
+  'home': 'M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10',
+  'mealie': 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+  'out': 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9'} %}
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
+{% endmacro %}
+
+{% macro token() %}<input type="hidden" name="form_token" value="{{ form_token }}">{% endmacro %}
+
+{% macro problem(text) %}{% if text %}<p class="error" role="alert">{{ text }}</p>{% endif %}{% endmacro %}
+
+{% macro companion_account(name) %}
+<label for="name">Username or email</label>
+<input id="name" name="name" value="{{ name }}" autocomplete="off" autocapitalize="none" spellcheck="false">
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="off">
+<p class="soft sm">Companion does not keep the password.</p>
+<details>
+<summary>This account uses single sign-on</summary>
+<label for="token">API token</label>
+<input id="token" name="token" type="password" autocomplete="off">
+<p class="soft sm">Make one in Mealie under your profile, API Tokens. Leave the name and password empty.</p>
+</details>
+{% endmacro %}

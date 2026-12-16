@@ -7,7 +7,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app \
     DATA_DIR=/data \
     PUID=99 \
-    PGID=100
+    PGID=100 \
+    WEB_PORT=9926
 
 WORKDIR /app
 COPY requirements.txt .
@@ -19,6 +20,8 @@ RUN printf '#!/bin/sh\nexec python -m companion "$@"\n' > /usr/local/bin/compani
     && chmod 755 /usr/local/bin/companion
 
 VOLUME /data
+# The web page. Change WEB_PORT only if the container has no port mapping (host network).
+EXPOSE 9926
 
 # Starts as root only to hand /data to PUID:PGID, then drops to that user.
 # Healthy = status.json shows a recent good cycle and no hard problem (token, self-test,

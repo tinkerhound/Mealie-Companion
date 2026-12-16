@@ -105,11 +105,13 @@ class JsonClient:
         return f"JsonClient({self.base_url!r})"
 
     def request(self, method: str, path: str, *, params: Mapping[str, Any] | None = None,
-                body: Any = None, retry: bool | None = None, timeout: float | None = None) -> Any:
+                body: Any = None, form: Mapping[str, str] | None = None, retry: bool | None = None,
+                timeout: float | None = None) -> Any:
         """Send one request and return the decoded JSON (None for an empty body).
 
         ``retry`` defaults to True for GET only. Pass True for requests that change nothing
         or are safe to repeat (the same PATCH twice gives the same result).
+        ``form`` is sent as a web form instead of JSON (Mealie's sign-in wants that).
         """
         method = method.upper()
         if retry is None:
@@ -117,7 +119,7 @@ class JsonClient:
         attempts = self.retries + 1 if retry else 1
         for attempt in range(1, attempts + 1):
             try:
-                return self._once(method, path, params, body, timeout or self.timeout)
+                return self._once(method, path, params, body, timeout or self.timeout, form)
             except HttpError as exc:
                 if not exc.retryable or attempt >= attempts:
                     raise
@@ -128,7 +130,7 @@ class JsonClient:
                 self.sleep(delay)
         raise AssertionError("unreachable")
 
-    def _once(self, method: str, path: str, params, body, timeout: float) -> Any:
+    def _once(self, method: str, path: str, params, body, timeout: float, form=None) -> Any:
         url = self.base_url + path
         if params:
             url += "?" + urlencode({k: v for k, v in params.items() if v is not None}, doseq=True)
@@ -137,6 +139,9 @@ class JsonClient:
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
+        elif form is not None:
+            data = urlencode(form).encode("ascii")
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
 
         def fail(kind: str, message: str, **kw) -> HttpError:

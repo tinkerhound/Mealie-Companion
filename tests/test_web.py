@@ -1,0 +1,627 @@
+"""The web page against the fake Mealie: first start, sign-in, Home, connect again."""
+
+import contextlib
+import io
+import json
+import re
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+from companion import __main__ as main_mod
+from companion.config import NotSetUp, copy_docker_values, load_config, load_saved
+from companion.history import TAG_DELETED, ActivityLog
+from companion.log import get_logger
+from companion.state import acquire_lock, iso
+from companion.store import WRITTEN, SnapshotStore, write_json
+from companion.waiting import TagQueue
+from companion.web import start_web, web_port
+from companion.web.app import FORM_COOKIE, SESSION_COOKIE, create_app
+from companion.web.site import Site
+from tests.fake_mealie import TOKEN, FakeMealie
+from tests.test_web_guard import Clock
+
+NOW = datetime(2026, 12, 15, 18, 0, tzinfo=timezone.utc)
+HOME = "http://10.0.0.2:9926"
+PASSWORD = "correct horse"
+
+
+class WebTest(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeMealie().start()
+        self.addCleanup(self.fake.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.fake.add_person("alex", PASSWORD, admin=True)
+        self.fake.add_person("robin", PASSWORD)
+        self.fake.add_person("companion", "bot-password", user=self.fake.user)
+        self.clock = Clock()
+        self.logs = io.StringIO()
+        import logging
+        handler = logging.StreamHandler(self.logs)
+        logger = get_logger()
+        old = (logger.level, logger.propagate)
+        logger.addHandler(handler), logger.setLevel("INFO")
+        logger.propagate = False
+        self.addCleanup(lambda: (logger.removeHandler(handler), logger.setLevel(old[0]),
+                                 setattr(logger, "propagate", old[1])))
+
+    def site(self, *, start=None):
+        self.page = Site(self.data, start=start, tz=timezone.utc, now=lambda: NOW, clock=self.clock)
+        self.app = create_app(self.page)
+        return self.page
+
+    def connected(self, **env):
+        copy_docker_values(load_config({"DATA_DIR": str(self.data), "MEALIE_URL": self.fake.url,
+                                        "MEALIE_TOKEN": TOKEN, **env}))
+        return self.site()
+
+    def browser(self, address="10.0.0.50", base=HOME):
+        return Browser(self.app.test_client(), address, base)
+
+    def signed_in(self, name="alex"):
+        b = self.browser()
+        self.assertEqual(b.sign_in(name).status_code, 303)
+        return b
+
+
+class Browser:
+    def __init__(self, client, address, base):
+        self.client, self.address, self.base = client, address, base
+
+    def get(self, path, **headers):
+        return self.client.get(path, base_url=self.base, headers=headers, environ_base={"REMOTE_ADDR": self.address})
+
+    def post(self, path, data, page=None, **headers):
+        text = self.get(page or path).get_data(as_text=True)
+        found = re.search(r'name="form_token" value="(\w+)"', text)
+        return self.raw_post(path, {"form_token": found.group(1) if found else "", **data}, **headers)
+
+    def raw_post(self, path, data, **headers):
+        return self.client.post(path, base_url=self.base, data=data, headers=headers,
+                                environ_base={"REMOTE_ADDR": self.address})
+
+    def sign_in(self, name, password=PASSWORD, **headers):
+        return self.post("/sign-in", {"name": name, "password": password}, **headers)
+
+
+class FirstStartTests(WebTest):
+    def test_all_four_steps(self):
+        site = self.site(start={"MEALIE_TOKEN": "", "PARSER": "brute", "NOTIFY_URL": "ntfy://h/topic-123"})
+        b = self.browser()
+        self.assertEqual(b.get("/").headers["Location"], "/setup")
+        self.assertIn("Step 1 of 4", b.get("/setup").text)
+        r = b.post("/setup", {"code": site.setup_code.lower()})
+        self.assertEqual(r.headers["Location"], "/setup/mealie")
+        self.assertEqual(b.get("/setup/account").headers["Location"], "/setup/mealie")  # not skipped
+        r = b.post("/setup/mealie", {"url": self.fake.url.removeprefix("http://") + "/"})
+        self.assertEqual(r.headers["Location"], "/setup/account")
+        page = b.get("/setup/account").text
+        self.assertIn("Found Mealie v3.33.0", page)
+        self.assertIn('name="dry_run" checked', page)
+        r = b.post("/setup/account", {"name": "companion", "password": "bot-password", "dry_run": "on"})
+        self.assertEqual(r.headers["Location"], "/sign-in?done=1", r.text)
+        self.assertTrue(site.connected.is_set())
+
+        config = load_saved(self.data)
+        self.assertEqual((config.mealie_url, config.dry_run, config.parser), (self.fake.url, True, "brute"))
+        self.assertEqual(config.notify_url, "ntfy://h/topic-123")
+        self.assertEqual(self.fake.api_tokens[1], (config.token, "Mealie Companion"))
+        self.assertEqual((self.data / "secrets.yml").stat().st_mode & 0o777, 0o600)
+        for file in self.data.rglob("*"):
+            if file.is_file():
+                self.assertNotIn("bot-password", file.read_text())
+                self.assertEqual(config.token in file.read_text(), file.name == "secrets.yml", file)
+        self.assertNotIn("bot-password", self.logs.getvalue())
+        self.assertFalse((self.data / "status.json").exists())  # would look like a used data folder
+
+        self.assertIn("Step 4 of 4", b.get("/sign-in?done=1").text)
+        self.assertEqual(b.sign_in("alex").headers["Location"], "/")
+        self.assertIn("Alex", b.get("/").text)
+        self.assertEqual(b.get("/setup").headers["Location"], "/sign-in")  # closed for good
+        self.assertEqual(b.get("/setup/account").headers["Location"], "/sign-in")
+
+    def at_account(self, **start):
+        site = self.site(start={"MEALIE_URL": self.fake.url, **start})
+        b = self.browser()
+        b.post("/setup", {"code": site.setup_code})
+        self.assertIn(self.fake.url, b.get("/setup/mealie").text)  # filled in from Docker
+        b.post("/setup/mealie", {"url": self.fake.url})
+        return b
+
+    def test_wrong_codes(self):
+        site = self.site()
+        b = self.browser()
+        for _ in range(5):
+            self.assertEqual(b.post("/setup", {"code": "AAAA-AAAA"}).status_code, 401)
+        self.assertEqual(b.post("/setup", {"code": site.setup_code}).status_code, 429)
+        self.assertEqual(b.get("/setup/mealie").headers["Location"], "/setup")
+
+    def test_code_is_needed_in_this_browser(self):
+        self.at_account()
+        other = self.browser()
+        self.assertEqual(other.get("/setup/account").headers["Location"], "/setup")
+        self.assertEqual(other.raw_post("/setup/account", {"name": "x", "password": "y"}).status_code, 400)
+
+    def test_only_from_home(self):
+        self.site()
+        self.assertEqual(self.browser("8.8.8.8").get("/setup").status_code, 403)
+        self.assertEqual(self.browser("172.18.0.5").get("/setup", **{"X-Forwarded-For": "8.8.8.8"}).status_code, 403)
+        self.assertEqual(self.browser().get("/setup").status_code, 200)
+
+    def test_address_mistakes_are_explained(self):
+        site = self.site()
+        b = self.browser()
+        b.post("/setup", {"code": site.setup_code})
+        for url, words in (("", "Fill in"), ("ftp://x", "must start with"), ("http://127.0.0.1:9", "IP address"),
+                           ("http://bad host", "not a valid address"), (self.fake.url + "/api", "without /api"),
+                           (self.fake.url + "/other", "not Mealie")):
+            with self.subTest(url):
+                r = b.post("/setup/mealie", {"url": url})
+                self.assertEqual(r.status_code, 400)
+                self.assertIn(words, r.text)
+        self.fake.fail_next("GET", "/api/app/about", ("redirect", "https://recipes.example.test/"))
+        self.assertIn("final address", b.post("/setup/mealie", {"url": self.fake.url}).text)
+        self.fake.fail_next("GET", "/api/app/about", ("body", b"<html>hello</html>"))
+        self.assertIn("not Mealie", b.post("/setup/mealie", {"url": self.fake.url}).text)
+
+    def test_untested_version_is_said(self):
+        self.fake.version = "v9.0.0"
+        self.assertIn("not tested with this version", self.at_account().get("/setup/account").text)
+
+    def test_pasted_token_for_single_sign_on(self):
+        b = self.at_account()
+        self.assertIn("does not accept", b.post("/setup/account", {"token": "wrong-token"}).text)
+        self.assertIn("one long line", b.post("/setup/account", {"token": "two words"}).text)
+        self.assertEqual(b.post("/setup/account", {"token": f" {TOKEN} "}).status_code, 303)
+        config = load_saved(self.data)
+        self.assertEqual((config.token, config.dry_run), (TOKEN, False))  # the box was not ticked
+
+    def test_wrong_password_saves_nothing(self):
+        b = self.at_account()
+        r = b.post("/setup/account", {"name": "companion", "password": "nope-nope"})
+        self.assertEqual(r.status_code, 401)
+        self.assertIn('value="companion"', r.text)
+        self.assertNotIn("nope-nope", r.text + self.logs.getvalue())
+        self.assertFalse((self.data / "settings.yml").exists())
+
+    def test_mistake_in_a_docker_value_is_named(self):
+        b = self.at_account(NOTIFY_URL="nothing://x")
+        r = b.post("/setup/account", {"name": "companion", "password": "bot-password"})
+        self.assertIn("NOTIFY_URL", r.text)
+        self.assertFalse((self.data / "settings.yml").exists())
+
+    def test_docker_decides_the_dry_run_box(self):
+        self.assertFalse(self.site(start={"DRY_RUN": "false"}).dry_run_first)
+        self.assertTrue(self.site(start={"DRY_RUN": "true"}).dry_run_first)
+        self.assertTrue(self.site(start={}).dry_run_first)
+
+
+class SignInTests(WebTest):
+    def test_existing_install_only_asks_to_sign_in(self):
+        self.connected()
+        b = self.browser()
+        self.assertEqual(b.get("/").headers["Location"], "/sign-in")
+        page = b.get("/sign-in").text
+        for secret in (self.fake.url, "3.33", "0.1.0", "Setup code"):
+            self.assertNotIn(secret, page)
+        r = b.sign_in("ALEX@example.test")
+        self.assertEqual((r.status_code, r.headers["Location"]), (303, "/"))
+        cookie = next(c for c in r.headers.getlist("Set-Cookie") if c.startswith(SESSION_COOKIE))
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Lax", cookie)
+        self.assertNotIn("Secure", cookie)
+        self.assertEqual(b.get("/").status_code, 200)
+        self.assertEqual(b.get("/sign-in").headers["Location"], "/")
+        self.assertNotIn(PASSWORD, self.logs.getvalue())
+
+    def test_mealie_hears_who_is_really_signing_in(self):
+        self.connected()
+        self.signed_in()
+        sent = next(r for r in self.fake.requests if r["path"] == "/api/auth/token")
+        self.assertEqual(sent["for"], "10.0.0.50")
+
+    def test_sign_out(self):
+        self.connected()
+        b = self.signed_in()
+        sid = b.client.get_cookie(SESSION_COOKIE, domain="10.0.0.2").value
+        self.assertEqual(b.post("/sign-out", {}, page="/").status_code, 303)
+        b.client.set_cookie(SESSION_COOKIE, sid, domain="10.0.0.2")
+        self.assertEqual(b.get("/").headers["Location"], "/sign-in")
+
+    def test_limit_stays_below_mealies_lock(self):
+        self.connected()
+        for i in range(3):
+            r = self.browser(f"10.0.1.{i}").sign_in("alex", "wrong-one")
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("15 minutes", r.text)
+        self.assertEqual(self.browser("10.0.2.1").sign_in("alex").status_code, 429)  # even the right one
+        self.assertEqual(self.fake.people[0]["wrong"], 3)
+        for minute in range(16, 600, 16):
+            self.clock.now = 1000 + minute * 60
+            self.browser(f"10.0.3.{minute % 250}").sign_in("alex", "wrong-one")
+        self.assertEqual(self.fake.people[0]["wrong"], 4)  # Mealie locks at 5
+        log = self.logs.getvalue()
+        self.assertIn("Failed sign-in from 10.0.1.0: wrong name or password", log)
+        self.assertIn("Failed sign-in from 10.0.2.1: too many tries", log)
+        self.assertNotIn("wrong-one", log)
+
+    def test_limit_can_be_changed_while_running(self):
+        self.connected()
+        path = self.data / "settings.yml"
+        path.write_text(path.read_text().replace("SIGNIN_TRIES: 3", "SIGNIN_TRIES: 1")
+                        .replace("SIGNIN_WAIT_MINUTES: 15", "SIGNIN_WAIT_MINUTES: 40"))
+        r = self.browser().sign_in("alex", "wrong-one")
+        self.assertIn("40 minutes", r.text)
+
+    def test_owner_gets_one_message_about_wrong_passwords(self):
+        self.connected(NOTIFY_URL="ntfy://h/topic-123")
+        sent, done = [], threading.Event()
+        notifier = mock.Mock(send=lambda *a: (sent.append(a), done.set()))
+        with mock.patch("companion.web.site.check_notify_url", return_value=notifier):
+            for name in ("alex", "robin"):
+                for i in range(3):
+                    self.browser(f"10.0.{len(name)}.{i}").sign_in(name, "wrong-one")
+            self.assertTrue(done.wait(5))
+            time.sleep(0.1)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("10.0.4.2", sent[0][1])
+
+    def test_message_can_be_switched_off(self):
+        site = self.connected(NOTIFY_URL="ntfy://h/topic-123", NOTIFY_SIGNIN="off")
+        with mock.patch("companion.web.site.check_notify_url") as make:
+            for i in range(3):
+                self.browser(f"10.0.4.{i}").sign_in("alex", "wrong-one")
+        make.assert_not_called()
+        self.assertEqual(site._next_alert, 0.0)
+
+    def test_locked_and_single_sign_on_accounts(self):
+        self.connected()
+        self.fake.people[0]["wrong"] = 5
+        self.assertIn("locked this account", self.browser().sign_in("alex").text)
+        self.fake.add_person("sso", PASSWORD, admin=True, sso=True)
+        self.assertIn("single sign-on", self.browser().sign_in("sso").text)
+
+    def test_mealie_down(self):
+        self.connected()
+        for _ in range(5):  # not counted as wrong
+            self.fake.fail_next("POST", "/api/auth/token", 500)
+            self.assertEqual(self.browser().sign_in("alex").status_code, 502)
+        self.signed_in()
+
+    def test_what_mealie_says_is_not_repeated(self):
+        self.connected()
+        self.fake.fail_next("POST", "/api/auth/token", ("body", PASSWORD.encode()))
+        r = self.browser().sign_in("alex")
+        self.assertEqual(r.status_code, 502)
+        self.assertNotIn(PASSWORD, r.text + self.logs.getvalue())
+
+    def test_not_an_admin(self):
+        self.connected()
+        b = self.signed_in("robin")
+        for path in ("/", "/connect"):
+            r = b.get(path)
+            self.assertEqual(r.status_code, 403)
+            self.assertIn("ask your household admin", r.text)
+        r = b.raw_post("/connect", {"token": TOKEN})
+        self.assertIn(r.status_code, (400, 403))
+
+    def test_another_mealie_group(self):
+        self.connected()
+        self.fake.add_person("other", PASSWORD, admin=True, group_id="another-group")
+        r = self.browser().sign_in("other")
+        self.assertEqual(r.status_code, 403)
+        self.assertNotIn(SESSION_COOKIE, str(r.headers))
+
+    def test_lost_admin_and_removed_user(self):
+        self.connected()
+        b = self.signed_in()
+        person = self.fake.people[0]["user"]
+        person["admin"] = False
+        self.assertEqual(b.get("/").status_code, 200)  # asked again every few minutes
+        self.clock.now += 301
+        self.assertEqual(b.get("/").status_code, 403)
+        person["admin"] = True
+        self.clock.now += 301
+        self.assertEqual(b.get("/").status_code, 200)
+        self.fake.fail_next("GET", "/api/users/self", 503)
+        self.clock.now += 301
+        self.assertEqual(b.get("/").status_code, 200)  # Mealie down: stays signed in
+        self.fake.tokens.clear()
+        self.clock.now += 301
+        self.assertEqual(b.get("/").headers["Location"], "/sign-in")
+
+    def test_session_ends_with_mealies(self):
+        self.connected()
+        b = self.signed_in()
+        self.clock.now += 48 * 3600 + 1
+        self.assertEqual(b.get("/").headers["Location"], "/sign-in")
+
+    def test_token_never_goes_to_a_new_address(self):
+        self.connected()
+        b = self.signed_in()
+        other = FakeMealie().start()
+        self.addCleanup(other.stop)
+        path = self.data / "settings.yml"
+        path.write_text(path.read_text().replace(self.fake.url, other.url))
+        self.clock.now += 301
+        self.assertEqual(b.get("/").headers["Location"], "/sign-in")
+        self.assertEqual(other.requests, [])
+
+
+class ProtectionTests(WebTest):
+    def test_every_page_needs_an_admin_unless_listed(self):
+        self.connected()
+        b = self.browser()
+        for rule in self.app.url_map.iter_rules():
+            if rule.endpoint in ("static", "sign_in", "sign_out"):
+                continue
+            with self.subTest(rule.rule):
+                r = b.get(rule.rule)
+                self.assertEqual((r.status_code, r.headers["Location"]), (302, "/sign-in"))
+
+    def test_forms_need_their_token_and_our_origin(self):
+        self.connected()
+        b = self.browser()
+        good = {"name": "alex", "password": PASSWORD}
+        self.assertEqual(b.raw_post("/sign-in", good).status_code, 400)
+        self.assertEqual(b.raw_post("/sign-in", {**good, "form_token": "x"}).status_code, 400)
+        for origin in ("http://evil.example", "null", "http://10.0.0.2:9925"):
+            self.assertEqual(b.sign_in("alex", Origin=origin).status_code, 400)
+        self.assertEqual(self.fake.count("POST"), 0)
+        self.assertEqual(b.sign_in("alex", Origin=HOME).status_code, 303)
+
+    def test_unknown_host_name(self):
+        self.connected(PUBLIC_ADDRESS="https://companion.example.test")
+        self.assertEqual(self.browser(base="http://evil.example").get("/sign-in").status_code, 421)
+        self.assertEqual(self.browser(base="https://companion.example.test").get("/sign-in").status_code, 200)
+
+    def test_https_cookie_behind_the_proxy(self):
+        self.connected(PUBLIC_ADDRESS="https://companion.example.test", TRUSTED_PROXY="172.18.0.5")
+        b = self.browser("172.18.0.5", "https://companion.example.test")
+        r = b.sign_in("alex", "wrong-one", **{"X-Forwarded-For": "198.51.100.7", "X-Forwarded-Proto": "https"})
+        self.assertIn("Failed sign-in from 198.51.100.7", self.logs.getvalue())
+        r = b.sign_in("alex")
+        self.assertTrue(all("Secure" in c for c in r.headers.getlist("Set-Cookie")))
+
+    def test_proxy_that_is_not_trusted_is_mentioned_once(self):
+        self.connected()
+        for _ in range(3):
+            self.browser("172.18.0.5").get("/sign-in", **{"X-Forwarded-For": "198.51.100.7"})
+        self.assertEqual(self.logs.getvalue().count("not in TRUSTED_PROXY"), 1)
+
+    def test_headers(self):
+        self.connected()
+        for path in ("/sign-in", "/nothing-here", "/static/style.css"):
+            r = self.browser().get(path)
+            self.assertIn("default-src 'none'", r.headers["Content-Security-Policy"])
+            self.assertEqual(r.headers["X-Frame-Options"], "DENY")
+            r.close()
+        self.assertEqual(self.browser().get("/sign-in").headers["Cache-Control"], "no-store")
+
+    def test_pages_fit_the_content_policy(self):
+        """No scripts, inline styles or outside files: the browser would refuse them."""
+        folder = Path(main_mod.__file__).parent / "web"
+        for file in (folder / "templates").glob("*.html"):
+            text = file.read_text()
+            self.assertNotRegex(text, r"<script|<style|\sstyle=|\son\w+=|src=\"http", file.name)
+        self.assertNotRegex((folder / "static" / "style.css").read_text(), r"@import|url\(")
+
+    def test_crash_shows_no_details(self):
+        self.connected()
+        b = self.signed_in()
+        with mock.patch("companion.web.app.home.build", side_effect=RuntimeError("secret detail")):
+            r = b.get("/")
+        self.assertEqual(r.status_code, 500)
+        self.assertNotIn("secret detail", r.text)
+        self.assertIn("secret detail", self.logs.getvalue())
+
+
+class HomeTests(WebTest):
+    def status(self, **changes):
+        write_json(self.data / "status.json", {
+            "startedAt": iso(NOW - timedelta(days=1)), "updatedAt": iso(NOW), "staleSeconds": 1800,
+            "lastGoodCycle": iso(NOW - timedelta(minutes=1)), "lastCycle": {"at": iso(NOW - timedelta(minutes=1))},
+            "mealieVersion": "v3.33.0", "dryRun": False, "ai": {"stage": "off"}, "problems": [], **changes})
+
+    def home(self, **env):
+        self.connected(**env)
+        return self.signed_in().get("/").text
+
+    def snapshot(self, rid, name, at, feature="parse", status=WRITTEN, **more):
+        SnapshotStore(self.data).save({"recipeId": rid, "slug": name.lower().replace(" ", "-"), "name": name,
+                                       "feature": feature, "status": status, "old": {}, "sent": {}, **more}, now=at)
+
+    def test_nothing_yet(self):
+        page = self.home()
+        self.assertIn("Starting", page)
+        self.assertIn("Nothing is waiting", page)
+        self.assertIn("has not changed anything yet", page)
+
+    def test_all_good(self):
+        self.status()
+        self.snapshot("r1", "Lemon Orzo", NOW - timedelta(hours=1))
+        self.snapshot("r1", "Lemon Orzo", NOW - timedelta(minutes=50), "tags")
+        self.snapshot("r2", "Oat Muffins", NOW - timedelta(hours=2))
+        self.snapshot("r3", "Old Chili", NOW - timedelta(days=1))
+        self.snapshot("r4", "Failed Pie", NOW - timedelta(hours=3), status="failed")
+        page = self.home()
+        self.assertIn("All good", page)
+        self.assertIn("Last check 1 minute ago. 2 recipes changed today.", page)
+        self.assertIn(f'href="{self.fake.url}/g/home/r/lemon-orzo"', page)
+        self.assertIn("Yesterday, 18:00", page)
+        self.assertIn("Failed, nothing changed", page)
+        self.assertIn("Connected", page)
+        self.assertNotIn("Dry run is on", page)
+
+    def test_own_mealie_link(self):
+        self.status()
+        self.snapshot("r1", "Lemon Orzo", NOW)
+        page = self.home(MEALIE_LINK="https://recipes.example.test")
+        self.assertIn('href="https://recipes.example.test/g/home/r/lemon-orzo"', page)
+        self.assertNotIn(self.fake.url, page)
+
+    def test_recipe_text_is_only_text(self):
+        self.status()
+        self.snapshot("r1", "<script>alert(1)</script>", NOW)
+        TagQueue(self.data).want_name("<img src=x>", kind="tag", recipe_id="r1", recipe_name="x", now=NOW)
+        page = self.home()
+        self.assertNotIn("<script>", page)
+        self.assertNotIn("<img src=x>", page)
+        self.assertIn("&lt;script&gt;", page)
+
+    def test_waiting_list(self):
+        self.status()
+        for i in range(7):
+            TagQueue(self.data).want_name(f"Name {i}", kind="tag", recipe_id="r1", recipe_name="Pie",
+                                          now=NOW + timedelta(seconds=i))
+        page = self.home()
+        self.assertIn("New tag: Name 0", page)
+        self.assertNotIn("Name 5", page)
+        self.assertIn("And 2 more", page)
+        self.assertIn("companion waiting", page)
+
+    def test_problems_dry_run_and_ai(self):
+        self.status(problems=[{"code": "mealie_unreachable", "level": "soft", "message": "Mealie is away"}],
+                    dryRun=True, ai={"stage": "on", "answering": False})
+        page = self.home(DRY_RUN="true", AI_BASE_URL="http://ai.test/v1", AI_MODEL="small:1b", AI_TAGS="true")
+        for words in ("Needs a look", "Mealie is away", "Not reachable", "Not answering", "small:1b",
+                      "Dry run is on"):
+            self.assertIn(words, page)
+        self.assertNotIn("changed today", page)
+
+    def test_stuck_service_is_not_all_good(self):
+        self.status(lastGoodCycle=iso(NOW - timedelta(hours=2)), lastCycle={"at": iso(NOW - timedelta(hours=2))})
+        page = self.home()
+        self.assertIn("Something is wrong", page)
+        self.assertIn("no good cycle for 120 min", page)
+        self.assertIn("Last check 2 hours ago", page)
+
+    def test_damaged_files_do_not_break_the_page(self):
+        self.status()
+        (self.data / "waiting").mkdir()
+        (self.data / "waiting" / "tags.json").write_text("{broken")
+        folder = self.data / "snapshots" / "r1"
+        folder.mkdir(parents=True)
+        (folder / "20261215T170000.000000Z-parse.json").write_text("[]")
+        self.assertIn("waiting list can&#39;t be read", self.home().replace("can't", "can&#39;t"))
+
+    def test_other_events(self):
+        self.status()
+        ActivityLog(self.data).add(TAG_DELETED, now=NOW - timedelta(minutes=5), name="Coal", reason="junk")
+        self.assertIn("Deleted the unused tag Coal", self.home())
+
+
+class ConnectAgainTests(HomeTests):
+    """Only the helpers of HomeTests, plus these."""
+
+    def test_new_token_old_one_removed_rest_kept(self):
+        site = self.site(start={"POLL_SECONDS": "77"})
+        b = self.browser()
+        b.post("/setup", {"code": site.setup_code})
+        b.post("/setup/mealie", {"url": self.fake.url})
+        b.post("/setup/account", {"name": "companion", "password": "bot-password"})
+        old = load_saved(self.data).token
+        b.sign_in("alex")
+        self.status(problems=[{"code": "token", "level": "hard", "message": "Mealie refused the token"}])
+        page = b.get("/").text
+        self.assertIn("Connect again", page)
+        self.assertIn("Something is wrong", page)
+        self.assertEqual(b.post("/connect", {"name": "companion", "password": "no"}).status_code, 401)
+        r = b.post("/connect", {"name": "companion", "password": "bot-password"})
+        self.assertEqual(r.headers["Location"], "/?connected=1", r.text)
+        config = load_saved(self.data)
+        self.assertNotEqual(config.token, old)
+        self.assertEqual(config.poll_seconds, 77)
+        self.assertEqual(list(self.fake.api_tokens), [2])
+        self.assertNotIn(old, self.fake.tokens)
+        self.assertIn(config.token, self.fake.tokens)
+
+    def test_admin_can_get_in_while_the_token_is_dead(self):
+        self.connected()
+        self.fake.token = "another-token"
+        b = self.signed_in()
+        self.assertEqual(b.get("/connect").status_code, 200)
+        self.assertIn("lost its connection", self.browser().sign_in("robin").text)
+
+
+for _name in [n for n in dir(HomeTests) if n.startswith("test_")]:
+    setattr(ConnectAgainTests, _name, None)
+
+
+class ServiceTests(WebTest):
+    def test_port_setting(self):
+        self.assertEqual([web_port({"WEB_PORT": v}) for v in ("", "8000", "off", "0")], [9926, 8000, None, None])
+        for bad in ("abc", "70000", "-1"):
+            with self.assertRaises(ValueError):
+                web_port({"WEB_PORT": bad})
+
+    def test_real_server(self):
+        from companion.web.server import WebServer
+        self.assertIsNone(start_web(self.connected(), None))  # switched off
+        server = WebServer(self.page, 0, "127.0.0.1")
+        self.addCleanup(server.stop)
+        with urllib.request.urlopen(f"http://127.0.0.1:{server.port}/sign-in", timeout=5) as r:
+            self.assertIn("Sign in with your Mealie account", r.read().decode())
+            self.assertNotIn("waitress", str(r.headers).lower())
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(f"http://127.0.0.1:{server.port}/sign-in", data=b"x" * 100_000, timeout=5)
+        self.assertEqual(ctx.exception.code, 413)
+
+    def test_port_in_use_is_logged_not_fatal(self):
+        import socket
+        with socket.socket() as s:
+            s.bind(("0.0.0.0", 0))
+            s.listen()
+            self.assertIsNone(start_web(self.connected(), s.getsockname()[1]))
+        self.assertIn("cannot use port", self.logs.getvalue())
+
+    def test_only_a_crash_is_logged_not_a_normal_stop(self):
+        from companion.web.server import WebServer
+        for stopped in (False, True):
+            server = WebServer(self.connected(), 0, "127.0.0.1")
+            server.stop()
+            server._thread.join(5)
+            server._stopping = stopped
+            # What select() raises when the socket is closed while it waits (seen on a real stop).
+            with mock.patch.object(server._server, "run", side_effect=OSError(9, "Bad file descriptor")), \
+                    mock.patch("companion.web.server.log") as log:
+                server._run()
+            self.assertEqual(log.exception.called, not stopped)
+
+    def test_only_missing_connection_means_not_set_up(self):
+        env = {"DATA_DIR": str(self.data)}
+        for more in ({}, {"MEALIE_URL": self.fake.url}, {"MEALIE_TOKEN": TOKEN}, {"DRY_RUN": "true"}):
+            with self.assertRaises(NotSetUp) as ctx:
+                load_config({**env, **more})
+            self.assertNotIn(TOKEN, str(ctx.exception) + repr(ctx.exception))
+        for more in ({"PARSER": "x"}, {"MEALIE_URL": "nonsense"}, {"MEALIE_TOKEN_FILE": "/not/there"}):
+            with self.assertRaises(Exception) as ctx:
+                load_config({**env, **more})
+            self.assertNotIsInstance(ctx.exception, NotSetUp)
+
+    def test_healthcheck_while_waiting_for_setup(self):
+        env = {"DATA_DIR": str(self.data)}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main_mod.healthcheck(env), 1)  # not running at all
+            lock = acquire_lock(self.data)
+            self.addCleanup(lock.close)
+            self.assertEqual(main_mod.healthcheck(env), 0)
+            self.assertEqual(main_mod.healthcheck({**env, "MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN}), 1)
+        self.assertIn("not set up yet", out.getvalue())
+
+    def test_commands_say_where_to_set_up(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(main_mod.main(["status"], {"DATA_DIR": str(self.data)}), 1)
+        self.assertIn("web page", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Mapping
 
 from . import __version__
-from .config import ConfigError, load_config
+from .config import ConfigError, NotSetUp, data_dir_of, load_config
 from .log import get_logger, setup_logging
 from .store import Busy
 
@@ -117,48 +117,62 @@ def _settings_source(config) -> str:
 
 
 def healthcheck(env: Mapping[str, str] | None = None) -> int:
-    """Docker HEALTHCHECK. Reads only status.json, so it needs no token and no network."""
+    """Docker HEALTHCHECK. Reads only files, so it needs no token and no network. Waiting for
+    the first-start setup on the web page counts as healthy."""
     from .health import evaluate, read_status
-    from .state import STATUS_FILE
+    from .state import STATUS_FILE, service_running
     from .store import utc_now
 
     env = os.environ if env is None else env
-    data_dir = Path((env.get("DATA_DIR") or "").strip() or "/data")
+    data_dir = data_dir_of(env)
     healthy, reasons = evaluate(read_status(data_dir / STATUS_FILE), utc_now())
+    if not healthy and service_running(data_dir):
+        try:
+            load_config(env)
+        except NotSetUp:
+            print("not set up yet: open the web page")
+            return 0
+        except (ConfigError, Busy):
+            pass
     print("healthy" if healthy else "unhealthy: " + "; ".join(reasons))
     return 0 if healthy else 1
 
 
-def run(config, env: Mapping[str, str]) -> int:
+def run(config, env: Mapping[str, str], not_set_up: NotSetUp | None = None) -> int:
+    """The service. Without ``config`` (``not_set_up`` says what is missing) the web page asks
+    for it first."""
     import signal
     import threading
 
     from .config import check_notify_url
     from .log import add_secrets
-    from .loop import Companion
+    from .loop import Companion, container_tz
     from .mealie import MealieClient
     from .state import AlreadyRunning, acquire_lock
+    from .web import start_web, web_port
+    from .web.site import Site
 
     log = get_logger()
+    data_dir = data_dir_of(env)
+    notifier = None
     try:
-        notifier = check_notify_url(config)
+        port = web_port(env)
+        if config is not None:
+            notifier = check_notify_url(config)
     except ConfigError as exc:
         log.error("%s", "; ".join(exc.problems))
         return 1
+    except ValueError as exc:
+        log.error("%s", exc)
+        return 1
     add_secrets(getattr(notifier, "secrets", []))
     try:
-        lock = acquire_lock(config.data_dir)
+        lock = acquire_lock(data_dir)
     except AlreadyRunning as exc:
         log.error("%s; this copy exits", exc)
         return 1
     except OSError as exc:
-        log.error("Cannot use the data folder %s: %s", config.data_dir, exc)
-        return 1
-    try:
-        config = _settle_settings(config, env, log)
-    except (ConfigError, Busy, OSError) as exc:
-        log.error("Cannot save the settings in %s: %s", config.data_dir, exc)
-        lock.close()
+        log.error("Cannot use the data folder %s: %s", data_dir, exc)
         return 1
 
     stop = threading.Event()
@@ -169,15 +183,59 @@ def run(config, env: Mapping[str, str]) -> int:
 
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
-    log.info("Settings:")
-    for key, value in config.summary().items():
-        log.info("  %-15s %s", key, value)
+    web = None
     try:
+        try:
+            if config is not None:
+                config = _settle_settings(config, env, log)
+            site = Site(data_dir, start=not_set_up.start if not_set_up else None, tz=container_tz())
+            web = start_web(site, port)
+            if config is None:
+                config = _wait_for_setup(site, web, not_set_up, stop, log)
+                if config is None:
+                    return 0 if stop.is_set() else 1
+                notifier = check_notify_url(config)
+                setup_logging(config.log_level, config.secrets() + list(getattr(notifier, "secrets", [])))
+                config = _settle_settings(config, env, log)
+        except (ConfigError, Busy, OSError) as exc:
+            log.error("Cannot use the settings in %s: %s", data_dir, exc)
+            return 1
+        log.info("Settings:")
+        for key, value in config.summary().items():
+            log.info("  %-15s %s", key, value)
         client = MealieClient(config.mealie_url, config.token)
         Companion(config, client, notifier=notifier, stop=stop).run()
     finally:
+        if web is not None:
+            web.stop()
         lock.close()
     return 0
+
+
+def _wait_for_setup(site, web, not_set_up: NotSetUp, stop, log):
+    """First start: wait until the connection to Mealie is set up, on the web page or by hand in
+    settings.yml. None if the service was stopped, or if there is no web page to wait for."""
+    from . import settings
+
+    if web is None:
+        log.error("%s", not_set_up)
+        return None
+    log.info("Not set up yet. Open the web page (port %d, unless you mapped another one) and type this code:", web.port)
+    log.info("")
+    log.info("    Setup code: %s", site.setup_code)
+    log.info("")
+    seen = settings.NO_FILES
+    while not stop.is_set():
+        now = settings.version(site.data_dir)
+        if now[0] is not None and now != seen:
+            seen = now
+            config = site.config()
+            if config is not None:
+                return config
+            log.warning("The settings in %s are not complete yet", site.data_dir)
+        site.connected.wait(1)
+        stop.wait(0.2)
+    return None
 
 
 def _settle_settings(config, env: Mapping[str, str], log):
@@ -239,6 +297,13 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
 
     try:
         config = load_config(env)  # as root, so a root-only token file can still be read
+    except NotSetUp as exc:
+        if command != "run":
+            print(f"{exc}\nOr open Companion's web page: it asks for them.", file=sys.stderr)
+            return 1
+        drop_privileges(env, data_dir_of(env))
+        setup_logging("INFO")  # whatever LOG_LEVEL says: the log has the setup code
+        return run(None, env, exc)
     except (ConfigError, Busy) as exc:
         print(str(exc), file=sys.stderr)
         return 1

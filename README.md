@@ -18,16 +18,22 @@ by hand. Recipes it isn't sure about get a **Needs review** tag instead of a gue
 - Tags low-confidence results with **Needs review** (the tag must already exist in Mealie).
 - Keeps a copy of each recipe before changing it, so changes can be undone.
 - Health check, optional alerts (ntfy, webhooks or any Apprise URL), and a dry-run mode.
+- A web page for setup and a look at what Companion is doing (beta).
 
 ## Quick start
-1. In Mealie, create a user for Companion with no extra permissions, turn on its advanced
-   features (needed to see API Tokens), and create an API token.
-2. Create a tag called `Needs review`.
-3. Copy `env.example` to `.env`, fill in `MEALIE_URL` and `MEALIE_TOKEN`, then:
+1. In Mealie, create a user for Companion with no extra permissions, and a tag called
+   `Needs review`.
+2. Copy `env.example` to `.env` (nothing in it is required), then:
    ```bash
    docker compose up -d --build
    ```
-4. Check it: `docker exec mealie-companion companion status`
+3. Open `http://<your server>:9926` and type the setup code from the log
+   (`docker logs mealie-companion`).
+4. Fill in Mealie's address and sign in with the Companion user. Companion makes its own API
+   token and forgets the password. Then sign in with your own Mealie admin account.
+
+Setup starts in a dry run: nothing is written to Mealie until you set `DRY_RUN: false` in
+`settings.yml`. To set it up without the page, fill in `MEALIE_URL` and `MEALIE_TOKEN` in `.env`.
 
 **Unraid:** download the template, then pick it under Docker > Add Container:
 ```bash
@@ -49,12 +55,42 @@ folder. From then on it reads only those files:
   `NOTIFY_URL` is set) says what is wrong.
 - **Changing these settings in Docker does nothing after the first start.** The log lists the
   Docker values you can remove, and warns when one differs from the file. Only `PUID`, `PGID`,
-  `TZ` and the data folder stay Docker settings.
+  `TZ`, `WEB_PORT` and the data folder stay Docker settings.
 - To copy the Docker values again, stop the container, delete `settings.yml` and start it.
   Secrets already in `secrets.yml` are kept.
 - `companion config` shows the settings in use, secrets hidden.
 
-A web page for the settings is planned.
+## Web page (beta)
+`http://<your server>:9926` shows whether Companion, Mealie and the AI are fine, what is waiting
+for you and the latest changes. Settings, approving and undo on the page are planned; until then
+use the files and commands below.
+
+- **Sign in with your own Mealie account.** Only Mealie admins get in for now. Companion passes the
+  password on to Mealie once and never stores or logs it. Accounts with single sign-on can't sign
+  in yet.
+- **Wrong passwords:** after `SIGNIN_TRIES` (3) wrong ones a name or visitor waits
+  `SIGNIN_WAIT_MINUTES` (15). Mealie locks an account for a day at 5 wrong passwords and its count
+  does not go down by waiting, so after 4 in a day Companion stops passing on that name for a day.
+  Restarting Companion ends the wait.
+- **Connection lost?** If the token was deleted in Mealie, Home shows **Connect again**.
+- A restart signs everyone out. `WEB_PORT=off` in Docker turns the page off.
+
+**Through a reverse proxy (beta, not tested yet):** never forward the port itself to the internet, because
+passwords would travel unencrypted. Use a subdomain of its own with https, and set in
+`settings.yml`:
+
+| Setting | Example | Why |
+|---|---|---|
+| `PUBLIC_ADDRESS` | `https://companion.example.com` | Companion refuses names it does not know |
+| `TRUSTED_PROXY` | `172.18.0.5` or `172.18.0.0/16` | the proxy's address, so Companion sees the real visitor |
+| `MEALIE_LINK` | `https://recipes.example.com` | where the links to Mealie go |
+
+The proxy must pass on the `Host` header and set `X-Forwarded-For` and `X-Forwarded-Proto`. The
+first setup only works from your home network. For fail2ban and the like, each failed sign-in is
+one warning in the container's log (so not with `LOG_LEVEL: ERROR`):
+```
+2026-12-15 20:15:42 WARNING Failed sign-in from 198.51.100.7: wrong name or password
+```
 
 ## Ingredient ranges
 Mealie stores one amount per ingredient, so a line like "4-5 cups water" cannot be saved as
@@ -307,13 +343,13 @@ out, with a message when they are fixed. `NOTIFY_LEVEL` adds more:
 | Level | Adds |
 |---|---|
 | `problems` | nothing more: errors only |
-| `warnings` (default) | recipe skipped, untested Mealie version, recipes waiting for the AI, AI back |
+| `warnings` (default) | recipe skipped, untested Mealie version, recipes waiting for the AI, AI back, too many wrong passwords on the web page |
 | `review` | recipe tagged "Needs review", clean-up suggestion waiting for you, new or unused tags waiting for you (or deleted) |
 | `activity` | every recipe parsed, new foods created |
 
 Each event also has its own switch, `auto` (follows the level), `on` or `off`:
-`NOTIFY_VERSION`, `NOTIFY_SKIPPED`, `NOTIFY_AI`, `NOTIFY_REVIEW`, `NOTIFY_SUGGESTION`, `NOTIFY_TAGS`,
-`NOTIFY_PROCESSED`, `NOTIFY_FOODS`. For example, `NOTIFY_LEVEL=warnings` with
+`NOTIFY_VERSION`, `NOTIFY_SKIPPED`, `NOTIFY_AI`, `NOTIFY_SIGNIN`, `NOTIFY_REVIEW`, `NOTIFY_SUGGESTION`,
+`NOTIFY_TAGS`, `NOTIFY_PROCESSED`, `NOTIFY_FOODS`. For example, `NOTIFY_LEVEL=warnings` with
 `NOTIFY_REVIEW=on` tells you only about recipes that need a look.
 
 Review and activity messages come as one message per check (`NOTIFY_GROUPING=per-check`,

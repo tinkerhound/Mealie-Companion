@@ -127,21 +127,37 @@ def recipe_changes(data_dir: Path, limit: int | None = 100) -> list[Change]:
             next_ = False
             if not marked and snap.get("feature") != "undo" and snap.get("status") == WRITTEN:
                 next_ = marked = True
-            rows.append(Change(
-                id=f"{folder.name}/{path.name}",
-                at=_stamp(path.name),
-                recipe_id=snap.get("recipeId", folder.name),
-                slug=snap.get("slug", ""),
-                name=snap.get("name") or "",
-                feature=snap.get("feature", ""),
-                status=snap.get("status", ""),
-                undo_next=next_,
-                detail=_tag_changes(snap),
-                undoes=_feature_of(snap.get("undoes") or ""),
-            ))
+            rows.append(_change(path, snap, next_))
         changes += rows
     changes.sort(key=lambda c: c.at, reverse=True)
     return changes[:limit]
+
+
+def _change(path: Path, snap: dict, undo_next: bool = False) -> Change:
+    folder = path.parent.name
+    return Change(id=f"{folder}/{path.name}", at=_stamp(path.name), recipe_id=snap.get("recipeId", folder),
+                  slug=snap.get("slug", ""), name=snap.get("name") or "", feature=snap.get("feature", ""),
+                  status=snap.get("status", ""), undo_next=undo_next, detail=_tag_changes(snap),
+                  undoes=_feature_of(snap.get("undoes") or ""))
+
+
+def latest_changes(data_dir: Path, limit: int, *, since: datetime | None = None) -> list[Change]:
+    """The newest changes, or with ``since`` all changes from then on if that is more. Reads only
+    those files (their names hold the time), so it stays quick with thousands of recipes.
+    ``undo_next`` is not filled in."""
+    out: list[Change] = []
+    for path in sorted(SnapshotStore(data_dir).root.glob("*/*.json"), key=lambda p: p.name, reverse=True):
+        if len(out) >= limit:
+            at = when(_stamp(path.name))
+            if since is None or at is None or at < since:
+                break
+        try:
+            snap = read_json(path)
+        except (OSError, ValueError):
+            continue
+        if isinstance(snap, dict):
+            out.append(_change(path, snap))
+    return out
 
 
 def _stamp(file_name: str) -> str:

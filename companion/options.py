@@ -10,6 +10,7 @@ Error messages never contain the value of a secret.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -26,6 +27,7 @@ NOTIFY_EVENTS = {
     "version": "warnings",  # untested Mealie version
     "skipped": "warnings",  # recipe skipped after repeated failures
     "ai": "warnings",  # recipes wait for the AI / AI is back
+    "signin": "warnings",  # too many wrong passwords on the web page
     "review": "review",  # recipe tagged for review
     "suggestion": "review",  # clean-up suggestion waiting for approval
     "tags": "review",  # new tag names or unused tags waiting for approval; unused tags deleted
@@ -42,8 +44,8 @@ _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
 # Groups, in the order they are shown.
-MEALIE, PARSING, CLEANUP, TAGS, AI, NOTIFICATIONS, ADVANCED = GROUPS = (
-    "Mealie", "Parsing", "Clean-up", "Tags", "AI", "Notifications", "Advanced")
+MEALIE, PARSING, CLEANUP, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GROUPS = (
+    "Mealie", "Parsing", "Clean-up", "Tags", "AI", "Notifications", "Web page", "Advanced")
 
 
 class ConfigError(Exception):
@@ -59,12 +61,13 @@ class ConfigError(Exception):
 class Option:
     key: str  # the name in settings.yml, in Docker and in every message
     group: str
-    kind: str  # int, float, bool, choice, text, url, time
+    kind: str  # int, float, bool, choice, text, url, time, proxies
     default: Any
     label: str
     help: str
     choices: tuple[str, ...] = ()
     minimum: int | None = None
+    maximum: int | None = None
     unit: str = "seconds"  # for int
     secret: bool = False  # kept in secrets.yml, never shown
     empty_is_off: bool = False  # set to nothing = off (otherwise nothing = the default)
@@ -85,6 +88,7 @@ _EVENT_TEXT = {
     "version": ("Untested Mealie version", "Mealie was updated to a version Companion was not tested with."),
     "skipped": ("Recipe skipped", "A recipe was skipped after repeated failures."),
     "ai": ("AI not answering", "Recipes wait for the AI, and when it is back."),
+    "signin": ("Too many wrong passwords", "Someone tried too many wrong passwords on Companion's web page."),
     "review": ("Recipe needs a look", "A recipe got the review tag."),
     "suggestion": ("Step suggestion waiting", "Clearer steps for a recipe wait for your OK."),
     "tags": ("Tags waiting", "New tag names or unused tags wait for your OK, or unused tags were deleted."),
@@ -97,6 +101,9 @@ OPTIONS: tuple[Option, ...] = (
            "Where Companion reaches Mealie, without /api at the end. Example: http://192.168.1.10:9925"),
     Option("MEALIE_TOKEN", MEALIE, "text", "", "Mealie token",
            "API token of the Mealie user Companion works as.", secret=True),
+    Option("MEALIE_LINK", MEALIE, "url", "", "Mealie link",
+           "What the Mealie button and recipe links on the web page open, for example https://recipes.example.com. "
+           "Empty = the Mealie address."),
 
     Option("PARSER", PARSING, "choice", "nlp", "Ingredient parser",
            "The parser Mealie uses: nlp, brute, or openai (Mealie's own AI parser).", choices=PARSERS),
@@ -155,6 +162,19 @@ OPTIONS: tuple[Option, ...] = (
     Option("NOTIFY_SUMMARY_TIME", NOTIFICATIONS, "time", "08:00", "Time of the summary",
            "24-hour time, in the container's time zone (TZ)."),
 
+    Option("PUBLIC_ADDRESS", WEB, "url", "", "Public address",
+           "Only if you open Companion through a reverse proxy: the address you type, for example "
+           "https://companion.example.com. Addresses Companion does not know are refused."),
+    Option("TRUSTED_PROXY", WEB, "proxies", "", "Trusted proxy",
+           "Only with a reverse proxy: its IP address or network, for example 172.18.0.5 or 172.18.0.0/16 "
+           "(several: with commas). Then Companion sees who is really visiting."),
+    Option("SIGNIN_TRIES", WEB, "int", 3, "Wrong passwords allowed",
+           "After this many wrong tries, a name or visitor has to wait. At most 4: Mealie locks an account at 5.",
+           minimum=1, maximum=4, unit="tries"),
+    Option("SIGNIN_WAIT_MINUTES", WEB, "int", 15, "Wait after wrong passwords",
+           "Minutes to wait then. After 4 wrong tries in a day for one name the wait is a day, "
+           "so that Mealie does not lock the account.", minimum=1, unit="minutes"),
+
     Option("DRY_RUN", ADVANCED, "bool", False, "Dry run", "Show what would change, but change nothing in Mealie."),
     Option("POLL_SECONDS", ADVANCED, "int", 120, "Check every", "Seconds between two checks for new recipes.",
            minimum=10),
@@ -191,6 +211,8 @@ def check(o: Option, raw: str | None) -> Any:
             raise ValueError(f"{o.key} must be a whole number of {o.unit}, got {raw!r}") from None
         if o.minimum is not None and value < o.minimum:
             raise ValueError(f"{o.key} must be at least {o.minimum}, got {value}")
+        if o.maximum is not None and value > o.maximum:
+            raise ValueError(f"{o.key} must be at most {o.maximum}, got {value}")
         return value
     if o.kind == "float":
         try:
@@ -218,9 +240,27 @@ def check(o: Option, raw: str | None) -> Any:
         return f"{int(hh):02d}:{mm}"
     if o.kind == "url":
         return _check_base_url(o.key, raw)
+    if o.kind == "proxies":
+        return ", ".join(str(n) for n in networks(raw, o.key))
     if o.key == "NOTIFY_URL" and "://" not in raw:
         raise ValueError("NOTIFY_URL must start with a scheme such as ntfys://, https:// or discord://")
     return raw
+
+
+def networks(text: str, name: str = "TRUSTED_PROXY") -> list:
+    """IP addresses and networks from a list with commas. A single address has no /32."""
+    out = []
+    for part in (p.strip() for p in text.split(",")):
+        if not part:
+            continue
+        try:
+            out.append(ipaddress.ip_address(part) if "/" not in part else ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            raise ValueError(f"{name} must be IP addresses or networks such as 172.18.0.5 or 172.18.0.0/16, "
+                             f"got {part!r}") from None
+        if "/" in part and out[-1].prefixlen == 0:
+            raise ValueError(f"{name} must not trust every address ({part})")
+    return out
 
 
 def _check_base_url(name: str, value: str) -> str:
@@ -229,6 +269,8 @@ def _check_base_url(name: str, value: str) -> str:
         parts.port  # a bad port raises here
     except ValueError:
         raise ValueError(f"{name} is not a valid address, got {value!r}") from None
+    if any(c.isspace() for c in value):
+        raise ValueError(f"{name} is not a valid address, got {value!r}")
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise ValueError(f"{name} must start with http:// or https:// and name a host, got {value!r}")
     if parts.query or parts.fragment:
@@ -236,6 +278,8 @@ def _check_base_url(name: str, value: str) -> str:
     value = value.rstrip("/")
     if name == "MEALIE_URL" and value.endswith("/api"):
         raise ValueError("MEALIE_URL is the base address, without /api at the end")
+    if name == "PUBLIC_ADDRESS" and (parts.path.strip("/") or "@" in parts.netloc):
+        raise ValueError("PUBLIC_ADDRESS is only https:// and a name, nothing after it")
     if name == "AI_BASE_URL" and value.endswith("/chat/completions"):
         raise ValueError("AI_BASE_URL is the base address (for example http://host:11434/v1), "
                          "without /chat/completions")
@@ -250,4 +294,4 @@ def as_text(value: Any) -> str:
 def as_yaml(o: Option, value: Any) -> str:
     """The same for a YAML line; text is quoted (a JSON string is valid YAML)."""
     text = as_text(value)
-    return json.dumps(text, ensure_ascii=False) if o.kind in ("text", "url", "time") else text
+    return json.dumps(text, ensure_ascii=False) if o.kind in ("text", "url", "time", "proxies") else text

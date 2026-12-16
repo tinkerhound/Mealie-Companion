@@ -1,10 +1,12 @@
 # Example compose file. Copy env.example to .env and fill it in.
 # Unraid users: see the README for the Docker template instead.
 #
-# API token: put MEALIE_TOKEN=<your token> in .env (create it in Mealie: User > API Tokens).
-# Or remove MEALIE_TOKEN from .env and uncomment the two lines below to give it as a file.
-# Either way Companion copies it to data/secrets.yml at the first start; after that you can
-# remove it here.
+# Start it, open http://<your server>:9926 and type the setup code from the log
+# (docker logs mealie-companion). The page asks for Mealie's address and makes its own token.
+#
+# Without the page: put MEALIE_URL and MEALIE_TOKEN in .env (create the token in Mealie: User >
+# API Tokens), or uncomment the two token lines below to give it as a file. Companion copies
+# them to data/secrets.yml at the first start; after that you can remove them here.
 services:
   mealie-companion:
     build: .
@@ -12,6 +14,8 @@ services:
     container_name: mealie-companion
     restart: unless-stopped
     env_file: .env
+    ports:
+      - "9926:9926"
     # environment:
     #   MEALIE_TOKEN_FILE: /run/secrets/mealie_token
     volumes:

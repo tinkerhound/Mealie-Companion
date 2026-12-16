@@ -1,0 +1,8 @@
+{% extends "_solo.html" %}
+{% block content %}
+<div class="card mid">
+<p>Hi {{ person.name }}. Please ask your household admin to give you access to Companion.</p>
+<a class="b p" href="{{ mealie_link }}">Open Mealie</a>
+<form method="post" action="{{ url_for('sign_out') }}">{{ parts.token() }}<button class="b">Sign out</button></form>
+</div>
+{% endblock %}

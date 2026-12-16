@@ -1,0 +1,20 @@
+{% extends "_page.html" %}
+{% import "_parts.html" as parts with context %}
+{% block body %}
+<a class="skip" href="#content">Skip to the page</a>
+<header>
+<img src="{{ asset('bot.svg') }}" alt="">
+<b>Mealie Companion</b>
+<span class="av" aria-hidden="true">{{ person.name[:1]|upper }}</span><span class="un">{{ person.name }}</span>
+<form method="post" action="{{ url_for('sign_out') }}">{{ parts.token() }}
+<button class="ib" aria-label="Sign out" title="Sign out">{{ parts.icon('out') }}</button></form>
+</header>
+<nav aria-label="Menu">
+<a href="{{ url_for('home_page') }}"{% if page == 'home_page' %} class="on" aria-current="page"{% endif %}>{{ parts.icon('home') }}<span>Home</span></a>
+<a href="{{ mealie_link }}" target="_blank" rel="noopener noreferrer">{{ parts.icon('mealie') }}<span>Mealie</span></a>
+</nav>
+<main class="app" id="content"><div>
+<h1>{{ title }}</h1>
+{% block content %}{% endblock %}
+</div></main>
+{% endblock %}

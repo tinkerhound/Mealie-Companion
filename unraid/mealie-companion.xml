@@ -7,18 +7,19 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/tinkerhound/Mealie-Companion/issues</Support>
   <Project>https://github.com/tinkerhound/Mealie-Companion</Project>
-  <Overview>Helper for Mealie (self-hosted recipe manager). Watches for new recipes and parses their ingredients automatically with Mealie's own parser. Unsure results get a "Needs review" tag instead of a guess. Every change can be undone.[br][br]BETA. Not made or endorsed by the Mealie team.[br][br]Setup in Mealie first: create a user for Companion with only "Enable advanced features" ticked, create an API token for it, and create the tag "Needs review".</Overview>
+  <Overview>Helper for Mealie (self-hosted recipe manager). Watches for new recipes and parses their ingredients automatically with Mealie's own parser. Unsure results get a "Needs review" tag instead of a guess. Every change can be undone.[br][br]BETA. Not made or endorsed by the Mealie team.[br][br]In Mealie first: create a user for Companion (not an admin) and the tag "Needs review". Then start the container, open its WebUI and type the setup code from its log.</Overview>
   <Category>Tools: Productivity:</Category>
-  <WebUI/>
+  <WebUI>http://[IP]:[PORT:9926]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/tinkerhound/Mealie-Companion/dev/unraid/mealie-companion.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/tinkerhound/Mealie-Companion/main/assets/icon-256.png</Icon>
   <ExtraParams/>
   <PostArgs/>
   <CPUset/>
-  <Requires>A running Mealie (v3) and an API token for a Mealie user made for Companion.</Requires>
+  <Requires>A running Mealie (v3) and a Mealie user made for Companion.</Requires>
   <Beta>true</Beta>
-  <Config Name="Mealie URL" Target="MEALIE_URL" Default="" Mode="" Description="Mealie's base address, without /api at the end. Example: http://192.168.1.10:9925" Type="Variable" Display="always" Required="true" Mask="false"/>
-  <Config Name="Mealie API token" Target="MEALIE_TOKEN" Default="" Mode="" Description="API token of the Mealie user made for Companion (in Mealie: Profile &gt; API Tokens)." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Web page port" Target="9926" Default="9926" Mode="tcp" Description="Port for Companion's web page. Don't forward it to the internet: use a reverse proxy with https." Type="Port" Display="always" Required="true" Mask="false">9926</Config>
+  <Config Name="Mealie URL" Target="MEALIE_URL" Default="" Mode="" Description="Optional: leave empty and the web page asks for it. Only used at the first start." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Mealie API token" Target="MEALIE_TOKEN" Default="" Mode="" Description="Optional: leave empty and the web page makes one for you. Only used at the first start." Type="Variable" Display="advanced" Required="false" Mask="true"/>
   <Config Name="Dry run" Target="DRY_RUN" Default="true" Mode="" Description="true: only log what would change, write nothing to Mealie. Set to false once the logs look right." Type="Variable" Display="always" Required="false" Mask="false">true</Config>
   <Config Name="Data" Target="/data" Default="/mnt/user/appdata/mealie-companion" Mode="rw" Description="State, undo copies, reports and logs." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/mealie-companion</Config>
   <Config Name="Parser" Target="PARSER" Default="nlp" Mode="" Description="Mealie ingredient parser: nlp, brute or openai (Mealie's AI parser, uses the AI provider set up in Mealie)." Type="Variable" Display="advanced" Required="false" Mask="false">nlp</Config>

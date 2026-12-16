@@ -1,0 +1,12 @@
+{% extends "_solo.html" %}
+{% block title %}Welcome{% endblock %}
+{% block content %}
+<form class="card" method="post">{{ parts.token() }}
+<p class="soft">Step 1 of 4</p>
+{{ parts.problem(error) }}
+<label for="code">Setup code</label>
+<input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required autofocus>
+<p class="soft sm">You find it in the log of the Companion container. It makes sure this is really you.</p>
+<button class="b p">Next</button>
+</form>
+{% endblock %}

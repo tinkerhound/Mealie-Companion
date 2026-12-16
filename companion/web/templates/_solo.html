@@ -1,0 +1,9 @@
+{% extends "_page.html" %}
+{% import "_parts.html" as parts with context %}
+{% block body %}
+<main class="solo">
+<img src="{{ asset('icon.svg') }}" alt="">
+<h1>{{ self.title() }}</h1>
+{% block content %}{% endblock %}
+</main>
+{% endblock %}

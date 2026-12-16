@@ -1,0 +1,15 @@
+{% extends "_solo.html" %}
+{% block title %}Connect Companion{% endblock %}
+{% block content %}
+<form class="card" method="post">{{ parts.token() }}
+<p class="soft">Step 3 of 4</p>
+<p class="good">Found Mealie {{ version }} at {{ url }}</p>
+{% if untested %}<p class="soft sm">Companion was not tested with this version of Mealie. It checks itself before it writes anything.</p>{% endif %}
+<p>Sign in with the Mealie account Companion should work as. Best is a separate account just for Companion, not an admin.</p>
+{{ parts.problem(error) }}
+{{ parts.companion_account(name) }}
+<label class="check"><input type="checkbox" name="dry_run"{% if dry_run %} checked{% endif %}><span><span class="strong">Dry run first</span><br><span class="soft sm">Only show what would change. Nothing is written to Mealie until you turn this off.</span></span></label>
+<button class="b p">Next</button>
+<a class="b" href="{{ url_for('setup_mealie') }}">Back</a>
+</form>
+{% endblock %}

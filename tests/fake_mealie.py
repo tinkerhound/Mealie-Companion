@@ -8,6 +8,8 @@ It copies the behaviours of Mealie v3.33.0 that matter to Companion (see BRIEF.m
 - A non-owner cannot edit a locked recipe (403).
 - Recipe lists are summaries without ingredients or extras.
 - A wrong token gets 401 on everything except /api/app/about.
+- Signing in: 5 wrong passwords lock an account (423), and only a good sign-in sets the count
+  back. Username or email, capitals don't matter. Accounts with single sign-on get 401.
 
 Faults can be queued per request: a status code, a delay, a broken body, a redirect,
 or a dropped connection. Every request is recorded in ``requests``.
@@ -42,8 +44,11 @@ class FakeMealie:
         self.group_id = new_id()
         self.household_id = new_id()
         self.user = {"id": new_id(), "username": "companion", "fullName": "Companion", "email": "c@example.test",
-                     "admin": False, "groupId": self.group_id, "householdId": self.household_id,
+                     "admin": False, "groupId": self.group_id, "groupSlug": "home", "householdId": self.household_id,
                      "tokens": [{"name": "secret-token-name"}]}
+        self.people: list[dict] = []  # {"user", "password", "wrong", "sso"}: see add_person
+        self.tokens: dict[str, dict] = {}  # session and API tokens made here -> the user
+        self.api_tokens: dict[int, tuple[str, str]] = {}  # id -> (token, name)
         self.recipes: dict[str, dict] = {}  # by slug
         self.foods: list[dict] = []
         self.units: list[dict] = []
@@ -79,6 +84,28 @@ class FakeMealie:
     def now(self) -> str:
         self._clock += timedelta(seconds=1)
         return self._clock.strftime("%Y-%m-%dT%H:%M:%S.%f")
+
+    def add_person(self, username, password, *, admin=False, group_id=None, sso=False, user=None) -> dict:
+        user = user or {"id": new_id(), "username": username, "fullName": username.title(),
+                        "email": f"{username}@example.test", "admin": admin, "groupId": group_id or self.group_id,
+                        "groupSlug": "home", "householdId": self.household_id, "tokens": []}
+        self.people.append({"user": user, "password": password, "wrong": 0, "sso": sso})
+        return user
+
+    def _sign_in(self, form):
+        name = form.get("username", "").lower()
+        p = next((p for p in self.people if name in (p["user"]["username"].lower(), p["user"]["email"].lower())), None)
+        if p is None or p["sso"]:
+            return 401, {"detail": "Unauthorized"}
+        if p["wrong"] >= 5:
+            return 423, {"detail": "User is locked out"}
+        if form.get("password") != p["password"]:
+            p["wrong"] += 1
+            return 401, {"detail": "Unauthorized"}
+        p["wrong"] = 0
+        token = f"session-{new_id()}"
+        self.tokens[token] = p["user"]
+        return 200, {"access_token": token, "token_type": "bearer", "expires_in": 48 * 3600}
 
     def add_unit(self, name, plural=None, abbreviation="", aliases=(), standard=None) -> dict:
         unit = {"id": new_id(), "name": name, "pluralName": plural, "abbreviation": abbreviation,
@@ -156,10 +183,14 @@ class FakeMealie:
                 parts = urlsplit(self.path)
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b""
-                body = json.loads(raw) if raw else None
+                if self.headers.get("Content-Type") == "application/x-www-form-urlencoded":
+                    body = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
+                else:
+                    body = json.loads(raw) if raw else None
                 with fake._lock:
                     fake.requests.append({"method": self.command, "path": parts.path, "query": parts.query,
-                                          "auth": self.headers.get("Authorization"), "body": body})
+                                          "auth": self.headers.get("Authorization"), "body": body,
+                                          "for": self.headers.get("X-Forwarded-For")})
                     fault = None
                     for i, (m, prefix, action) in enumerate(fake.faults):
                         if m == self.command and parts.path.startswith(prefix):
@@ -211,12 +242,27 @@ class FakeMealie:
     def route(self, method, path, query, auth, body):
         if method == "GET" and path == "/api/app/about":
             return 200, {"production": True, "version": self.version}
-        if auth != f"Bearer {self.token}":
+        if method == "POST" and path == "/api/auth/token":
+            return self._sign_in(body or {})
+        token = (auth or "").removeprefix("Bearer ")
+        user = self.user if token == self.token else self.tokens.get(token)
+        if user is None:
             return 401, {"detail": "Unauthorized"}
         q = {k: v[0] for k, v in query.items()}
 
         if method == "GET" and path == "/api/users/self":
-            return 200, copy.deepcopy(self.user)
+            return 200, copy.deepcopy(user)
+        if method == "POST" and path == "/api/users/api-tokens":
+            made, number = f"api-{new_id()}", len(self.api_tokens) + 1
+            self.tokens[made], self.api_tokens[number] = user, (made, body["name"])
+            return 201, {"name": body["name"], "id": number, "createdAt": self.now(), "token": made}
+        m = re.fullmatch(r"/api/users/api-tokens/(\d+)", path)
+        if m and method == "DELETE":
+            if int(m.group(1)) not in self.api_tokens:
+                return 404, {"detail": "not found"}
+            gone, name = self.api_tokens.pop(int(m.group(1)))
+            self.tokens.pop(gone, None)
+            return 200, {"tokenDelete": name}
         if method == "GET" and path == "/api/recipes":
             items = sorted(self.recipes.values(), key=lambda r: r["createdAt"],
                            reverse=q.get("orderDirection") == "desc")

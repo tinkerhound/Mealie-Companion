@@ -28,6 +28,18 @@ from .options import (AI_UNAVAILABLE_MODES, BY_KEY, FILE_KEYS, LOG_LEVELS, NOTIF
                       ConfigError, as_text, check, default)
 
 
+class NotSetUp(ConfigError):
+    """Only the Mealie address and/or the token are missing: the web page asks for them.
+
+    ``start``: the other values that were given, as text, to save with the answers. It can hold
+    secrets: never log it.
+    """
+
+    def __init__(self, problems: list[str], where: str = "", start: Mapping[str, str] | None = None):
+        super().__init__(problems, where)
+        self.start = dict(start or {})
+
+
 @dataclass(frozen=True)
 class Config:
     """The defaults come from ``options.py``."""
@@ -66,6 +78,11 @@ class Config:
     notify_grouping: str = default("NOTIFY_GROUPING")
     notify_summary: bool = default("NOTIFY_SUMMARY")
     notify_summary_time: str = default("NOTIFY_SUMMARY_TIME")
+    mealie_link: str = default("MEALIE_LINK")
+    public_address: str = default("PUBLIC_ADDRESS")
+    trusted_proxy: str = default("TRUSTED_PROXY")
+    signin_tries: int = default("SIGNIN_TRIES")
+    signin_wait_minutes: int = default("SIGNIN_WAIT_MINUTES")
 
     @property
     def ai_on(self) -> bool:
@@ -121,14 +138,23 @@ class Config:
             **{f"NOTIFY_{e.upper()}": self.notify_switches.get(e, "auto") for e in NOTIFY_EVENTS},
             "NOTIFY_GROUPING": self.notify_grouping,
             "NOTIFY_SUMMARY": (f"on at {self.notify_summary_time}" if self.notify_summary else "off"),
+            "MEALIE_LINK": self.mealie_link or "(the Mealie address)",
+            "PUBLIC_ADDRESS": self.public_address or "(none)",
+            "TRUSTED_PROXY": self.trusted_proxy or "(none)",
+            "SIGNIN_TRIES": str(self.signin_tries),
+            "SIGNIN_WAIT_MINUTES": str(self.signin_wait_minutes),
         }
+
+
+def data_dir_of(env: Mapping[str, str]) -> Path:
+    return Path((env.get("DATA_DIR") or "").strip() or "/data")
 
 
 def load_config(env: Mapping[str, str] | None = None) -> Config:
     """The settings now: from the data folder, or from ``env`` (default: the process
     environment) while there is no settings.yml yet. Never writes anything."""
     env = os.environ if env is None else env
-    data_dir = Path((env.get("DATA_DIR") or "").strip() or "/data")
+    data_dir = data_dir_of(env)
     if files.exists(data_dir):
         return load_saved(data_dir)
     return _from_docker(env, data_dir)
@@ -198,11 +224,12 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
             bad.add(o.key)
             v[o.key] = o.default
 
+    missing: list[str] = []
     if not v["MEALIE_URL"] and "MEALIE_URL" not in bad:
-        problems.append("MEALIE_URL is required (for example http://192.168.1.10:9925)")
+        missing.append("MEALIE_URL is required (for example http://192.168.1.10:9925)")
     token, ai_key = v["MEALIE_TOKEN"], v["AI_API_KEY"]
     if not token and no_token:
-        problems.append(no_token)
+        missing.append(no_token)
     for what, key in (("token", "MEALIE_TOKEN"), ("AI key", "AI_API_KEY")):
         if any(c.isspace() for c in v[key]):
             problems.append(f"The {what} from {sources[key]} contains spaces or line breaks; it should be one line")
@@ -222,7 +249,9 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
             if v[key] and not (ai_url and ai_model):
                 problems.append(f"{key}=true needs the AI: set AI_BASE_URL and AI_MODEL, or set {key}=false")
     if problems:
-        raise ConfigError(problems, where)
+        raise ConfigError(missing + problems, where)
+    if missing:
+        raise NotSetUp(missing, where, raw)
     return Config(
         data_dir=data_dir,
         token_source=sources["MEALIE_TOKEN"],
@@ -243,6 +272,19 @@ def copy_docker_values(config: Config) -> bool:
             return False
         files.write(config.data_dir, config.values())
         return True
+
+
+def finish_setup(data_dir: Path, start: Mapping[str, str], *, url: str, token: str, dry_run: bool) -> Config:
+    """First-start setup on the web page is done: save the answers with the values that were
+    given already (``NotSetUp.start``, or the files if there are any by now)."""
+    data_dir = Path(data_dir)
+    with files.lock(data_dir):
+        raw = files.read(data_dir) if files.exists(data_dir) else dict(start)
+        raw.update(MEALIE_URL=url, MEALIE_TOKEN=token, DRY_RUN=as_text(dry_run))
+        new = _build(raw, data_dir, {key: files.SECRETS_FILE for key in SECRET_KEYS}, [], no_token="no token")
+        check_notify_url(new)
+        files.write(data_dir, new.values())
+        return new
 
 
 def leftover_docker_values(env: Mapping[str, str], config: Config) -> tuple[list[str], list[str]]:

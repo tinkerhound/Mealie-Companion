@@ -42,6 +42,22 @@ def check_recipe(data: Any, what: str = "recipe") -> dict:
     return data
 
 
+def sign_in(base_url: str, username: str, password: str, *, visitor: str = "", timeout: float = 15) -> tuple[str, int]:
+    """Sign a person in with their Mealie account: (session token, seconds it is valid).
+
+    Never retried: Mealie locks an account after 5 wrong passwords. 401 = wrong name or password
+    (or a single sign-on account), 423 = locked. ``visitor`` is who is really signing in, so
+    Mealie logs that address and not Companion's. Don't log or show the text of an error from here.
+    """
+    http = JsonClient(base_url, {"X-Forwarded-For": visitor} if visitor else None, timeout=timeout, retries=0)
+    data = _check(http.request("POST", "/api/auth/token", form={"username": username, "password": password}),
+                  dict, ("access_token",), "sign-in answer")
+    seconds = data.get("expires_in")
+    if not isinstance(data["access_token"], str) or not data["access_token"]:
+        raise HttpError(BAD_RESPONSE, "sign-in answer: no token")
+    return data["access_token"], seconds if isinstance(seconds, int) and seconds > 0 else 24 * 3600
+
+
 class MealieClient:
     def __init__(self, base_url: str, token: str, *, timeout: float = 30, retries: int = 3,
                  backoff: float = 2.0, sleep: Callable[[float], None] = time.sleep):
@@ -60,6 +76,17 @@ class MealieClient:
         """The token's user. Holds personal data and token names: never log it whole."""
         return _check(self.http.request("GET", "/api/users/self"), dict,
                       ("id", "username", "admin", "groupId", "householdId"), "current user")
+
+    def create_api_token(self, name: str) -> dict:
+        """A long-lived token for the signed-in user. Mealie shows it only this once."""
+        data = self.http.request("POST", "/api/users/api-tokens", body={"name": name}, retry=False)
+        _check(data, dict, ("token",), "created API token")
+        if not isinstance(data["token"], str) or not data["token"]:
+            raise HttpError(BAD_RESPONSE, "created API token: no token")
+        return data
+
+    def delete_api_token(self, token_id: int) -> None:
+        self.http.request("DELETE", f"/api/users/api-tokens/{path_part(str(token_id))}", retry=False)
 
     # --- recipes --------------------------------------------------------------------
 

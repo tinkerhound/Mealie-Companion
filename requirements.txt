@@ -6,3 +6,6 @@ apprise>=1.6,<2
 tzdata>=2024.1
 # tags.yml (AI tags settings). Pure Python fallback; apprise already pulls it in.
 PyYAML>=6,<7
+# The web page: pages and the server for them. Pure Python (MarkupSafe has a Python fallback).
+Flask>=3.1,<4
+waitress>=3.0.1,<4

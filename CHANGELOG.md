@@ -88,6 +88,18 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - Settings files: at the first start the Docker values, the token included, are copied to
   `settings.yml` and `secrets.yml` (mode 0600) in the data folder. Changes there are used at the
   next check, without a restart; a value that isn't valid is refused and the old settings stay.
+- Web page (beta, port 9926), first part:
+  - First-start setup: type the code from the log, give Mealie's address and sign in once as
+    Companion's user. Companion makes its own API token. `MEALIE_URL` and `MEALIE_TOKEN` are no
+    longer required; without them the container waits for the setup instead of restarting.
+  - Sign in with your Mealie account (admins only for now). After 3 wrong passwords a name or
+    visitor waits 15 minutes (`SIGNIN_TRIES`, `SIGNIN_WAIT_MINUTES`), and Companion stays below the
+    5 at which Mealie locks an account. `NOTIFY_SIGNIN`: a message about it (`warnings` level).
+  - Home: the state of Companion, Mealie and the AI, what is waiting, and the latest changes.
+    "Connect again" when Mealie no longer accepts the token.
+  - For a reverse proxy: `PUBLIC_ADDRESS` and `TRUSTED_PROXY`; `MEALIE_LINK` for the links to
+    Mealie. `WEB_PORT` (Docker) changes the port or turns the page off.
+  - Unraid template: the port and a WebUI entry.
 ### Changed (dev)
 - **Docker values are ignored once `settings.yml` exists**, except `PUID`, `PGID`, `TZ` and the
   data folder. The log lists the ones you can remove and warns when one differs from the file.

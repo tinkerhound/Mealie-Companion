@@ -681,8 +681,8 @@ class Companion:
 
     def _mealie_failed(self, exc: HttpError) -> None:
         if exc.kind == AUTH or (exc.kind == FORBIDDEN and exc.path == "/api/users/self"):
-            self._raise(TOKEN, HARD, f"Mealie rejected the token ({exc}). Create a new API token for the "
-                                     "Companion user and put it in secrets.yml (MEALIE_TOKEN).")
+            self._raise(TOKEN, HARD, f"Mealie rejected the token ({exc}). Choose Connect again on the web "
+                                     "page, or put a new API token in secrets.yml (MEALIE_TOKEN).")
         elif exc.kind in (REDIRECT, NOT_FOUND):
             self._raise(ADDRESS, HARD, f"MEALIE_URL does not look like Mealie's API address ({exc})")
         else:

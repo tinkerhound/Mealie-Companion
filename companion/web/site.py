@@ -1,0 +1,365 @@
+"""What the pages need from the rest of Companion: the settings, Mealie, sign-in and setup."""
+
+from __future__ import annotations
+
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Mapping
+
+from .. import TESTED_MEALIE_VERSIONS
+from .. import settings as files
+from ..config import Config, ConfigError, check_notify_url, finish_setup, load_saved, save_changes
+from ..httpclient import AUTH, FORBIDDEN, HttpError, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT
+from ..log import add_secrets, get_logger
+from ..mealie import MealieClient, sign_in
+from ..notify import notify_policy
+from ..options import BY_KEY, check, default
+from ..store import Busy, read_json, utc_now, write_json
+from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
+
+log = get_logger("web")
+
+WEB_FILE = "web.json"  # what the page remembers about the Mealie connection; no secrets
+TOKEN_NAME = "Mealie Companion"
+TIMEOUT_S = 10  # a page should not hang longer on Mealie
+SETUP_MINUTES = 60
+SETUP_TRIES, SETUP_WAIT = 5, 15 * 60
+ALERT_EVERY = 3600  # at most one message an hour about wrong passwords
+
+
+class Refused(Exception):
+    """Something for the person to read, with the HTTP status of the page."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def _in_words(seconds: float) -> str:
+    minutes = max(1, int(-(-seconds // 60)))
+    if minutes < 90:
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    return f"{-(-minutes // 60)} hours"
+
+
+class Site:
+    def __init__(self, data_dir: Path, *, start: Mapping[str, str] | None = None, tz=None, now=utc_now,
+                 clock=time.monotonic):
+        self.data_dir = Path(data_dir)
+        self.tz, self.now, self.clock = tz, now, clock
+        self.sessions = Sessions(clock)
+        self.forms = FormTokens()
+        self.limit = TryLimit(clock)
+        self.code_limit = TryLimit(clock)
+        self.setup_code = new_setup_code()
+        self.connected = threading.Event()  # set when setup has saved the connection
+        self._start = dict(start or {})  # values from Docker, kept until setup saves them
+        self._setups: dict[str, dict[str, Any]] = {}  # browser -> {"until", "url", "version"}
+        self._lock = threading.Lock()
+        self._save_lock = threading.Lock()
+        self._config: Config | None = None
+        self._version: Any = None
+        self._next_alert = 0.0
+
+    # --- settings -------------------------------------------------------------------------
+
+    def config(self) -> Config | None:
+        """The saved settings; None before setup. A file with a mistake: the last good ones."""
+        seen = files.version(self.data_dir)
+        if seen == self._version or seen[0] is None:
+            return self._config
+        try:
+            config = load_saved(self.data_dir)
+        except (ConfigError, Busy, OSError):
+            return self._config
+        add_secrets(config.secrets())
+        self._config, self._version = config, seen
+        return config
+
+    # --- the Mealie connection --------------------------------------------------------------
+
+    def connection(self, config: Config) -> dict:
+        """web.json, if it is about this Mealie: groupId, groupSlug, userId, tokenId."""
+        try:
+            data = read_json(self.data_dir / WEB_FILE)
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) and data.get("mealieUrl") == config.mealie_url else {}
+
+    def _remember(self, url: str, user: dict, **more: Any) -> None:
+        data = {"mealieUrl": url, "groupId": user["groupId"], "groupSlug": user.get("groupSlug") or "",
+                "userId": user["id"], **more}
+        try:
+            write_json(self.data_dir / WEB_FILE, data)
+        except OSError as exc:
+            log.warning("Cannot write %s: %s", WEB_FILE, exc)
+
+    def companion_group(self, config: Config) -> str:
+        """The Mealie group Companion works in. "" if unknown: its token never worked yet."""
+        known = self.connection(config)
+        try:
+            user = self._client(config.mealie_url, config.token).current_user()
+        except HttpError:
+            return known.get("groupId") or ""
+        same = {k: known[k] for k in ("tokenId",) if k in known and known.get("userId") == user["id"]}
+        fresh = {"groupId": user["groupId"], "groupSlug": user.get("groupSlug") or "", "userId": user["id"]}
+        if any(known.get(k) != v for k, v in fresh.items()):
+            self._remember(config.mealie_url, user, **same)
+        return user["groupId"]
+
+    @staticmethod
+    def _client(url: str, token: str) -> MealieClient:
+        return MealieClient(url, token, timeout=TIMEOUT_S, retries=0)
+
+    # --- signing in ---------------------------------------------------------------------------
+
+    def mealie_sign_in(self, url: str, name: str, password: str, address: str) -> tuple[str, int, dict]:
+        """(Mealie session token, seconds, the user) or Refused. Every password goes through here,
+        so every one counts for the limit. The password is passed on once and not kept."""
+        config = self._config
+        tries = config.signin_tries if config else default("SIGNIN_TRIES")
+        wait = 60 * (config.signin_wait_minutes if config else default("SIGNIN_WAIT_MINUTES"))
+        name = name.strip()
+        if not name or not password:
+            raise Refused("Fill in both your name and your password.")
+        if len(name) > 255 or len(password) > 1024:
+            raise Refused("That name or password is too long.")
+        left = self.limit.start(name, address, tries, wait)
+        if left:
+            self._log_failed(address, "too many tries")
+            raise Refused(f"Too many wrong tries. Try again in {_in_words(left)}.", 429)
+        try:
+            token, seconds = sign_in(url, name, password, visitor=address, timeout=TIMEOUT_S)
+        except HttpError as exc:
+            if exc.kind == AUTH:
+                self._log_failed(address, "wrong name or password")
+                left = self.limit.waiting(name, address)
+                if left:
+                    self._alert(address, left)
+                    raise Refused(f"Wrong name or password. Try again in {_in_words(left)}.", 429) from None
+                raise Refused("Wrong name or password. Accounts with single sign-on can't sign in here yet.",
+                              401) from None
+            self.limit.refund(name, address)
+            if exc.status == 423:
+                self._log_failed(address, "account locked in Mealie")
+                raise Refused("Mealie has locked this account after too many wrong passwords. Wait a day, or ask "
+                              "a Mealie admin to unlock it.", 423) from None
+            raise Refused(self._mealie_trouble(exc), 502) from None
+        except BaseException:
+            self.limit.refund(name, address)
+            raise
+        try:
+            user = self._client(url, token).current_user()
+        except HttpError as exc:
+            self.limit.succeeded(name, address)
+            raise Refused(self._mealie_trouble(exc), 502) from None
+        self.limit.succeeded(name, address, str(user["id"]), (user.get("username") or "", user.get("email") or ""))
+        return token, seconds, user
+
+    def sign_in(self, config: Config, name: str, password: str, address: str) -> str:
+        """A person signs in to the page; returns the id for their cookie."""
+        token, seconds, user = self.mealie_sign_in(config.mealie_url, name, password, address)
+        group = self.companion_group(config)
+        # Group unknown = Companion's own token does not work. An admin of Mealie may still come
+        # in, to connect it again (Mealie's admins can manage every group anyway).
+        if not group and not user["admin"]:
+            raise Refused("Companion has lost its connection to Mealie. A Mealie admin has to sign in first.", 503)
+        if group and user["groupId"] != group:
+            log.info("Sign-in refused for an account from another Mealie group, from %s", address)
+            raise Refused("This account is not in the Mealie group that Companion works for.", 403)
+        log.info("Signed in from %s%s", address, "" if user["admin"] else " (no access yet)")
+        return self.sessions.add(user_id=str(user["id"]), name=user.get("fullName") or user["username"],
+                                 admin=user["admin"] is True, token=token, mealie_url=config.mealie_url,
+                                 seconds=seconds)
+
+    def seconds_left(self, sid: str) -> int:
+        s = self.sessions.get(sid)
+        return max(0, int(s.expires - self.clock())) if s else 0
+
+    def person(self, sid: str, config: Config) -> Session | None:
+        """Who is signed in. Every few minutes Mealie is asked again: a removed user is out, and
+        someone who is no longer an admin loses access. While Mealie is down they stay signed in."""
+        s = self.sessions.get(sid)
+        if s is None:
+            return None
+        if s.mealie_url != config.mealie_url:  # never send their token to another address
+            self.sessions.drop(sid)
+            return None
+        if self.clock() - s.checked >= CHECK_EVERY and s.lock.acquire(blocking=False):
+            try:
+                user = self._client(s.mealie_url, s.token).current_user()
+                s.admin, s.name = user["admin"] is True, user.get("fullName") or user["username"]
+                s.checked = self.clock()
+            except HttpError as exc:
+                if exc.kind in (AUTH, FORBIDDEN):
+                    self.sessions.drop(sid)
+                    return None
+                s.checked = self.clock() - CHECK_EVERY + RETRY_AFTER
+            finally:
+                s.lock.release()
+        return s
+
+    @staticmethod
+    def _log_failed(address: str, why: str) -> None:
+        # Documented in the README for fail2ban and the like: keep the words and their order. No
+        # name: people sometimes type their password in that box.
+        log.warning("Failed sign-in from %s: %s", address, why)
+
+    def _alert(self, address: str, left: float) -> None:
+        """Tell the owner, at most once an hour, without making the visitor wait for it."""
+        config = self._config
+        with self._lock:
+            if config is None or not config.notify_url or self.clock() < self._next_alert:
+                return
+            if not notify_policy(config)("signin"):
+                return
+            self._next_alert = self.clock() + ALERT_EVERY
+
+        def send():
+            try:
+                check_notify_url(config).send(
+                    "Mealie Companion: wrong passwords",
+                    f"Too many wrong passwords on the web page, the last one from {address}. "
+                    f"New tries wait {_in_words(left)}.", "warning")
+            except Exception as exc:  # the address of the service is never logged
+                log.warning("Could not send the alert about wrong passwords: %s", type(exc).__name__)
+
+        threading.Thread(target=send, name="web-alert", daemon=True).start()
+
+    @staticmethod
+    def _mealie_trouble(exc: HttpError) -> str:
+        """In words, without the server's own text (it could repeat what was typed)."""
+        if exc.kind == TIMEOUT:
+            return "Mealie does not answer. Is it running?"
+        if exc.kind == NETWORK:
+            return "Companion can't reach Mealie. Is it running, and is the address right?"
+        return f"Mealie gave an answer Companion did not expect ({exc.status or exc.kind}). Try again in a minute."
+
+    # --- connecting Companion's own account (setup, and "Connect again") ------------------------
+
+    def _new_token(self, url: str, form: Mapping[str, str], address: str) -> tuple[str, dict, dict]:
+        """(API token, the user it belongs to, what to remember). From a sign-in, or a pasted token."""
+        pasted = form.get("token", "").strip()
+        if pasted:
+            if not pasted.isascii() or not pasted.isprintable() or " " in pasted:
+                raise Refused("That does not look like a Mealie token: it is one long line.")
+            add_secrets([pasted])
+            try:
+                return pasted, self._client(url, pasted).current_user(), {}
+            except HttpError as exc:
+                raise Refused("Mealie does not accept this token." if exc.kind == AUTH
+                              else self._mealie_trouble(exc)) from None
+        session, _, _ = self.mealie_sign_in(url, form.get("name", ""), form.get("password", ""), address)
+        try:
+            made = self._client(url, session).create_api_token(TOKEN_NAME)
+            add_secrets([made["token"]])
+            return made["token"], self._client(url, made["token"]).current_user(), {"tokenId": made.get("id")}
+        except HttpError as exc:
+            raise Refused("Signed in, but Mealie did not give Companion a token. " + self._mealie_trouble(exc),
+                          502) from None
+
+    def connect_again(self, config: Config, form: Mapping[str, str], address: str) -> None:
+        """A new token for the same Mealie; all other settings stay."""
+        old = self.connection(config)
+        token, user, more = self._new_token(config.mealie_url, form, address)
+        with self._save_lock:
+            self._saved(lambda: save_changes(self.data_dir, {"MEALIE_TOKEN": token}))
+            self._remember(config.mealie_url, user, **more)
+        log.info("Connected to Mealie again as %s", user["username"])
+        if old.get("tokenId") and old.get("userId") == user["id"] and old["tokenId"] != more.get("tokenId"):
+            try:
+                self._client(config.mealie_url, token).delete_api_token(old["tokenId"])
+            except HttpError as exc:
+                log.info("The old token stays in Mealie (%s)", exc.kind)
+
+    @staticmethod
+    def _saved(save) -> Config:
+        try:
+            return save()
+        except ConfigError as exc:
+            raise Refused("Not saved: " + "; ".join(exc.problems)) from None
+        except Busy:
+            raise Refused("Companion is busy. Try again in a minute.", 503) from None
+        except OSError as exc:
+            log.error("Cannot save the settings: %s", exc)
+            raise Refused("Companion can't write to its data folder. The log says why.", 500) from None
+
+    # --- first start ------------------------------------------------------------------------------
+
+    def setup(self, browser: str) -> dict | None:
+        """This browser's setup, if it gave the right code less than an hour ago."""
+        with self._lock:
+            s = self._setups.get(browser)
+            return s if s and s["until"] > self.clock() else None
+
+    def allow_setup(self, browser: str) -> None:
+        with self._lock:
+            self._setups = {browser: {"until": self.clock() + SETUP_MINUTES * 60, "version": "",
+                                      "url": (self._start.get("MEALIE_URL") or "").strip(), "checked": False}}
+
+    @property
+    def dry_run_first(self) -> bool:
+        """What the "only show" box says at first: on, unless Docker said otherwise."""
+        try:
+            return check(BY_KEY["DRY_RUN"], self._start["DRY_RUN"])
+        except (KeyError, ValueError):
+            return True
+
+    def setup_address(self, setup: dict, typed: str) -> None:
+        typed = typed.strip()
+        if typed and "://" not in typed:
+            typed = "http://" + typed
+        setup["url"], setup["checked"] = typed, False
+        try:
+            url = check(BY_KEY["MEALIE_URL"], typed)
+            if not url:
+                raise Refused("Fill in the address you use to open Mealie.")
+            about = self._client(url, "none").about()
+        except Refused:
+            raise
+        except HttpError as exc:
+            if exc.kind == REDIRECT:
+                raise Refused("This address sends Companion on to another one. Fill in the final address, for "
+                              "example with https:// in front.") from None
+            if exc.kind in (NETWORK, TIMEOUT):
+                host = url.split("://", 1)[-1].split(":")[0].split("/")[0]
+                hint = (" Inside a container, this name means the container itself: use your server's IP address."
+                        if host in ("localhost", "127.0.0.1") else " Use the address with the port, as in the example.")
+                raise Refused("No answer from this address." + hint) from None
+            raise Refused("Something answers there, but it is not Mealie."
+                          + (" Leave out everything after the port." if exc.kind == NOT_FOUND else "")) from None
+        except ValueError as exc:
+            text = str(exc)
+            raise Refused(text.replace("MEALIE_URL", "The address") if text.startswith("MEALIE_URL")
+                          else "That is not a valid address.") from None
+        setup.update(url=url, version=str(about["version"]), checked=True)
+
+    @staticmethod
+    def untested(version: str) -> bool:
+        return bool(version) and version not in TESTED_MEALIE_VERSIONS
+
+    def setup_account(self, setup: dict, form: Mapping[str, str], address: str) -> None:
+        """Make the token and save everything. From here on the service runs."""
+        with self._save_lock:
+            if self.config() is not None:
+                return  # done in another tab
+            token, user, more = self._new_token(setup["url"], form, address)
+            self._saved(lambda: finish_setup(self.data_dir, self._start, url=setup["url"], token=token,
+                                             dry_run=form.get("dry_run") == "on"))
+            self._remember(setup["url"], user, **more)
+        with self._lock:
+            self._setups.clear()
+        self._start = {}
+        log.info("Setup done: connected to Mealie at %s as %s", setup["url"], user["username"])
+        self.connected.set()
+
+    # --- links ----------------------------------------------------------------------------------
+
+    def mealie_link(self, config: Config) -> str:
+        return config.mealie_link or config.mealie_url
+
+    def today_start(self) -> datetime:
+        local = self.now().astimezone(self.tz)
+        return local.replace(hour=0, minute=0, second=0, microsecond=0)

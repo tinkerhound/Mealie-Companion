@@ -1,0 +1,18 @@
+{% extends "_solo.html" %}
+{% block title %}{{ "Now sign in yourself" if finishing else "Sign in" }}{% endblock %}
+{% block content %}
+<form class="card" method="post">{{ parts.token() }}
+{% if finishing %}
+<p class="soft">Step 4 of 4</p>
+<p>Companion is connected. Sign in with your own Mealie admin account to finish.</p>
+{% else %}
+<p class="soft">Sign in with your Mealie account.</p>
+{% endif %}
+{{ parts.problem(error) }}
+<label for="name">Username or email</label>
+<input id="name" name="name" value="{{ name }}" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button class="b p">Sign in</button>
+</form>
+{% endblock %}

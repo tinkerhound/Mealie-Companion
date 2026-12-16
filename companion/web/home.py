@@ -1,0 +1,150 @@
+"""What Home shows. Reads only files in the data folder, so it works while Mealie is down."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+from ..config import Config
+from ..health import (ADDRESS, HARD, SOFT, TOKEN, UNREACHABLE, evaluate, parse_time, read_status)
+from ..history import (FEATURE_WORDS, STATUS_WORDS, ActivityLog, Change, describe_event, latest_changes, when)
+from ..log import get_logger
+from ..state import STATUS_FILE
+from ..store import WRITTEN
+from ..waiting import list_waiting
+
+log = get_logger("web")
+
+SHOWN_WAITING = 5
+SHOWN_CHANGES = 5
+
+
+def ago(then: datetime | None, now: datetime) -> str:
+    if then is None:
+        return "never"
+    seconds = (now - then).total_seconds()
+    if seconds < 60:
+        return "just now"
+    for size, word in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            n = int(seconds // size)
+            return f"{n} {word}{'s' if n != 1 else ''} ago"
+    return "just now"
+
+
+def day_and_time(at: str, now: datetime, tz) -> str:
+    """"Today, 14:12", "Yesterday, 18:05" or "3 Dec 2026, 10:15", in the container's time zone."""
+    t = when(at)
+    if t is None:
+        return "Unknown time"
+    local, today = t.astimezone(tz), now.astimezone(tz).date()
+    day = {today: "Today", today - timedelta(days=1): "Yesterday"}.get(
+        local.date(), f"{local.day} {local.strftime('%b %Y')}")
+    return f"{day}, {local.strftime('%H:%M')}"
+
+
+def _first_big(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _safe(what: str, read, fallback):
+    """One damaged file must not take the whole page down."""
+    try:
+        return read()
+    except Exception as exc:  # any shape of damage; the log has the details
+        log.warning("Home cannot show %s (%s: %s)", what, type(exc).__name__, exc)
+        return fallback
+
+
+def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime, mealie: str, group: str) -> dict:
+    """Everything the template needs, as plain text and numbers."""
+    tz = tz or timezone.utc
+    status = read_status(Path(data_dir) / STATUS_FILE)
+    problems = [p for p in (status or {}).get("problems") or [] if isinstance(p, dict)]
+    codes = {p.get("code") for p in problems}
+    waiting = _safe("the waiting list", lambda: list_waiting(data_dir), None)
+    changes = _safe("the history", lambda: latest_changes(data_dir, SHOWN_CHANGES, since=today), [])
+    events = _safe("the activity log", lambda: ActivityLog(data_dir).recent(limit=SHOWN_CHANGES), [])
+    return {
+        "head": _head(status, problems, _done_today(changes, today), now),
+        "problems": [{"text": p.get("message") or p.get("code") or "?", "bad": p.get("level") in (HARD, SOFT)}
+                     for p in problems if p.get("code") != TOKEN],  # that one has its own card
+        "connect": TOKEN in codes,
+        "dry_run": config.dry_run,
+        "cards": [_mealie_card(status, codes), _ai_card(status, config),
+                  {"title": "Notifications", "word": "On" if config.notify_url else "Off",
+                   "tone": "ok" if config.notify_url else "", "note": ""}],
+        "waiting": None if waiting is None else {
+            "count": len(waiting), "more": max(0, len(waiting) - SHOWN_WAITING),
+            "items": [{"title": i.title, "detail": i.detail, "at": day_and_time(i.since, now, tz)}
+                      for i in waiting[:SHOWN_WAITING]]},
+        "changes": _rows(changes, events, now, tz, mealie, group),
+    }
+
+
+def _done_today(changes: list[Change], today: datetime) -> int:
+    return len({c.recipe_id for c in changes if c.status == WRITTEN and c.feature != "undo"
+                and (when(c.at) or today - timedelta(days=1)) >= today})
+
+
+def _head(status: dict | None, problems: list[dict], done: int, now: datetime) -> dict:
+    if status is None:
+        return {"title": "Starting", "text": "The first check is not finished yet. Reload this page in a minute.",
+                "more": []}
+    healthy, reasons = evaluate(status, now)
+    last = parse_time((status.get("lastCycle") or {}).get("at")) or parse_time(status.get("updatedAt"))
+    if status.get("lastCycle"):
+        text = f"Last check {ago(last, now)}."
+    else:
+        text = "The first check is running."
+    if not status.get("dryRun"):
+        text += f" {done} recipe{'s' if done != 1 else ''} changed today."
+    said = {p.get("message") for p in problems}
+    more = [r for r in reasons if r not in said]  # for example: no check for an hour
+    title = "Something is wrong" if not healthy else "Needs a look" if problems else "All good"
+    return {"title": title, "text": text, "more": more}
+
+
+def _mealie_card(status: dict | None, codes: set) -> dict:
+    version = (status or {}).get("mealieVersion") or ""
+    if TOKEN in codes:
+        word, tone = "Sign-in refused", "bad"
+    elif codes & {UNREACHABLE, ADDRESS}:
+        word, tone = "Not reachable", "bad"
+    elif not (status or {}).get("lastGoodCycle"):
+        word, tone = "Not checked yet", ""
+    else:
+        word, tone = "Connected", "ok"
+    return {"title": "Mealie", "word": word, "tone": tone, "note": version}
+
+
+def _ai_card(status: dict | None, config: Config) -> dict:
+    ai = (status or {}).get("ai") or {}
+    stage = str(ai.get("stage") or "off")
+    if not config.ai_on:
+        word, tone = "Off", ""
+    elif stage == "on":
+        word, tone = ("Ready", "ok") if ai.get("answering") else ("Not answering", "bad")
+    elif stage.startswith("paused"):
+        word, tone = "Paused in dry run", ""
+    else:
+        word, tone = "Set up, not used", ""
+    return {"title": "AI", "word": word, "tone": tone, "note": config.ai_model if config.ai_on else ""}
+
+
+def _rows(changes: list[Change], events: list[dict], now: datetime, tz, mealie: str, group: str) -> list[dict]:
+    rows = []
+    for c in changes[:SHOWN_CHANGES]:
+        what = FEATURE_WORDS.get(c.feature, c.feature)
+        if c.feature == "undo":
+            what = f"undone: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undone"
+        rows.append((c.at, {
+            "title": c.name or c.slug, "what": _first_big(what) + (f": {c.detail}" if c.detail else ""),
+            "link": f"{mealie}/g/{quote(group, safe='')}/r/{quote(c.slug, safe='')}" if group and c.slug else "",
+            "state": _first_big(STATUS_WORDS.get(c.status, ""))}))
+    for e in events:
+        rows.append((e.get("at", ""), {"title": describe_event(e), "what": "", "link": "", "state": ""}))
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    rows.sort(key=lambda r: when(r[0]) or oldest, reverse=True)
+    return [{**row, "at": day_and_time(at, now, tz)} for at, row in rows[:SHOWN_CHANGES]]
