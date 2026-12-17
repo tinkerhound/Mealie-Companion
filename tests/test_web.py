@@ -513,8 +513,9 @@ class HomeTests(WebTest):
         tags = {"old": {"tags": [{"name": "Coal"}, {"name": "<b>Old</b>"}]}, "sent": {"tags": [{"name": "Main"}]}}
         self.snapshot("r1", "Lemon Orzo", NOW, "tags", status="undone", **tags)
         page = self.home()
-        self.assertIn('<span class="pill ok">Added: Main</span>', page)
-        self.assertIn('<span class="pill bad">Removed: Coal, &lt;b&gt;Old&lt;/b&gt;</span>', page)
+        self.assertIn('<span class="sm ok">Added</span><span class="pill ok">Main</span></span>', page)
+        self.assertIn('<span class="sm bad">Removed</span><span class="pill bad">Coal</span>'
+                      '<span class="pill bad">&lt;b&gt;Old&lt;/b&gt;</span></span>', page)
         self.assertIn('<span class="pill">Undone since</span>', page)
         self.assertNotIn("+Main", page)
 
@@ -523,7 +524,7 @@ class HomeTests(WebTest):
         self.snapshot("r1", "Lemon Orzo", NOW, "tags", status="failed", sent={"tags": [{"name": "Main"}]})
         page = self.home()
         self.assertIn("Failed, nothing changed", page)
-        self.assertNotIn("Added:", page)
+        self.assertNotIn(">Added<", page)
 
     def test_own_mealie_link(self):
         self.status()
@@ -547,10 +548,10 @@ class HomeTests(WebTest):
             TagQueue(self.data).want_name(f"Name {i}", kind="tag", recipe_id="r1", recipe_name="Pie",
                                           now=NOW + timedelta(seconds=i))
         page = self.home()
-        self.assertIn("New tag: Name 0", page)
-        self.assertNotIn("Name 5", page)
-        self.assertIn("And 2 more", page)
-        self.assertIn("companion waiting", page)
+        self.assertIn("7 things need your OK", page)
+        self.assertIn("7 new names", page)
+        self.assertIn('href="/waiting">Look at them</a>', page)
+        self.assertIn('<span class="num">7<', page)
 
     def test_problems_dry_run_and_ai(self):
         self.status(problems=[{"code": "mealie_unreachable", "level": "soft", "message": "Mealie is away"}],

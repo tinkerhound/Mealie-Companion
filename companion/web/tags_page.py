@@ -1,4 +1,4 @@
-"""The Tags pages: options, the tag list, the owner's own tags, and the check of the AI's sorting.
+"""The Tags pages: options, the tag list, the owner's custom tags, and the check of the AI's sorting.
 
 Everything here is about ``tags.yml`` and works on ``TagSettings``: what the forms show, and a sent
 form turned into new settings. Reading, checking and saving the file is ``Site.tags`` / ``save_tags``.
@@ -16,7 +16,7 @@ from .settings_page import in_words as settings_in_words
 MENU = [
     {"slug": "options", "page": "tags_options", "name": "Options", "about": "What the AI does with tags and categories."},
     {"slug": "list", "page": "tags_list", "name": "Tag list", "about": "The tags the AI may choose from."},
-    {"slug": "own", "page": "tags_own", "name": "Own tags", "about": "Tags you made up yourself, explained to the AI."},
+    {"slug": "custom", "page": "tags_own", "name": "Custom tags", "about": "Tags you made up yourself, explained to the AI."},
     {"slug": "existing", "page": "tags_existing", "name": "Existing tags",
      "about": "How the AI sorted the tags that were already in Mealie."},
 ]
@@ -112,7 +112,7 @@ def with_switched(settings: TagSettings, on: Iterable[str]) -> TagSettings:
                    remove=tuple(n for n in settings.remove if name_key(n) not in turned_on))
 
 
-# --- own tags --------------------------------------------------------------------------------------------
+# --- custom tags (the group "own" in tags.yml) --------------------------------------------------------------------------------------------
 
 AUTO, ASK, HAND = "auto", "ask", "hand"
 MODES = {AUTO: "The AI adds it", ASK: "The AI asks first", HAND: "Only by hand"}

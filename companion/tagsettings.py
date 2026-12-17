@@ -158,7 +158,7 @@ DEFAULT_MEANINGS: dict[str, str] = {
     "Craft Soda": "a homemade soda, or a syrup to make one",
     **MEANINGS_IN[3],
 }
-OWN_GROUP = "own"  # the owner's own tags (the page "Own tags")
+OWN_GROUP = "own"  # the owner's own tags (the page "Custom tags")
 HOLIDAY_GROUP = "holiday"
 CUISINE_GROUP = "cuisine"
 

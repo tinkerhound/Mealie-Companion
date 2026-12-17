@@ -13,10 +13,10 @@ from ..log import get_logger
 from ..state import STATUS_FILE
 from ..store import FAILED, WRITTEN
 from ..waiting import list_waiting
+from .waiting_page import KINDS, how_many
 
 log = get_logger("web")
 
-SHOWN_WAITING = 5
 SHOWN_CHANGES = 5
 
 
@@ -42,6 +42,10 @@ def day_and_time(at: str, now: datetime, tz) -> str:
     day = {today: "Today", today - timedelta(days=1): "Yesterday"}.get(
         local.date(), f"{local.day} {local.strftime('%b %Y')}")
     return f"{day}, {local.strftime('%H:%M')}"
+
+
+def recipe_link(mealie: str, group: str, slug: str) -> str:
+    return f"{mealie}/g/{quote(group, safe='')}/r/{quote(slug, safe='')}" if group and slug else ""
 
 
 def _first_big(text: str) -> str:
@@ -76,9 +80,7 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
                   {"title": "Notifications", "word": "On" if config.notify_url else "Off",
                    "tone": "ok" if config.notify_url else "", "note": ""}],
         "waiting": None if waiting is None else {
-            "count": len(waiting), "more": max(0, len(waiting) - SHOWN_WAITING),
-            "items": [{"title": i.title, "detail": i.detail, "at": day_and_time(i.since, now, tz)}
-                      for i in waiting[:SHOWN_WAITING]]},
+            "count": len(waiting), "kinds": [how_many(k, n) for k in KINDS if (n := sum(i.kind == k for i in waiting))]},
         "changes": _rows(changes, events, now, tz, mealie, group),
     }
 
@@ -143,11 +145,11 @@ def _rows(changes: list[Change], events: list[dict], now: datetime, tz, mealie: 
         done = c.status != FAILED  # a failed change put nothing on and took nothing off
         rows.append((c.at, {
             "title": c.name or c.slug, "what": _first_big(what),
-            "added": ", ".join(c.added) if done else "", "removed": ", ".join(c.removed) if done else "",
-            "link": f"{mealie}/g/{quote(group, safe='')}/r/{quote(c.slug, safe='')}" if group and c.slug else "",
+            "added": c.added if done else (), "removed": c.removed if done else (),
+            "link": recipe_link(mealie, group, c.slug),
             "state": _first_big(STATUS_WORDS.get(c.status, ""))}))
     for e in events:
-        rows.append((e.get("at", ""), {"title": describe_event(e), "what": "", "added": "", "removed": "", "link": "", "state": ""}))
+        rows.append((e.get("at", ""), {"title": describe_event(e), "what": "", "added": (), "removed": (), "link": "", "state": ""}))
     oldest = datetime.min.replace(tzinfo=timezone.utc)
     rows.sort(key=lambda r: when(r[0]) or oldest, reverse=True)
     return [{**row, "at": day_and_time(at, now, tz)} for at, row in rows[:SHOWN_CHANGES]]

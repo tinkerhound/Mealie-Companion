@@ -85,6 +85,7 @@ class Config:
     trusted_proxy: str = default("TRUSTED_PROXY")
     signin_tries: int = default("SIGNIN_TRIES")
     signin_wait_minutes: int = default("SIGNIN_WAIT_MINUTES")
+    approve_all: str = default("APPROVE_ALL")
 
     @property
     def ai_on(self) -> bool:
@@ -147,6 +148,7 @@ class Config:
             "TRUSTED_PROXY": self.trusted_proxy or "(none)",
             "SIGNIN_TRIES": str(self.signin_tries),
             "SIGNIN_WAIT_MINUTES": str(self.signin_wait_minutes),
+            "APPROVE_ALL": self.approve_all,
         }
 
 

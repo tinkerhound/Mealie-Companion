@@ -228,6 +228,7 @@ class Session:
     expires: float
     checked: float
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    note: dict | None = None  # what their last click did: shown once, on the next page
 
 
 class Sessions:

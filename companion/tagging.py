@@ -33,10 +33,11 @@ are kept in ``<data>/tag-suggestions/log/``.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from .ai import AiClient
 from .cleanup_feature import ingredient_line
@@ -78,7 +79,9 @@ TASK = """You label one home recipe for the Mealie app, using the owner's lists.
   almost any recipe. A diet only if every ingredient fits it: wheat flour, bread and pasta are
   not Gluten Free; milk, butter and cheese are not Dairy Free. "Make Ahead" only if the recipe
   says it can be made or stored ahead, or it has to chill for hours.
-- "meanings" explains some names: follow it. "oneOf": pick at most one name of each group.
+- "meanings" explains some names: follow it. When a meaning says what a name is not for ("Not
+  desserts", "not for drinks"), that always wins: leave the name out for such a recipe, even if
+  the rest of the meaning fits. "oneOf": pick at most one name of each group.
 - Do not repeat names in "hasCategories" or "hasTags".
 - "newNames": only when an important label is missing from both lists, at most 2, each with
   "kind" ("tag" or "category") and a short "why". Never a different spelling of a list
@@ -112,6 +115,10 @@ PICK_SCHEMA = {
 
 class TagsRefused(Exception):
     """Nothing to do, or not allowed right now. Nothing changed."""
+
+
+class TagsOutdated(TagsRefused):
+    """The recipe's tags changed after the suggestion was made."""
 
 
 class NothingToAdd(TagsRefused):
@@ -186,6 +193,16 @@ class Picks:
     def all_asked(self) -> "Picks":
         """For a suggestion, where the owner OKs everything at once."""
         return replace(self, tags=self.tags + self.ask, ask=[])
+
+    def only(self, names: Iterable[str]) -> "Picks":
+        """What is left when the owner approves just these names."""
+        keep = {name_key(n) for n in names}
+
+        def kept(items: list[str]) -> list[str]:
+            return [n for n in items if name_key(n) in keep]
+
+        return replace(self, categories=kept(self.categories), tags=kept(self.tags), ask=kept(self.ask),
+                       auto=[a for a in self.auto if name_key(a["name"]) in keep])
 
     def to_data(self) -> dict:
         return {"categories": self.categories, "tags": self.tags, "newNames": self.new_names,
@@ -332,6 +349,18 @@ def _check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags, 
     return picks
 
 
+# "Not desserts", "not for soups or drinks". Only whole lists up to the end of that part of the
+# sentence, so "not too heavy main dishes" and "not only desserts" say nothing here.
+_NOT = re.compile(r"\bnot\s+(?:for\s+)?(?:an?\s+|any\s+)?(\w+(?:\s*(?:,\s*(?:or|and|nor)?|\bor\b|\band\b|\bnor\b)\s*\w+)*)"
+                  r"\s*(?=$|[.,;:!?()])", re.IGNORECASE)
+
+
+def _not_for(meaning: str) -> list[str]:
+    """The words a meaning rules out: "warm food. Not desserts or drinks" gives both."""
+    return [w for found in _NOT.findall(meaning) for w in re.split(r"\s*,\s*|\s+", found)
+            if w and w.casefold() not in ("or", "and", "nor")]
+
+
 def _misfit(tag: str, courses: set[str], recipe: dict, settings: TagSettings) -> str:
     """Why a tag contradicts the recipe's course or ingredients, or "". ``courses``: name keys."""
     def is_(*names: str) -> bool:
@@ -340,6 +369,10 @@ def _misfit(tag: str, courses: set[str], recipe: dict, settings: TagSettings) ->
     def has_course(*names: str) -> bool:
         return bool(courses & {name_key(settings.canonical_category(n) or n) for n in names})
 
+    for word in _not_for(settings.own_meaning(tag)):
+        course = settings.canonical_category(word)
+        if course and name_key(course) in courses:
+            return f"your meaning says: not {word}"
     if is_("Weeknight") and courses and not has_course("Main", "Soup", "Salad"):
         return "not a dinner"
     if is_("Brunch") and not has_course("Breakfast"):
@@ -570,20 +603,24 @@ def remember_auto_names(data_dir: Path, settings: TagSettings, picks: Picks, rec
 
 def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: TagSuggestionStore, recipe: dict, *,
                      dry_run: bool = False, ai_tag: str = "", settings: TagSettings | None = None,
+                     only: Iterable[str] | None = None,
                      now: Callable[[], datetime] = utc_now) -> tuple[WriteResult, Picks]:
-    """Write a saved tag suggestion. Refuses if the recipe's tags or categories changed since."""
+    """Write a saved tag suggestion, or just the names in ``only``. Refuses if the recipe's tags or
+    categories changed since."""
     saved = suggestions.get(recipe["id"])
     if not saved:
         raise TagsRefused(f"No tag suggestion waiting for {recipe.get('name')!r}; run tags suggest first")
     if (saved.get("basedOnTags") != _ids(recipe.get("tags"))
             or saved.get("basedOnCategories") != _ids(recipe.get("recipeCategory"))):
-        raise TagsRefused(f"The tags or categories of {recipe.get('name')!r} changed after the suggestion was "
+        raise TagsOutdated(f"The tags or categories of {recipe.get('name')!r} changed after the suggestion was "
                           "made; run tags suggest again (tags reject removes the old one)")
     picks = Picks.from_data(saved)
+    if only is not None:
+        picks = picks.only(only)
     result = write_picks(client, store, recipe, picks, dry_run=dry_run, ai_tag=ai_tag, model=saved.get("model", ""),
                          settings=settings, now=now)
     if not dry_run:
-        suggestions.log(saved, "applied", now())
+        suggestions.log({**saved, "approved": picks.to_data()} if only is not None else saved, "applied", now())
         suggestions.remove(recipe["id"])
     return result, picks
 

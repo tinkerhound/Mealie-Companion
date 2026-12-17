@@ -96,20 +96,25 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
     visitor waits 15 minutes (`SIGNIN_TRIES`, `SIGNIN_WAIT_MINUTES`), and Companion stays below the
     5 at which Mealie locks an account. `NOTIFY_SIGNIN`: a message about it (`warnings` level).
   - Home: the state of Companion, Mealie and the AI, what is waiting, and the latest changes
-    (tags and categories a change added or removed are shown in green and red).
+    (each tag and category a change added or removed is a green or red bubble), and how many things need your OK.
     The edge of the top box glows green, amber or red with the state. "Connect again" when Mealie no longer
     accepts the token.
   - Settings: every option of `settings.yml` in groups, with a short explanation. Mistakes are shown at the
     field and save nothing; keys and tokens can be replaced but are never shown; turning the dry run off asks first.
     The Mealie address can be changed by connecting again.
     What most people need is always in view; the rest is in a closed box "Advanced options".
-  - Tags: the tag options, the tag list (switch tags off), your own tags, and the check of how the AI sorted the
+  - Tags: the tag options, the tag list (switch tags off), custom tags, and the check of how the AI sorted the
     tags already in Mealie, which can be started there too.
-  - Own tags: explain in your own words when a tag fits. The AI adds it, asks first, or leaves it to you
+  - Waiting: everything that needs your OK, in full, with Approve and Reject, and its number in the menu. Choose which tags
+    to add and which recipes get a new name; "Suggest again" asks the AI once more, for example after you edited the recipe.
+    Unused tags can be deleted all at once (`APPROVE_ALL`: off, unused-tags or everything).
+  - Custom tags: explain in your own words when a tag fits. The AI adds it, asks first, or leaves it to you
     (`ask_first` and `by_hand` in `tags.yml`). "Try it" shows which recent recipes would get it. A tag about a diet or
     an allergy that Companion can't check (Nut Free, Keto) always waits for your OK, however it got on the list.
+    "Not desserts" in the explanation always wins: the tag then never goes on a dessert.
   - Links to Mealie: its public address, its home address, or by where you are (`MEALIE_LINK_USE`).
   - A side menu with your name at the bottom: light, dark or automatic colours (kept per browser) and Sign out.
+  - The highlight in the menu glides to the page you open.
   - Small, quick animations for menus, buttons and page changes; none if your device asks for less motion.
   - The license, a link to the source code and "no warranty" at the bottom of every page.
   - For a reverse proxy: `PUBLIC_ADDRESS` and `TRUSTED_PROXY`. `WEB_PORT` (Docker) changes the port or turns the page off.

@@ -41,6 +41,8 @@ TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
 NOTIFY_GROUPINGS = ("per-check", "per-recipe")
 # Which Mealie address links open; auto = by where the visitor is.
 LINK_MODES = ("public", "home", "auto")
+# APPROVE_ALL: which kinds on the Waiting page have a button for all of them at once.
+APPROVE_ALL_MODES = ("off", "unused-tags", "everything")
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -182,6 +184,10 @@ OPTIONS: tuple[Option, ...] = (
     Option("SIGNIN_WAIT_MINUTES", WEB, "int", 15, "Wait after wrong passwords",
            "Minutes to wait then. After 4 wrong tries in a day for one name the wait is a day, "
            "so that Mealie does not lock the account.", minimum=1, unit="minutes"),
+    Option("APPROVE_ALL", WEB, "choice", "unused-tags", "Approve many at once",
+           "Buttons on the Waiting page: off = always one by one; unused-tags = also delete all unused tags at once; "
+           "everything = also approve all step suggestions, tag suggestions or new names at once. It asks if you are "
+           "sure first.", choices=APPROVE_ALL_MODES),
 
     Option("DRY_RUN", ADVANCED, "bool", False, "Dry run", "Show what would change, but change nothing in Mealie."),
     Option("POLL_SECONDS", ADVANCED, "int", 120, "Check every", "Seconds between two checks for new recipes.",

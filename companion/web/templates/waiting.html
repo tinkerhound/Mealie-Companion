@@ -1,0 +1,81 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block head %}{% if all and all.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% macro hidden(w) %}{{ parts.token() }}
+<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="show" value="{{ shown }}">
+<input type="hidden" name="id" value="{{ w.id }}"><input type="hidden" name="seen" value="{{ w.seen }}">{% endmacro %}
+{% macro recipe(w) %}{% if w.link %}<a href="{{ w.link }}" target="_blank" rel="noopener noreferrer">{{ w.name }}</a>{% else %}{{ w.name }}{% endif %}{% endmacro %}
+{% macro outcome(r) %}<div class="{{ 'error' if r.bad else 'good' }}" role="{{ 'alert' if r.bad else 'status' }}">{{ r.text }}{% for line in r.lines %}<div class="sm">{{ line }}</div>{% endfor %}</div>{% endmacro %}
+{% macro steps(title, list) %}<div><span class="strong">{{ title }}</span><ol>
+{% for s in list %}<li>{% if s.title %}<span class="strong">{{ s.title }}</span><br>{% endif %}{{ s.text }}{% if s.from %} <span class="soft sm">(from {{ s.from }})</span>{% endif %}</li>
+{% endfor %}
+</ol></div>{% endmacro %}
+{% macro choices(w, label) %}
+<input type="hidden" name="choose" value="yes">
+<div class="chips" role="group" aria-label="{{ label }}">
+{% for c in w.choices %}<label><input type="checkbox" name="on" value="{{ c.value }}" checked><span>{{ c.name }}{% if c.category %} <span class="sm">(category)</span>{% endif %}{% if c.new %} <span class="sm">(new)</span>{% endif %}</span></label>
+{% endfor %}
+{% if w.choices | length > 1 %}<span class="both" data-all hidden><button type="button" class="aslink" value="on">All</button><button type="button" class="aslink" value="">None</button></span>{% endif %}
+</div>
+{% endmacro %}
+{% block content %}
+<p class="soft">Nothing here changes in Mealie until you approve it.</p>
+{% if note %}{{ outcome(note) }}{% endif %}
+{% if all and all.running %}
+{{ parts.progress(all, 'Approving all of them', 'of them' if not all.total else 'items') }}
+{% elif confirm %}
+<form class="card tint" method="post" action="{{ here }}">{{ hidden(confirm) }}
+<h2>{{ 'Delete' if confirm.kind == 'delete-tag' else 'Approve' }} {{ confirm.what }}?</h2>
+<ul>{% for n in confirm.names %}<li>{{ n }}</li>{% endfor %}</ul>
+<p>{% if dry_run %}Dry run is on, so this only shows what would happen.{% elif confirm.kind == 'delete-tag' %}They are on no recipe. Each one is checked once more before it goes.{% else %}This changes your recipes in Mealie. Tags that are switched off on the page before this one count as on here.{% endif %}</p>
+<input type="hidden" name="all" value="{{ confirm.kind }}"><input type="hidden" name="confirm" value="yes">
+<div class="row end"><a class="b" href="{{ url_for('waiting', kind=kind or none) }}">Cancel</a><button class="b p" name="do" value="all">Yes, {{ 'delete' if confirm.kind == 'delete-tag' else 'approve' }} them</button></div>
+</form>
+{% elif view is none %}
+<div class="card">The waiting list can't be read. The log says more.</div>
+{% else %}
+{% if all %}{% if all.error %}{{ parts.problem(all.error) }}{% else %}{{ outcome(all.result) }}{% endif %}{% endif %}
+{% if again and again.running %}<p class="card tint" role="status" data-busy>The AI is looking at {{ again.about.name }} again. This can take a few minutes. <a href="{{ url_for('waiting', kind=kind or none) }}">Reload the page</a> to see if it is ready.</p>
+{% elif again and again.error %}{{ parts.problem(again.about.name ~ ': ' ~ again.error) }}{% elif again %}{{ outcome(again.result) }}{% endif %}
+{% if dry_run %}
+<div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Approve only shows what would happen, and the item stays here.</div><a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a></div>
+{% endif %}
+{% if view.total %}
+<div class="filters" role="group" aria-label="Show">
+{% for f in view.filters %}{% if f.count or f.kind == kind %}<a href="{{ url_for('waiting', kind=f.kind or none) }}"{% if f.kind == kind %} class="on" aria-current="true"{% endif %}>{{ f.word }} <span class="sm">{{ f.count }}</span></a>
+{% endif %}{% endfor %}
+</div>
+{% endif %}
+{% for b in view.bulk %}<form class="row end bulk" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="all" value="{{ b.kind }}"><button class="b" name="do" value="all">{{ b.text }}</button></form>
+{% endfor %}
+{% for w in view.cards %}
+<form class="card wait" method="post" action="{{ here }}">{{ hidden(w) }}
+<div class="row top"><h2 class="grow">{% if w.kind == 'steps' %}Clearer steps for {{ recipe(w) }}{% elif w.kind == 'tags' %}Tags for {{ recipe(w) }}{% elif w.kind == 'new-tag' %}New {{ w.what }}: {{ w.name }}{% else %}Delete the {{ w.what }} {{ w.name }}{% endif %}</h2><span class="soft sm">{{ w.at }}</span></div>
+{% if w.outdated %}<p><span class="pill bad">Outdated</span> The recipe was edited in Mealie after the AI looked at it, so this can't be approved any more.{% if ai_on %} Let the AI look again, or reject it.{% endif %}</p>{% endif %}
+{% if w.kind == 'steps' %}
+<div class="ba">{{ steps('Now', w.old) }}{{ steps('Suggested', w.new) }}</div>
+{% for text in w.warnings %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
+<p class="soft sm">Added by the AI: {{ w.additions | join('; ') or 'nothing listed' }}.{% if w.words %} Words that were not in the recipe: {{ w.words | join(', ') }}.{% endif %}</p>
+{% elif w.kind == 'tags' %}
+{{ choices(w, 'Tags to add to ' ~ w.name) }}
+<p class="soft sm">Switch off what you don't want. Approve adds the rest.{% if w.time %} Time, by the AI: {{ w.time }}.{% endif %}</p>
+{% if w.dropped %}<details><summary>Left out by Companion's checks</summary><ul class="sm">{% for d in w.dropped %}<li>{{ d }}</li>{% endfor %}</ul></details>{% endif %}
+{% elif w.kind == 'new-tag' %}
+<p>The AI wants this {{ w.what }}, but it is not on your list. These recipes would get it:</p>
+{{ choices(w, 'Recipes that get ' ~ w.name) }}
+<p class="soft sm">Approve puts it on your list and on the recipes that are on here. With all of them off, it only goes on your list.</p>
+{% else %}
+<p>It is on no recipe any more{% if w.reason %} ({{ w.reason }}){% endif %}.</p>
+{% endif %}
+<div class="row end">
+{% if w.kind in ('steps', 'tags') and ai_on %}<button class="b{{ ' p' if w.outdated }}" name="do" value="again"{% if again and again.running %} disabled{% endif %}>Suggest again</button>{% endif %}
+<button class="b" name="do" value="reject">{{ 'Keep it' if w.kind == 'delete-tag' else 'Reject' }}</button>
+{% if not w.outdated %}<button class="b p" name="do" value="approve">{{ 'Delete it' if w.kind == 'delete-tag' else 'Approve' }}</button>{% endif %}
+</div>
+</form>
+{% else %}
+<div class="card soft">{{ 'Nothing of this kind is waiting.' if view.total else 'Nothing is waiting for you.' }}</div>
+{% endfor %}
+{% if view.left %}<p class="mid"><a class="b" href="{{ url_for('waiting', kind=kind or none, show=more) }}">Show more ({{ view.left }} left)</a></p>{% endif %}
+{% endif %}
+{% endblock %}

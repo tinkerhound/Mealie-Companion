@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Collection
 
 from .history import NAME_APPROVED, NAME_REJECTED, ActivityLog
 from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
@@ -63,7 +63,7 @@ def _with_name(settings: TagSettings, name: str, kind: str) -> tuple[TagSettings
     if settings.is_blocked(name):
         raise NameRefused(f"{name!r} is on your never list in tags.yml; take it off there first")
     if kind != "category" and settings.is_by_hand(name):
-        raise NameRefused(f"{name!r} is one of your own tags, and only used by hand")
+        raise NameRefused(f"{name!r} is one of your custom tags, and only used by hand")
     if kind == "category":
         known = settings.canonical_category(name)
         if known:
@@ -85,9 +85,11 @@ def _has(recipe: dict, name: str, kind: str) -> bool:
 
 
 def approve_name(client: MealieClient, data_dir: Path, name: str, *, write_mode: str, ai_tag: str = "",
-                 dry_run: bool = False, now: Callable[[], datetime] = utc_now) -> ApproveResult:
+                 dry_run: bool = False, only: Collection[str] | None = None, by: str = "command",
+                 now: Callable[[], datetime] = utc_now) -> ApproveResult:
     """Approve a waiting new name. ``write_mode``: 'direct' or 'suggest' (already resolved
-    from tags.yml and CLEANUP). In a dry run nothing at all changes (file, list or Mealie).
+    from tags.yml and CLEANUP). ``only``: the ids of the recipes that get it (None: every recipe
+    that wanted it). In a dry run nothing at all changes (file, list or Mealie).
     Raises NameRefused, TagSettingsError, VerifyError (the caller stops writing)."""
     queue = TagQueue(data_dir)
     item = _find(queue, name)
@@ -101,6 +103,9 @@ def approve_name(client: MealieClient, data_dir: Path, name: str, *, write_mode:
     suggestions = TagSuggestionStore(data_dir)
     still_waiting: dict[str, str] = {}
     for rid, rname in (item.get("wantedBy") or {}).items():
+        if only is not None and rid not in only:
+            result.skipped.append(f"{rname}: you left it out")
+            continue
         try:
             recipe = client.get_recipe(rid)
         except HttpError as exc:
@@ -150,14 +155,14 @@ def approve_name(client: MealieClient, data_dir: Path, name: str, *, write_mode:
         queue.keep_only(item["name"], still_waiting)
     else:
         queue.drop_name(item["name"])
-    ActivityLog(data_dir).add(NAME_APPROVED, by="command", now=now(), name=spelled, nameKind=kind,
+    ActivityLog(data_dir).add(NAME_APPROVED, by=by, now=now(), name=spelled, nameKind=kind,
                               addedToList=added, written=result.written, suggested=result.suggested,
                               skipped=result.skipped, failed=result.failed)
     log.info("Approved the new %s %r", kind, spelled)
     return result
 
 
-def reject_name(data_dir: Path, name: str, *, now: Callable[[], datetime] = utc_now) -> dict:
+def reject_name(data_dir: Path, name: str, *, by: str = "command", now: Callable[[], datetime] = utc_now) -> dict:
     """Reject a waiting new name: it goes on the never list and off the waiting list.
     Changes nothing in Mealie. Raises NameRefused, TagSettingsError."""
     queue = TagQueue(data_dir)
@@ -167,7 +172,7 @@ def reject_name(data_dir: Path, name: str, *, now: Callable[[], datetime] = utc_
         if not settings.is_blocked(item["name"]):
             save(data_dir, replace(settings, never=settings.never + (item["name"],)))
     queue.drop_name(item["name"])
-    ActivityLog(data_dir).add(NAME_REJECTED, by="command", now=now(), name=item["name"], nameKind=item.get("kind"),
+    ActivityLog(data_dir).add(NAME_REJECTED, by=by, now=now(), name=item["name"], nameKind=item.get("kind"),
                               recipes=list((item.get("wantedBy") or {}).values()))
     return item
 

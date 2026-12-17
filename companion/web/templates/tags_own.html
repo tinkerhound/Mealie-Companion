@@ -11,13 +11,14 @@
 <input id="{{ id }}-name" name="name" value="{{ t.name }}" maxlength="30" autocomplete="off" placeholder="Sunday Dinner">
 {% else %}<input type="hidden" name="name" value="{{ t.name }}">{% endif %}
 <label for="{{ id }}-meaning">When does it fit?</label>
-<input id="{{ id }}-meaning" name="meaning" value="{{ t.meaning }}" maxlength="200" autocomplete="off" placeholder="a big roast or stew for the whole family">
-<p class="soft sm">In your own words. The AI reads this.</p>
+<textarea id="{{ id }}-meaning" name="meaning" rows="3" maxlength="200" autocomplete="off" placeholder="a big roast or stew for the whole family. Not desserts">{{ t.meaning }}</textarea>
+<p class="soft sm">In your own words. The AI reads this. You can also say what it is not for, like “Not desserts”.</p>
 <div class="pick left" role="radiogroup" aria-label="Who uses this tag?">
 {% for value, word in modes.items() %}<label><input type="radio" name="mode" value="{{ value }}"{% if t.mode == value %} checked{% endif %}><span>{{ word }}</span></label>
 {% endfor %}
 </div>
 {% if t.diet %}<p class="soft sm">This tag says something about a diet or an allergy. Companion can't check that against the ingredients, so the AI always asks first.</p>{% endif %}
+{% if ai_on %}<p class="soft sm">“Try it on my recipes” is only a test: it shows which of your newest recipes would get the tag. It saves nothing and puts the tag on no recipe.</p>{% endif %}
 <div class="row end">
 {% if not new %}<button class="b" name="do" value="remove">Remove</button>{% endif %}
 {% if ai_on %}<button class="b" name="do" value="try">Try it on my recipes</button>{% endif %}

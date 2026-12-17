@@ -216,9 +216,10 @@ time; every option has a comment above it.
 **On the web page**, all of this is under **Tags**:
 - **Options:** AI tags on or off, tidying, new names and the limits.
 - **Tag list:** switch tags off that you never want. Recipes that have them keep them.
-- **Own tags:** a name, plus "When does it fit?" in your own words for the AI. Choose for each tag: the AI
+- **Custom tags:** a name, plus "When does it fit?" in your own words for the AI. Choose for each tag: the AI
   adds it, the AI asks first (a suggestion waits for your OK), or only by hand (Companion never adds,
-  merges or removes it). "Try it on my recipes" shows which of your 10 newest recipes would get it, and changes
+  merges or removes it). You can also say what it is not for: with "Not desserts" it never goes on a dessert.
+  "Try it on my recipes" is only a test: it shows which of your 10 newest recipes would get it, and changes
   nothing.
 - **Existing tags:** let the AI sort the tags already in Mealie, and check its list.
 
@@ -337,6 +338,17 @@ approve, check that no Mealie cookbook or meal plan rule filters on an old tag: 
 does not look at those.
 
 ## What is waiting, and what was changed
+**On the web page**, open **Waiting** (the number in the menu is how many things need your OK):
+- **Step suggestions:** the steps now and the suggested ones, side by side, and what the AI added.
+- **Tag suggestions:** switch off the tags you don't want, then **Approve** adds the rest.
+- **New names:** choose which recipes get the new tag or category. With none, it only goes on your list.
+- **Unused tags:** delete them from Mealie, or keep them.
+- **Suggest again** lets the AI look at the recipe once more; the new suggestion replaces the old one. Use it when you
+  edited the recipe in Mealie after the AI looked: Companion then refuses the old suggestion, so your edit is safe.
+- **Many at once:** by default only for deleting unused tags. `APPROVE_ALL` (Settings, Web page) can be `off`,
+  `unused-tags` or `everything`. It always asks if you are sure.
+
+In a dry run, Approve only shows what would happen. Or use the commands, which do the same:
 ```bash
 docker exec mealie-companion companion waiting              # everything that needs your OK
 docker exec mealie-companion companion history              # the last 20 changes, newest first
@@ -348,6 +360,18 @@ each with the command to say yes or no. `history` shows every recipe change, wit
 put on or took off, and other events such as a tag deleted from Mealie. Where a line ends with
 `undo <slug>`, that command takes back that change. Both only read Companion's own files, so
 they change nothing and work while Mealie is down. Times are in the container's time zone (`TZ`).
+
+## What Mealie does itself
+Companion adds to Mealie and does not replace it:
+
+| | Mealie | Companion |
+|---|---|---|
+| Ingredients | has the parsers; you start them for a recipe | starts Mealie's own parser for every new recipe; lines that are parsed already stay as they are |
+| Steps | "Enrich" can add headings, times and ingredient links during an import | suggests clearer wording, and keeps headings, times and links |
+| Tags | Import with AI can match tags the recipe itself names | picks from your list for every new recipe, and never adds a tag twice |
+| Tidying | merges foods and units; tags by hand | merges and removes junk tags, after you checked the list |
+
+Both can be on at the same time.
 
 ## Notifications
 Set `NOTIFY_URL` to get messages: ntfy (`ntfys://ntfy.sh/your-topic`), a webhook

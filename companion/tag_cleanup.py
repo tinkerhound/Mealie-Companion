@@ -314,7 +314,7 @@ def find_deletes(data_dir: Path, name: str) -> list[dict]:
 
 
 def approve_deletes(client: MealieClient, data_dir: Path, settings: TagSettings, ids: Iterable[str], *,
-                    own_tags: Iterable[str] = (), dry_run: bool = False,
+                    own_tags: Iterable[str] = (), dry_run: bool = False, by: str = "command",
                     now: Callable[[], datetime] = utc_now) -> DeleteResult:
     """Delete waiting tags the owner approved, each checked again first."""
     queue = TagQueue(data_dir)
@@ -334,7 +334,7 @@ def approve_deletes(client: MealieClient, data_dir: Path, settings: TagSettings,
             continue
         if not dry_run:
             try:
-                delete_unused(client, data_dir, item, by="command", now=now)
+                delete_unused(client, data_dir, item, by=by, now=now)
             except HttpError as exc:
                 result.failed.append(f"{label}: {exc}")
                 continue
@@ -342,12 +342,12 @@ def approve_deletes(client: MealieClient, data_dir: Path, settings: TagSettings,
     return result
 
 
-def reject_deletes(data_dir: Path, items: list[dict], *, now: Callable[[], datetime] = utc_now) -> None:
+def reject_deletes(data_dir: Path, items: list[dict], *, by: str = "command", now: Callable[[], datetime] = utc_now) -> None:
     """Keep these in Mealie: they are not offered for deletion again."""
     queue = TagQueue(data_dir)
     for item in items:
         queue.keep_tag(item["id"], item["name"])
-        ActivityLog(data_dir).add(DELETE_REJECTED, by="command", now=now(), tagId=item["id"], name=item["name"],
+        ActivityLog(data_dir).add(DELETE_REJECTED, by=by, now=now(), tagId=item["id"], name=item["name"],
                                   nameKind=item.get("kind", TAG))
 
 

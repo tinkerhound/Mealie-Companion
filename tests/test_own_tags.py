@@ -48,6 +48,18 @@ class OwnTags(unittest.TestCase):
         only = check_picks(reply(tags=["Nut Free"]), recipe(), settings())
         self.assertEqual((only.writes, only.empty), (False, False))
 
+    def test_what_a_meaning_rules_out(self):
+        def picked(meaning, course="Dessert"):
+            s = settings(meanings={"Sunday Dinner": meaning})
+            p = check_picks(reply(categories=[course], tags=["Sunday Dinner"]), recipe("Peanut Butter Cookies"), s)
+            return p.tags
+        for meaning in ("warm, filling food. Not desserts", "warm food, not for drinks or desserts.", "cosy (not a dessert)",
+                        "not soups, desserts and drinks", "NOT DESSERTS"):
+            self.assertEqual(picked(meaning), [], meaning)
+            self.assertEqual(picked(meaning, "Main"), ["Sunday Dinner"], meaning)
+        for meaning in ("not only desserts", "not too heavy desserts", "desserts, not breakfast", "a big roast"):
+            self.assertEqual(picked(meaning), ["Sunday Dinner"], meaning)
+
     def test_a_new_claim_is_never_created(self):
         s = settings(new_names="auto")
         p = check_picks(reply(new=[("Keto", "tag", "low carbs"), ("Egg Free", "tag", "")]), recipe(), s, auto_left=3)

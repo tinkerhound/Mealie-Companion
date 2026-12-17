@@ -21,7 +21,8 @@ from ..options import BY_KEY, check, default
 from ..store import Busy, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
-from . import tags_page
+from ..waiting import list_waiting
+from . import tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 
@@ -33,6 +34,7 @@ TIMEOUT_S = 10  # a page should not hang longer on Mealie
 SETUP_MINUTES = 60
 SETUP_TRIES, SETUP_WAIT = 5, 15 * 60
 TRY_RECIPES = 10  # "Try it": how many of the newest recipes
+STILL_BUSY = "Companion is still busy with something else you started on these pages. Try again when it is done."
 ALERT_EVERY = 3600  # at most one message an hour about wrong passwords
 
 
@@ -60,6 +62,7 @@ class Site:
         self.forms = FormTokens()
         self.limit = TryLimit(clock)
         self.jobs = Jobs()
+        self.outdated: set[tuple[str, str]] = set()  # (item, mark): the recipe changed since
         self.make_ai = AiClient.from_config  # tests put a fake here
         self.code_limit = TryLimit(clock)
         self.setup_code = new_setup_code()
@@ -166,9 +169,11 @@ class Site:
                 raise JobFailed("Nothing was saved: " + "; ".join(exc.problems)) from None
             except Busy:
                 raise JobFailed("Companion was busy, so nothing was saved. Try again in a minute.") from None
+            except waiting_page.CantDo as exc:
+                raise JobFailed(str(exc)) from None
 
         if not self.jobs.start(kind, run, **about):
-            raise Refused("The AI is still busy with another question from these pages. Try again when it is done.", 409)
+            raise Refused(STILL_BUSY, 409)
 
     def sort_tags(self, config: Config) -> None:
         """Let the AI sort the tags and categories in Mealie again, as a proposal in tags.yml."""
@@ -224,6 +229,64 @@ class Site:
             return out
 
         self._ask_ai("try", config, work, tag=dict(tag), new=new)
+
+    # --- what waits for an OK -----------------------------------------------------------------
+
+    def decide(self, config: Config, do: str, item_id: str, seen: str, chosen: list[str] | None) -> dict:
+        """Approve or reject one item. Returns what to tell the person; never raises for trouble."""
+        try:
+            if do == "reject":
+                note = waiting_page.reject(config, item_id, seen)
+            else:
+                client = MealieClient(config.mealie_url, config.token)
+                note = waiting_page.approve(config, client, item_id, seen, chosen)
+        except waiting_page.CantDo as exc:
+            if exc.outdated:
+                self.outdated.add((item_id, seen))
+            return {"text": str(exc), "lines": [], "bad": True}
+        except HttpError as exc:
+            return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
+        log.info("On the web page: %s", note["text"])
+        return note
+
+    def suggest_again(self, config: Config, item_id: str) -> None:
+        """Ask the AI again about this recipe, in the background."""
+        saved = waiting_page.saved_item(self.data_dir, item_id)
+        if saved is None or item_id.partition(":")[0] not in (waiting_page.STEPS, waiting_page.TAGS):
+            raise Refused("That one is not waiting any more.", 409)
+        self._ask_ai("again", config, lambda job, ai, client: waiting_page.suggest_again(config, ai, client, item_id),
+                     id=item_id, name=saved.get("name") or saved.get("slug") or "?")
+
+    def waiting_of(self, config: Config, kind: str) -> tuple[list, str]:
+        """(the items of a kind that may be approved all at once, what stands for this list)."""
+        if kind not in waiting_page.all_at_once(config):
+            raise Refused("Approving all of these at once is switched off. You can change that under Settings, Web page.", 409)
+        items = [i for i in list_waiting(self.data_dir) if i.kind == kind]
+        return items, waiting_page.mark_all(self.data_dir, items)
+
+    def approve_all(self, config: Config, kind: str, seen: str) -> None:
+        """Approve everything of one kind, in the background."""
+        items, now = self.waiting_of(config, kind)
+        if not items or now != seen:
+            raise Refused("Nothing was changed: the list is different now from what you saw. Please look again.", 409)
+        marked = [(i.id, waiting_page.mark(waiting_page.saved_item(self.data_dir, i.id) or {})) for i in items]
+        client = MealieClient(config.mealie_url, config.token)
+
+        def work(job: Job) -> dict:
+            job.total = len(marked)
+
+            def step() -> None:
+                job.done += 1
+
+            try:
+                return waiting_page.approve_all(config, client, marked, step, self._mealie_trouble)
+            except waiting_page.CantDo as exc:
+                raise JobFailed(str(exc)) from None
+            except HttpError as exc:
+                raise JobFailed(self._mealie_trouble(exc)) from None
+
+        if not self.jobs.start("all", work, what=kind):
+            raise Refused(STILL_BUSY, 409)
 
     # --- the Mealie connection --------------------------------------------------------------
 

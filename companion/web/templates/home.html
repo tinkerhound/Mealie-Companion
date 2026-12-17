@@ -25,12 +25,7 @@
 {% elif not waiting.count %}
 <div class="card soft">Nothing is waiting.</div>
 {% else %}
-<div class="card list">
-{% for w in waiting["items"] %}<div><div class="strong">{{ w.title }}</div>{% if w.detail %}<div class="sm">{{ w.detail }}</div>{% endif %}<div class="soft sm">{{ w.at }}</div></div>
-{% endfor %}
-{% if waiting.more %}<div class="soft">And {{ waiting.more }} more.</div>{% endif %}
-</div>
-<p class="soft sm">To say yes or no, run <code>companion waiting</code> in the container. It shows the command for each one.</p>
+<div class="card row"><div class="grow"><div class="strong">{{ waiting.count }} thing{{ ' needs' if waiting.count == 1 else 's need' }} your OK</div><div class="soft sm">{{ waiting.kinds | join(', ') }}</div></div><a class="b p" href="{{ url_for('waiting') }}">Look at {{ 'it' if waiting.count == 1 else 'them' }}</a></div>
 {% endif %}
 <h2>Latest changes</h2>
 {% if changes %}

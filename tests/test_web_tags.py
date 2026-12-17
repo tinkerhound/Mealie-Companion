@@ -125,22 +125,22 @@ class TagsTests(WebTest):
         self.connected()
         b = self.signed_in()
         new = {"name": " Sunday  Dinner ", "meaning": 'a "big" roast: <b>', "mode": "auto", "do": "save"}
-        r = self.save(b, "/tags/own", **new)
-        self.assertEqual(r.headers.get("Location"), "/tags/own?saved=1", r.text)
+        r = self.save(b, "/tags/custom", **new)
+        self.assertEqual(r.headers.get("Location"), "/tags/custom?saved=1", r.text)
         t = self.tags()
         self.assertEqual((t.own(), t.own_meaning("Sunday Dinner"), t.never), (("Sunday Dinner",), 'a "big" roast: <b>', ()))
-        self.assertIn("&lt;b&gt;", b.get("/tags/own").text)
-        self.assertIn("You already have", self.save(b, "/tags/own", **new).text)
-        seen = self.form(b, "/tags/own")
+        self.assertIn("&lt;b&gt;", b.get("/tags/custom").text)
+        self.assertIn("You already have", self.save(b, "/tags/custom", **new).text)
+        seen = self.form(b, "/tags/custom")
         edit = {"form_token": seen["form_token"], "seen_tags": seen["seen_tags"], "name": "Sunday Dinner", "meaning": ""}
-        self.assertEqual(b.raw_post("/tags/own", {**edit, "mode": "hand", "do": "save"}).status_code, 303)
+        self.assertEqual(b.raw_post("/tags/custom", {**edit, "mode": "hand", "do": "save"}).status_code, 303)
         self.assertEqual((self.tags().by_hand, self.tags().meanings.get("Sunday Dinner")), (("Sunday Dinner",), None))
-        self.assertEqual(b.raw_post("/tags/own", {**edit, "do": "remove"}).status_code, 409)
-        edit["seen_tags"] = self.form(b, "/tags/own")["seen_tags"]
-        self.assertEqual(b.raw_post("/tags/own", {**edit, "do": "remove"}).headers["Location"], "/tags/own?removed=1")
+        self.assertEqual(b.raw_post("/tags/custom", {**edit, "do": "remove"}).status_code, 409)
+        edit["seen_tags"] = self.form(b, "/tags/custom")["seen_tags"]
+        self.assertEqual(b.raw_post("/tags/custom", {**edit, "do": "remove"}).headers["Location"], "/tags/custom?removed=1")
         self.assertEqual((self.tags().own(), self.tags().by_hand), ((), ()))
         # a tag the AI sorted as "keep" can become an own one
-        self.save(b, "/tags/own", name="Roast", meaning="meat from the oven", mode="ask", do="save")
+        self.save(b, "/tags/custom", name="Roast", meaning="meat from the oven", mode="ask", do="save")
         self.assertEqual((self.tags().keep, self.tags().own(), self.tags().ask_first), ((), ("Roast",), ("Roast",)))
 
     def test_own_tag_mistakes(self):
@@ -149,7 +149,7 @@ class TagsTests(WebTest):
         for name, meaning, mode, said in (("", "x", "auto", "a name"), ("Fun", "", "auto", "when the tag fits"),
                                           ("Vegan", "x", "auto", "already on the tag list"), ("desserts", "x", "auto", "a category"),
                                           ("AI enhanced", "x", "auto", "uses the tag"), ("x" * 31, "x", "auto", "too long")):
-            r = self.save(b, "/tags/own", name=name, meaning=meaning, mode=mode, do="save")
+            r = self.save(b, "/tags/custom", name=name, meaning=meaning, mode=mode, do="save")
             self.assertEqual(r.status_code, 400, name)
             self.assertIn(said, r.text)
         self.assertFalse((self.data / "tags.yml").exists())
@@ -157,9 +157,9 @@ class TagsTests(WebTest):
     def test_a_diet_claim_asks_first(self):
         self.connected()
         b = self.signed_in()
-        self.save(b, "/tags/own", name="Nut Free", meaning="no nuts", mode="auto", do="save")
+        self.save(b, "/tags/custom", name="Nut Free", meaning="no nuts", mode="auto", do="save")
         self.assertEqual(self.tags().ask_first, ("Nut Free",))
-        self.assertIn("the AI always asks first", b.get("/tags/own").text)
+        self.assertIn("the AI always asks first", b.get("/tags/custom").text)
 
     def test_try_it_changes_nothing(self):
         b = self.with_ai()
@@ -167,10 +167,10 @@ class TagsTests(WebTest):
             self.fake.add_recipe(f"Dish {i}", ["1 cup flour"], steps=["Mix."])
         before = json.dumps(self.fake.recipes, sort_keys=True, default=str)
         self.ai.replies = [json.dumps(reply(tags=["Sunday Dinner"] if i < 3 else ["Easy"])) for i in range(10)]
-        r = self.save(b, "/tags/own", name="Sunday Dinner", meaning="a roast", mode="auto", do="try")
-        self.assertEqual(r.headers.get("Location"), "/tags/own", r.text)
+        r = self.save(b, "/tags/custom", name="Sunday Dinner", meaning="a roast", mode="auto", do="try")
+        self.assertEqual(r.headers.get("Location"), "/tags/custom", r.text)
         self.wait()
-        page = b.get("/tags/own").text
+        page = b.get("/tags/custom").text
         self.assertIn("3 of 10 recipes would get it", page)
         self.assertIn('value="Sunday Dinner"', page)  # still in the form, to add it
         self.assertIn("Dish 11", page)
@@ -178,21 +178,21 @@ class TagsTests(WebTest):
         self.assertIn("a roast", json.dumps(self.ai.requests))
         self.assertFalse((self.data / "tags.yml").exists())
         self.assertEqual(json.dumps(self.fake.recipes, sort_keys=True, default=str), before)
-        self.save(b, "/tags/own", name="Sunday Dinner", meaning="a roast", mode="auto", do="save")
-        self.assertNotIn("would get it", b.get("/tags/own").text)
+        self.save(b, "/tags/custom", name="Sunday Dinner", meaning="a roast", mode="auto", do="save")
+        self.assertNotIn("would get it", b.get("/tags/custom").text)
 
     def test_try_it_when_the_ai_is_down(self):
         b = self.with_ai()
         self.fake.add_recipe("Dish", ["1 cup flour"])
         self.ai.down = True
-        self.save(b, "/tags/own", name="Sunday Dinner", meaning="a roast", mode="auto", do="try")
+        self.save(b, "/tags/custom", name="Sunday Dinner", meaning="a roast", mode="auto", do="try")
         self.wait()
-        self.assertIn("The AI does not answer", b.get("/tags/own").text)
+        self.assertIn("The AI does not answer", b.get("/tags/custom").text)
 
     def test_one_question_at_a_time(self):
         b = self.with_ai()
         self.page.jobs.start("other", lambda job: time.sleep(0.5))
-        r = self.save(b, "/tags/own", name="Sunday Dinner", meaning="a roast", mode="auto", do="try")
+        r = self.save(b, "/tags/custom", name="Sunday Dinner", meaning="a roast", mode="auto", do="try")
         self.assertEqual(r.status_code, 409)
         self.assertIn("still busy", r.text)
         self.wait()

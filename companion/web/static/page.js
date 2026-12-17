@@ -1,5 +1,6 @@
 // Only polish: the colours change in place instead of loading the page again, and a settings form
-// says when something is not saved yet. Everything also works without this file.
+// says when something is not saved yet. On the Waiting page: All / None, and a look now and then whether the
+// AI is done. Everything also works without this file.
 "use strict";
 document.addEventListener("submit", async (event) => {
   const form = event.target, button = event.submitter;
@@ -26,3 +27,28 @@ document.addEventListener("input", (event) => {
   const note = event.target.closest("[data-settings]")?.querySelector("[data-unsaved]");
   if (note && !note.textContent) note.textContent = "Changed, not saved yet";
 });
+let touched = false; // never throw away what someone is choosing
+for (const both of document.querySelectorAll("[data-all]")) {
+  both.hidden = false;
+  both.addEventListener("click", (event) => {
+    if (!event.target.matches("button")) return;
+    for (const box of both.parentElement.querySelectorAll("[type=checkbox]")) box.checked = event.target.value === "on";
+    touched = true;
+  });
+}
+const busy = document.querySelector("[data-busy]");
+if (busy) {
+  document.addEventListener("input", () => { touched = true; });
+  const look = async () => {
+    try {
+      const text = await (await fetch(location.href)).text();
+      if (!text.includes("data-busy")) {
+        if (touched) busy.textContent = "The AI is done. Reload the page to see what it says.";
+        else location.reload();
+        return;
+      }
+    } catch { /* Companion is away for a moment: try again */ }
+    setTimeout(look, 4000);
+  };
+  setTimeout(look, 4000);
+}

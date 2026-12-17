@@ -1,0 +1,332 @@
+"""The Waiting page: everything that waits for an OK, in full, and what its buttons do.
+
+The work is done by the same functions as the commands (``apply``, ``tags apply``, ``tags approve``,
+``reject`` ...), so both do exactly the same. This module only shows the items, checks that nothing
+changed since the page was made, and puts the outcome in words.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Iterable, Iterator
+
+from ..ai import AiClient
+from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
+                               apply_suggestion as apply_steps, reject_suggestion as reject_steps, suggest)
+from ..config import Config
+from ..httpclient import NOT_FOUND, HttpError
+from ..mealie import MealieClient
+from ..state import stop_writes, write_lock, writes_stopped
+from ..store import Busy, SnapshotStore, utc_now
+from ..tag_cleanup import approve_deletes, reject_deletes
+from ..tag_names import NameRefused, approve_name, reject_name
+from ..tagging import (NothingToAdd, Picks, TagsOutdated, TagsRefused, TagSuggestionStore,
+                       apply_suggestion as apply_tags, make_picks, queue_new_names, reject_suggestion as reject_tags,
+                       remember_auto_names, save_suggestion)
+from ..tagsettings import TagSettingsError, load
+from ..waiting import DELETE_TAG, NEW_TAG, STEPS, TAGS, Item, TagQueue, list_waiting
+from ..writer import EditedMeanwhile, VerifyError
+
+SHOWN = 20  # how many at first, and how many more each time
+LOCK_WAIT = 15  # seconds; a page should not hang while Companion writes a recipe
+# kind: (the filter, one, several)
+KINDS = {STEPS: ("Steps", "step suggestion", "step suggestions"), TAGS: ("Tags", "tag suggestion", "tag suggestions"),
+         NEW_TAG: ("New names", "new name", "new names"), DELETE_TAG: ("Unused tags", "unused tag", "unused tags")}
+
+
+class CantDo(Exception):
+    """Something for the person to read; the item still waits."""
+
+    def __init__(self, message: str, *, outdated: bool = False, stop: bool = False):
+        super().__init__(message)
+        self.outdated = outdated  # the recipe changed since the AI looked
+        self.stop = stop  # the next one would go wrong too
+
+
+def how_many(kind: str, n: int) -> str:
+    return f"{n} {KINDS[kind][1 if n == 1 else 2]}"
+
+
+# --- what the page shows ------------------------------------------------------------------------
+
+
+def saved_item(data_dir: Path, item_id: str) -> dict | None:
+    """What is stored about this item, or None if it does not wait (any more)."""
+    kind, _, key = item_id.partition(":")
+    try:
+        if kind == STEPS:
+            return SuggestionStore(data_dir).get(key)
+        if kind == TAGS:
+            return TagSuggestionStore(data_dir).get(key)
+    except ValueError:  # not a recipe id
+        return None
+    if kind == NEW_TAG:
+        return TagQueue(data_dir).new_names().get(key)
+    return TagQueue(data_dir).deletes().get(key) if kind == DELETE_TAG else None
+
+
+def mark(saved: dict) -> str:
+    """Stands for what the person saw, to notice that it changed before they clicked."""
+    seen = {k: v for k, v in saved.items() if k not in ("lastAt", "told")}
+    return hashlib.sha256(json.dumps(seen, sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
+def mark_all(data_dir: Path, items: Iterable[Item]) -> str:
+    return mark({i.id: mark(saved_item(data_dir, i.id) or {}) for i in items})
+
+
+def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: set, at: Callable[[str], str],
+          link: Callable[[str], str], first: str = "") -> dict[str, Any]:
+    """Everything the template needs. ``kind``: "" for all; ``first``: the item to put on top."""
+    items = list_waiting(data_dir)
+    counts = {k: sum(i.kind == k for i in items) for k in KINDS}
+    wanted = sorted((i for i in items if not kind or i.kind == kind), key=lambda i: i.id != first)
+    cards = []
+    for item in wanted[:shown]:
+        saved = saved_item(data_dir, item.id)
+        if saved is not None:  # else: just handled somewhere else
+            cards.append({**_card(item, saved, link), "at": at(item.since), "seen": mark(saved),
+                          "outdated": (item.id, mark(saved)) in outdated})
+    bulk = [k for k in KINDS if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
+    return {"filters": [{"kind": "", "word": "All", "count": len(items)},
+                        *({"kind": k, "word": KINDS[k][0], "count": counts[k]} for k in KINDS)],
+            "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
+            "bulk": [{"kind": k, "text": _all_text(k, counts[k])} for k in bulk]}
+
+
+def all_at_once(config: Config) -> tuple[str, ...]:
+    """The kinds with a button for all of them (APPROVE_ALL)."""
+    return {"off": (), "unused-tags": (DELETE_TAG,)}.get(config.approve_all, tuple(KINDS))
+
+
+def _all_text(kind: str, n: int) -> str:
+    return f"{'Delete' if kind == DELETE_TAG else 'Approve'} all {how_many(kind, n)}"
+
+
+def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]:
+    card: dict[str, Any] = {"id": item.id, "kind": item.kind, "name": saved.get("name") or saved.get("slug") or "?",
+                            "link": link(saved.get("slug") or "") if item.kind in (STEPS, TAGS) else "",
+                            "model": saved.get("model") or ""}
+    if item.kind == STEPS:
+        froms = [x.get("from") or [] for x in (saved.get("reply") or {}).get("steps") or []]
+        new = saved.get("newSteps") or []
+        card.update(old=saved.get("oldSteps") or [],
+                    new=[{**s, "from": ", ".join(map(str, froms[n])) if n < len(froms) else ""} for n, s in enumerate(new)],
+                    warnings=saved.get("warnings") or [], additions=saved.get("additions") or [],
+                    words=saved.get("newWords") or [])
+    elif item.kind == TAGS:
+        picks = Picks.from_data(saved)
+        card.update(choices=[{"value": n, "name": n, "category": True} for n in picks.categories]
+                    + [{"value": n, "name": n, "category": False} for n in picks.tags]
+                    + [{"value": a["name"], "name": a["name"], "category": a["kind"] == "category", "new": True}
+                       for a in picks.auto],
+                    time=picks.times.words() if picks.times else "", dropped=picks.dropped)
+    elif item.kind == NEW_TAG:
+        card.update(what=saved.get("kind", "tag"),
+                    choices=[{"value": rid, "name": name or "?"} for rid, name in (saved.get("wantedBy") or {}).items()])
+    else:
+        card.update(what=saved.get("kind", "tag"), reason=saved.get("reason") or "")
+    return card
+
+
+# --- the buttons ----------------------------------------------------------------------------------
+
+
+def _look_up(data_dir: Path, item_id: str, seen: str) -> dict:
+    saved = saved_item(data_dir, item_id)
+    if saved is None:
+        raise CantDo("That one is not waiting any more. Someone else, or a command, was first.")
+    if mark(saved) != seen:
+        raise CantDo("Nothing was changed: this one is different now from what you saw. Please look at it again.")
+    return saved
+
+
+@contextmanager
+def _changing(config: Config) -> Iterator[None]:
+    """Around everything that changes Mealie: one writer at a time, and none while writing is stopped."""
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not config.dry_run:
+        raise CantDo(f"Companion has stopped changing recipes: {stopped.get('reason')}. Check that recipe in Mealie, then "
+                     "run “companion resume” in the container.", stop=True)
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            yield
+    except Busy:
+        raise CantDo("Companion is busy with another recipe. Try again in a minute.") from None
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        raise CantDo(f"Something went wrong: {exc}. Companion has stopped changing recipes. Check the recipe in Mealie; "
+                     "“companion undo” puts it back.", stop=True) from None
+    except EditedMeanwhile:
+        raise CantDo("Someone edited the recipe in Mealie at the same moment, so nothing was changed.",
+                     outdated=True) from None
+    except (Outdated, TagsOutdated):
+        raise CantDo("Nothing was changed: the recipe was edited in Mealie after the AI made this suggestion.",
+                     outdated=True) from None
+    except (CleanupRefused, TagsRefused, NameRefused) as exc:
+        raise CantDo(f"Nothing was changed: {exc}.") from None
+    except TagSettingsError as exc:
+        raise CantDo("There is a mistake in tags.yml. Fix it in a text editor first: " + "; ".join(exc.problems),
+                     stop=True) from None
+    except HttpError as exc:
+        if exc.kind == NOT_FOUND:
+            raise CantDo("The recipe is not in Mealie any more. Press Reject to take this off the list.") from None
+        raise
+
+
+def approve(config: Config, client: MealieClient, item_id: str, seen: str, chosen: list[str] | None = None) -> dict:
+    """Do it, and say what happened: {"text", "lines", "bad"}. ``chosen``: the tags to add, or for a
+    new name the ids of the recipes that get it; None = all. Raises CantDo or HttpError."""
+    kind, data_dir, dry = item_id.partition(":")[0], config.data_dir, config.dry_run
+    with _changing(config):
+        saved = _look_up(data_dir, item_id, seen)
+        name = saved.get("name") or saved.get("slug")
+        if kind == STEPS:
+            result = apply_steps(client, SnapshotStore(data_dir), SuggestionStore(data_dir),
+                                 client.get_recipe(saved["recipeId"]), dry_run=dry, ai_tag=config.ai_tag)
+            return _said(dry, f"{name} has the new steps.",
+                         f"{name} would get {len(result.body['recipeInstructions'])} new steps.")
+        if kind == TAGS:
+            if chosen is not None and not chosen:
+                raise CantDo("Nothing was changed: every tag was switched off. Switch on at least one, or press Reject.")
+            settings, recipe = load(data_dir), client.get_recipe(saved["recipeId"])
+            _, picks = apply_tags(client, SnapshotStore(data_dir), TagSuggestionStore(data_dir), recipe, dry_run=dry,
+                                  ai_tag=config.ai_tag, settings=settings, only=chosen)
+            if not dry:
+                remember_auto_names(data_dir, settings, picks, recipe, by="web")
+            names = ", ".join(picks.categories + picks.tags + [a["name"] for a in picks.auto])
+            return _said(dry, f"{name} got: {names}.", f"{name} would get: {names}.")
+        if kind == NEW_TAG:
+            return _approve_name(config, client, saved, chosen)
+        return _delete(config, client, [item_id.partition(":")[2]])
+
+
+def _said(dry: bool, done: str, would: str, lines: list[str] | None = None, bad: bool = False) -> dict:
+    return {"text": f"Dry run is on, so nothing was changed. {would}" if dry else done, "lines": lines or [], "bad": bad}
+
+
+def _approve_name(config: Config, client: MealieClient, saved: dict, chosen: list[str] | None) -> dict:
+    mode = load(config.data_dir).write
+    if mode == "follow-cleanup":
+        mode = "direct" if config.cleanup else "suggest"
+    r = approve_name(client, config.data_dir, saved["name"], write_mode=mode, ai_tag=config.ai_tag, by="web",
+                     dry_run=config.dry_run, only=None if chosen is None else set(chosen))
+    lines = [f"{label}: {', '.join(names)}" for label, names in (
+        ("Would be put on" if config.dry_run else "Put on", r.written),
+        ("Would be added to the tag suggestion of" if config.dry_run else "Added to the tag suggestion of", r.suggested),
+        ("Skipped", [s for s in r.skipped if not s.endswith(": you left it out")]),
+        ("Did not work, so it still waits for these", r.failed)) if names]
+    where = "category list" if r.kind == "category" else "tag list"
+    return _said(config.dry_run, f"{r.name} is on your {where} now.", f"{r.name} would go on your {where}.", lines,
+                 bool(r.failed))
+
+
+def _delete(config: Config, client: MealieClient, ids: list[str]) -> dict:
+    settings = load(config.data_dir)
+    if config.tag_cleanup in ("off", "recipes"):
+        raise CantDo("Nothing was deleted: “Tidy tags” is set so that Companion never deletes tags. You can change it "
+                     "under Tags, Options.", stop=True)
+    if not settings.cleanup_allowed:
+        raise CantDo("Nothing was deleted: first check how the AI sorted your tags, under Tags, Existing tags.", stop=True)
+    r = approve_deletes(client, config.data_dir, settings, ids, own_tags=(config.ai_tag, config.review_tag),
+                        dry_run=config.dry_run, by="web")
+    names = ", ".join(r.deleted)
+    lines = [f"{label}: {'; '.join(found)}" for label, found in (
+        ("Not deleted", r.skipped), ("Did not work, still waiting", r.failed)) if found]
+    if not names:
+        return {"text": "Nothing was deleted.", "lines": lines, "bad": bool(r.failed)}
+    return _said(config.dry_run, f"Deleted from Mealie: {names}.", f"These would be deleted: {names}.", lines,
+                 bool(r.failed))
+
+
+def reject(config: Config, item_id: str, seen: str) -> dict:
+    """Off the list; changes nothing in Mealie and works while Mealie is down."""
+    kind, _, key = item_id.partition(":")
+    saved, data_dir = _look_up(config.data_dir, item_id, seen), config.data_dir
+    name = saved.get("name") or saved.get("slug")
+    try:
+        if kind == STEPS:
+            reject_steps(SuggestionStore(data_dir), {"id": key, "name": name})
+            text = f"Rejected. {name} keeps its steps, and the AI is not asked again until the recipe changes."
+        elif kind == TAGS:
+            reject_tags(TagSuggestionStore(data_dir), {"id": key, "name": name})
+            text = f"Rejected. {name} keeps its tags, and the AI is not asked again for this recipe."
+        elif kind == NEW_TAG:
+            reject_name(data_dir, name, by="web")
+            text = f"Rejected. {name} is on your never list in tags.yml, so the AI won't use or ask for it again."
+        else:
+            reject_deletes(data_dir, [{"id": key, **saved}], by="web")
+            text = f"Kept. {name} stays in Mealie, and Companion won't ask to delete it again."
+    except (CleanupRefused, TagsRefused, NameRefused) as exc:
+        raise CantDo(f"{exc}.") from None
+    except TagSettingsError as exc:
+        raise CantDo("There is a mistake in tags.yml. Fix it in a text editor first: " + "; ".join(exc.problems)) from None
+    except Busy:
+        raise CantDo("Companion is busy. Try again in a minute.") from None
+    return {"text": text, "lines": [], "bad": False}
+
+
+def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: str) -> dict:
+    """Ask the AI about the recipe as it is now; a new suggestion replaces the old one. The old one
+    stays if that fails (CantDo, and what the AI and Mealie clients raise)."""
+    kind, _, key = item_id.partition(":")
+    data_dir = config.data_dir
+    store: Any = SuggestionStore(data_dir) if kind == STEPS else TagSuggestionStore(data_dir)
+    try:
+        recipe = client.get_recipe(key)
+    except HttpError as exc:
+        if exc.kind == NOT_FOUND:
+            raise CantDo("The recipe is not in Mealie any more. Press Reject to take this off the list.") from None
+        raise
+    try:
+        if kind == STEPS:
+            suggest(ai, store, recipe)
+        else:
+            settings, queue = load(data_dir), TagQueue(data_dir)
+            picks, model = make_picks(ai, recipe, settings, own_tags=(config.ai_tag, config.review_tag),
+                                      auto_left=queue.auto_left(settings.new_names_per_day))
+            queue_new_names(queue, recipe, picks)
+            save_suggestion(store, recipe, picks, model)
+    except SuggestionRejected:
+        raise CantDo("The AI's new suggestion failed Companion's checks, so it was thrown away. The old one is still "
+                     "here.") from None
+    except (NoChange, NothingToAdd, CleanupRefused):
+        store.remove(key)
+        return {"text": f"The AI has nothing to suggest for {recipe['name']} any more, so it is off the list.",
+                "lines": [], "bad": False}
+    return {"text": f"There is a new suggestion for {recipe['name']}.", "lines": [], "bad": False}
+
+
+def approve_all(config: Config, client: MealieClient, items: list[tuple[str, str]], step: Callable[[], None],
+                trouble: Callable[[HttpError], str]) -> dict:
+    """Approve these (id, mark) one by one; what goes wrong is listed and still waits."""
+    if items[0][0].startswith(DELETE_TAG):  # one look at Mealie for all of them
+        with _changing(config):
+            for item_id, seen in items:
+                _look_up(config.data_dir, item_id, seen)
+            return _delete(config, client, [i.partition(":")[2] for i, _ in items])
+    good, lines, bad = 0, [], False
+    for item_id, seen in items:
+        saved = saved_item(config.data_dir, item_id) or {}
+        name = saved.get("name") or saved.get("slug") or "?"
+        try:
+            r = approve(config, client, item_id, seen)
+            good, bad = good + 1, bad or r["bad"]
+            lines += [f"{name}: {line}" for line in r["lines"]]
+        except CantDo as exc:
+            bad = True
+            lines.append(f"{name}: {exc}")
+            if exc.stop:
+                break
+        except HttpError as exc:
+            bad = True
+            lines.append(f"{name}: {trouble(exc)}")
+            break
+        step()
+    kind = items[0][0].partition(":")[0]
+    return _said(config.dry_run, f"Approved {good} of {how_many(kind, len(items))}.",
+                 f"{good} of {how_many(kind, len(items))} would be approved.", lines, bad)

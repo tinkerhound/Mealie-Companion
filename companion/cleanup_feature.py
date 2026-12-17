@@ -57,6 +57,10 @@ class CleanupRefused(Exception):
     """Nothing to do, or the action is not allowed right now. Nothing changed."""
 
 
+class Outdated(CleanupRefused):
+    """The recipe changed after the suggestion was made."""
+
+
 class SuggestionRejected(Exception):
     """The AI's suggestion failed the checks and was thrown away."""
 
@@ -232,11 +236,11 @@ def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: Su
     if not saved:
         raise CleanupRefused(f"No suggestion waiting for {recipe.get('name')!r}; run suggest first")
     if saved["basedOnUpdatedAt"] != recipe["updatedAt"]:
-        raise CleanupRefused(f"{recipe.get('name')!r} changed after the suggestion was made; "
+        raise Outdated(f"{recipe.get('name')!r} changed after the suggestion was made; "
                              "run suggest again (reject removes the old one)")
     old = recipe.get("recipeInstructions") or []
     if [s.get("text") or "" for s in old] != [s["text"] for s in saved["oldSteps"]]:
-        raise CleanupRefused(f"The steps of {recipe.get('name')!r} are not the ones the suggestion was made for")
+        raise Outdated(f"The steps of {recipe.get('name')!r} are not the ones the suggestion was made for")
     summary = f"{len(saved['oldSteps'])}->{len(saved['newSteps'])} steps"
     changes = {
         "recipeInstructions": copy.deepcopy(saved["newSteps"]),

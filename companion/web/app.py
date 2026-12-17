@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from datetime import timezone
 from pathlib import Path
 
 from flask import Flask, Response, abort, g, redirect, render_template, request, url_for
@@ -14,7 +15,8 @@ from ..log import get_logger
 from ..options import TAGS
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
-from . import home, settings_page, tags_page
+from ..waiting import count_waiting
+from . import home, settings_page, tags_page, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -125,9 +127,16 @@ def create_app(site: Site) -> Flask:
         browser = g.get("browser", "")
         theme = request.cookies.get(THEME_COOKIE)
         return {"theme": theme if theme in THEMES else "auto", "here": request.path,
+                "waiting_count": waiting_count() if g.get("person") else 0,
                 "settings_menu": settings_page.MENU, "tags_menu": tags_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"), "page": request.endpoint,
                 "mealie_link": site.mealie_link(config, g.near) if config and g.get("person") else "",
                 "asset": lambda name: url_for("static", filename=name, v=marks[name])}
+
+    def waiting_count() -> int:
+        try:
+            return count_waiting(site.data_dir)
+        except Exception:  # a damaged file: the Waiting page says so
+            return 0
 
     def message(title: str, text: str, status: int):
         return render_template("message.html", title=title, text=text), status
@@ -173,7 +182,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("settings"), url_for("tags"),
+        pages = {url_for("connect"), url_for("settings"), url_for("tags"), url_for("waiting"),
                  *(url_for(m["page"]) for m in tags_page.MENU),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
         back = request.form.get("back", "")
@@ -204,6 +213,54 @@ def create_app(site: Site) -> Flask:
         return render_template("connect.html", title="Connect again", error=error,
                                url=request.form.get("url", g.config.mealie_url),
                                name=request.form.get("name", "")), status
+
+    # --- waiting --------------------------------------------------------------------------------
+
+    @app.route("/waiting", methods=["GET", "POST"])
+    def waiting():
+        config, values = g.config, request.values
+        kind = values.get("kind", "")
+        kind = kind if kind in waiting_page.KINDS else ""
+        shown = min(max(values.get("show", waiting_page.SHOWN, type=int), waiting_page.SHOWN), 1000)
+        confirm = None
+        if request.method == "POST":
+            do, item, seen = (request.form.get(k, "") for k in ("do", "id", "seen"))
+            back = url_for("waiting", **({"kind": kind} if kind else {}),
+                           **({"show": shown} if shown > waiting_page.SHOWN else {}))
+            for done in ("again", "all"):  # its outcome has been read by now
+                site.jobs.forget(done)
+            try:
+                if do == "all" and request.form.get("confirm") != "yes":
+                    items, seen = site.waiting_of(config, request.form.get("all", ""))
+                    if not items:
+                        return redirect(back, 303)
+                    confirm = {"kind": items[0].kind, "seen": seen, "names": [i.title for i in items],
+                               "what": waiting_page.how_many(items[0].kind, len(items))}
+                elif do == "all":
+                    site.approve_all(config, request.form.get("all", ""), seen)
+                elif do == "again":
+                    site.suggest_again(config, item)
+                elif do in ("approve", "reject"):
+                    chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
+                    g.person.note = site.decide(config, do, item, seen, chosen)
+            except Refused as exc:
+                g.person.note = {"text": str(exc), "lines": [], "bad": True}
+            if confirm is None:
+                return redirect(back, 303)
+        note, g.person.note = g.person.note, None
+        mealie, group = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
+        now, again = site.now(), site.jobs.of("again")
+        try:
+            view = waiting_page.build(
+                site.data_dir, config, kind=kind, shown=shown, outdated=site.outdated, first=again.about["id"] if again else "",
+                at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
+                link=lambda slug: home.recipe_link(mealie, group, slug))
+        except Exception as exc:  # any shape of damage in a file
+            log.error("The waiting list can't be shown", exc_info=exc)
+            view = None
+        return render_template("waiting.html", title="Waiting for you", view=view, kind=kind, shown=shown, note=note,
+                               more=shown + waiting_page.SHOWN, confirm=confirm, again=again,
+                               all=site.jobs.of("all"), ai_on=config.ai_on, dry_run=config.dry_run)
 
     # --- settings -------------------------------------------------------------------------------
 
@@ -312,7 +369,7 @@ def create_app(site: Site) -> Flask:
         return tags_view("tags_list.html", "tags_list", status, groups=tags_page.tag_groups(tags), seen_tags=seen,
                          problems=problems, saved=just("saved"))
 
-    @app.route("/tags/own", methods=["GET", "POST"])
+    @app.route("/tags/custom", methods=["GET", "POST"])
     def tags_own():
         config, problem, status, draft, edited = g.config, "", 200, None, None
         if request.method == "POST":
