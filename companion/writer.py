@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import __version__
+from . import __version__, actor
 from .httpclient import FORBIDDEN, HttpError
 from .log import get_logger
 from .mealie import MealieClient
@@ -200,6 +200,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         "status": PENDING,
         "old": {k: copy.deepcopy(base.get(k)) for k in body},
         "sent": body,
+        **actor.current().stamp(),
         "markerValue": (body.get("extras") or {}).get(MARKERS.get(feature, ""), None),
         **(note or {}),
     }

@@ -256,6 +256,11 @@ class Sessions:
         with self._lock:
             self._sessions.pop(_hash(sid), None)
 
+    def drop_user(self, user_id: str) -> None:
+        with self._lock:
+            for key in [k for k, s in self._sessions.items() if s.user_id == user_id]:
+                del self._sessions[key]
+
 
 def _hash(sid: str) -> str:
     return hashlib.sha256(sid.encode("utf-8", "replace")).hexdigest()

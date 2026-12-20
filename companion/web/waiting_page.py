@@ -20,6 +20,7 @@ from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRej
 from ..config import Config
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
+from ..people import APPROVE, DELETE_TAGS
 from ..state import stop_writes, write_lock, writes_stopped
 from ..store import Busy, SnapshotStore, utc_now
 from ..tag_cleanup import approve_deletes, reject_deletes
@@ -36,6 +37,11 @@ LOCK_WAIT = 15  # seconds; a page should not hang while Companion writes a recip
 # kind: (the filter, one, several)
 KINDS = {STEPS: ("Steps", "step suggestion", "step suggestions"), TAGS: ("Tags", "tag suggestion", "tag suggestions"),
          NEW_TAG: ("New names", "new name", "new names"), DELETE_TAG: ("Unused tags", "unused tag", "unused tags")}
+
+
+def kinds_for(can: frozenset[str]) -> tuple[str, ...]:
+    """The kinds someone with these permissions decides about; the others are not shown to them."""
+    return tuple(k for k in KINDS if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
 
 
 class CantDo(Exception):
@@ -80,10 +86,11 @@ def mark_all(data_dir: Path, items: Iterable[Item]) -> str:
 
 
 def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: set, at: Callable[[str], str],
-          link: Callable[[str], str], first: str = "") -> dict[str, Any]:
-    """Everything the template needs. ``kind``: "" for all; ``first``: the item to put on top."""
-    items = list_waiting(data_dir)
-    counts = {k: sum(i.kind == k for i in items) for k in KINDS}
+          link: Callable[[str], str], first: str = "", kinds: tuple[str, ...] = tuple(KINDS)) -> dict[str, Any]:
+    """Everything the template needs. ``kind``: "" for all; ``first``: the item to put on top;
+    ``kinds``: what this person may see."""
+    items = [i for i in list_waiting(data_dir) if i.kind in kinds]
+    counts = {k: sum(i.kind == k for i in items) for k in kinds}
     wanted = sorted((i for i in items if not kind or i.kind == kind), key=lambda i: i.id != first)
     cards = []
     for item in wanted[:shown]:
@@ -91,9 +98,9 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
         if saved is not None:  # else: just handled somewhere else
             cards.append({**_card(item, saved, link), "at": at(item.since), "seen": mark(saved),
                           "outdated": (item.id, mark(saved)) in outdated})
-    bulk = [k for k in KINDS if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
+    bulk = [k for k in kinds if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
     return {"filters": [{"kind": "", "word": "All", "count": len(items)},
-                        *({"kind": k, "word": KINDS[k][0], "count": counts[k]} for k in KINDS)],
+                        *({"kind": k, "word": KINDS[k][0], "count": counts[k]} for k in kinds)],
             "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
             "bulk": [{"kind": k, "text": _all_text(k, counts[k])} for k in bulk]}
 

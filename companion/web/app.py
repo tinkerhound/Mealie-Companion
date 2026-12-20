@@ -1,4 +1,5 @@
-"""The pages. Every page needs a signed-in Mealie admin, unless it is in ``OPEN``."""
+"""The pages. Every page is only for Mealie's admins, unless it is in ``OPEN`` (no sign-in needed) or in
+``NEEDS`` (what someone must be allowed to do on it, see ``people.py``)."""
 
 from __future__ import annotations
 
@@ -10,13 +11,16 @@ from pathlib import Path
 from flask import Flask, Response, abort, g, redirect, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
+from .. import actor
 from ..config import ConfigError, SettingsChanged
 from ..log import get_logger
 from ..options import TAGS
+from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
+                      PeopleError)
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
-from . import history_page, home, settings_page, tags_page, waiting_page
+from . import history_page, home, people_page, settings_page, tags_page, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -29,6 +33,10 @@ THEMES = ("auto", "light", "dark")  # auto = as the device
 YEAR = 365 * 24 * 3600
 SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
+# One of these is enough to open the page. What its buttons need is checked there.
+NEEDS = {"home_page": (SEE,), "history": (SEE,), "view": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
+         "settings": (SETTINGS,), "settings_group": (SETTINGS,), "tags": (CHANGE_TAGS,),
+         **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
 
 # Only our own script file, no inline scripts, nothing from outside, never inside a frame.
 CSP = ("default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; "
@@ -59,7 +67,7 @@ def create_app(site: Site) -> Flask:
     def look_at_the_request():
         g.config = config = site.config()
         g.seen = site.mark()
-        g.person, g.sid = None, ""
+        g.person, g.sid, g.can = None, "", frozenset()
         public = config.public_address if config else ""
         g.browser = request.cookies.get(FORM_COOKIE, "")
         g.new_browser = not 20 <= len(g.browser) <= 100
@@ -103,9 +111,27 @@ def create_app(site: Site) -> Flask:
             return None
         if g.person is None:
             return redirect(url_for("sign_in"))
-        if not g.person.admin:
+        g.can = site.access(g.person)
+        if not g.can:
             return render_template("no_access.html", title="You don't have access yet"), 403
+        if not g.person.admin and request.endpoint is not None:
+            if not g.can.intersection(NEEDS.get(request.endpoint, ())):
+                return not_allowed()
+        actor.act_as(actor.Actor(actor.WEB, g.person.name, g.person.user_id))
         return None
+
+    @app.teardown_request
+    def nobody(_exc) -> None:
+        actor.act_as(actor.Actor())  # the next request in this thread is someone else's
+
+    def not_allowed():
+        return message("Not allowed", "You can't do this in Companion. A household admin can change that, under "
+                       "People. Nothing was changed.", 403)
+
+    def need(allowed: bool) -> None:
+        """For a button that needs more than its page does."""
+        if not allowed:
+            abort(Response(*not_allowed()))
 
     @app.after_request
     def finish(response: Response) -> Response:
@@ -127,15 +153,25 @@ def create_app(site: Site) -> Flask:
         browser = g.get("browser", "")
         theme = request.cookies.get(THEME_COOKIE)
         return {"theme": theme if theme in THEMES else "auto", "here": request.path,
-                "waiting_count": waiting_count() if g.get("person") else 0,
-                "settings_menu": settings_page.MENU, "tags_menu": tags_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"), "page": request.endpoint,
+                "waiting_count": waiting_count(), "can": g.get("can") or frozenset(),
+                "new_people": new_people(), "people_menu": people_page.MENU,
+                "settings_menu": settings_page.menu_for(bool(g.get("person")) and g.person.admin),
+                "tags_menu": tags_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"),
+                "page": request.endpoint,
                 "mealie_link": site.mealie_link(config, g.near) if config and g.get("person") else "",
                 "asset": lambda name: url_for("static", filename=name, v=marks[name])}
 
     def waiting_count() -> int:
+        """Only what this person can decide about."""
         try:
-            return count_waiting(site.data_dir)
+            return count_waiting(site.data_dir, waiting_page.kinds_for(g.get("can") or frozenset()))
         except Exception:  # a damaged file: the Waiting page says so
+            return 0
+
+    def new_people() -> int:
+        try:
+            return site.people.waiting_for_access() if g.get("person") and g.person.admin else 0
+        except PeopleDamaged:  # the People page says so
             return 0
 
     def message(title: str, text: str, status: int):
@@ -183,7 +219,7 @@ def create_app(site: Site) -> Flask:
     def view():
         """Light or dark. Kept in this browser only."""
         pages = {url_for("connect"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
-                 *(url_for(m["page"]) for m in tags_page.MENU),
+                 *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
         back = request.form.get("back", "")
         response = redirect(back if back in pages else url_for("home_page"), 303)
@@ -197,8 +233,10 @@ def create_app(site: Site) -> Flask:
     def home_page():
         config = g.config
         view = home.build(site.data_dir, config, now=site.now(), tz=site.tz, today=site.today_start(),
-                          mealie=site.mealie_link(config, g.near), group=site.connection(config).get("groupSlug") or "")
-        return render_template("home.html", title="Home", connected="connected" in request.args, **view)
+                          mealie=site.mealie_link(config, g.near), group=site.connection(config).get("groupSlug") or "",
+                          kinds=waiting_page.kinds_for(g.can), may_undo=UNDO in g.can)
+        return render_template("home.html", title="Home", connected="connected" in request.args,
+                               may_decide=bool(waiting_page.kinds_for(g.can)), **view)
 
     @app.route("/connect", methods=["GET", "POST"])
     def connect():
@@ -224,12 +262,14 @@ def create_app(site: Site) -> Flask:
     @app.route("/waiting", methods=["GET", "POST"])
     def waiting():
         config = g.config
-        kind, shown = kind_and_shown(waiting_page.KINDS)
+        kinds = waiting_page.kinds_for(g.can)
+        kind, shown = kind_and_shown(kinds)
         confirm = None
         if request.method == "POST":
             do, item, seen = (request.form.get(k, "") for k in ("do", "id", "seen"))
             back = url_for("waiting", **({"kind": kind} if kind else {}),
                            **({"show": shown} if shown > waiting_page.SHOWN else {}))
+            need((request.form.get("all", "") if do == "all" else item.partition(":")[0]) in kinds)
             for done in ("again", "all"):  # its outcome has been read by now
                 site.jobs.forget(done)
             try:
@@ -255,7 +295,7 @@ def create_app(site: Site) -> Flask:
         now, again = site.now(), site.jobs.of("again")
         try:
             view = waiting_page.build(
-                site.data_dir, config, kind=kind, shown=shown, outdated=site.outdated, first=again.about["id"] if again else "",
+                site.data_dir, config, kind=kind, shown=shown, outdated=site.outdated, kinds=kinds, first=again.about["id"] if again else "",
                 at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                 link=lambda slug: home.recipe_link(mealie, group, slug))
         except Exception as exc:  # any shape of damage in a file
@@ -274,6 +314,7 @@ def create_app(site: Site) -> Flask:
         find = request.values.get("find", "").strip()[:history_page.FIND_MAX]
         place = {"kind": kind or None, "find": find or None, "show": shown if shown > waiting_page.SHOWN else None}
         if request.method == "POST":
+            need(UNDO in g.can)
             do, change = request.form.get("do"), request.form.get("id", "")
             try:
                 if do == "ask":
@@ -292,7 +333,7 @@ def create_app(site: Site) -> Flask:
         try:
             view = None if ask else history_page.build(
                 site.data_dir, kind=kind, find=find, shown=shown, at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
-                link=lambda slug: home.recipe_link(mealie, group, slug))
+                link=lambda slug: home.recipe_link(mealie, group, slug), may_undo=UNDO in g.can)
         except Exception as exc:  # any shape of damage in a file
             log.error("The history can't be shown", exc_info=exc)
             view = None
@@ -305,13 +346,14 @@ def create_app(site: Site) -> Flask:
     @app.get("/settings")
     def settings():
         return render_template("settings_list.html", title="Settings", items=[
-            {**m, "url": url_for("settings_group", slug=m["slug"])} for m in settings_page.MENU])
+            {**m, "url": url_for("settings_group", slug=m["slug"])} for m in settings_page.menu_for(g.person.admin)])
 
     @app.route("/settings/<slug>", methods=["GET", "POST"])
     def settings_group(slug: str):
         group = settings_page.SLUGS.get(slug)
         if group is None:
             abort(404)
+        need(g.person.admin or group not in settings_page.ADMIN_GROUPS)
         config, typed, errors, problems, status, confirm = g.config, None, {}, [], 200, False
         if request.method == "POST":
             typed, changes = settings_page.read_form(group, request.form, config)
@@ -366,6 +408,7 @@ def create_app(site: Site) -> Flask:
         tags, seen = site.tags()
         if request.method == "POST":
             typed, changes = settings_page.read_form(TAGS, request.form, config)
+            need("TAG_CLEANUP" not in changes or DELETE_TAGS in g.can)  # it can delete tags without asking
             tag_typed = tags_page.read_options(request.form)
             try:
                 after = tags_page.with_options(tags, tag_typed)
@@ -386,7 +429,8 @@ def create_app(site: Site) -> Flask:
                 (errors, problems), status = settings_page.by_field(TAGS, exc.problems), 400
             except Refused as exc:
                 problems, status = [str(exc)], exc.status
-        fields = (settings_page.fields(TAGS, config, typed=typed, errors=errors)
+        fields = ([f for f in settings_page.fields(TAGS, config, typed=typed, errors=errors)
+                   if f["key"] != "TAG_CLEANUP" or DELETE_TAGS in g.can]
                   + tags_page.option_fields(tags, typed=tag_typed, errors=tag_errors))
         return tags_view("settings.html", "tags_options", status, fields=fields, problems=problems, seen=g.seen,
                          seen_tags=seen, saved=just("saved"))
@@ -475,6 +519,104 @@ def create_app(site: Site) -> Flask:
                          names=tags.vocabulary(), courses=tags.category_choices(), left=notes.get("leftAlone") or [],
                          job=site.jobs.of("sort"), seen_tags=seen, problem=problem, ai_on=config.ai_on,
                          ai_tags=config.ai_tags, cleanup=config.tag_cleanup, dry_run=config.dry_run, saved=just("saved"))
+
+    # --- people (admins only: not in NEEDS) ----------------------------------------------------------
+
+    def people_view(template: str, page: str, title: str = "", status: int = 200, **values):
+        """``values`` are made from users.json by the caller; this adds what every People page has."""
+        about = next(m for m in people_page.MENU if m["page"] == page)
+        note, g.person.note = g.person.note, None
+        return render_template(template, title=title or about["name"], about=about["about"], note=note, **values), status
+
+    def said(text: str, bad: bool = False) -> None:
+        g.person.note = {"text": text, "lines": [], "bad": bad}
+
+    @app.errorhandler(PeopleDamaged)
+    def people_damaged(exc: PeopleDamaged):
+        log.error("%s. Only admins can use the web page until it is right again", exc)
+        return message("The list of people can't be read", "The file users.json in Companion's data folder is damaged. "
+                       "Until it is repaired or removed, only Mealie admins can use Companion. Removing it starts "
+                       "with an empty list.", 500)
+
+    @app.route("/people", methods=["GET", "POST"])
+    def people():
+        if request.method == "POST":
+            try:
+                name = site.change_people("another start group for new people",
+                                          lambda p: p.start_in(request.form.get("start", "")))
+                said(f"Saved. New people start in {name}.")
+            except PeopleError as exc:
+                said(str(exc), bad=True)
+            return redirect(url_for("people"), 303)
+        data, now = site.people.load(), site.now()
+        return people_view("people.html", "people", groups=people_page.groups(data), start=data["newPeople"],
+                           rows=people_page.everyone(data, lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
+                                                     g.person.user_id))
+
+    @app.route("/people/person/<user_id>", methods=["GET", "POST"])
+    def person(user_id: str):
+        data, confirm, status = site.people.load(), False, 200
+        if user_id not in data["people"]:
+            said("That person is not on the list any more.", bad=True)
+            return redirect(url_for("people"), 303)
+        name = data["people"][user_id]["name"]
+        if request.method == "POST":
+            do, seen = request.form.get("do"), request.form.get("seen", "")
+            try:
+                if do == "forget" and request.form.get("confirm") != "yes":
+                    confirm = True
+                elif do == "forget":
+                    site.change_people(f"{name} taken off the list", lambda p: p.forget(user_id, seen))
+                    site.sessions.drop_user(user_id)
+                    if user_id == g.person.user_id:
+                        return redirect(url_for("sign_in"), 303)
+                    said(f"{name} is off the list.")
+                    return redirect(url_for("people"), 303)
+                else:
+                    own = {} if do == "same" else people_page.read_own(request.form)
+                    site.change_people(f"{name} has other rights", lambda p: p.save_person(
+                        user_id, request.form.get("group", NO_ACCESS), own, seen))
+                    said("Saved. It counts from now on.")
+                    return redirect(url_for("person", user_id=user_id), 303)
+            except PeopleChanged as exc:
+                said(str(exc), bad=True)
+                data, status = site.people.load(), 409
+                if user_id not in data["people"]:
+                    return redirect(url_for("people"), 303)
+        return people_view("person.html", "people", name, status, who=people_page.one_person(data, user_id),
+                           groups=people_page.groups(data), confirm=confirm)
+
+    @app.route("/people/groups", methods=["GET", "POST"])
+    def people_groups():
+        confirm, draft, problem, status = "", None, "", 200
+        if request.method == "POST":
+            do, gid, seen = (request.form.get(k, "") for k in ("do", "id", "seen"))
+            name, can = request.form.get("name", ""), request.form.getlist("can")
+            try:
+                if do == "delete" and request.form.get("confirm") != "yes":
+                    confirm = gid
+                elif do == "delete":
+                    old, moved = site.change_people("a group deleted", lambda p: p.delete_group(gid, seen))
+                    said(f"{old} is deleted." + (f" {moved} {'person is' if moved == 1 else 'people are'} in No access "
+                                                 "now." if moved else ""))
+                    return redirect(url_for("people_groups"), 303)
+                else:
+                    site.change_people("a group saved", lambda p: p.save_group(gid, name, can, seen))
+                    said("Saved. It counts from now on." if gid else f"{' '.join(name.split())} is added.")
+                    return redirect(url_for("people_groups"), 303)
+            except PeopleChanged as exc:
+                problem, status = str(exc), 409
+            except PeopleError as exc:  # keep what was typed
+                problem, status, draft = str(exc), 400, {"id": gid, "name": name, "can": can}
+        data = site.people.load()
+        rows = people_page.groups(data)
+        for row in rows:
+            row["open"] = row["id"] == confirm or bool(draft and draft["id"] == row["id"])
+            if draft and draft["id"] == row["id"]:
+                row.update(typed=draft["name"], can=draft["can"])
+        new = draft if draft and not draft["id"] else {"id": "", "name": "", "can": [SEE]}
+        return people_view("people_groups.html", "people_groups", status=status, groups=rows, new=new, problem=problem,
+                           confirm=confirm, permissions=people_page.permissions(), start=data["newPeople"])
 
     @app.errorhandler(Refused)
     def refused(exc: Refused):

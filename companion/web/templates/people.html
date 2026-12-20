@@ -1,0 +1,21 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}{{ title }} · People{% endblock %}
+{% block content %}
+{{ parts.people_tabs() }}
+<p class="soft">Everyone who signed in with their Mealie account. People come on this list by signing in once; new ones wait here until you give them a group.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+<div class="card list">
+{% for p in rows %}<a class="go row" href="{{ url_for('person', user_id=p.id) }}"><span class="grow"><span class="strong">{{ p.name }}</span>{% if p.me %} <span class="soft sm">(you)</span>{% endif %}<br><span class="soft sm">{{ p.username }} · last signed in: {{ p.last }}</span></span>
+{% if p.new %}<span class="pill bad">New, waits for access</span>{% elif p.admin %}<span class="pill ok">Admin</span>{% else %}<span class="pill">{{ p.group }}{% if p.differs %}, with changes{% endif %}</span>{% endif %}</a>
+{% endfor %}
+</div>
+<form class="card" method="post" data-settings action="{{ here }}">{{ parts.token() }}
+<div class="f"><div class="t"><span class="strong" id="start">New people start in</span><p class="soft sm" id="start-help">What someone can do right after signing in for the first time. Everyone with an account in your Mealie group can sign in. Changing this does not change people who are on the list already.</p></div>
+<div class="c"><div class="pick" role="radiogroup" aria-labelledby="start" aria-describedby="start-help">
+{% for g in groups %}<label><input type="radio" name="start" value="{{ g.id }}"{% if g.id == start %} checked{% endif %}><span>{{ g.name }}</span></label>
+{% endfor %}
+</div></div></div>
+<div class="save"><span class="soft sm" data-unsaved role="status"></span><button class="b p">Save</button></div>
+</form>
+{% endblock %}

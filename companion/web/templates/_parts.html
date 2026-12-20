@@ -4,7 +4,8 @@
   'mealie': 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   'waiting': 'M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 3',
   'history': 'M9 6h11M9 12h11M9 18h11M4.5 6v.01M4.5 12v.01M4.5 18v.01',
-  'menu': 'M4 6h16M4 12h16M4 18h16',
+  'more': 'M5 10.5a1.5 1.5 0 100 3 1.5 1.5 0 000-3M12 10.5a1.5 1.5 0 100 3 1.5 1.5 0 000-3M19 10.5a1.5 1.5 0 100 3 1.5 1.5 0 000-3',
+  'people': 'M9 4a3.5 3.5 0 100 7 3.5 3.5 0 000-7M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.3a3.5 3.5 0 010 6.4M18 14.4c2.1.9 3.5 2.9 3.5 5.6',
   'tags': 'M3 12V4h8l10 10-8 8L3 12zM7.5 8.5v.01',
   'settings': 'M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4M17 5v4M7 15v4M11 15v4',
   'out': 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9'} %}
@@ -19,7 +20,7 @@
 </div>{% endif %}{% endmacro %}
 
 {# One line of the history, on Home and on History itself. An Undo button asks first, on the History page. #}
-{% macro change(c, fields=none) %}<div class="row"><div class="grow"><div class="strong">{% if c.link %}<a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</div>{% if c.what %}<div class="sm">{{ c.what }}</div>{% endif %}<div class="soft sm">{{ c.at }}</div></div>{{ bubbles(c) }}
+{% macro change(c, fields=none) %}<div class="row"><div class="grow"><div class="strong">{% if c.link %}<a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</div>{% if c.what %}<div class="sm">{{ c.what }}</div>{% endif %}<div class="soft sm">{{ c.at }}{% if c.by %} · {{ c.by }}{% endif %}</div></div>{{ bubbles(c) }}
 {% if c.undo %}<form method="post" action="{{ url_for('history') }}">{{ token() }}{{ fields or '' }}<input type="hidden" name="id" value="{{ c.id }}"><button class="b" name="do" value="ask" aria-label="Undo for {{ c.title }}: {{ c.what }}">Undo</button></form>{% endif %}
 {% if c.parts %}<details class="more"><summary class="sm">What changed</summary>
 {% for p in c.parts %}<div class="ba">{{ steps(p.name ~ ' before' ~ (split if p.old_split else ''), p.old) }}{{ steps(p.name ~ ' after' ~ (split if p.new_split else ''), p.new) }}</div>
@@ -32,6 +33,9 @@
 {% for s in list %}<li>{% if s.title %}<span class="strong">{{ s.title }}</span><br>{% endif %}{{ s.text }}{% if s.from %} <span class="soft sm">(from {{ s.from }})</span>{% endif %}</li>
 {% endfor %}
 </ol></div>{% endmacro %}
+
+{# On a phone the side menu does not unfold, so People and its groups have tabs. #}
+{% macro people_tabs() %}<div class="filters phone" role="navigation" aria-label="People">{% for m in people_menu %}<a href="{{ url_for(m.page) }}"{% if page == m.page %} class="on" aria-current="page"{% endif %}>{{ m.name }}</a>{% endfor %}</div>{% endmacro %}
 
 {# What a button did. #}
 {% macro outcome(r) %}<div class="{{ 'error' if r.bad else 'good' }}" role="{{ 'alert' if r.bad else 'status' }}">{{ r.text }}{% for line in r.lines %}<div class="sm">{{ line }}</div>{% endfor %}</div>{% endmacro %}

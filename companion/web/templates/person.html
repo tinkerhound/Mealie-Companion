@@ -1,0 +1,42 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}{{ title }} · People{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('people') }}">People</a></p>{% endblock %}
+{% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if confirm %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+<h2>Take {{ who.name }} off the list?</h2>
+<p>{{ who.name }} is signed out, and the choices you made for them are lost. Their Mealie account stays. If they sign in again, they count as new.</p>
+<input type="hidden" name="seen" value="{{ who.seen }}"><input type="hidden" name="confirm" value="yes">
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a><button class="b p" name="do" value="forget">Yes, take off</button></div>
+</form>
+{% else %}
+{% if who.admin %}
+<div class="card"><p><span class="pill ok">Admin</span> {{ who.name }} is an admin in Mealie, so they can do everything here. You change that in Mealie.</p></div>
+{% else %}
+<p class="soft">{% if who.new %}{{ who.name }} is new and can't do anything yet. Choose a group.{% else %}The group says what {{ who.name }} can do. You can make an exception for each thing.{% endif %}</p>
+<form class="card" method="post" data-settings action="{{ here }}">{{ parts.token() }}
+<input type="hidden" name="seen" value="{{ who.seen }}">
+<div class="f"><div class="t"><span class="strong" id="group">Group</span><p class="soft sm"><a href="{{ url_for('people_groups') }}">What each group can do</a></p></div>
+<div class="c"><div class="pick" role="radiogroup" aria-labelledby="group">
+{% for g in groups %}<label><input type="radio" name="group" value="{{ g.id }}"{% if g.id == who.group %} checked{% endif %}><span>{{ g.name }}</span></label>
+{% endfor %}
+</div></div></div>
+<details class="adv"{% if who.differs %} open{% endif %}>
+<summary><span class="strong">Only for {{ who.name }}</span>{% if who.differs %}<span class="pill">{{ who.differs | length }}</span>{% endif %}</summary>
+{% for r in who.rows %}
+<div class="f"><div class="t"><span class="strong" id="l-{{ r.key }}">{{ r.name }}</span><p class="soft sm" id="h-{{ r.key }}">{{ r.help }}</p></div>
+<div class="c"><div class="pick" role="radiogroup" aria-labelledby="l-{{ r.key }}" aria-describedby="h-{{ r.key }}">
+{% for value, word in (('same', 'As the group'), ('yes', 'Yes'), ('no', 'No')) %}<label><input type="radio" name="can-{{ r.key }}" value="{{ value }}"{% if r.value == value %} checked{% endif %}><span>{{ word }}</span></label>
+{% endfor %}
+</div></div></div>
+{% endfor %}
+</details>
+<p class="soft sm">{{ who.name }} can now: {{ who.rows | selectattr('can') | map(attribute='name') | join(', ') | lower or 'nothing' }}.</p>
+<div class="save"><span class="soft sm" data-unsaved role="status"></span>{% if who.own %}<button class="b" name="do" value="same">Same as the group again</button>{% endif %}<button class="b p" name="do" value="save">Save</button></div>
+</form>
+{% endif %}
+<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="seen" value="{{ who.seen }}"><div class="row end"><button class="b" name="do" value="forget">Take off the list</button></div></form>
+{% endif %}
+{% endblock %}

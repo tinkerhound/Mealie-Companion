@@ -265,7 +265,8 @@ class HistoryTests(WebTest):
     def test_phone_menu_has_the_other_pages(self):
         b = self.start()
         menu = re.search(r'<div id="me" popover>.*?</form>', b.get("/settings/ai").text, re.S).group(0)
-        for href in ("/tags", "/settings", self.fake.url):
+        for href in ("/history", "/tags", "/settings", "/people", self.fake.url):
             self.assertIn(f'href="{href}"', menu)
-        for path, on in (("/settings/ai", True), ("/tags", True), ("/history", False), ("/", False)):
+        for path, on in (("/settings/ai", True), ("/tags", True), ("/history", True), ("/people/groups", True), ("/waiting", False),
+                         ("/", False)):
             self.assertEqual('class="me phone on"' in b.get(path).text, on, path)

@@ -17,7 +17,7 @@
 {% if state == 'not-sorted' %}
 <div class="card"><h2>Not sorted yet</h2>
 <p>The AI can look at the tags and categories already in Mealie, and propose what to keep, merge (Drinks into Drink) and take off (junk from websites). It only makes a list: you check it here first.</p>
-{% if ai_on %}{{ sort_button('Sort my tags', 'p') }}{% else %}<p>This needs the AI. <a href="{{ url_for('settings_group', slug='ai') }}">Set up the AI</a></p>{% endif %}
+{% if ai_on %}{{ sort_button('Sort my tags', 'p') }}{% else %}<p>This needs the AI.{% if "settings" in can %} <a href="{{ url_for('settings_group', slug='ai') }}">Set up the AI</a>{% endif %}</p>{% endif %}
 </div>
 {% else %}
 <div class="card">

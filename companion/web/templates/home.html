@@ -10,15 +10,16 @@
 </div>
 {% endif %}
 {% if connect and not connected %}
-<div class="card row"><div class="grow"><span class="pill bad">Problem</span> Mealie does not accept Companion's token any more, so nothing happens until you connect it again.</div><a class="b p" href="{{ url_for('connect') }}">Connect again</a></div>
+<div class="card row"><div class="grow"><span class="pill bad">Problem</span> Mealie does not accept Companion's token any more, so nothing happens until {{ "you connect it" if person.admin else "an admin connects it" }} again.</div>{% if person.admin %}<a class="b p" href="{{ url_for('connect') }}">Connect again</a>{% endif %}</div>
 {% endif %}
 {% if dry_run %}
-<div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Companion only shows what it would do.</div><a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a></div>
+<div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Companion only shows what it would do.</div>{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a>{% endif %}</div>
 {% endif %}
 <div class="stat">
 {% for c in cards %}<div class="card"><h3>{{ c.title }}</h3><span class="pill {{ c.tone }}">{{ c.word }}</span>{% if c.note %} <span class="soft sm">{{ c.note }}</span>{% endif %}</div>
 {% endfor %}
 </div>
+{% if may_decide %}
 <h2>Waiting for you</h2>
 {% if waiting is none %}
 <div class="card">The waiting list can't be read. The log says more.</div>
@@ -26,6 +27,7 @@
 <div class="card soft">Nothing is waiting.</div>
 {% else %}
 <div class="card row"><div class="grow"><div class="strong">{{ waiting.text }}</div><div class="soft sm">{{ waiting.kinds | join(', ') }}</div></div><a class="b p" href="{{ url_for('waiting') }}">Look at {{ 'it' if waiting.count == 1 else 'them' }}</a></div>
+{% endif %}
 {% endif %}
 <h2>Latest changes</h2>
 {% if changes %}

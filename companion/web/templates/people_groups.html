@@ -1,0 +1,39 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}{{ title }} · People{% endblock %}
+{% macro form(g, id) %}
+<form method="post" data-settings action="{{ here }}">{{ parts.token() }}
+<input type="hidden" name="id" value="{{ g.id }}"><input type="hidden" name="seen" value="{{ g.seen }}">
+<label for="{{ id }}-name">Name</label>
+<input id="{{ id }}-name" name="name" value="{{ g.typed if g.typed is defined else g.name }}" maxlength="30" autocomplete="off"{% if not g.id %} placeholder="Kids"{% endif %}>
+{% for p in permissions %}
+<div class="f{{ ' first' if loop.first }}"><div class="t"><label for="{{ id }}-{{ p.key }}">{{ p.name }}</label><p class="soft sm" id="{{ id }}-{{ p.key }}-help">{{ p.help }}</p></div>
+<div class="c"><input class="sw" type="checkbox" role="switch" id="{{ id }}-{{ p.key }}" name="can" value="{{ p.key }}" aria-describedby="{{ id }}-{{ p.key }}-help"{% if p.key in g.can %} checked{% endif %}></div></div>
+{% endfor %}
+<div class="save"><span class="soft sm" data-unsaved role="status"></span>{% if g.id %}<button class="b" name="do" value="delete">Delete group</button>{% endif %}<button class="b p" name="do" value="save">{{ 'Save' if g.id else 'Add group' }}</button></div>
+</form>
+{% endmacro %}
+{% block content %}
+{{ parts.people_tabs() }}
+<p class="soft">Each person is in one group, and the group says what they can do. These are Companion's own groups; they have nothing to do with the groups and households in Mealie.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{{ parts.problem(problem) }}
+{% for g in groups %}
+{% if g.id == confirm %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+<h2>Delete the group {{ g.name }}?</h2>
+<p>{% if g.people %}{{ g.people | join(', ') }} will have no access until you give them another group.{% else %}Nobody is in it.{% endif %}{% if g.id == start %} New people start in No access then.{% endif %}</p>
+<input type="hidden" name="id" value="{{ g.id }}"><input type="hidden" name="seen" value="{{ g.seen }}"><input type="hidden" name="confirm" value="yes">
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a><button class="b p" name="do" value="delete">Yes, delete it</button></div>
+</form>
+{% elif g.fixed %}
+<div class="card row"><div class="grow"><span class="strong">{{ g.name }}</span><div class="soft sm">They only see a page that says to ask you. This group always stays as it is.</div></div><span class="pill">{{ g.people | length }} {{ 'person' if g.people | length == 1 else 'people' }}</span></div>
+{% else %}
+<details class="adv own"{% if g.open %} open{% endif %}>
+<summary><span class="strong">{{ g.name }}</span><span class="pill">{{ g.people | length }} {{ 'person' if g.people | length == 1 else 'people' }}</span></summary>
+<div class="in">{% if g.people %}<p class="soft sm">In it: {{ g.people | join(', ') }}</p>{% endif %}{{ form(g, 'g' ~ loop.index) }}</div>
+</details>
+{% endif %}
+{% endfor %}
+<div class="card"><h2>Add a group</h2>{{ form(new, 'new') }}</div>
+{% endblock %}

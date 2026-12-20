@@ -12,8 +12,8 @@ from typing import Any, Callable
 
 from ..cleanup_feature import ingredient_line
 from ..config import Config
-from ..history import (FEATURE_WORDS, STATUS_WORDS, ActivityLog, Change, browse, change_and_snapshot, describe_event,
-                       undoable, when)
+from ..history import (FEATURE_WORDS, STATUS_WORDS, ActivityLog, Change, browse, by_words, change_and_snapshot,
+                       describe_event, undoable, when)
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
 from ..report import describe_line
@@ -56,12 +56,13 @@ def change_row(c: Change, link: Callable[[str], str], undo_ids: set[str]) -> dic
     done = c.status != FAILED  # a failed change put nothing on and took nothing off
     return {"id": c.id, "title": c.name or c.slug or "?", "what": what(c), "added": c.added if done else (),
             "removed": c.removed if done else (), "link": link(c.slug),
-            "state": _first_big(STATUS_WORDS.get(c.status, "")), "undo": c.id in undo_ids}
+            "state": _first_big(STATUS_WORDS.get(c.status, "")), "undo": c.id in undo_ids,
+            "by": by_words(c.by, c.who)}
 
 
 def event_row(e: dict) -> dict[str, Any]:
     return {"id": "", "title": describe_event(e), "what": "", "added": (), "removed": (), "link": "", "state": "",
-            "undo": False}
+            "undo": False, "by": by_words(str(e.get("by") or ""), str(e.get("who") or ""))}
 
 
 def newest_first(rows: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
@@ -76,18 +77,22 @@ def undo_ids(data_dir: Path, changes: list[Change]) -> set[str]:
 
 
 def build(data_dir: Path, *, kind: str, find: str, shown: int, at: Callable[[str], str],
-          link: Callable[[str], str]) -> dict[str, Any]:
+          link: Callable[[str], str], may_undo: bool = True) -> dict[str, Any]:
     """Everything the template needs. One more than ``shown`` is looked for, to know if there is more."""
     changes = [] if kind == OTHER else browse(data_dir, features=FILTERS[kind][1], find=find, limit=shown + 1)
     events = []
     if kind in ("", OTHER):
         events = ActivityLog(data_dir).recent(limit=100_000 if find else shown + 1)
-        events = [e for e in events if isinstance(e, dict) and find.casefold() in describe_event(e).casefold()][:shown + 1]
-    buttons = undo_ids(data_dir, [c for c, _ in changes])
+        events = [e for e in events if isinstance(e, dict) and _event_has(e, find)][:shown + 1]
+    buttons = undo_ids(data_dir, [c for c, _ in changes]) if may_undo else set()
     rows = newest_first([(c.at, {**change_row(c, link, buttons), "parts": before_after(c, snap)}) for c, snap in changes]
                         + [(e.get("at", ""), event_row(e)) for e in events])
     return {"filters": [{"kind": k, "word": word} for k, (word, _) in FILTERS.items()],
             "rows": [{**row, "at": at(t)} for t, row in rows[:shown]], "more": len(rows) > shown}
+
+
+def _event_has(e: dict, find: str) -> bool:
+    return find.casefold() in f"{describe_event(e)}\n{e.get('who') or ''}".casefold()
 
 
 def before_after(c: Change, snap: dict) -> list[dict[str, Any]]:

@@ -92,7 +92,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   - First-start setup: type the code from the log, give Mealie's address and sign in once as
     Companion's user. Companion makes its own API token. `MEALIE_URL` and `MEALIE_TOKEN` are no
     longer required; without them the container waits for the setup instead of restarting.
-  - Sign in with your Mealie account (admins only for now). After 3 wrong passwords a name or
+  - Sign in with your Mealie account. After 3 wrong passwords a name or
     visitor waits 15 minutes (`SIGNIN_TRIES`, `SIGNIN_WAIT_MINUTES`), and Companion stays below the
     5 at which Mealie locks an account. `NOTIFY_SIGNIN`: a message about it (`warnings` level).
   - Home: the state of Companion, Mealie and the AI, what is waiting, and the latest changes
@@ -107,7 +107,11 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
     tags already in Mealie, which can be started there too.
   - History: everything Companion changed, with filters, a search, the steps and ingredients before and after, and Undo
     (also on Home). Undo asks first, undoes only the change you clicked, and asks once more if someone edited the recipe since.
-  - On a phone, Tags, Settings and Mealie are behind a Menu button.
+  - People: everyone in your Mealie group can sign in, and you decide what they can do. Groups (No access, Look only,
+    Family, or your own) hold the permissions; one person can differ from the group. New people have no access until
+    you give it, unless you choose another group for them to start in. Mealie admins can always do everything.
+  - History, also the `history` command, says who made each change.
+  - The menu has small headings (Recipes, Set up). On a phone the bar has Home, Waiting and More.
   - Waiting: everything that needs your OK, in full, with Approve and Reject, and its number in the menu. Choose which tags
     to add and which recipes get a new name; "Suggest again" asks the AI once more, for example after you edited the recipe.
     Unused tags can be deleted all at once (`APPROVE_ALL`: off, unused-tags or everything).

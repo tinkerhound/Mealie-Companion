@@ -25,6 +25,10 @@ ABOUT = {
 SLUGS = {g.lower().replace(" ", "-"): g for g in GROUPS if g != TAGS}  # those are on the Tags pages
 MENU = [{"slug": slug, "name": g, "about": ABOUT[g]} for slug, g in SLUGS.items()]
 
+# Only for Mealie's admins, also when someone else may change settings: they decide who gets in, and where
+# Companion sends messages.
+ADMIN_GROUPS = (NOTIFICATIONS, WEB)
+
 # Set by connecting (the Connect page), never typed into a settings form.
 CONNECTION = ("MEALIE_URL", "MEALIE_TOKEN")
 # What most people never touch: in the closed "Advanced options" box. Everything else is always in view.
@@ -38,6 +42,11 @@ _KEYS = re.compile(r"\b(" + "|".join(sorted(BY_KEY, key=len, reverse=True)) + r"
 def in_words(text: str) -> str:
     """Setting names as the page shows them: AI_WAIT_HOURS becomes "Wait for the AI"."""
     return _KEYS.sub(lambda m: f"“{BY_KEY[m.group(1)].label}”", text)
+
+
+def menu_for(admin: bool) -> list[dict[str, str]]:
+    """The groups this person may open."""
+    return [m for m in MENU if admin or m["name"] not in ADMIN_GROUPS]
 
 
 def options_of(group: str) -> list[Option]:

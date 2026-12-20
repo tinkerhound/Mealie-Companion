@@ -2,7 +2,7 @@
 {% import "_parts.html" as parts with context %}
 {% set fields %}{% for name, value in place.items() if value %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}{% endset %}
 {% block content %}
-<p class="soft">Everything Companion changed, newest first. Undo takes back the newest change to a recipe; after that you can undo the one before it.</p>
+<p class="soft">Everything Companion changed, newest first, and who did it.{% if 'undo' in can %} Undo takes back the newest change to a recipe; after that you can undo the one before it.{% endif %}</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if ask %}
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}{{ fields }}
@@ -21,7 +21,7 @@
 <div class="card">The history can't be read. The log says more.</div>
 {% else %}
 <form class="find" method="get" action="{{ here }}" role="search">{% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
-<input type="search" name="find" value="{{ find }}" maxlength="{{ find_max }}" placeholder="Find a recipe or a tag" aria-label="Find a recipe or a tag" autocomplete="off"><button class="b">Find</button></form>
+<input type="search" name="find" value="{{ find }}" maxlength="{{ find_max }}" placeholder="Find a recipe, a tag or a person" aria-label="Find a recipe, a tag or a person" autocomplete="off"><button class="b">Find</button></form>
 <div class="filters" role="group" aria-label="Show">
 {% for f in view.filters %}<a href="{{ url_for('history', kind=f.kind or none, find=find or none) }}"{% if f.kind == kind %} class="on" aria-current="true"{% endif %}>{{ f.word }}</a>
 {% endfor %}

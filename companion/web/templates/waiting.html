@@ -33,7 +33,7 @@
 {% if again and again.running %}<p class="card tint" role="status" data-busy>The AI is looking at {{ again.about.name }} again. This can take a few minutes. <a href="{{ url_for('waiting', kind=kind or none) }}">Reload the page</a> to see if it is ready.</p>
 {% elif again and again.error %}{{ parts.problem(again.about.name ~ ': ' ~ again.error) }}{% elif again %}{{ parts.outcome(again.result) }}{% endif %}
 {% if dry_run %}
-<div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Approve only shows what would happen, and the item stays here.</div><a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a></div>
+<div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Approve only shows what would happen, and the item stays here.</div>{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a>{% endif %}</div>
 {% endif %}
 {% if view.total %}
 <div class="filters" role="group" aria-label="Show">

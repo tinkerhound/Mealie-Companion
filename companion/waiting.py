@@ -25,6 +25,7 @@ import shlex
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Iterable
 
 from .cleanup_feature import SuggestionStore
 from .store import file_lock, read_json, utc_now, write_json
@@ -202,12 +203,14 @@ def list_waiting(data_dir: Path) -> list[Item]:
     return items
 
 
-def count_waiting(data_dir: Path) -> int:
-    """How many things wait. Quick (it opens no suggestion), for the number in the menu."""
+def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, TAGS, NEW_TAG, DELETE_TAG)) -> int:
+    """How many things of these kinds wait. Quick (it opens no suggestion), for the number in the menu."""
     from .tagging import TagSuggestionStore
     queue = TagQueue(data_dir)._load()
-    return (sum(len(list(s.root.glob("*.json"))) for s in (SuggestionStore(data_dir), TagSuggestionStore(data_dir)))
-            + len(queue["newNames"]) + len(queue["deletes"]))
+    count = {STEPS: lambda: len(list(SuggestionStore(data_dir).root.glob("*.json"))),
+             TAGS: lambda: len(list(TagSuggestionStore(data_dir).root.glob("*.json"))),
+             NEW_TAG: lambda: len(queue["newNames"]), DELETE_TAG: lambda: len(queue["deletes"])}
+    return sum(count[k]() for k in kinds)
 
 
 # Per kind: the commands to look at, say yes to and say no to an item ("" = nothing more to see).

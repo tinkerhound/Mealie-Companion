@@ -11,7 +11,7 @@
 {% if seen_tags %}<input type="hidden" name="seen_tags" value="{{ seen_tags }}">{% endif %}
 {% if mealie_url %}
 <div class="f"><div class="t"><span class="strong">Mealie address</span><p class="soft sm">Where Companion reaches Mealie. Another address means signing in there again.</p></div>
-<div class="c"><span>{{ mealie_url }}</span><a class="b" href="{{ url_for('connect') }}">Change or connect again</a></div></div>
+<div class="c"><span>{{ mealie_url }}</span>{% if person.admin %}<a class="b" href="{{ url_for('connect') }}">Change or connect again</a>{% endif %}</div></div>
 {% endif %}
 {% for f in fields if not f.more %}{{ parts.field(f) }}{% endfor %}
 {% set more = fields | selectattr('more') | list %}

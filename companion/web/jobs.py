@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -63,5 +64,6 @@ class Jobs:
             finally:
                 job.running = False
 
-        threading.Thread(target=run, name=f"web-{kind}", daemon=True).start()
+        # With the context of this request, so the history knows who started it.
+        threading.Thread(target=contextvars.copy_context().run, args=(run,), name=f"web-{kind}", daemon=True).start()
         return True

@@ -62,18 +62,41 @@ folder. From then on it reads only those files:
 
 ## Web page (beta)
 `http://<your server>:9926` shows whether Companion, Mealie and the AI are fine, what is waiting
-for you and the latest changes. **Waiting**, **History**, **Settings** and **Tags** have their own pages. On a
-phone, Tags and Settings are behind the **Menu** button.
+for you and the latest changes. **Waiting**, **History**, **Tags**, **Settings** and **People** have their own
+pages. On a phone, most of them are behind the **More** button.
 
-- **Sign in with your own Mealie account.** Only Mealie admins get in for now. Companion passes the
-  password on to Mealie once and never stores or logs it. Accounts with single sign-on can't sign
-  in yet.
+- **Sign in with your own Mealie account.** Mealie admins can do everything; what others can do is up to you
+  (see **People** below). Companion passes the password on to Mealie once and never stores or logs it. Accounts
+  with single sign-on can't sign in yet.
 - **Wrong passwords:** after `SIGNIN_TRIES` (3) wrong ones a name or visitor waits
   `SIGNIN_WAIT_MINUTES` (15). Mealie locks an account for a day at 5 wrong passwords and its count
   does not go down by waiting, so after 4 in a day Companion stops passing on that name for a day.
   Restarting Companion ends the wait.
 - **Connection lost?** If the token was deleted in Mealie, Home shows **Connect again**.
 - A restart signs everyone out. `WEB_PORT=off` in Docker turns the page off.
+
+**People: who can do what** (only for Mealie admins)
+- Someone who signs in for the first time only sees a page that says to ask their household admin. They then
+  wait for you under **People**, with a number in the menu. Choose a group for them; it counts at once.
+- **Groups** say what their people can do. There are three to start with: **No access**, **Look only** and **Family**
+  (look, approve, undo). Change them, delete them or add your own; only No access always stays as it is.
+- **Only for one person:** on their page you can say yes or no to each thing, whatever the group says. **Same as
+  the group again** takes that back.
+- **New people start in** another group if you like. Everyone with an account in your Mealie group can sign in, so
+  think twice before you choose more than Look only.
+
+| Permission | What it opens |
+|---|---|
+| See Home and History | Those two pages. Comes with every other permission |
+| Approve or reject | Step suggestions, tag suggestions and new names under Waiting |
+| Undo changes | The Undo buttons |
+| Change the tags | All Tags pages, so also whether the AI asks before it adds tags |
+| Delete unused tags | Those under Waiting, and the option "Tidy tags" (with Change the tags) |
+| Change settings | Settings, the dry run included. Not the connection to Mealie, Notifications, Web page and People: those stay with admins |
+
+These are Companion's own groups; they have nothing to do with the groups and households in Mealie. Companion makes
+every change in Mealie with its own account and remembers who pressed the button. It is all in `users.json` in the
+data folder. If that file gets damaged, only admins can use the page until it is repaired or removed.
 
 **Through a reverse proxy (beta, not tested yet):** never forward the port itself to the internet, because
 passwords would travel unencrypted. Use a subdomain of its own with https, and set these on the
@@ -350,7 +373,8 @@ does not look at those.
 
 In a dry run, Approve only shows what would happen.
 
-**History** shows everything Companion changed, newest first. Filter by kind, or find a recipe or a tag:
+**History** shows everything Companion changed, newest first, and who did it: a person, Companion itself or a
+command (changes from before this was stored say nothing). Filter by kind, or find a recipe, a tag or a person:
 - **What changed** opens the steps or ingredients before and after.
 - **Undo** takes back the newest change to a recipe; after that you can undo the one before it. It asks first,
   because you can't take an undo back.

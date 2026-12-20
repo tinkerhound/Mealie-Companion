@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
-from .. import settings as files
+from .. import actor, settings as files
 from ..ai import AiBadReply, AiClient, AiUnavailable
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
 from ..httpclient import AUTH, FORBIDDEN, HttpError, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT
@@ -18,6 +18,7 @@ from ..log import add_secrets, get_logger
 from ..mealie import MealieClient, sign_in
 from ..notify import notify_policy
 from ..options import BY_KEY, check, default
+from ..people import People, PeopleDamaged, PeopleError
 from ..store import Busy, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
@@ -59,6 +60,7 @@ class Site:
         self.data_dir = Path(data_dir)
         self.tz, self.now, self.clock = tz, now, clock
         self.sessions = Sessions(clock)
+        self.people = People(self.data_dir)
         self.forms = FormTokens()
         self.limit = TryLimit(clock)
         self.jobs = Jobs()
@@ -112,7 +114,7 @@ class Site:
 
         with self._save_lock:
             self._saved(save, explain=False)
-        log.info("Settings saved on the web page: %s", ", ".join(changes))
+        log.info("Settings saved on the web page%s: %s", self._by(), ", ".join(changes))
 
     # --- tags.yml -----------------------------------------------------------------------------
 
@@ -143,7 +145,7 @@ class Site:
                 after = tagsettings.parse(change(before).to_data(), path)
                 if after != before:
                     tagsettings.save(self.data_dir, after)
-                    log.info("Tags saved on the web page")
+                    log.info("Tags saved on the web page%s", self._by())
         except Busy:
             raise Refused("Companion is busy. Try again in a minute.", 503) from None
         except OSError as exc:
@@ -246,7 +248,7 @@ class Site:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
             return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
-        log.info("On the web page: %s", note["text"])
+        log.info("On the web page%s: %s", self._by(), note["text"])
         return note
 
     def suggest_again(self, config: Config, item_id: str) -> None:
@@ -298,8 +300,43 @@ class Site:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
             return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
-        log.info("On the web page: %s", note["text"])
+        log.info("On the web page%s: %s", self._by(), note["text"])
         return note
+
+    @staticmethod
+    def _by() -> str:
+        """ " by Alex", for the log."""
+        name = actor.current().name
+        return f" by {name}" if name else ""
+
+    # --- who may do what ------------------------------------------------------------------------
+
+    def access(self, person: Session) -> frozenset[str]:
+        """What this person may do right now; a change on the People page counts at once."""
+        return self.people.access(person.user_id, person.admin)
+
+    def change_people(self, what: str, change: Callable[[People], Any]) -> Any:
+        """Change users.json. Raises PeopleError (a mistake, or someone else was first) or Refused."""
+        try:
+            result = change(self.people)
+        except PeopleDamaged as exc:
+            log.error("%s. Nothing was saved", exc)
+            raise Refused("The file users.json is damaged, so nothing was saved. The log says more.", 500) from None
+        except Busy:
+            raise Refused("Companion is busy. Try again in a minute.", 503) from None
+        except OSError as exc:
+            log.error("Cannot save users.json: %s", exc)
+            raise Refused("Companion can't write to its data folder. The log says why.", 500) from None
+        log.info("People: %s%s", what, self._by())
+        return result
+
+    def _remember_person(self, user: Mapping[str, Any]) -> None:
+        """For the People page. Signing in goes on if this can't be saved; a new person then has no access."""
+        try:
+            self.people.signed_in(str(user["id"]), user.get("fullName") or user["username"], user["username"],
+                                  user["admin"] is True, self.now())
+        except (PeopleError, Busy, OSError) as exc:
+            log.error("Cannot add someone to the People page: %s", exc)
 
     # --- the Mealie connection --------------------------------------------------------------
 
@@ -392,7 +429,9 @@ class Site:
         if group and user["groupId"] != group:
             log.info("Sign-in refused for an account from another Mealie group, from %s", address)
             raise Refused("This account is not in the Mealie group that Companion works for.", 403)
-        log.info("Signed in from %s%s", address, "" if user["admin"] else " (no access yet)")
+        self._remember_person(user)
+        has_access = self.people.access(str(user["id"]), user["admin"] is True)
+        log.info("Signed in from %s%s", address, "" if has_access else " (no access yet)")
         return self.sessions.add(user_id=str(user["id"]), name=user.get("fullName") or user["username"],
                                  admin=user["admin"] is True, token=token, mealie_url=config.mealie_url,
                                  seconds=seconds)
@@ -413,7 +452,10 @@ class Site:
         if self.clock() - s.checked >= CHECK_EVERY and s.lock.acquire(blocking=False):
             try:
                 user = self._client(s.mealie_url, s.token).current_user()
+                was = s.admin, s.name
                 s.admin, s.name = user["admin"] is True, user.get("fullName") or user["username"]
+                if was != (s.admin, s.name):
+                    self._remember_person(user)
                 s.checked = self.clock()
             except HttpError as exc:
                 if exc.kind in (AUTH, FORBIDDEN):

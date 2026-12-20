@@ -321,8 +321,10 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     if command == "test-notify":
         return test_notify(config)
 
-    from . import commands as c
+    from . import actor, commands as c
     from .httpclient import HttpError
+
+    actor.act_as(actor.Actor(actor.COMMAND))
 
     out = sys.stdout
     try:

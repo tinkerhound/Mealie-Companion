@@ -21,6 +21,7 @@ from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
+from . import actor
 from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, read_json, utc_now
 
 ACTIVITY_FILE = "activity.jsonl"
@@ -37,7 +38,7 @@ TAGS_SORTED = "tags-sorted"
 SETTINGS_CHANGED = "settings-changed"
 KINDS = (TAG_CREATED, TAG_DELETED, NAME_APPROVED, NAME_REJECTED, DELETE_APPROVED, DELETE_REJECTED,
          TAGS_SORTED, SETTINGS_CHANGED)
-BY = ("service", "command", "web")  # who did it
+BY = (actor.SERVICE, actor.COMMAND, actor.WEB)  # who did it; for a person on the web page also "who" (the name)
 
 
 class ActivityLog:
@@ -51,7 +52,7 @@ class ActivityLog:
             raise ValueError(f"unknown history kind {kind!r}")
         if by not in BY:
             raise ValueError(f"unknown 'by' {by!r}")
-        entry = {"at": (now or utc_now()).isoformat(), "kind": kind, "by": by, **detail}
+        entry = {"at": (now or utc_now()).isoformat(), "kind": kind, "by": by, **actor.current().person(), **detail}
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o750)
         if self.path.exists() and self.path.stat().st_size > MAX_BYTES:
             os.replace(self.path, self.folder / ACTIVITY_FILE.replace(".jsonl", ".1.jsonl"))
@@ -100,6 +101,8 @@ class Change:
     undoes: str = ""  # for an undo: the feature it took back
     added: tuple[str, ...] = ()  # the same names as in ``detail``, as lists for the web page
     removed: tuple[str, ...] = ()
+    by: str = ""  # service, command or web; "" for changes from before this was stored
+    who: str = ""  # the person on the web page
 
     def to_data(self) -> dict:
         return dict(self.__dict__)
@@ -141,7 +144,8 @@ def _change(path: Path, snap: dict, undo_next: bool = False) -> Change:
     return Change(id=f"{folder}/{path.name}", at=_stamp(path.name), recipe_id=snap.get("recipeId", folder),
                   slug=snap.get("slug", ""), name=snap.get("name") or "", feature=snap.get("feature", ""),
                   status=snap.get("status", ""), undo_next=undo_next, detail=detail,
-                  undoes=_feature_of(snap.get("undoes") or ""), added=added, removed=removed)
+                  undoes=_feature_of(snap.get("undoes") or ""), added=added, removed=removed,
+                  by=str(snap.get("by") or ""), who=str(snap.get("who") or ""))
 
 
 def latest_changes(data_dir: Path, limit: int, *, since: datetime | None = None) -> list[Change]:
@@ -166,7 +170,8 @@ def latest_changes(data_dir: Path, limit: int, *, since: datetime | None = None)
 def browse(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "",
            limit: int = 20) -> list[tuple[Change, dict]]:
     """The newest changes with their snapshots, for the History page. ``features``: only these;
-    ``find``: only with this text in the recipe's name or address, or in a tag put on or taken off.
+    ``find``: only with this text in the recipe's name or address, in a tag put on or taken off, or in
+    the name of who did it.
     The file names hold the time and the feature, so without ``find`` only what is shown is read."""
     out: list[tuple[Change, dict]] = []
     wanted = find.casefold()
@@ -181,7 +186,7 @@ def browse(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "",
         except (OSError, ValueError, AttributeError, TypeError):  # a damaged file: skip it
             continue
         if change and (not wanted or any(wanted in text.casefold() for text in (
-                change.name, change.slug, *change.added, *change.removed))):
+                change.name, change.slug, change.who, *change.added, *change.removed))):
             out.append((change, snap))
     return out
 
@@ -253,9 +258,18 @@ def describe_change(c: Change) -> str:
         line += f" ({c.detail})"
     if c.status in STATUS_WORDS:
         line += f" [{STATUS_WORDS[c.status]}]"
+    if c.who:
+        line += f", by {c.who}"
     if c.undo_next:
         line += f"   undo {c.slug}"
     return line
+
+
+def by_words(by: str, who: str = "") -> str:
+    """Who did it, for the web page. "" when that was not stored."""
+    if who:
+        return f"by {who}"
+    return {actor.SERVICE: "by Companion", actor.COMMAND: "with a command", actor.WEB: "on the web page"}.get(by, "")
 
 
 def describe_event(e: dict) -> str:
@@ -266,11 +280,11 @@ def describe_event(e: dict) -> str:
         return f"Deleted the unused {item} from Mealie" + (f" ({e['reason']})" if e.get("reason") else "")
     if kind == NAME_APPROVED:
         n = len(e.get("written") or [])
-        return f"You approved the new {item}" + (f" (written to {n} recipe{'s' if n != 1 else ''})" if n else "")
+        return f"Approved the new {item}" + (f" (written to {n} recipe{'s' if n != 1 else ''})" if n else "")
     if kind == NAME_REJECTED:
-        return f"You rejected the new {item}"
+        return f"Rejected the new {item}"
     if kind == DELETE_REJECTED:
-        return f"You kept the unused {item}"
+        return f"Kept the unused {item}"
     if kind == TAGS_SORTED:
         return (f"Sorted the existing tags into tags.yml ({e.get('keep', 0)} keep, {e.get('merge', 0)} merge, "
                 f"{e.get('remove', 0)} remove)")
@@ -303,7 +317,8 @@ def timeline(data_dir: Path, *, slug: str | None = None, limit: int = 20) -> tup
         changes = [c for c in changes if c.recipe_id in ids]
     else:
         events = ActivityLog(data_dir).recent(limit=100_000)
-    rows = [(c.at, describe_change(c)) for c in changes] + [(e.get("at", ""), describe_event(e)) for e in events]
+    rows = [(c.at, describe_change(c)) for c in changes] + [
+        (e.get("at", ""), describe_event(e) + (f", by {e['who']}" if e.get("who") else "")) for e in events]
     oldest = datetime.min.replace(tzinfo=timezone.utc)
     rows.sort(key=lambda r: when(r[0]) or oldest, reverse=True)
     return rows[:limit], len(rows)
@@ -324,5 +339,5 @@ def change_and_snapshot(data_dir: Path, change_id: str) -> tuple[Change, dict]:
     return _change(Path(change_id), snap), snap
 
 
-__all__ = ["ActivityLog", "Change", "browse", "change_and_snapshot", "recipe_changes", "snapshot", "undoable", "timeline", "describe_change", "describe_event",
+__all__ = ["ActivityLog", "Change", "browse", "change_and_snapshot", "recipe_changes", "snapshot", "undoable", "timeline", "describe_change", "describe_event", "by_words",
            "show_time", "KINDS", "PENDING", "UNDONE", "WRITTEN"]

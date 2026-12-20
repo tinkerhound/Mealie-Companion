@@ -14,7 +14,7 @@ from ..state import STATUS_FILE
 from ..store import WRITTEN
 from ..waiting import list_waiting
 from .history_page import change_row, event_row, newest_first, undo_ids
-from .waiting_page import KINDS, how_many
+from .waiting_page import how_many
 
 log = get_logger("web")
 
@@ -58,13 +58,14 @@ def _safe(what: str, read, fallback):
         return fallback
 
 
-def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime, mealie: str, group: str) -> dict:
-    """Everything the template needs, as plain text and numbers."""
+def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime, mealie: str, group: str,
+          kinds: tuple[str, ...], may_undo: bool) -> dict:
+    """Everything the template needs, as plain text and numbers. ``kinds``: what this person can approve."""
     tz = tz or timezone.utc
     status = read_status(Path(data_dir) / STATUS_FILE)
     problems = [p for p in (status or {}).get("problems") or [] if isinstance(p, dict)]
     codes = {p.get("code") for p in problems}
-    waiting = _safe("the waiting list", lambda: list_waiting(data_dir), None)
+    waiting = _safe("the waiting list", lambda: [i for i in list_waiting(data_dir) if i.kind in kinds], None)
     changes = _safe("the history", lambda: latest_changes(data_dir, SHOWN_CHANGES, since=today), [])
     events = _safe("the activity log", lambda: ActivityLog(data_dir).recent(limit=SHOWN_CHANGES), [])
     return {
@@ -77,9 +78,9 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
                   {"title": "Notifications", "word": "On" if config.notify_url else "Off",
                    "tone": "ok" if config.notify_url else "", "note": ""}],
         "waiting": None if waiting is None else {
-            "text": needs_ok(len(waiting)), "count": len(waiting), "kinds": [how_many(k, n) for k in KINDS if (n := sum(i.kind == k for i in waiting))]},
+            "text": needs_ok(len(waiting)), "count": len(waiting), "kinds": [how_many(k, n) for k in kinds if (n := sum(i.kind == k for i in waiting))]},
         "changes": _rows(changes[:SHOWN_CHANGES], events, _safe("the Undo buttons", lambda: undo_ids(
-            data_dir, changes[:SHOWN_CHANGES]), set()), now, tz, mealie, group),
+            data_dir, changes[:SHOWN_CHANGES]), set()) if may_undo else set(), now, tz, mealie, group),
     }
 
 
