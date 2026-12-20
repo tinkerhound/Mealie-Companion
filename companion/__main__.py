@@ -70,6 +70,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("history", help="what Companion changed, newest first (all recipes, or one)")
     sp.add_argument("slug", nargs="?")
     sp.add_argument("--limit", type=_positive, default=20, help="how many to show (default 20)")
+    sub.add_parser("backup", help="save the settings, tag list, people and their choices in one file (no secrets in it)")
+    sp = sub.add_parser("restore", help="show what a backup would change (changes nothing without --apply)")
+    sp.add_argument("file", help="the backup, for example /data/backups/companion-backup-20261220T120000.json")
+    sp.add_argument("--only", action="append", choices=("settings", "tags", "people", "messages"),
+                    help="only this part (may be given more than once)")
+    sp.add_argument("--apply", action="store_true", help="put it back")
     sub.add_parser("healthcheck", help="exit 0 if healthy (used by Docker's HEALTHCHECK)")
     sub.add_parser("test-notify", help="send one test message to NOTIFY_URL and say what is switched on")
     return p
@@ -203,7 +209,7 @@ def run(config, env: Mapping[str, str], not_set_up: NotSetUp | None = None) -> i
         log.info("Settings:")
         for key, value in config.summary().items():
             log.info("  %-15s %s", key, value)
-        client = MealieClient(config.mealie_url, config.token)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
         Companion(config, client, notifier=notifier, stop=stop).run()
     finally:
         if web is not None:
@@ -323,6 +329,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
 
     from . import actor, commands as c
     from .httpclient import HttpError
+    from .writer import LeftAlone
 
     actor.act_as(actor.Actor(actor.COMMAND))
 
@@ -340,6 +347,10 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.waiting_cmd(config, out)
         if command == "history":
             return c.history_cmd(config, args.slug, args.limit, out)
+        if command == "backup":
+            return c.backup_cmd(config, out)
+        if command == "restore":
+            return c.restore_cmd(config, Path(args.file), args.only, args.apply, out)
         if command == "eval" and args.feature == "tags":
             return c.eval_tags(config, Path(args.file) if args.file else None, out,
                                report_path=Path(args.out) if args.out else None)
@@ -386,6 +397,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.tags_apply_cmd(config, target, out)
         if command == "tags" and args.action == "reject":
             return c.tags_reject_any_cmd(config, target, out)
+    except LeftAlone as exc:
+        print(f"Nothing was changed: {exc}. Take the tag off in Mealie first.")
+        return 1
     except HttpError as exc:
         get_logger().error("%s", exc)
         return 1

@@ -8,6 +8,7 @@
   'people': 'M9 4a3.5 3.5 0 100 7 3.5 3.5 0 000-7M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.3a3.5 3.5 0 010 6.4M18 14.4c2.1.9 3.5 2.9 3.5 5.6',
   'tags': 'M3 12V4h8l10 10-8 8L3 12zM7.5 8.5v.01',
   'settings': 'M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4M17 5v4M7 15v4M11 15v4',
+  'bell': 'M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 21h4',
   'out': 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9'} %}
 <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
 {% endmacro %}
@@ -20,7 +21,7 @@
 </div>{% endif %}{% endmacro %}
 
 {# One line of the history, on Home and on History itself. An Undo button asks first, on the History page. #}
-{% macro change(c, fields=none) %}<div class="row"><div class="grow"><div class="strong">{% if c.link %}<a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</div>{% if c.what %}<div class="sm">{{ c.what }}</div>{% endif %}<div class="soft sm">{{ c.at }}{% if c.by %} · {{ c.by }}{% endif %}</div></div>{{ bubbles(c) }}
+{% macro change(c, fields=none) %}<div class="row"><div class="grow"><div class="strong">{% if c.link %}<a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</div>{% if c.what %}<div class="sm">{{ c.what }}</div>{% endif %}{% for line in c.lines or [] %}<div class="sm">{{ line }}</div>{% endfor %}<div class="soft sm">{{ c.at }}{% if c.by %} · {{ c.by }}{% endif %}</div></div>{{ bubbles(c) }}
 {% if c.undo %}<form method="post" action="{{ url_for('history') }}">{{ token() }}{{ fields or '' }}<input type="hidden" name="id" value="{{ c.id }}"><button class="b" name="do" value="ask" aria-label="Undo for {{ c.title }}: {{ c.what }}">Undo</button></form>{% endif %}
 {% if c.parts %}<details class="more"><summary class="sm">What changed</summary>
 {% for p in c.parts %}<div class="ba">{{ steps(p.name ~ ' before' ~ (split if p.old_split else ''), p.old) }}{{ steps(p.name ~ ' after' ~ (split if p.new_split else ''), p.new) }}</div>
@@ -73,6 +74,7 @@
 {% if f.kind == 'choice' %}<span class="strong" id="l-{{ f.key }}">{{ f.label }}</span>
 {% else %}<label for="i-{{ f.key }}">{{ f.label }}</label>{% endif %}
 <p class="soft sm" id="h-{{ f.key }}">{{ f.help }}</p>
+{% if f.note %}<p class="sm{{ '' if f.note[1] else ' soft' }}">{% if f.note[1] %}<span class="pill bad">Check</span> {% endif %}{{ f.note[0] }}</p>{% endif %}
 {% if f.error %}<p class="error sm" id="e-{{ f.key }}" role="alert">{{ f.error }}</p>{% endif %}
 </div>
 {% set about %}h-{{ f.key }}{% if f.error %} e-{{ f.key }}{% endif %}{% endset %}
@@ -81,7 +83,7 @@
 <input class="sw" type="checkbox" role="switch" id="i-{{ f.key }}" name="{{ f.key }}" value="true" aria-describedby="{{ about }}"{% if f.value == 'true' %} checked{% endif %}>
 {% elif f.kind == 'choice' %}
 <div class="pick" role="radiogroup" aria-labelledby="l-{{ f.key }}" aria-describedby="{{ about }}">
-{% for c in f.choices %}<label><input type="radio" name="{{ f.key }}" value="{{ c }}"{% if f.value == c %} checked{% endif %}><span>{{ c }}</span></label>
+{% for c in f.choices %}<label><input type="radio" name="{{ f.key }}" value="{{ c }}"{% if f.value == c %} checked{% endif %}><span>{{ f.words[c] if f.words else c }}</span></label>
 {% endfor %}
 </div>
 {% elif f.kind == 'secret' %}

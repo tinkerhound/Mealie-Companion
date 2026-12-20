@@ -126,7 +126,26 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   - The license, a link to the source code and "no warranty" at the bottom of every page.
   - For a reverse proxy: `PUBLIC_ADDRESS` and `TRUSTED_PROXY`. `WEB_PORT` (Docker) changes the port or turns the page off.
   - Unraid template: the port and a WebUI entry.
+- "My notifications" on the web page, in the menu under your name: everyone with access gets messages
+  on their own phone (ntfy, Discord, Telegram and others), with their own choice of events, only their
+  own recipes, one message per recipe, quiet hours and a daily summary. People only hear about what
+  they may do; problems come with details only for who can fix them. New settings: `NOTIFY_PEOPLE` and
+  `NOTIFY_SERVERS`. Admins see on the People page who gets messages, and can remove an address.
+- `NOTIFY_TAGS` also tells you when tags for a recipe wait for your OK.
+- `LEAVE_ALONE_TAG`: recipes with this tag in Mealie are never changed. Only Undo still works on them.
+- `CLEANUP_LEVEL`: how much the AI may change steps (`light`, `normal`, `thorough`).
+- `CLEANUP_AUTO` (off by default): put clearer steps on a recipe without asking, when there is nothing to check.
+- Backup: settings, tag list, people and their choices in one file, without secrets. On the web page (Settings,
+  Backup) and with the commands `backup` and `restore`. Restoring shows first what would change.
+- History also shows changes to settings, the tag list and people, with who made them. Everyone only sees what
+  they may change themselves.
+- `UNDO_DAYS` (30): how long a change can be undone. The change itself stays in the history.
+
+### Fixed (dev)
+- Approving the tags of a recipe no longer makes its waiting step suggestion out of date, and the other way around.
+
 ### Changed (dev)
+- Undo data older than 30 days is thrown away from now on. Set `UNDO_DAYS` to 0 to keep it forever.
 - Home is no longer green while something waits for your OK, and says how many things do.
 - The menu highlight and page changes are quicker.
 - Waiting: the words that were not in the recipe are folded away behind their number.

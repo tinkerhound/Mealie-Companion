@@ -23,7 +23,7 @@ from . import __version__, actor
 from .httpclient import FORBIDDEN, HttpError
 from .log import get_logger
 from .mealie import MealieClient
-from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, utc_now
+from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, utc_now, trimmed
 
 log = get_logger("writer")
 
@@ -40,6 +40,21 @@ STABLE_FIELDS = ("id", "slug", "name", "description", "recipeServings", "recipeY
 
 class EditedMeanwhile(Exception):
     """The recipe changed after we read it. Try again next cycle."""
+
+
+class LeftAlone(EditedMeanwhile):
+    """The recipe has the owner's "leave alone" tag (LEAVE_ALONE_TAG): nothing is changed. A kind of
+    EditedMeanwhile, because someone may put the tag on while Companion is at work."""
+
+
+def is_left_alone(recipe: dict, tag: str) -> bool:
+    from .tagsettings import name_key
+    return bool(tag) and any(name_key(t.get("name") or "") == name_key(tag) for t in recipe.get("tags") or [])
+
+
+def refuse_left_alone(client: MealieClient, recipe: dict) -> None:
+    if is_left_alone(recipe, client.leave_alone):
+        raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} has the tag {client.leave_alone!r}, so Companion leaves it alone")
 
 
 class VerifyError(Exception):
@@ -185,6 +200,12 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
     if unknown or not changes:
         raise ValueError(f"cannot write fields {sorted(unknown) or 'none'}")
     body = copy.deepcopy(changes)
+
+    def check_tag(recipe: dict) -> None:
+        if feature != "undo":
+            refuse_left_alone(client, recipe)
+
+    check_tag(base)
     if dry_run:
         return WriteResult({**copy.deepcopy(base), **copy.deepcopy(body)}, body, None, dry_run=True)
 
@@ -210,6 +231,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         fresh = client.get_recipe(base["id"])
         if fresh["updatedAt"] != base["updatedAt"]:
             raise EditedMeanwhile(f"{base['name']!r} changed while it was being processed; will retry")
+        check_tag(fresh)
         after = client.patch_recipe(fresh["slug"], body)
     except EditedMeanwhile:
         store.update(path, status=FAILED, failure="edited meanwhile")
@@ -236,6 +258,11 @@ def _latest_undoable(store: SnapshotStore, recipe: dict) -> tuple[Path, dict] | 
     """The most recent change that is not itself an undo and has not been undone."""
     for path, snap in reversed(store.history(recipe["id"])):
         if snap["feature"] == "undo":
+            continue
+        if trimmed(snap):
+            if snap["status"] == WRITTEN:
+                raise UndoRefused(f"The last change to {recipe['name']!r} is too long ago: what is needed to undo it "
+                                  "was thrown away (UNDO_DAYS)")
             continue
         if snap["status"] == WRITTEN:
             return path, snap

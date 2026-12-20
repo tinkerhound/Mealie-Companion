@@ -23,6 +23,7 @@ from . import __version__
 from .log import get_logger
 
 log = get_logger("http")
+pause = time.sleep  # between two tries; tests that only wait for it replace this
 
 USER_AGENT = f"mealie-companion/{__version__}"
 
@@ -91,14 +92,14 @@ def path_part(value: str) -> str:
 class JsonClient:
     def __init__(self, base_url: str, headers: Mapping[str, str] | None = None, *,
                  timeout: float = 30, retries: int = 3, backoff: float = 2.0,
-                 max_delay: float = 60, sleep: Callable[[float], None] = time.sleep):
+                 max_delay: float = 60, sleep: Callable[[float], None] | None = None):
         self.base_url = base_url.rstrip("/")
         self.headers = {"Accept": "application/json", "User-Agent": USER_AGENT, **(headers or {})}
         self.timeout = timeout
         self.retries = retries
         self.backoff = backoff
         self.max_delay = max_delay
-        self.sleep = sleep
+        self.sleep = sleep or pause
         self._opener = urllib.request.build_opener(_NoRedirect)
 
     def __repr__(self) -> str:  # headers hold the token

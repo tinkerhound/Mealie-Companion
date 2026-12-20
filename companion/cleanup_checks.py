@@ -12,6 +12,7 @@ strict and dumb: they don't trust the model's own list of what it changed.
 - No web address that the original didn't have (a sign the model followed recipe text).
 - Vague amounts ("a few handfuls", "a pinch", "to taste"), approximate amounts ("about 2
   minutes") and optional wording ("you may need", "if desired") are kept.
+- At the level "light", every step stays one step, in its own place: only the wording changes.
 - Every original step is used; links, titles and durations can be carried over safely:
   a step with a title, links or a duration may not be split over several new steps, and
   two titled (or two timed) steps may not be merged into one.
@@ -272,7 +273,8 @@ def ingredient_text(ingredients: list[dict]) -> str:
     return "\n".join(p for p in parts if p)
 
 
-def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply: dict) -> CheckResult:
+def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply: dict, *,
+                     level: str = "normal") -> CheckResult:
     """Check the AI's ``reply`` (shape: SUGGESTION_SCHEMA) against the recipe.
 
     Returns the problems, and when there are none, the new steps with titles, links and
@@ -304,6 +306,8 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
 
     # --- mapping new steps to original ones ---
     n_old = len(original_steps)
+    if level == "light" and [s.get("from") for s in new] != [[i] for i in range(1, n_old + 1)]:
+        p.append("steps were moved, joined or split, and only the wording may change (CLEANUP_LEVEL=light)")
     used: dict[int, list[int]] = {}
     for i, s in enumerate(new):
         for src in s.get("from") or []:

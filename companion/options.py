@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -38,6 +39,8 @@ NOTIFY_SWITCHES = ("auto", "on", "off")
 # TAG_CLEANUP: off | recipes (fix tags on each recipe, never delete from Mealie) |
 # approve (same, plus empty tags wait for the owner's OK to delete) | auto (deletes them itself)
 TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
+# CLEANUP_LEVEL: how much a suggestion for clearer steps may change. The same checks for all three.
+CLEANUP_LEVELS = ("light", "normal", "thorough")
 NOTIFY_GROUPINGS = ("per-check", "per-recipe")
 # Which Mealie address links open; auto = by where the visitor is.
 LINK_MODES = ("public", "home", "auto")
@@ -50,6 +53,12 @@ _FALSE = {"0", "false", "no", "off"}
 # Groups, in the order they are shown.
 MEALIE, PARSING, CLEANUP, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GROUPS = (
     "Mealie", "Parsing", "Clean-up", "Tags", "AI", "Notifications", "Web page", "Running")
+
+
+# Only Mealie's admins may see and change these on the web page: who gets in, where messages go, and what
+# lets the AI change recipes without anyone's OK.
+ADMIN_GROUPS = (NOTIFICATIONS, WEB)
+ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO")
 
 
 class ConfigError(Exception):
@@ -130,7 +139,14 @@ OPTIONS: tuple[Option, ...] = (
            "Also work on recipes that were in Mealie before Companion."),
 
     Option("CLEANUP", CLEANUP, "bool", False, "Suggest clearer steps",
-           "Ask the AI for clearer steps for each new recipe. You approve each one. Needs the AI."),
+           "Ask the AI for clearer steps for each new recipe. You approve each one, unless that is switched off below. Needs the AI."),
+    Option("CLEANUP_LEVEL", CLEANUP, "choice", "normal", "How much may change",
+           "light = only the wording, step by step; normal = also the order, and steps may be joined or split where that "
+           "clearly helps; thorough = split long steps and join short ones wherever it reads better.",
+           choices=CLEANUP_LEVELS),
+    Option("CLEANUP_AUTO", CLEANUP, "bool", False, "Apply clearer steps by itself",
+           "Put new steps on the recipe without asking, but only when there is nothing to check: no warning, and the "
+           "AI added nothing. The rest still waits for you. Each one can be undone."),
 
     Option("AI_TAGS", TAGS, "bool", False, "AI tags",
            "Give new recipes a category and tags from the tag list. Needs the AI."),
@@ -171,6 +187,13 @@ OPTIONS: tuple[Option, ...] = (
     Option("NOTIFY_SUMMARY", NOTIFICATIONS, "bool", False, "Daily summary", "One message a day with the totals."),
     Option("NOTIFY_SUMMARY_TIME", NOTIFICATIONS, "time", "08:00", "Time of the summary",
            "24-hour time, in the container's time zone (TZ)."),
+    Option("NOTIFY_PEOPLE", NOTIFICATIONS, "bool", True, "Messages for everyone",
+           "Everyone with access to Companion may set up messages to their own phone, under their name in the menu. "
+           "They only hear about things they may do."),
+    Option("NOTIFY_SERVERS", NOTIFICATIONS, "servers", "", "Other servers for people",
+           "People who are not admins can only use well-known services such as ntfy.sh, Discord and Telegram. Add your "
+           "own servers here, with commas: ntfy.example.com or 192.168.1.20:8080. Or a whole type of service, such as "
+           "matrix://. Only add what you trust: Companion sends messages there for them."),
 
     Option("PUBLIC_ADDRESS", WEB, "url", "", "Public address",
            "Only if you open Companion through a reverse proxy: the address you type, for example "
@@ -190,6 +213,13 @@ OPTIONS: tuple[Option, ...] = (
            "sure first.", choices=APPROVE_ALL_MODES),
 
     Option("DRY_RUN", ADVANCED, "bool", False, "Dry run", "Show what would change, but change nothing in Mealie. Only Undo still works for real."),
+    Option("LEAVE_ALONE_TAG", ADVANCED, "text", "", "Leave recipes alone",
+           "The name of a tag, for example Hands off. Companion never changes a recipe that has this tag in Mealie: no "
+           "parsing, no tags, no clearer steps. Only Undo still works. Empty = no such tag.", empty_is_off=True),
+    Option("UNDO_DAYS", ADVANCED, "int", 30, "Undo is possible for",
+           "Days. After that the old version of the recipe is thrown away: the change stays in the history, but can't "
+           "be undone any more. 0 = keep it forever. More than 180 is a lot of old recipes to keep.", minimum=0,
+           maximum=3650),
     Option("POLL_SECONDS", ADVANCED, "int", 120, "Check every", "Seconds between two checks for new recipes.",
            minimum=10),
     Option("SETTLE_SECONDS", ADVANCED, "int", 60, "Leave new recipes alone for",
@@ -256,6 +286,9 @@ def check(o: Option, raw: str | None) -> Any:
         return _check_base_url(o.key, raw)
     if o.kind == "proxies":
         return ", ".join(str(n) for n in networks(raw, o.key))
+    if o.kind == "servers":
+        hosts, types = notify_servers(raw, o.key)
+        return ", ".join([*sorted(h if p is None else f"{h}:{p}" for h, p in hosts), *sorted(f"{t}://" for t in types)])
     if o.key == "NOTIFY_URL" and "://" not in raw:
         raise ValueError("NOTIFY_URL must start with a scheme such as ntfys://, https:// or discord://")
     return raw
@@ -275,6 +308,24 @@ def networks(text: str, name: str = "TRUSTED_PROXY") -> list:
         if "/" in part and out[-1].prefixlen == 0:
             raise ValueError(f"{name} must not trust every address ({part})")
     return out
+
+
+def notify_servers(text: str, name: str = "NOTIFY_SERVERS") -> tuple[set[tuple[str, int | None]], set[str]]:
+    """({(host, port or None for the normal ones)}, {type of service}) from a list with commas."""
+    hosts, types = set(), set()
+    for part in (p.strip().lower() for p in text.split(",")):
+        if not part:
+            continue
+        if re.fullmatch(r"[a-z][a-z0-9]{1,20}://", part):
+            if part[:-3] in ("http", "https", "json", "jsons", "xml", "xmls", "form", "forms", "apprise", "apprises"):
+                raise ValueError(f"{name}: {part} would allow every address there is. Add the server itself instead")
+            types.add(part[:-3])
+            continue
+        m = re.fullmatch(r"(?:[a-z]+://)?([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)(?::(\d{1,5}))?/?", part)
+        if not m or m[2] and not 0 < int(m[2]) < 65536:
+            raise ValueError(f"{name} must be servers such as ntfy.example.com or 192.168.1.20:8080, got {part!r}")
+        hosts.add((m[1], int(m[2]) if m[2] else None))
+    return hosts, types
 
 
 def _check_base_url(name: str, value: str) -> str:
@@ -308,4 +359,4 @@ def as_text(value: Any) -> str:
 def as_yaml(o: Option, value: Any) -> str:
     """The same for a YAML line; text is quoted (a JSON string is valid YAML)."""
     text = as_text(value)
-    return json.dumps(text, ensure_ascii=False) if o.kind in ("text", "url", "time", "proxies") else text
+    return json.dumps(text, ensure_ascii=False) if o.kind in ("text", "url", "time", "proxies", "servers") else text

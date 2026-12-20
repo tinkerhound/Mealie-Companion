@@ -17,7 +17,7 @@ from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingred
 from .log import get_logger
 from .mealie import MealieClient
 from .store import SnapshotStore, utc_now
-from .writer import MARKERS, WriteResult, apply_change, find_or_create_tag, marker_value, with_marker, with_tag
+from .writer import MARKERS, WriteResult, apply_change, find_or_create_tag, marker_value, with_marker, with_tag, refuse_left_alone
 
 log = get_logger("parse")
 FEATURE = "parse"
@@ -64,6 +64,7 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
     name = recipe.get("name") or recipe["slug"]
     if is_marked(recipe) and not force:
         return ParseOutcome(name, ALREADY_DONE)
+    refuse_left_alone(client, recipe)  # before anything is made in Mealie, such as a new food
 
     old_lines = recipe["recipeIngredient"]
     picks, skipped = select_lines(old_lines)

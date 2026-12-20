@@ -1,0 +1,49 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block content %}
+<p class="soft">Messages from Companion on your own phone. Only you get these, and only about things you may do here.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if problem %}{{ parts.problem(problem) }}{% endif %}
+{% if topic %}
+<div class="card tint" role="status">
+<h2>Now on your phone</h2>
+<ol>
+<li>Install the free app <a href="https://ntfy.sh" target="_blank" rel="noopener noreferrer">ntfy</a>.</li>
+<li>Tap + and subscribe to this name:<br><code class="name">{{ topic }}</code></li>
+<li>Come back here and press “Send a test”.</li>
+</ol>
+<p class="soft sm">Keep the name to yourself: whoever knows it can read your messages.</p>
+</div>
+{% endif %}
+<form class="card" method="post" action="{{ here }}" autocomplete="off">{{ parts.token() }}
+<input type="hidden" name="seen" value="{{ my.seen }}">
+<h2>Where</h2>
+{% if my.service %}
+<p><span class="pill{{ ' ok' if my.on and not my.trouble }}{{ ' bad' if my.trouble }}">{{ my.service }}</span>
+{% if my.trouble %}The last message could not be sent: {{ my.trouble }}. Companion tries again.{% elif not my.on %}Taking a break. Nothing is sent.{% elif my.last %}Last message: {{ my.last }}.{% else %}Ready.{% endif %}{% if my.waiting %} {{ my.waiting }} {{ 'message waits' if my.waiting == 1 else 'messages wait' }} to be sent.{% endif %}</p>
+<div class="row"><button class="b p" name="do" value="test">Send a test</button>{% if my.has_topic %}<button class="b" name="do" value="show">Show the name for the app</button>{% endif %}<button class="b" name="do" value="remove">Remove the address</button></div>
+<details{% if problem %} open{% endif %}><summary>Use another address</summary>
+{% else %}
+<p>The easiest way is the free app ntfy. Companion makes a secret name for you, and you type that name in the app.</p>
+<div class="row"><button class="b p" name="do" value="make">Set up ntfy for me</button></div>
+<details{% if problem %} open{% endif %}><summary>I have an address already</summary>
+{% endif %}
+<label for="address">Address</label>
+<input id="address" name="address" type="password" autocomplete="new-password" aria-describedby="address-help" placeholder="ntfys://ntfy.sh/your-name">
+<p class="soft sm" id="address-help">{% if my.any %}ntfy, a webhook (https://…) or any Apprise address.{% else %}These work: {{ my.names | join(', ') }}. An admin can add others.{% endif %} Companion keeps it secret and never shows it again.</p>
+<div class="row"><button class="b" name="do" value="address">Save the address</button>{% if my.service %}<button class="b" name="do" value="make">Make a new ntfy name</button>{% endif %}</div>
+</details>
+</form>
+{% if my.service %}
+<form class="card" method="post" data-settings action="{{ here }}">{{ parts.token() }}
+<input type="hidden" name="seen" value="{{ my.seen }}">
+<h2>What you hear about</h2>
+{{ parts.field(my.switch) }}
+{% for f in my.events %}{{ parts.field(f) }}{% endfor %}
+<h2>When and how</h2>
+{% for f in my.more %}{{ parts.field(f) }}{% endfor %}
+<div class="save"><span class="soft sm" data-unsaved role="status"></span><button class="b p" name="do" value="save">Save</button></div>
+</form>
+{% endif %}
+{% if person.admin %}<p class="soft sm">These are your own messages. The address for the whole household is under <a href="{{ url_for('settings_group', slug='notifications') }}">Settings, Notifications</a>. If both go to the same place, you get things twice.</p>{% endif %}
+{% endblock %}

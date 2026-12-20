@@ -4,6 +4,8 @@ import unittest
 from fractions import Fraction
 
 from companion.ai import check_schema
+from companion.cleanup_feature import TASKS
+from companion.options import CLEANUP_LEVELS
 from companion.cleanup_checks import (SUGGESTION_SCHEMA, check_suggestion, numbers, temperatures, times)
 
 
@@ -202,6 +204,29 @@ class CheckTests(unittest.TestCase):
 
     def test_empty_step(self):
         self.assertIn("new step 4 is empty", self.check(variant(s3="  ")).problems)
+
+
+
+class LevelTest(unittest.TestCase):
+    STEPS = [{"text": "mix the flour"}, {"text": "bake it 10 minutes"}]
+
+    def check(self, steps, level):
+        return check_suggestion(self.STEPS, [], {"steps": steps, "additions": []}, level=level).ok
+
+    def test_light_keeps_every_step_in_its_place(self):
+        a, b = {"text": "Mix the flour.", "from": [1]}, {"text": "Bake it for 10 minutes.", "from": [2]}
+        joined = {"text": "Mix the flour. Bake it for 10 minutes.", "from": [1, 2]}
+        split = [a, {"text": "Bake it.", "from": [2]}, {"text": "Wait 10 minutes.", "from": [2]}]
+        self.assertTrue(self.check([a, b], "light"))
+        for steps in ([b, a], [joined], split):
+            self.assertFalse(self.check(steps, "light"))
+            self.assertTrue(self.check(steps, "normal") and self.check(steps, "thorough"))
+
+    def test_every_level_has_the_same_checks(self):
+        for level in CLEANUP_LEVELS:
+            bad = [{"text": "Mix the flour.", "from": [1]}, {"text": "Bake it for 12 minutes.", "from": [2]}]
+            self.assertFalse(self.check(bad, level), level)
+            self.assertIn("Never invent an amount", TASKS[level])
 
 
 if __name__ == "__main__":

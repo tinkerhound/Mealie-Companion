@@ -20,7 +20,6 @@ from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRej
 from ..config import Config
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
-from ..people import APPROVE, DELETE_TAGS
 from ..state import stop_writes, write_lock, writes_stopped
 from ..store import Busy, SnapshotStore, utc_now
 from ..tag_cleanup import approve_deletes, reject_deletes
@@ -29,19 +28,14 @@ from ..tagging import (NothingToAdd, Picks, TagsOutdated, TagsRefused, TagSugges
                        apply_suggestion as apply_tags, make_picks, queue_new_names, reject_suggestion as reject_tags,
                        remember_auto_names, save_suggestion)
 from ..tagsettings import TagSettingsError, load
-from ..waiting import DELETE_TAG, NEW_TAG, STEPS, TAGS, Item, TagQueue, list_waiting
-from ..writer import EditedMeanwhile, VerifyError
+from ..waiting import DELETE_TAG, NEW_TAG, STEPS, TAGS, Item, TagQueue, kinds_for, list_waiting
+from ..writer import EditedMeanwhile, LeftAlone, VerifyError, refuse_left_alone
 
 SHOWN = 20  # how many at first, and how many more each time
 LOCK_WAIT = 15  # seconds; a page should not hang while Companion writes a recipe
 # kind: (the filter, one, several)
 KINDS = {STEPS: ("Steps", "step suggestion", "step suggestions"), TAGS: ("Tags", "tag suggestion", "tag suggestions"),
          NEW_TAG: ("New names", "new name", "new names"), DELETE_TAG: ("Unused tags", "unused tag", "unused tags")}
-
-
-def kinds_for(can: frozenset[str]) -> tuple[str, ...]:
-    """The kinds someone with these permissions decides about; the others are not shown to them."""
-    return tuple(k for k in KINDS if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
 
 
 class CantDo(Exception):
@@ -168,6 +162,8 @@ def _changing(config: Config) -> Iterator[None]:
         stop_writes(config.data_dir, str(exc), utc_now())
         raise CantDo(f"Something went wrong: {exc}. Companion has stopped changing recipes. Check the recipe in Mealie; "
                      "Undo on the History page puts it back.", stop=True) from None
+    except LeftAlone as exc:
+        raise CantDo(f"Nothing was changed: {exc}. Take the tag off in Mealie first, or press Reject.") from None
     except EditedMeanwhile:
         raise CantDo("Someone edited the recipe in Mealie at the same moment, so nothing was changed.",
                      outdated=True) from None
@@ -192,15 +188,18 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
     with _changing(config):
         saved = _look_up(data_dir, item_id, seen)
         name = saved.get("name") or saved.get("slug")
+        if kind in (STEPS, TAGS):
+            recipe = client.get_recipe(saved["recipeId"])
+            refuse_left_alone(client, recipe)  # first: putting the tag on also looks like "edited since"
         if kind == STEPS:
-            result = apply_steps(client, SnapshotStore(data_dir), SuggestionStore(data_dir),
-                                 client.get_recipe(saved["recipeId"]), dry_run=dry, ai_tag=config.ai_tag)
+            result = apply_steps(client, SnapshotStore(data_dir), SuggestionStore(data_dir), recipe, dry_run=dry,
+                                 ai_tag=config.ai_tag)
             return _said(dry, f"{name} has the new steps.",
                          f"{name} would get {len(result.body['recipeInstructions'])} new steps.")
         if kind == TAGS:
             if chosen is not None and not chosen:
                 raise CantDo("Nothing was changed: every tag was switched off. Switch on at least one, or press Reject.")
-            settings, recipe = load(data_dir), client.get_recipe(saved["recipeId"])
+            settings = load(data_dir)
             _, picks = apply_tags(client, SnapshotStore(data_dir), TagSuggestionStore(data_dir), recipe, dry_run=dry,
                                   ai_tag=config.ai_tag, settings=settings, only=chosen)
             if not dry:
@@ -239,7 +238,7 @@ def _delete(config: Config, client: MealieClient, ids: list[str]) -> dict:
                      "under Tags, Options.", stop=True)
     if not settings.cleanup_allowed:
         raise CantDo("Nothing was deleted: first check how the AI sorted your tags, under Tags, Existing tags.", stop=True)
-    r = approve_deletes(client, config.data_dir, settings, ids, own_tags=(config.ai_tag, config.review_tag),
+    r = approve_deletes(client, config.data_dir, settings, ids, own_tags=config.own_tags,
                         dry_run=config.dry_run, by="web")
     names = ", ".join(r.deleted)
     lines = [f"{label}: {'; '.join(found)}" for label, found in (
@@ -290,11 +289,15 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
             raise CantDo("The recipe is not in Mealie any more. Press Reject to take this off the list.") from None
         raise
     try:
+        refuse_left_alone(client, recipe)
+    except LeftAlone as exc:
+        raise CantDo(f"The AI was not asked: {exc}. Take the tag off in Mealie first, or press Reject.") from None
+    try:
         if kind == STEPS:
-            suggest(ai, store, recipe)
+            suggest(ai, store, recipe, level=config.cleanup_level)
         else:
             settings, queue = load(data_dir), TagQueue(data_dir)
-            picks, model = make_picks(ai, recipe, settings, own_tags=(config.ai_tag, config.review_tag),
+            picks, model = make_picks(ai, recipe, settings, own_tags=config.own_tags,
                                       auto_left=queue.auto_left(settings.new_names_per_day))
             queue_new_names(queue, recipe, picks)
             save_suggestion(store, recipe, picks, model)

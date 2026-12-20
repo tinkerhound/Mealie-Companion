@@ -35,7 +35,7 @@ APPROVED_GROUP_NAME = "approved"  # tag_names.APPROVED_GROUP
 
 
 def client_for(config: Config) -> MealieClient:
-    return MealieClient(config.mealie_url, config.token)
+    return MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
 
 
 def settings_for(config: Config, *, dry_run: bool | None = None, parser: str | None = None) -> ParseSettings:
@@ -407,7 +407,7 @@ def suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
     recipe = client.get_recipe(slug)
     print(f"Asking the AI about {recipe['name']!r} (this can take a minute)...", file=out)
     try:
-        s = suggest(ai, SuggestionStore(config.data_dir), recipe)
+        s = suggest(ai, SuggestionStore(config.data_dir), recipe, level=config.cleanup_level)
     except NoChange as exc:
         print(f"{exc}. Nothing to suggest.", file=out)
         return OK
@@ -525,7 +525,7 @@ def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path |
             continue
         print(f"  {recipe['name']}...", file=out)
         try:
-            s = make_suggestion(ai, recipe)
+            s = make_suggestion(ai, recipe, level=config.cleanup_level)
             result, body = "passed the checks", describe(s.data)
             counts["passed"] += 1
         except SuggestionRejected as exc:
@@ -597,7 +597,7 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
           "(this can take a minute)...", file=out)
     try:
         cat_result = sort_categories(ai, categories, recipes, settings)
-        result = sort_tags(ai, tags, recipes, settings, own_tags=(config.ai_tag, config.review_tag))
+        result = sort_tags(ai, tags, recipes, settings, own_tags=config.own_tags)
     except AiUnavailable as exc:
         print(f"Not now: {exc}", file=out)
         return ERROR
@@ -653,7 +653,7 @@ def tags_suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
     queue = TagQueue(config.data_dir)
     print(f"Asking the AI about {recipe['name']!r} (this can take a minute)...", file=out)
     try:
-        picks, model = make_picks(ai, recipe, settings, own_tags=(config.ai_tag, config.review_tag),
+        picks, model = make_picks(ai, recipe, settings, own_tags=config.own_tags,
                                   auto_left=queue.auto_left(settings.new_names_per_day))
     except AiUnavailable as exc:
         print(f"Not now: {exc}", file=out)
@@ -709,7 +709,7 @@ def eval_tags(config: Config, file: Path | None, out: TextIO, *, report_path: Pa
             return ERROR
         if len(found) > len(wanted):
             print(f"Only the newest {len(wanted)} of {len(found)} recipes; give a list file to choose others.", file=out)
-    own = (config.ai_tag, config.review_tag)
+    own = config.own_tags
     own_keys = {name_key(n) for n in own if n}
     tidy = config.tag_cleanup != "off" and settings.cleanup_allowed
     counts: collections.Counter = collections.Counter()
@@ -963,7 +963,7 @@ def tags_tidy_cmd(config: Config, slug: str | None, apply: bool, out: TextIO,
         print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
         return REFUSED
     client = client or client_for(config)
-    own = (config.ai_tag, config.review_tag)
+    own = config.own_tags
     summaries = [client.get_recipe(slug)] if slug else list(client.iter_recipes())
     counts = collections.Counter()
     after: dict[str, dict] = {}  # recipe id -> its tags and categories once tidied
@@ -1067,7 +1067,7 @@ def tags_delete_cmd(config: Config, ids: list[str] | None, out: TextIO, client: 
     client = client or client_for(config)
     try:
         with write_lock(config.data_dir, timeout=LOCK_WAIT):
-            r = approve_deletes(client, config.data_dir, settings, ids, own_tags=(config.ai_tag, config.review_tag),
+            r = approve_deletes(client, config.data_dir, settings, ids, own_tags=config.own_tags,
                                 dry_run=config.dry_run)
     except Busy as exc:
         print(f"Refused: {exc}. Try again in a minute.", file=out)
@@ -1079,3 +1079,66 @@ def tags_delete_cmd(config: Config, ids: list[str] | None, out: TextIO, client: 
         if items:
             print(f"{label}: " + "; ".join(items), file=out)
     return ERROR if r.failed else OK
+
+
+# --- backup -----------------------------------------------------------------------------------------
+
+
+def _mealie_group(config: Config) -> str:
+    try:
+        client = MealieClient(config.mealie_url, config.token, timeout=5, retries=0)  # not worth waiting for
+        return str(client.current_user().get("groupId") or "")
+    except HttpError:
+        return ""  # only used to notice a backup from another Mealie
+
+
+def backup_cmd(config: Config, out: TextIO) -> int:
+    from . import backup
+    try:
+        data = backup.make(config.data_dir, config, mealie_group=_mealie_group(config))
+        path = backup.save_here(config.data_dir, data, "companion-backup", utc_now())
+    except Exception as exc:
+        if isinstance(exc, Busy):
+            raise
+        print(f"No backup was made: {exc}", file=out)
+        return ERROR
+    print(f"Saved: {path}\nNot in it: the Mealie token, NOTIFY_URL, the AI key and people's own message addresses. "
+          "It does have the names of people.", file=out)
+    return OK
+
+
+def restore_cmd(config: Config, file: Path, only: list[str] | None, apply: bool, out: TextIO) -> int:
+    from . import backup
+    try:
+        with open(file, "rb") as f:
+            data = backup.read(f.read(backup.MAX_BYTES + 1))
+        group = _mealie_group(config)
+        plan = backup.plan(config.data_dir, config, data, mealie_group=group)
+    except (backup.BadBackup, OSError) as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    print(f"Backup made {plan.made_at[:16]} with Companion {plan.version}", file=out)
+    if plan.other_mealie:
+        print("  ! It comes from another Mealie: its people are probably not yours (leave them out with --only)", file=out)
+    if plan.dry_run_off:
+        print("  ! The dry run goes off with these settings", file=out)
+    for note in plan.notes:
+        print(f"  {note}", file=out)
+    parts = [p for p in backup.PARTS if not only or p in only]
+    for part in parts:
+        for line in plan.problems.get(part, []):
+            print(f"  {backup.NAMES[part]}, can't be restored: {line}", file=out)
+        if part in plan.lines:
+            print(f"{backup.NAMES[part]}:", file=out)
+            for line in plan.lines[part]:
+                print(f"  {line}", file=out)
+    todo = {p for p in parts if p in plan.lines}
+    if not todo:
+        print("Nothing to restore.", file=out)
+        return OK
+    if not apply:
+        print("\nNothing is changed yet. Restore it with the same command and --apply", file=out)
+        return OK
+    before = backup.restore(config.data_dir, plan, todo, mealie_group=group)
+    print(f"\nRestored. How it was before: {before}", file=out)
+    return OK

@@ -60,6 +60,28 @@ folder. From then on it reads only those files:
   Secrets already in `secrets.yml` are kept.
 - `companion config` shows the settings in use, secrets hidden.
 
+### Leave a recipe alone
+Set `LEAVE_ALONE_TAG` (Settings, Running) to the name of a tag, for example `Hands off`, and put that tag on a recipe
+in Mealie. Companion then never changes it: no parsing, no tags, no clearer steps, also not when someone presses
+Approve or runs a command. Only Undo still works. Take the tag off and the recipe counts as any other again. Empty
+(the default) = no such tag.
+
+### Backup
+**Settings, Backup** (Mealie admins only) downloads one file with the settings, the tag list, people and groups, and
+everyone's choices for their own messages. Restoring first shows what would change; you choose which parts you want
+back. How it was before is saved in `backups/` in the data folder.
+
+- **Not in it**, so nobody can use the file to get in: the Mealie token, `NOTIFY_URL`, the AI key and people's
+  message addresses. It does have the names of people, so keep it to yourself.
+- Recipes, the history and the undo data are not in it either. To keep those, copy the whole data folder.
+- On a new server: connect to Mealie first, then restore. The Mealie address is never restored. If the backup has
+  another AI server, the AI key is removed: a key is only sent to the server it was entered for.
+```bash
+docker exec mealie-companion companion backup                        # saves the file in /data/backups
+docker exec mealie-companion companion restore <file>                # shows what would change
+docker exec mealie-companion companion restore <file> --apply        # does it (--only settings: just that part)
+```
+
 ## Web page (beta)
 `http://<your server>:9926` shows whether Companion, Mealie and the AI are fine, what is waiting
 for you and the latest changes. **Waiting**, **History**, **Tags**, **Settings** and **People** have their own
@@ -170,6 +192,15 @@ it; `show` lists the ones waiting for you. Without it, use `suggest` by hand.
 A suggestion is thrown away if it invents or changes an amount, time or temperature, drops
 an ingredient, makes a food-safety claim, or can't keep step titles, ingredient links and
 timers.
+
+**How much may change** (`CLEANUP_LEVEL`): `light` = only the wording, every step stays in its place; `normal` (the
+default) = also the order, and joining or splitting where that clearly helps; `thorough` = split long steps and join
+short ones wherever it reads better. The checks are the same for all three.
+
+**Without asking** (`CLEANUP_AUTO`, off by default, only an admin can switch it on): new steps go on the recipe at once, but
+only if there is nothing to check: no warning, and the AI says it added nothing. The others still wait for you.
+The checks catch wrong amounts, times and temperatures, not every odd sentence, so try it with your AI first. Each one can
+be undone, and "Recipe done" messages tell you about them.
 ```bash
 docker exec mealie-companion companion suggest <recipe-slug>   # ask; shows old and new steps
 docker exec mealie-companion companion show                    # list waiting suggestions
@@ -380,6 +411,12 @@ command (changes from before this was stored say nothing). Filter by kind, or fi
   because you can't take an undo back.
 - If someone edited the recipe in Mealie since, it asks once more and says what would be lost.
 - Undo is real, also in a dry run and while Companion has stopped changing recipes: it is the way back.
+- **Undo is possible for 30 days** (`UNDO_DAYS`, Settings, Running; 0 = forever). After that the old version of the
+  recipe is thrown away, but the change stays in the history. Count on 25 to 75 MB for 1000 recipes; the page says how
+  much it is now and warns above 180 days. While writing is stopped, nothing is thrown away.
+- **Companion** in the filters shows changes to the settings, the tag list and people, with who made them. People only
+  see what they may change themselves; changes to people, messages and the web page are for admins. Secrets are never
+  in it. Settings changed by hand in the file show too; changes by hand in `tags.yml` don't.
 
 Or use the commands, which do the same:
 ```bash
@@ -430,7 +467,30 @@ default) or one per recipe (`per-recipe`). `NOTIFY_SUMMARY=true` sends a daily s
 sets; UTC if it is unset). On ntfy, errors are urgent, warnings and review normal, activity
 and the summary low priority.
 
-Check that messages arrive (sends one test message, changes nothing):
+### Messages for each person
+Everyone with access to Companion can also get messages on their own phone: open the menu under
+your name and choose **My notifications**. "Set up ntfy for me" makes a secret name for the free
+[ntfy](https://ntfy.sh) app; Discord, Telegram, Pushover, Pushbullet, Prowl, Slack and Google Chat
+work too. Each person chooses what to hear about, all recipes or only their own, one message per
+check or per recipe, quiet hours and a daily summary.
+
+- People only hear about things they may do in Companion. Someone who can't approve tags gets no
+  messages about tags. Taking a permission away counts at once.
+- When something is wrong, whoever can fix it gets the details. Everyone else gets one plain
+  sentence, with the advice to tell the admin.
+- These messages have nothing to do with `NOTIFY_URL`: that stays the address for the whole
+  household, and only admins can change it.
+- Companion's server sends the messages, so people who are not admins can't use just any address.
+  Add your own servers with `NOTIFY_SERVERS`, for example `ntfy.example.com, 192.168.1.20:8080`
+  (without a port: only the normal ones, 80 and 443), or a whole type of
+  [Apprise](https://github.com/caronc/apprise) service such as `matrix://`.
+- `NOTIFY_PEOPLE=false` switches this off for everyone. On the People page, an admin sees who gets
+  messages and can remove an address, but never sees the address itself.
+- Addresses are kept in `my-notifications.json` in the data folder, readable only by Companion.
+- Someone who is removed from Mealie can't sign in any more, but also take them off the list under
+  People: that stops their messages.
+
+Check that messages to `NOTIFY_URL` arrive (sends one test message, changes nothing):
 ```bash
 docker exec mealie-companion companion test-notify
 ```

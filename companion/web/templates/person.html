@@ -37,6 +37,11 @@
 <div class="save"><span class="soft sm" data-unsaved role="status"></span>{% if who.own %}<button class="b" name="do" value="same">Same as the group again</button>{% endif %}<button class="b p" name="do" value="save">Save</button></div>
 </form>
 {% endif %}
+{% if messages %}
+<form class="card row" method="post" action="{{ here }}">{{ parts.token() }}
+<div class="grow"><div class="strong">Own messages</div><div class="soft sm">{{ who.name }} {% if not messages.on %}has an address on {{ messages.service }}, and is taking a break from messages.{% else %}gets messages on {{ messages.service }}.{% if messages.trouble %} The last one could not be sent: {{ messages.trouble }}.{% elif messages.last %} The last one: {{ messages.last }}.{% endif %}{% endif %}</div></div>
+<button class="b" name="do" value="no-messages">Remove their address</button></form>
+{% endif %}
 <form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="seen" value="{{ who.seen }}"><div class="row end"><button class="b" name="do" value="forget">Take off the list</button></div></form>
 {% endif %}
 {% endblock %}

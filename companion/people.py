@@ -85,6 +85,11 @@ class People:
             raw = {}
         except (OSError, ValueError) as exc:
             raise PeopleDamaged(f"{USERS_FILE} can't be read ({type(exc).__name__})") from None
+        return self.checked(raw)
+
+    @staticmethod
+    def checked(raw: Mapping[str, Any]) -> dict[str, Any]:
+        """What is in the file, or in a backup of it, in the shape of ``load``. Raises PeopleDamaged."""
         try:
             groups = {str(gid): {"name": str(g["name"]), "can": sorted(with_see(g.get("can") or ()))}
                       for gid, g in raw.get("groups", STARTERS).items()}
@@ -101,6 +106,18 @@ class People:
             return {"groups": groups, "people": people, "newPeople": start if start in groups else NO_ACCESS}
         except (AttributeError, KeyError, TypeError) as exc:
             raise PeopleDamaged(f"{USERS_FILE} does not look as expected ({type(exc).__name__})") from None
+
+    @staticmethod
+    def merged(now: Mapping[str, Any], backup: Mapping[str, Any]) -> dict[str, Any]:
+        """``now`` with the groups and people of a backup put back. Who came after the backup stays, without
+        access if their group is not in it. Being an admin comes from Mealie, so that stays too."""
+        people = {}
+        for uid, p in now["people"].items():
+            people[uid] = p if p["group"] in backup["groups"] else {**p, "group": NO_ACCESS, "own": {}}
+        for uid, p in backup["people"].items():
+            old = now["people"].get(uid)
+            people[uid] = {**old, "group": p["group"], "own": p["own"], "new": p["new"]} if old else {**p, "admin": False}
+        return {"groups": backup["groups"], "people": people, "newPeople": backup["newPeople"]}
 
     @staticmethod
     def can(data: Mapping[str, Any], person: Mapping[str, Any]) -> frozenset[str]:
@@ -135,6 +152,14 @@ class People:
             data = self.load()
             yield data
             write_json(self.path, data)
+
+    def replace(self, new: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Everything as in ``new`` (see ``merged``); someone who came in between stays. Returns (before, after)."""
+        with self._change() as data:
+            before = {**data}
+            after = self.merged(data, new)
+            data.update(after)
+        return before, after
 
     def signed_in(self, user_id: str, name: str, username: str, admin: bool, now: datetime | None = None) -> bool:
         """Remember who signed in; True for someone new. They start in the group the admin chose."""
@@ -219,6 +244,44 @@ class People:
             raise PeopleChanged("Not saved: this group was changed somewhere else in the meantime. This is how it is "
                                 "now. Make your change again.")
         return data["groups"][group]
+
+
+def describe_changes(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
+    """What differs between two versions of ``load``, in words, for the history. Not who signed in when."""
+    def words(can: Iterable[str]) -> str:
+        return ", ".join(PERMISSIONS[p][0] for p in PERMISSIONS if p in can) or "nothing"
+
+    def group(data: Mapping[str, Any], gid: str) -> str:
+        return data["groups"][gid]["name"]
+
+    out = []
+    for gid in {**old["groups"], **new["groups"]}:
+        a, b = old["groups"].get(gid), new["groups"].get(gid)
+        if a is None:
+            out.append(f"Group {b['name']} added: {words(b['can'])}")
+        elif b is None:
+            out.append(f"Group {a['name']} deleted")
+        else:
+            if a["name"] != b["name"]:
+                out.append(f"Group {a['name']} is now called {b['name']}")
+            if a["can"] != b["can"]:
+                out.append(f"Group {b['name']}: {words(a['can'])} → {words(b['can'])}")
+    for uid in {**old["people"], **new["people"]}:
+        a, b = old["people"].get(uid), new["people"].get(uid)
+        if a is None:
+            out.append(f"{b['name']} added, in {group(new, b['group'])}")
+        elif b is None:
+            out.append(f"{a['name']} taken off the list")
+        else:
+            was, now = People.can(old, a), People.can(new, b)
+            if a["group"] != b["group"]:
+                out.append(f"{b['name']}: {group(old, a['group'])} → {group(new, b['group'])}")
+            if a["own"] != b["own"]:  # else the group says it all
+                out.append(f"{b['name']} may now do: {words(now)}" if was != now else
+                           f"{b['name']}: own rights changed")
+    if old["newPeople"] != new["newPeople"]:
+        out.append(f"New people start in {group(new, new['newPeople'])} (was {group(old, old['newPeople'])})")
+    return out
 
 
 def is_waiting(data: Mapping[str, Any], person: Mapping[str, Any]) -> bool:

@@ -55,7 +55,7 @@ class NotifyError(Exception):
 
 
 class Notifier(Protocol):
-    def send(self, title: str, message: str, level: str) -> None: ...
+    def send(self, title: str, message: str, level: str, link: str = "") -> None: ...
 
 
 class _HttpNotifier:
@@ -100,9 +100,10 @@ class NtfyNotifier(_HttpNotifier):
         self.secrets = [s for s in (topic, token, parts.username, parts.password) if s]
         super().__init__(f"{'https' if https else 'http'}://{server}", "/", headers, timeout)
 
-    def send(self, title: str, message: str, level: str) -> None:
+    def send(self, title: str, message: str, level: str, link: str = "") -> None:
         self._post({"topic": self.topic, "title": title, "message": message,
-                    "priority": NTFY_PRIORITY.get(level, 3), "tags": NTFY_TAGS.get(level, [])})
+                    "priority": NTFY_PRIORITY.get(level, 3), "tags": NTFY_TAGS.get(level, []),
+                    **({"click": link} if link else {})})  # where a tap on the message goes
 
 
 class WebhookNotifier(_HttpNotifier):
@@ -113,9 +114,9 @@ class WebhookNotifier(_HttpNotifier):
                         if s and len(s) >= 4]
         super().__init__(f"{parts.scheme}://{parts.netloc}", path, {}, timeout)
 
-    def send(self, title: str, message: str, level: str) -> None:
+    def send(self, title: str, message: str, level: str, link: str = "") -> None:
         self._post({"title": title, "message": message, "level": level, "service": "mealie-companion",
-                    "version": __version__})
+                    "version": __version__, **({"link": link} if link else {})})
 
 
 class AppriseNotifier:
@@ -131,20 +132,20 @@ class AppriseNotifier:
             raise ValueError("Apprise does not accept this NOTIFY_URL (check its format)")
         self.secrets: list[str] = []
 
-    def send(self, title: str, message: str, level: str) -> None:
-        if not self._apprise.notify(title=title, body=message):
+    def send(self, title: str, message: str, level: str, link: str = "") -> None:
+        if not self._apprise.notify(title=title, body=f"{message}\n{link}" if link else message):
             raise NotifyError("Apprise could not deliver it (see Apprise's message above)")
 
 
-def make_notifier(url: str):
+def make_notifier(url: str, timeout: float = 15):
     """None when no URL is set. Raises ValueError for a URL that cannot work."""
     if not url:
         return None
     scheme = urlsplit(url).scheme.lower()
     if scheme in ("ntfy", "ntfys"):
-        return NtfyNotifier(url)
+        return NtfyNotifier(url, timeout)
     if scheme in ("http", "https"):
-        return WebhookNotifier(url)
+        return WebhookNotifier(url, timeout)
     if not scheme:
         raise ValueError("NOTIFY_URL must start with a scheme such as ntfys://, https:// or discord://")
     return AppriseNotifier(url)

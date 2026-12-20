@@ -19,10 +19,11 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterable
 
 from . import actor
-from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, read_json, utc_now
+from .log import get_logger
+from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, read_json, trimmed, utc_now
 
 ACTIVITY_FILE = "activity.jsonl"
 MAX_BYTES = 2_000_000  # then activity.jsonl becomes activity.1.jsonl (one old file kept)
@@ -35,9 +36,19 @@ NAME_REJECTED = "name-rejected"
 DELETE_APPROVED = "delete-approved"
 DELETE_REJECTED = "delete-rejected"
 TAGS_SORTED = "tags-sorted"
+# Changes to Companion itself. Each has "lines" (what changed, in words, never a secret) and "need": who may
+# read it on the web page (a permission, or ADMIN).
 SETTINGS_CHANGED = "settings-changed"
+TAG_LIST_CHANGED = "tag-list-changed"
+PEOPLE_CHANGED = "people-changed"
+RESTORED = "restored"
+OWN_KINDS = {SETTINGS_CHANGED: "Settings changed", TAG_LIST_CHANGED: "Tag list changed", PEOPLE_CHANGED: "People changed",
+             RESTORED: "Backup restored"}
+ADMIN = "admin"
 KINDS = (TAG_CREATED, TAG_DELETED, NAME_APPROVED, NAME_REJECTED, DELETE_APPROVED, DELETE_REJECTED,
-         TAGS_SORTED, SETTINGS_CHANGED)
+         TAGS_SORTED, *OWN_KINDS)
+MAX_LINES, MAX_LINE = 40, 300
+log = get_logger("history")
 BY = (actor.SERVICE, actor.COMMAND, actor.WEB)  # who did it; for a person on the web page also "who" (the name)
 
 
@@ -65,7 +76,8 @@ class ActivityLog:
             os.close(fd)
         return entry
 
-    def recent(self, limit: int = 100, kind: str | None = None) -> list[dict]:
+    def recent(self, limit: int = 100, kind: str | None = None,
+               want: Callable[[dict], bool] | None = None) -> list[dict]:
         """Newest first. A damaged line is skipped, not fatal."""
         out: list[dict] = []
         for path in (self.path, self.folder / ACTIVITY_FILE.replace(".jsonl", ".1.jsonl")):
@@ -78,11 +90,33 @@ class ActivityLog:
                     entry = json.loads(raw)
                 except ValueError:
                     continue
-                if kind is None or entry.get("kind") == kind:
+                if not isinstance(entry, dict):
+                    continue
+                if (kind is None or entry.get("kind") == kind) and (want is None or want(entry)):
                     out.append(entry)
                     if len(out) >= limit:
                         return out
         return out
+
+
+def note_change(data_dir: Path, kind: str, lines: Iterable[str], *, need: str, **detail: Any) -> None:
+    """Remember a change to Companion itself, with who did it. That this works is never a condition for the
+    change: a full disk is only logged."""
+    lines = [line if len(line) <= MAX_LINE else line[:MAX_LINE - 1] + "…" for line in lines]
+    if not lines:
+        return
+    if len(lines) > MAX_LINES:
+        lines = lines[:MAX_LINES - 1] + [f"and {len(lines) - MAX_LINES + 1} more"]
+    try:
+        ActivityLog(data_dir).add(kind, by=actor.current().by, lines=lines, need=need, **detail)
+    except OSError as exc:
+        log.warning("The history could not be written (%s)", type(exc).__name__)
+
+
+def may_read(entry: dict, can: Iterable[str], admin: bool) -> bool:
+    """May this person see this event on the web page? What says nothing about it is for everyone."""
+    need = entry.get("need")
+    return admin or not need or need in can
 
 
 @dataclass(frozen=True)
@@ -131,7 +165,7 @@ def recipe_changes(data_dir: Path, limit: int | None = 100) -> list[Change]:
         for path, snap in reversed(history):
             next_ = False
             if not marked and snap.get("feature") != "undo" and snap.get("status") == WRITTEN:
-                next_ = marked = True
+                next_, marked = not trimmed(snap), True
             rows.append(_change(path, snap, next_))
         changes += rows
     changes.sort(key=lambda c: c.at, reverse=True)
@@ -199,6 +233,8 @@ def undoable(data_dir: Path, recipe_id: str) -> set[str]:
         for path, snap in reversed(SnapshotStore(data_dir).history(recipe_id)):
             if snap.get("feature") == "undo":
                 continue
+            if trimmed(snap):
+                break  # and everything before it too
             if snap.get("status") == WRITTEN or (snap.get("status") == PENDING and snap.get("markerValue")):
                 out.add(f"{recipe_id}/{path.name}")
                 if snap["status"] == WRITTEN:
@@ -272,7 +308,11 @@ def by_words(by: str, who: str = "") -> str:
     return {actor.SERVICE: "by Companion", actor.COMMAND: "with a command", actor.WEB: "on the web page"}.get(by, "")
 
 
-def describe_event(e: dict) -> str:
+def describe_event(e: dict, *, lines: bool = True) -> str:
+    """One line. ``lines`` False: without the list of what changed (the web page shows that below it)."""
+    if e.get("kind") in OWN_KINDS:
+        words = OWN_KINDS[e["kind"]] + (" by hand, in the file" if e.get("byHand") else "")
+        return words + (f": {'; '.join(map(str, e.get('lines') or []))}" if lines else "")
     kind, item = e.get("kind", ""), f"{e.get('nameKind') or 'tag'} {e.get('name', '')}"
     if kind == TAG_CREATED:
         return f"Created the {item}" + (f" for {e['recipe']}" if e.get("recipe") else "")

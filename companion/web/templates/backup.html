@@ -1,0 +1,33 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if plan %}
+<form class="card tint" method="post" action="{{ url_for('backup_page') }}">{{ parts.token() }}<input type="hidden" name="seen" value="{{ seen }}">
+<h2>Restore this backup?</h2>
+<p class="soft">Made {{ made }} with Companion {{ plan.version }}. Nothing is changed yet. This is what would change:</p>
+{% if plan.other_mealie %}<p role="alert"><span class="pill bad">Check</span> This backup comes from another Mealie. People are known by their number in Mealie, so its people are probably not yours.</p>{% endif %}
+{% if plan.dry_run_off %}<p role="alert"><span class="pill bad">Check</span> The dry run goes off with these settings: Companion then really changes recipes in Mealie.</p>{% endif %}
+{% for text in plan.notes %}<p class="sm">{{ text }}</p>{% endfor %}
+{% for p in rows %}
+{% if p.problems %}<div class="f"><div class="t"><span class="strong">{{ p.name }}</span><p class="error">This part can't be restored.{% for text in p.problems %}<br>{{ text }}{% endfor %}</p></div></div>
+{% else %}<div class="f"><div class="t"><label for="part-{{ p.id }}">{{ p.name }}</label><div class="soft sm" id="part-{{ p.id }}-what">{% for line in p.lines %}<div>{{ line }}</div>{% endfor %}</div></div>
+<div class="c"><input class="sw" type="checkbox" role="switch" id="part-{{ p.id }}" name="part" value="{{ p.id }}" aria-describedby="part-{{ p.id }}-what"{% if p.on %} checked{% endif %}></div></div>{% endif %}
+{% else %}<p class="strong">Nothing would change: everything is already as in this backup.</p>{% endfor %}
+<div class="row end"><button class="b" name="do" value="cancel">{{ 'Cancel' if plan.lines else 'Close' }}</button>{% if plan.lines %}<button class="b p" name="do" value="restore">Restore</button>{% endif %}</div>
+</form>
+{% else %}
+<div class="card">
+<h2>Make a backup</h2>
+<p>One file with the settings, the tag list, people and groups, and everyone's choices for their own messages.</p>
+<p class="soft sm">Not in it, so nobody can use the file to get in: the Mealie token, the AI key and the addresses for messages. Recipes, the history and what can be undone are not in it either. It does have the names of people, so keep it to yourself.</p>
+<div class="row end"><a class="b p" href="{{ url_for('backup_file') }}" download>Download</a></div>
+</div>
+<form class="card" method="post" action="{{ url_for('backup_page') }}" enctype="multipart/form-data">{{ parts.token() }}
+<h2>Restore a backup</h2>
+<p>You first see what would change, and choose what you want back.</p>
+<p><input type="file" name="file" accept=".json,application/json" aria-label="Backup file" required></p>
+<div class="row end"><button class="b" name="do" value="look">Look at it</button></div>
+</form>
+{% endif %}
+{% endblock %}

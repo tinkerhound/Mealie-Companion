@@ -583,6 +583,40 @@ def parse(data: Any, path: Path = Path(TAGS_FILE)) -> TagSettings:
     return settings
 
 
+def describe_changes(old: TagSettings, new: TagSettings) -> list[str]:
+    """What differs, in words, for the history."""
+    a, b, out = old.to_data(), new.to_data(), []
+    labels = {"categories": "Categories", "tags": "Tags", "keep": "Keep", "merge": "Merge", "remove": "Remove",
+              "never": "Never use", "separate": "Keep apart", "one_of": "Only one of", "meanings": "Meanings",
+              "category_merge": "Merge categories", "category_to_tag": "Categories that become tags",
+              "category_remove": "Remove categories", "ask_first": "Ask first", "by_hand": "Only by hand",
+              **{o.key: o.label for o in OPTIONS}}
+
+    def items(value: Any) -> dict[str, Any]:
+        """name -> what belongs to it, for a list or a dictionary."""
+        if isinstance(value, dict):
+            return dict(value)
+        return {" / ".join(x) if isinstance(x, (list, tuple)) else str(x): None for x in value}
+
+    def shown(value: Any) -> str:
+        return {True: "on", False: "off"}.get(value, str(value)) if isinstance(value, bool) else str(value)
+
+    for key in a:
+        if a[key] == b[key] or key == "version":
+            continue
+        label = labels.get(key, key)
+        if not isinstance(a[key], (list, dict)):
+            out.append(f"{label}: {shown(a[key])} → {shown(b[key])}")
+            continue
+        was, now = ((items([n for names in side[key].values() for n in names]) if key == "tags" else items(side[key]))
+                    for side in (a, b))
+        parts = [f"+ {n}" + (f" → {v}" if v and key != "meanings" else "") for n, v in now.items() if n not in was]
+        parts += [f"− {n}" for n in was if n not in now]
+        parts += [f"{n} changed" if key == "meanings" else f"{n} → {v}" for n, v in now.items() if n in was and was[n] != v]
+        out.append(f"{label}: {', '.join(parts) or 'other order or groups'}")
+    return out
+
+
 def _upgrade(settings: TagSettings) -> TagSettings:
     """Add the default names, meanings and 'separate' groups that came after the file's version,
     skipping names the owner already has anywhere (on the list, merged, removed, never).

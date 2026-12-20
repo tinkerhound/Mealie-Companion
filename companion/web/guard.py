@@ -229,6 +229,7 @@ class Session:
     checked: float
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     note: dict | None = None  # what their last click did: shown once, on the next page
+    backup: dict | None = field(default=None, repr=False)  # a file they sent, while they look at what it would change
 
 
 class Sessions:

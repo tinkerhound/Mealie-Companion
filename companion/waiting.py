@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Iterable
 
 from .cleanup_feature import SuggestionStore
+from .people import APPROVE, DELETE_TAGS
 from .store import file_lock, read_json, utc_now, write_json
 from .tagsettings import name_key
 
@@ -201,6 +202,11 @@ def list_waiting(data_dir: Path) -> list[Item]:
                           detail=d.get("reason", ""), since=d.get("at", ""), target=d["name"]))
     items.sort(key=lambda i: i.since)
     return items
+
+
+def kinds_for(can: Iterable[str]) -> tuple[str, ...]:
+    """The kinds someone with these permissions decides about; the others are not shown to them."""
+    return tuple(k for k in (STEPS, TAGS, NEW_TAG, DELETE_TAG) if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
 
 
 def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, TAGS, NEW_TAG, DELETE_TAG)) -> int:

@@ -47,6 +47,8 @@ class WebTest(unittest.TestCase):
         self.fake.add_person("robin", PASSWORD)
         self.fake.add_person("companion", "bot-password", user=self.fake.user)
         self.clock = Clock()
+        waits = mock.patch("companion.httpclient.pause")  # no real waiting between two tries
+        waits.start(), self.addCleanup(waits.stop)
         self.logs = io.StringIO()
         import logging
         handler = logging.StreamHandler(self.logs)

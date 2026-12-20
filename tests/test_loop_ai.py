@@ -8,10 +8,14 @@ from datetime import timedelta
 from pathlib import Path
 
 from companion.ai import AiClient
+from companion import tagging
+from companion.cleanup_feature import SuggestionStore, apply_suggestion, suggest
 from companion.config import Config
 from companion.health import read_status
 from companion.loop import Companion
 from companion.mealie import MealieClient
+from companion.store import SnapshotStore
+from companion.writer import undo
 from tests.fake_ai import FakeAI
 from tests.fake_mealie import TOKEN, FakeMealie
 from tests.test_loop import Clock, Recorder
@@ -25,6 +29,12 @@ GOOD = {"steps": [{"text": "Grease the pan.", "from": [3]},
         "additions": []}
 WAIT_TITLE = "Mealie Companion: recipes wait for the AI"
 BACK_TITLE = "Mealie Companion: AI is back"
+
+
+class Ticking(Clock):
+    def __call__(self):
+        self.advance(0.001)
+        return super().__call__()
 
 
 class AiStageTest(unittest.TestCase):
@@ -270,6 +280,86 @@ class AiStageTest(unittest.TestCase):
         self.assertEqual(len(self.state()["aiCatchUp"]), 1)
         self.later(comp, 60)
         self.assertEqual(self.notes.sent, [])
+
+
+    # --- CLEANUP_AUTO: without asking, when there is nothing to check -----------------------
+
+    def applied(self, reply, **changes):
+        comp = self.companion(cleanup_auto=True, **changes)
+        recipe = self.new_recipe(comp)
+        self.ai.replies.append(json.dumps(reply))
+        comp.cycle()
+        return comp, self.fake.recipes[recipe["slug"]]
+
+    def test_steps_are_put_on_and_can_be_undone(self):
+        self.clock = Ticking()  # the parsing and the new steps are two changes, one after the other
+        comp, recipe = self.applied(GOOD, notify_level="activity")
+        self.assertEqual([s["text"] for s in recipe["recipeInstructions"]], [s["text"] for s in GOOD["steps"]])
+        self.assertEqual(self.suggestion_files(), [])
+        self.assertEqual((comp.totals["stepsApplied"], comp.totals["suggestions"]), (1, 0))
+        self.assertTrue(any("Clearer steps put on Butter Cake" in m for _, m, _ in self.notes.sent))
+        comp.cycle(), comp.cycle()
+        self.assertEqual(self.chats(), 1)  # its own change is no reason to ask again
+        undo(comp.client, comp.store, recipe["slug"])
+        self.assertEqual([s["text"] for s in self.fake.recipes[recipe["slug"]]["recipeInstructions"]], STEPS)
+        comp.cycle(), comp.cycle()
+        self.assertEqual((self.chats(), self.suggestion_files()), (1, []))  # undone stays undone
+
+    def test_a_tag_suggestion_and_steps_do_not_spoil_each_other(self):
+        easy = self.fake.add_tag("Easy")
+        client = MealieClient(self.fake.url, TOKEN, timeout=2, retries=0, sleep=lambda s: None)
+        for first in ("steps", "tags"):
+            with self.subTest(first):
+                slug = self.fake.add_recipe(f"Cake {first}", ["1 cup butter"], steps=STEPS)["slug"]
+                recipe, snaps = client.get_recipe(slug), SnapshotStore(self.data)
+                steps, tags = SuggestionStore(self.data), tagging.TagSuggestionStore(self.data)
+                self.ai.replies.append(json.dumps(GOOD))
+                suggest(AiClient(self.ai.url, "m", timeout=2), steps, recipe)
+                tagging.save_suggestion(tags, recipe, tagging.Picks(tags=[easy["name"]]), "m")
+                order = [lambda: apply_suggestion(client, snaps, steps, client.get_recipe(slug), ai_tag="AI enhanced"),
+                         lambda: tagging.apply_suggestion(client, snaps, tags, client.get_recipe(slug), ai_tag="AI enhanced")]
+                for do in order if first == "steps" else order[::-1]:
+                    do()
+                after = client.get_recipe(slug)
+                self.assertEqual({t["name"] for t in after["tags"]}, {"Easy", "AI enhanced"})
+                self.assertEqual(len(after["recipeInstructions"]), 3)
+                self.assertEqual(after["recipeInstructions"][0]["text"], "Grease the pan.")
+
+    def test_something_to_check_waits(self):
+        for what in ("addition", "warning"):
+            with self.subTest(what):
+                reply = json.loads(json.dumps(GOOD))
+                if what == "addition":
+                    reply["additions"] = ["a bowl"]
+                else:
+                    reply["steps"][1]["text"] = "Mix 1 cup butter and the sugar until creamy."
+                comp, recipe = self.applied(reply)
+                self.assertEqual([s["text"] for s in recipe["recipeInstructions"]], STEPS)
+                self.assertEqual(len(self.suggestion_files()), 1)
+                self.doCleanups(), self.setUp()
+
+    def test_nothing_is_applied_in_a_dry_run_or_when_switched_off(self):
+        for changes in ({"dry_run": True}, {"cleanup_auto": False}):
+            with self.subTest(changes):
+                comp = self.companion(**{"cleanup_auto": True, **changes})
+                recipe = self.new_recipe(comp)
+                self.ai.replies.append(json.dumps(GOOD))
+                comp.cycle()
+                self.assertEqual([s["text"] for s in self.fake.recipes[recipe["slug"]]["recipeInstructions"]], STEPS)
+                self.assertEqual(len(self.suggestion_files()), 1)
+                self.doCleanups(), self.setUp()
+
+    def test_the_level_decides_what_the_ai_is_asked(self):
+        for level, words in (("light", "only the wording"), ("normal", "in a sensible order"), ("thorough", "split a long step")):
+            with self.subTest(level):
+                comp = self.companion(cleanup_level=level)
+                self.new_recipe(comp)
+                self.ai.replies.append(json.dumps(GOOD))
+                comp.cycle()
+                self.assertIn(words, self.ai.requests[-1]["body"]["messages"][0]["content"])
+                # GOOD moves a step, which is too much for "light"
+                self.assertEqual(len(self.suggestion_files()), 0 if level == "light" else 1)
+                self.doCleanups(), self.setUp()
 
 
 if __name__ == "__main__":

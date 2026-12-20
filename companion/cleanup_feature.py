@@ -53,6 +53,39 @@ Rewrite the steps so they are clear, plain English, in a sensible order:
 - If the steps are already clear and in order, return them unchanged."""
 
 
+def _swap(text: str, *pairs: tuple[str, str]) -> str:
+    for old, new in pairs:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+# What the AI is asked for each CLEANUP_LEVEL. "normal" is TASK as it always was.
+TASKS = {
+    "normal": TASK,
+    "light": _swap(
+        TASK,
+        ("Rewrite the steps so they are clear, plain English, in a sensible order:",
+         "Improve only the wording of each step, so it is clear, plain English:"),
+        ("""- Put preparation where it is needed: something done "first" or needed by an earlier step
+  moves earlier.
+""", """- Change as little as you can. A sentence that is already clear stays exactly as it is.
+"""),
+        ("""so on). The one exception: "Preheat the oven to ..." when the recipe already gives the
+  oven temperature. Never invent""", """so on). Never invent"""),
+        ("- Keep the same number of steps unless merging or splitting clearly helps.",
+         "- Give back exactly the same steps in the same order: never move, join or split one."),
+        ("""it comes from. Every
+  original step number must appear at least once.""", """it comes from: step 1
+  comes from [1], step 2 from [2], and so on.""")),
+    "thorough": _swap(
+        TASK,
+        ("- Keep the same number of steps unless merging or splitting clearly helps.",
+         """- Make the steps easy to follow while cooking: split a long step that holds several things
+  to do into separate steps, and join very short steps that belong together.""")),
+}
+
+
 class CleanupRefused(Exception):
     """Nothing to do, or the action is not allowed right now. Nothing changed."""
 
@@ -173,14 +206,15 @@ class Suggestion:
     path: Path | None = None
 
 
-def make_suggestion(ai: AiClient, recipe: dict, *, now: Callable[[], datetime] = utc_now) -> Suggestion:
+def make_suggestion(ai: AiClient, recipe: dict, *, level: str = "normal",
+                    now: Callable[[], datetime] = utc_now) -> Suggestion:
     """Ask the AI and check the answer. Raises SuggestionRejected, AiBadReply or AiUnavailable."""
     steps = recipe.get("recipeInstructions") or []
     if not steps:
         raise CleanupRefused(f"{recipe.get('name')!r} has no steps to clean up")
-    reply = ai.ask(TASK, request_data(recipe), SUGGESTION_SCHEMA, schema_name="recipe_steps",
+    reply = ai.ask(TASKS[level], request_data(recipe), SUGGESTION_SCHEMA, schema_name="recipe_steps",
                    max_tokens=MAX_REPLY_TOKENS)
-    check = check_suggestion(steps, recipe.get("recipeIngredient") or [], reply.data)
+    check = check_suggestion(steps, recipe.get("recipeIngredient") or [], reply.data, level=level)
     data = {
         "recipeId": recipe["id"],
         "slug": recipe["slug"],
@@ -188,6 +222,7 @@ def make_suggestion(ai: AiClient, recipe: dict, *, now: Callable[[], datetime] =
         "basedOnUpdatedAt": recipe["updatedAt"],
         "createdAt": now().isoformat(),
         "model": reply.model,
+        "level": level,
         "oldSteps": [{"title": s.get("title") or "", "text": s.get("text") or ""} for s in steps],
         "reply": reply.data,
         "problems": check.problems,
@@ -204,11 +239,11 @@ def make_suggestion(ai: AiClient, recipe: dict, *, now: Callable[[], datetime] =
     return Suggestion(recipe, check, data)
 
 
-def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *,
+def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *, level: str = "normal",
             now: Callable[[], datetime] = utc_now) -> Suggestion:
     """Make, check and save a suggestion. A failed one is logged, not saved."""
     try:
-        s = make_suggestion(ai, recipe, now=now)
+        s = make_suggestion(ai, recipe, level=level, now=now)
     except SuggestionRejected as exc:
         suggestions.log({"recipeId": recipe["id"], "slug": recipe["slug"], "name": recipe.get("name"),
                          "basedOnUpdatedAt": recipe["updatedAt"], **exc.data, "problems": exc.problems},
@@ -224,8 +259,14 @@ def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *,
     return s
 
 
+def nothing_to_check(saved: dict) -> bool:
+    """May this one be applied without asking (CLEANUP_AUTO)? Only if the page would show no warning
+    and the AI says it added nothing."""
+    return not (saved.get("problems") or saved.get("warnings") or saved.get("additions"))
+
+
 def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: SuggestionStore, recipe: dict, *,
-                     dry_run: bool = False, ai_tag: str = "",
+                     dry_run: bool = False, ai_tag: str = "", unasked: bool = False,
                      now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Write a saved suggestion. Refuses if the recipe changed since it was made.
 
@@ -252,10 +293,14 @@ def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: Su
             tag = {"id": None, "name": ai_tag, "slug": None}
         changes["tags"] = with_tag(recipe.get("tags") or [], tag)
     result = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=dry_run,
-                          note={"suggestionModel": saved.get("model"), "additions": saved.get("additions")}, now=now)
+                          note={"suggestionModel": saved.get("model"), "additions": saved.get("additions"),
+                                **({"unasked": True} if unasked else {})}, now=now)
     if not dry_run:
         suggestions.log(saved, "applied", now())
         suggestions.remove(recipe["id"])
+        from .tagging import TagSuggestionStore  # it imports this file
+        # AI_TAG went on with the steps: a tag suggestion that waits for this recipe still fits.
+        TagSuggestionStore(suggestions.root.parent).moved(recipe, result.recipe)
         log.info("Applied the suggestion to %r", recipe.get("name"))
     return result
 

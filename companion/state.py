@@ -315,6 +315,8 @@ class State:
         if n:
             counts = self.data["summary"].setdefault("counts", {})
             counts[what] = counts.get(what, 0) + n
+            total = self.data["summary"].setdefault("total", {})  # never starts again: each person counts from their own last summary
+            total[what] = total.get(what, 0) + n
             self._dirty = True
 
     def summary_sent(self, day: str, *, reset: bool) -> None:

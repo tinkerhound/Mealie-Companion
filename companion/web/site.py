@@ -10,16 +10,18 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
-from .. import actor, settings as files
+from .. import actor, backup, people, settings as files
 from ..ai import AiBadReply, AiClient, AiUnavailable
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
+from ..history import ADMIN, PEOPLE_CHANGED, TAG_LIST_CHANGED, note_change
 from ..httpclient import AUTH, FORBIDDEN, HttpError, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT
 from ..log import add_secrets, get_logger
 from ..mealie import MealieClient, sign_in
+from ..my_notify import (SIGNIN, Changed, Courier, MySettings, Note, check_address, new_topic, tidy_address, topic_of)
 from ..notify import notify_policy
 from ..options import BY_KEY, check, default
 from ..people import People, PeopleDamaged, PeopleError
-from ..store import Busy, read_json, utc_now, write_json
+from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
@@ -36,6 +38,7 @@ SETUP_MINUTES = 60
 SETUP_TRIES, SETUP_WAIT = 5, 15 * 60
 TRY_RECIPES = 10  # "Try it": how many of the newest recipes
 STILL_BUSY = "Companion is still busy with something else you started on these pages. Try again when it is done."
+TESTS, TESTS_WAIT = 5, 10 * 60  # test messages one person may send in that many seconds
 ALERT_EVERY = 3600  # at most one message an hour about wrong passwords
 
 
@@ -61,6 +64,8 @@ class Site:
         self.tz, self.now, self.clock = tz, now, clock
         self.sessions = Sessions(clock)
         self.people = People(self.data_dir)
+        self.messages = Courier(self.data_dir, now=now, tz=tz)  # everyone's own messages
+        self._tests: dict[str, list[float]] = {}  # person -> when they sent a test
         self.forms = FormTokens()
         self.limit = TryLimit(clock)
         self.jobs = Jobs()
@@ -75,7 +80,7 @@ class Site:
         self._save_lock = threading.Lock()
         self._config: Config | None = None
         self._version: Any = None
-        self._next_alert = 0.0
+        self._next_alert = self._next_people_alert = 0.0
 
     # --- settings -------------------------------------------------------------------------
 
@@ -146,6 +151,8 @@ class Site:
                 if after != before:
                     tagsettings.save(self.data_dir, after)
                     log.info("Tags saved on the web page%s", self._by())
+                    note_change(self.data_dir, TAG_LIST_CHANGED, tagsettings.describe_changes(before, after),
+                                need=people.TAGS)
         except Busy:
             raise Refused("Companion is busy. Try again in a minute.", 503) from None
         except OSError as exc:
@@ -156,7 +163,7 @@ class Site:
         """Ask the AI in the background; the page shows how far it is."""
         if not config.ai_on:
             raise Refused("This needs the AI. Set it up under Settings, AI.", 409)
-        ai, client = self.make_ai(config), MealieClient(config.mealie_url, config.token)
+        ai, client = self.make_ai(config), MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
 
         def run(job: Job) -> Any:
             try:
@@ -183,7 +190,7 @@ class Site:
 
         def work(job: Job, ai: AiClient, client: MealieClient) -> dict:
             tags, categories, recipes = client.list_tags(), client.list_categories(), list(client.iter_recipes())
-            own = (config.ai_tag, config.review_tag)
+            own = config.own_tags
             by_category = tag_sorting.sort_categories(ai, categories, recipes, settings)
             by_tag = tag_sorting.sort_tags(ai, tags, recipes, settings, own_tags=own)
             try:
@@ -197,7 +204,7 @@ class Site:
     def try_tag(self, config: Config, tag: Mapping[str, str], new: bool) -> None:
         """Which of the newest recipes would get this own tag? Asks exactly as for a new recipe.
         Saves nothing and changes nothing in Mealie."""
-        own = (config.ai_tag, config.review_tag)
+        own = config.own_tags
         if tag["mode"] == tags_page.HAND:
             raise Refused("There is nothing to try: the AI never uses a tag that is only by hand.")
         settings = tags_page.with_own(self.tags()[0], tag, new=new, reserved=own)
@@ -240,7 +247,7 @@ class Site:
             if do == "reject":
                 note = waiting_page.reject(config, item_id, seen)
             else:
-                client = MealieClient(config.mealie_url, config.token)
+                client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
                 note = waiting_page.approve(config, client, item_id, seen, chosen)
         except waiting_page.CantDo as exc:
             if exc.outdated:
@@ -272,7 +279,7 @@ class Site:
         if not items or now != seen:
             raise Refused("Nothing was changed: the list is different now from what you saw. Please look again.", 409)
         marked = [(i.id, waiting_page.mark(waiting_page.saved_item(self.data_dir, i.id) or {})) for i in items]
-        client = MealieClient(config.mealie_url, config.token)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
 
         def work(job: Job) -> dict:
             job.total = len(marked)
@@ -295,7 +302,7 @@ class Site:
     def undo(self, config: Config, change_id: str, force: bool) -> dict:
         """Undo one change. Returns what to tell the person. Raises history_page.NeedsForce."""
         try:
-            note = history_page.undo_change(config, MealieClient(config.mealie_url, config.token), change_id, force=force)
+            note = history_page.undo_change(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), change_id, force=force)
         except waiting_page.CantDo as exc:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
@@ -318,7 +325,9 @@ class Site:
     def change_people(self, what: str, change: Callable[[People], Any]) -> Any:
         """Change users.json. Raises PeopleError (a mistake, or someone else was first) or Refused."""
         try:
+            before = self.people.load()
             result = change(self.people)
+            note_change(self.data_dir, PEOPLE_CHANGED, people.describe_changes(before, self.people.load()), need=ADMIN)
         except PeopleDamaged as exc:
             log.error("%s. Nothing was saved", exc)
             raise Refused("The file users.json is damaged, so nothing was saved. The log says more.", 500) from None
@@ -329,6 +338,119 @@ class Site:
             raise Refused("Companion can't write to its data folder. The log says why.", 500) from None
         log.info("People: %s%s", what, self._by())
         return result
+
+    def undo_size(self) -> int:
+        try:
+            return SnapshotStore(self.data_dir).size()
+        except OSError:
+            return 0  # only for a line of text
+
+    # --- backup ---------------------------------------------------------------------------------------
+
+    def _whole(self, config: Config, work: Callable[[str], Any]) -> Any:
+        """Something that reads or writes every file at once: what can go wrong, in words."""
+        try:
+            return work(self.connection(config).get("groupId") or "")
+        except (TagSettingsError, PeopleDamaged, ValueError) as exc:
+            log.error("Backup: a file can't be read: %s", exc if isinstance(exc, (TagSettingsError, PeopleDamaged)) else type(exc).__name__)
+            raise Refused("One of Companion's own files is damaged, so this can't be done. The log says which.", 500) from None
+        except ConfigError as exc:
+            raise Refused("Not restored: " + "; ".join(exc.problems)) from None
+        except Busy:
+            raise Refused("Companion is busy. Try again in a minute.", 503) from None
+        except OSError as exc:
+            log.error("Backup: %s", exc)
+            raise Refused("Companion can't read or write its data folder. The log says why.", 500) from None
+
+    def make_backup(self, config: Config) -> tuple[str, str]:
+        """(a name for the file, what is in it)."""
+        data = self._whole(config, lambda group: backup.make(self.data_dir, config, mealie_group=group, now=self.now()))
+        log.info("Backup downloaded on the web page%s", self._by())
+        return backup.file_name(self.now()), backup.as_file(data)
+
+    def plan_restore(self, config: Config, data: Mapping[str, Any], address_ok: Callable[[str], bool]) -> tuple[backup.Plan, str]:
+        """(what restoring would do now, what stands for that)."""
+        plan = self._whole(config, lambda group: backup.plan(self.data_dir, config, data, mealie_group=group, address_ok=address_ok))
+        return plan, people.mark(plan.lines, plan.problems, plan.notes)
+
+    def restore(self, config: Config, plan: backup.Plan, parts: set[str]) -> str:
+        """Returns where it is kept how things were before."""
+        with self._save_lock:
+            before = self._whole(config, lambda group: backup.restore(self.data_dir, plan, parts, mealie_group=group, now=self.now))
+        log.info("Backup restored on the web page%s: %s", self._by(), ", ".join(sorted(parts)))
+        return f"{backup.FOLDER}/{before.name}"
+
+    # --- everyone's own messages ------------------------------------------------------------------
+
+    def mine(self, user_id: str, *, strict: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
+        """(what this person chose, how sending goes). A damaged file: Refused, or nothing if not ``strict``."""
+        try:
+            return self.messages.settings.of(user_id), self.messages.state_of(user_id)
+        except (OSError, ValueError) as exc:
+            log.error("my-notifications.json can't be read: %s", type(exc).__name__)
+            if not strict:
+                return {}, {}
+            raise Refused("The file with everyone's messages (my-notifications.json) is damaged, so this page can't show "
+                          "yours. Please tell your household admin.", 500) from None
+
+    def _save_mine(self, save: Callable[[MySettings], Any]) -> Any:
+        try:
+            return save(self.messages.settings)
+        except Changed:
+            raise Refused("Not saved: this was changed somewhere else in the meantime. This is how it is now. Make your "
+                          "change again.", 409) from None
+        except Busy:
+            raise Refused("Companion is busy. Try again in a minute.", 503) from None
+        except (OSError, ValueError) as exc:
+            log.error("Cannot save my-notifications.json: %s", type(exc).__name__)
+            raise Refused("Companion can't save this right now. The log says why.", 500) from None
+
+    def save_mine(self, person: Session, changes: Mapping[str, Any], seen: str) -> None:
+        self._save_mine(lambda s: s.save(person.user_id, changes, seen))
+        if "url" in changes:  # what waited was meant for the old address
+            self._save_mine(lambda _: self.messages.fresh_start(person.user_id))
+        log.info("Own messages changed%s%s", self._by(), " (address)" if "url" in changes else "")
+
+    def my_address(self, config: Config, person: Session, typed: str, seen: str) -> None:
+        url = tidy_address(typed)
+        try:
+            check_address(url, person.admin, config.notify_servers)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+        try:
+            self.messages.open(url)
+        except ValueError:  # its own words are about NOTIFY_URL
+            raise Refused("That address can't be used. Check how it is written.") from None
+        self.save_mine(person, {"url": url, "on": True}, seen)
+
+    def my_topic(self, config: Config, person: Session, seen: str) -> str:
+        topic = new_topic()
+        self.my_address(config, person, f"ntfys://ntfy.sh/{topic}", seen)
+        return topic
+
+    def show_topic(self, person: Session) -> str:
+        topic = topic_of(self.mine(person.user_id)[0]["url"])
+        if not topic:
+            raise Refused("You don't use ntfy.sh.", 409)
+        return topic
+
+    def test_mine(self, config: Config, person: Session) -> str:
+        """Send a test now. "" if it went out, else why not."""
+        url = self.mine(person.user_id)[0]["url"]
+        if not url:
+            raise Refused("Set up an address first.", 409)
+        with self._lock:
+            times = [t for t in self._tests.get(person.user_id, []) if self.clock() - t < TESTS_WAIT]
+            if len(times) >= TESTS:
+                raise Refused(f"That is enough tests for now. Try again in {_in_words(TESTS_WAIT - (self.clock() - times[0]))}.", 429)
+            self._tests[person.user_id] = [*times, self.clock()]
+        return self.messages.test(url, person.admin, config)
+
+    def no_messages(self, user_id: str) -> None:
+        """An admin removes someone's address, or takes them off the list."""
+        self._save_mine(lambda s: s.forget(user_id))
+        self._save_mine(lambda _: self.messages.fresh_start(user_id))
+        log.info("Someone's own messages removed%s", self._by())
 
     def _remember_person(self, user: Mapping[str, Any]) -> None:
         """For the People page. Signing in goes on if this can't be saved; a new person then has no access."""
@@ -475,8 +597,18 @@ class Site:
     def _alert(self, address: str, left: float) -> None:
         """Tell the owner, at most once an hour, without making the visitor wait for it."""
         config = self._config
+        if config is None:
+            return
         with self._lock:
-            if config is None or not config.notify_url or self.clock() < self._next_alert:
+            people = self.clock() >= self._next_people_alert
+            if people:
+                self._next_people_alert = self.clock() + ALERT_EVERY
+        if people:
+            self.messages.tell(config, Note(SIGNIN, "Too many wrong passwords on the web page, the last one from "
+                                            f"{address}. New tries wait {_in_words(left)}.", title="wrong passwords",
+                                            level="warning"))
+        with self._lock:
+            if not config.notify_url or self.clock() < self._next_alert:
                 return
             if not notify_policy(config)("signin"):
                 return

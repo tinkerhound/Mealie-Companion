@@ -13,7 +13,7 @@ from companion.web.app import NEEDS, OPEN
 from tests import test_web_history as history_tests
 from tests.test_web import WebTest, load_saved
 
-ADMIN_PAGES = ("/connect", "/people", "/people/groups", "/people/person/x", "/settings/web-page", "/settings/notifications")
+ADMIN_PAGES = ("/connect", "/backup", "/backup/file", "/people", "/people/groups", "/people/person/x", "/settings/web-page", "/settings/notifications")
 
 
 class PeopleWeb(WebTest):
@@ -60,7 +60,7 @@ class PermissionTests(PeopleWeb):
         """A new page is for admins only until someone lists it in NEEDS."""
         self.start()
         admin_only = {r.endpoint for r in self.app.url_map.iter_rules()} - OPEN - set(NEEDS)
-        self.assertEqual(admin_only, {"connect", "people", "person", "people_groups"})
+        self.assertEqual(admin_only, {"connect", "people", "person", "people_groups", "backup_page", "backup_file"})
 
     def test_pages_per_permission(self):
         self.start()
@@ -79,6 +79,23 @@ class PermissionTests(PeopleWeb):
             for path in ADMIN_PAGES:
                 self.assertEqual(self.robin.get(path).status_code, 403, (permission, path))
             self.assertEqual(self.robin.get("/nothing-here").status_code, 404)
+
+    def test_only_an_admin_lets_the_ai_work_without_asking(self):
+        b = self.start(AI_BASE_URL="http://127.0.0.1:1/v1", AI_MODEL="m", CLEANUP="true", CLEANUP_AUTO="true")
+        self.allow(SETTINGS)
+        self.assertIn('name="CLEANUP_AUTO"', b.get("/settings/clean-up").text)
+        self.assertNotIn('name="CLEANUP_AUTO"', self.robin.get("/settings/clean-up").text)
+        form = {"CLEANUP": "true", "CLEANUP_LEVEL": "light"}
+
+        def seen():
+            return {"seen": self.form(b.get("/settings/clean-up").text, "CLEANUP_LEVEL")["seen"][0]}
+        r = self.robin.post("/settings/clean-up", {**form, **seen()})  # not in the form: it stays on
+        self.assertEqual(r.status_code, 303, r.text)
+        saved = load_saved(self.data)
+        self.assertEqual((saved.cleanup_level, saved.cleanup_auto), ("light", True))
+        self.assertEqual(b.post("/settings/clean-up", {**form, **seen()}).status_code, 303)
+        self.robin.post("/settings/clean-up", {**form, **seen(), "CLEANUP_AUTO": "true"})
+        self.assertFalse(load_saved(self.data).cleanup_auto)
 
     def test_all_permissions_still_make_no_admin(self):
         b = self.start(NOTIFY_URL="ntfy://h/topic-123")

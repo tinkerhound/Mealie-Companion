@@ -12,22 +12,22 @@ from typing import Any, Callable
 
 from ..cleanup_feature import ingredient_line
 from ..config import Config
-from ..history import (FEATURE_WORDS, STATUS_WORDS, ActivityLog, Change, browse, by_words, change_and_snapshot,
+from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, by_words, change_and_snapshot,
                        describe_event, undoable, when)
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
 from ..report import describe_line
 from ..state import stop_writes, write_lock, writes_stopped
-from ..store import FAILED, PENDING, UNDONE, Busy, SnapshotStore, utc_now
+from ..store import FAILED, PENDING, UNDONE, Busy, SnapshotStore, trimmed, utc_now
 from ..tag_cleanup import deleted_names
 from ..writer import EditedMeanwhile, EditedSince, NotTheLatest, UndoRefused, VerifyError, undo
 from .waiting_page import LOCK_WAIT, SHOWN, CantDo
 
-OTHER = "other"
+OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and people
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup",)),
-    "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OTHER: ("Other", ())}
+    "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Companion", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
 # what an undo puts back, in this order
 PARTS = {"recipeIngredient": "ingredients", "recipeInstructions": "steps", "recipeCategory": "categories", "tags": "tags"}
@@ -61,8 +61,9 @@ def change_row(c: Change, link: Callable[[str], str], undo_ids: set[str]) -> dic
 
 
 def event_row(e: dict) -> dict[str, Any]:
-    return {"id": "", "title": describe_event(e), "what": "", "added": (), "removed": (), "link": "", "state": "",
-            "undo": False, "by": by_words(str(e.get("by") or ""), str(e.get("who") or ""))}
+    return {"id": "", "title": describe_event(e, lines=False), "what": "", "lines": e.get("lines") or [], "added": (), "removed": (), "link": "", "state": "",
+            "undo": False,
+            "by": "" if e.get("byHand") else by_words(str(e.get("by") or ""), str(e.get("who") or ""))}
 
 
 def newest_first(rows: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
@@ -77,13 +78,14 @@ def undo_ids(data_dir: Path, changes: list[Change]) -> set[str]:
 
 
 def build(data_dir: Path, *, kind: str, find: str, shown: int, at: Callable[[str], str],
-          link: Callable[[str], str], may_undo: bool = True) -> dict[str, Any]:
-    """Everything the template needs. One more than ``shown`` is looked for, to know if there is more."""
-    changes = [] if kind == OTHER else browse(data_dir, features=FILTERS[kind][1], find=find, limit=shown + 1)
+          link: Callable[[str], str], may_undo: bool = True, sees: Callable[[dict], bool] = lambda e: True) -> dict[str, Any]:
+    """Everything the template needs. One more than ``shown`` is looked for, to know if there is more.
+    ``sees``: whether this person may read an event."""
+    changes = [] if kind in (OTHER, OWN) else browse(data_dir, features=FILTERS[kind][1], find=find, limit=shown + 1)
     events = []
-    if kind in ("", OTHER):
-        events = ActivityLog(data_dir).recent(limit=100_000 if find else shown + 1)
-        events = [e for e in events if isinstance(e, dict) and _event_has(e, find)][:shown + 1]
+    if kind in ("", OTHER, OWN):
+        events = ActivityLog(data_dir).recent(limit=shown + 1, want=lambda e: (
+            (not kind or (e.get("kind") in OWN_KINDS) == (kind == OWN)) and sees(e) and _event_has(e, find)))
     buttons = undo_ids(data_dir, [c for c, _ in changes]) if may_undo else set()
     rows = newest_first([(c.at, {**change_row(c, link, buttons), "parts": before_after(c, snap)}) for c, snap in changes]
                         + [(e.get("at", ""), event_row(e)) for e in events])
@@ -132,6 +134,9 @@ def _look_up(data_dir: Path, change_id: str) -> tuple[Change, dict]:
         raise CantDo("That one was undone already.")
     if change.status == FAILED or change.feature == "undo":
         raise CantDo("There is nothing to undo there.")
+    if trimmed(snap):
+        raise CantDo("That is too long ago: what is needed to undo it was thrown away. How long it is kept is under "
+                     "Settings, Running.")
     return change, snap
 
 

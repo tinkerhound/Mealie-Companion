@@ -110,6 +110,14 @@ def read_json(path: Path) -> Any:
         return json.load(f)
 
 
+TRIMMED = "trimmed"  # in a snapshot: when its undo data was thrown away (UNDO_DAYS)
+_NAMES = ("tags", "recipeCategory")  # kept by name, so the history still says what went on and off
+
+
+def trimmed(snap: dict) -> bool:
+    return bool(snap.get(TRIMMED))
+
+
 class SnapshotStore:
     def __init__(self, data_dir: Path):
         self.root = Path(data_dir) / "snapshots"
@@ -137,6 +145,33 @@ class SnapshotStore:
         data.update(changes)
         write_json(path, data)
         return data
+
+    def older_than(self, limit: datetime) -> list[Path]:
+        """Snapshots from before ``limit`` that still have their undo data, oldest first."""
+        stamp, out = limit.strftime("%Y%m%dT%H%M%S.%fZ"), []
+        for path in sorted(self.root.glob("*/*.json"), key=lambda p: p.name):
+            if path.name >= stamp:
+                break
+            try:
+                snap = read_json(path)
+            except (OSError, ValueError):  # damaged: not ours to throw away
+                continue
+            if isinstance(snap, dict) and not trimmed(snap):
+                out.append(path)
+        return out
+
+    def trim(self, path: Path, now: datetime) -> None:
+        """Throw the undo data away; what the history shows stays. Hold the write lock."""
+        snap = read_json(path)
+        for side in ("old", "sent"):
+            snap[side] = {k: [{"name": x.get("name")} for x in v or [] if isinstance(x, dict)]
+                          for k, v in (snap.get(side) or {}).items() if k in _NAMES}
+        snap[TRIMMED] = now.isoformat()
+        write_json(path, snap)
+
+    def size(self) -> int:
+        """Bytes of everything kept to undo changes."""
+        return sum(p.stat().st_size for p in self.root.glob("*/*.json"))
 
     def history(self, recipe_id: str) -> list[tuple[Path, dict]]:
         """All snapshots for a recipe, oldest first."""

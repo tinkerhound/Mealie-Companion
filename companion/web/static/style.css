@@ -44,13 +44,14 @@ main.app{margin-left:248px;padding:34px clamp(16px,4vw,44px) 40px}main.app>div{m
 .list{padding:4px 18px}.list>*{padding:12px 0;border-bottom:1px solid var(--line);margin:0}.list>:last-child{border:0}
 .error{background:var(--badbg);color:var(--bad);border-radius:13px;padding:10px 14px;margin:0 0 12px}.good{background:var(--okbg);color:var(--ok);border-radius:13px;padding:10px 14px;margin:0 0 12px}
 label{display:block;font-weight:500;margin:14px 0 4px}
-input:not([type=checkbox],[type=radio]){width:100%;min-height:44px;border:1px solid var(--soft);border-radius:13px;background:var(--solid);padding:0 12px;font-size:16px}
+input:not([type=checkbox],[type=radio]){width:100%;min-height:44px;border:1px solid var(--soft);border-radius:13px;background:var(--solid);padding:0 12px;font-size:16px}input[type=file]{padding:9px 12px}
 /* Grows with the text; where the browser can't, it is three lines high and scrolls. */
 textarea{display:block;width:100%;min-height:72px;max-height:320px;field-sizing:content;resize:vertical;border:1px solid var(--soft);border-radius:13px;background:var(--solid);padding:10px 12px;font-size:16px;line-height:1.5}textarea+p.sm{margin-top:8px}
 input::placeholder,textarea::placeholder{color:var(--soft);opacity:.75}input+p.sm{margin-top:8px}
 label.check{display:flex;gap:12px;align-items:flex-start;font-weight:400;margin:18px 0 0}label.check input{width:22px;height:22px;flex:none;margin:1px 0 0;accent-color:#c4500f}
 details{margin-top:16px}summary{color:var(--link);text-decoration:underline;min-height:44px;display:flex;align-items:center}
 code{background:var(--tint);border-radius:6px;padding:2px 6px;font-size:14px;white-space:nowrap}
+.name{display:inline-block;margin:6px 0;font-size:17px;white-space:normal;overflow-wrap:anywhere;user-select:all}
 .solo{max-width:430px;margin:0 auto;padding:6vh 16px 40px}.solo .card{padding:24px}.solo>img{width:96px;height:96px;display:block;margin:0 auto 14px}.solo h1{text-align:center;font-size:26px;margin-bottom:14px}.solo .b{width:100%;margin-top:16px}.solo form+form .b,.solo .b+.b{margin-top:10px}.mid{text-align:center}
 .card>h2{margin-top:0}.card>input[type=hidden]+.f{border-top:0;padding-top:0}
 /* One setting: the name and its help, beside the control when there is room. */

@@ -60,7 +60,8 @@ def sign_in(base_url: str, username: str, password: str, *, visitor: str = "", t
 
 class MealieClient:
     def __init__(self, base_url: str, token: str, *, timeout: float = 30, retries: int = 3,
-                 backoff: float = 2.0, sleep: Callable[[float], None] = time.sleep):
+                 backoff: float = 2.0, sleep: Callable[[float], None] | None = None, leave_alone: str = ""):
+        self.leave_alone = leave_alone  # LEAVE_ALONE_TAG: writer.apply_change refuses recipes with it
         self.http = JsonClient(base_url, {"Authorization": f"Bearer {token}"},
                                timeout=timeout, retries=retries, backoff=backoff, sleep=sleep)
 

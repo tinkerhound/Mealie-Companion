@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from .ai import AiClient
-from .cleanup_feature import ingredient_line
+from .cleanup_feature import SuggestionStore, ingredient_line
 from .diets import diet_problem
 from .history import TAG_CREATED, ActivityLog
 from .log import get_logger
@@ -568,6 +568,10 @@ def write_picks(client: MealieClient, store: SnapshotStore, recipe: dict, picks:
     changes["extras"] = with_marker(recipe.get("extras"), FEATURE, marker_value(summary, now()))
     result = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=dry_run,
                           note={"tagsModel": model, "createdNames": created}, now=now)
+    if not dry_run:  # only tags changed: what waits for this recipe, made for the version before, still fits
+        data_dir = store.root.parent
+        SuggestionStore(data_dir).moved(recipe["id"], recipe["updatedAt"], result.recipe["updatedAt"])
+        TagSuggestionStore(data_dir).moved(recipe, result.recipe)
     if created and not dry_run:
         log.info("Created in Mealie: %s", ", ".join(created))
     return result

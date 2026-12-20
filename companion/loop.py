@@ -40,21 +40,23 @@ from pathlib import Path
 from . import TESTED_MEALIE_VERSIONS, __version__
 from .catalog import Catalog, normalize
 from . import settings as settings_files
-from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved
+from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
 from .health import (ADDRESS, CYCLE_ERROR, HARD, SELF_TEST, SETTINGS, SOFT, STATE, TOKEN, UNREACHABLE, VERSION, WARNING,
                      WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
 from .ai import AiBadReply, AiClient, AiUnavailable
-from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, is_cleaned, suggest)
+from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, is_cleaned,
+                              nothing_to_check, suggest)
 from .lines import Rules
 from .report import review_reason
 from .log import add_secrets, get_logger
 from .mealie import MealieClient
+from .my_notify import (AI as AI_EVENT, FOODS, PROCESSED, REVIEW, SKIPPED, SUGGESTION, TAGS as TAGS_WAIT, UNUSED, Courier)
 from .notify import notify_policy
 from .parse_feature import DONE, ParseSettings, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
-from .writer import EditedMeanwhile, VerifyError
+from .writer import EditedMeanwhile, VerifyError, is_left_alone
 from . import tag_cleanup, tagging
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
@@ -66,6 +68,7 @@ MAX_FAILURES = 3  # attempts per recipe (at the same updatedAt) before it is ski
 SELF_TEST_EVERY = timedelta(hours=1)
 WRITE_LOCK_WAIT = 30  # seconds to wait for a command (process, undo) to finish
 SELF_TEST_LINE = "2 cups flour"
+FORGET_PER_CYCLE = 200  # old undo data to clear in one cycle
 AI_PER_CYCLE = 3  # AI replies take seconds to minutes; keep each cycle short
 AI_RETRY_EVERY = timedelta(minutes=10)  # while the AI is down, try it again this often
 AI_ALERT_AFTER = timedelta(minutes=30)  # alert once a recipe has waited this long
@@ -127,7 +130,7 @@ class Companion:
                  make_client=None):
         self.config = config
         self.client = client
-        self._make_client = make_client or (lambda c: MealieClient(c.mealie_url, c.token))
+        self._make_client = make_client or (lambda c: MealieClient(c.mealie_url, c.token, leave_alone=c.leave_alone_tag))
         self._settings_seen = settings_files.NO_FILES  # so the first cycle reads the files once more
         self.now = now
         self.stop = stop or threading.Event()
@@ -142,13 +145,14 @@ class Companion:
         self.last_cycle: dict = {}
         self.self_test: dict = {"ok": None, "at": None, "detail": "not run yet"}
         self._next_self_test: datetime | None = None
+        self._next_forget: datetime | None = None
         self._observed: dict[str, tuple[str, datetime]] = {}  # id -> (updatedAt, first seen)
         self._failures: dict[str, tuple[str, int]] = {}  # id -> (updatedAt, attempts)
         self._dry_seen: set[tuple[str, str]] = set()  # dry run: reported once, never saved
         self.user: dict | None = None
         self.mealie_version: str | None = None
         self.totals = {"updated": 0, "reviewTagged": 0, "nothingToDo": 0, "skipped": 0, "failed": 0,
-                       "suggestions": 0, "tagged": 0, "tagSuggestions": 0, "tidied": 0, "tagsDeleted": 0}
+                       "suggestions": 0, "stepsApplied": 0, "tagged": 0, "tagSuggestions": 0, "tidied": 0, "tagsDeleted": 0}
         self.ai = (ai or AiClient.from_config(config)) if (config.cleanup or config.ai_tags) else None
         self.suggestions = SuggestionStore(self.data_dir)
         self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
@@ -161,6 +165,10 @@ class Companion:
         self._ai_next_try: datetime | None = None
         self.tz = tz or container_tz()  # for NOTIFY_SUMMARY_TIME
         self._notes: list[tuple[str, str, str]] = []  # (event, recipe name, line), sent after the cycle
+        self.people = Courier(self.data_dir, now=self.now, tz=self.tz)  # messages to each person's own address
+        self._ai_trouble: Problem | None = None  # for people's own messages: recipes wait for the AI
+        self._unused_told: set[str] = set()
+        self._ai_known = False  # after a restart: does the AI answer? Not known until it did
 
         if not self.state.usable:
             self._raise(STATE, HARD, self.state.problem or "state file problem")
@@ -203,8 +211,18 @@ class Companion:
             self.state.save()
         except OSError as exc:
             log.error("Cannot save %s: %s", self.state.path, exc)
+        self._tell_people()
         self.write_status()
         return report
+
+    def _tell_people(self) -> None:
+        """Everyone's own messages. The admin's NOTIFY_URL has nothing to do with these."""
+        now, problems = self.now(), dict(self.problems)
+        if self._ai_trouble:
+            problems[AI_EVENT] = self._ai_trouble
+        due = {code for code, p in problems.items() if p.alertable(now, self.config.stale_seconds, self.last_good)}
+        total = self.state.summary.get("total") or {} if self.state.usable else {}
+        self.people.check(self.config, problems, due, set() if self._ai_known else {AI_EVENT}, total)
 
     # --- settings changed while running ------------------------------------------------
 
@@ -241,6 +259,7 @@ class Companion:
         changes = describe_changes(self.config, new)
         if changes:
             log.info("New settings in use: %s", "; ".join(changes))
+            note_settings_by_hand(self.config, new)
             self._use(new, notifier)
         self._clear(SETTINGS)
 
@@ -262,7 +281,8 @@ class Companion:
             self.ai = AiClient.from_config(new) if (new.cleanup or new.ai_tags) else None
             self.ai_down_since = self._ai_next_try = None  # try the new one at once
             self.ai_last_error = ""
-        self._next_tidy = None
+        self.client.leave_alone = new.leave_alone_tag
+        self._next_tidy = self._next_forget = None
         self._tidy_left_alone.clear()
 
     def _cycle(self, now: datetime, report: dict) -> bool:
@@ -284,7 +304,29 @@ class Companion:
         if self._ai_stage_on:
             self._ai_stage(now, report)
         self._tidy_stage(now)
+        self._forget_undo_data(now)
         return True
+
+    def _forget_undo_data(self, now: datetime) -> None:
+        """UNDO_DAYS: once a day, throw away what is needed to undo older changes. Not while writing is
+        stopped: then someone still has to look at what went wrong."""
+        if (not self.config.undo_days or WRITES_STOPPED in self.problems
+                or (self._next_forget is not None and now < self._next_forget)):
+            return
+        try:
+            old = self.store.older_than(now - timedelta(days=self.config.undo_days))
+            for path in old[:FORGET_PER_CYCLE]:
+                with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                    self.store.trim(path, now)
+        except (Busy, OSError, ValueError) as exc:
+            log.info("Old undo data is cleared later: %s", exc)
+            self._next_forget = now + timedelta(hours=1)
+            return
+        if old:
+            log.info("Cleared the undo data of %d change(s) older than %d days; they stay in the history",
+                     min(len(old), FORGET_PER_CYCLE), self.config.undo_days)
+        if len(old) <= FORGET_PER_CYCLE:
+            self._next_forget = now + timedelta(days=1)
 
     def _parse_stage(self, now: datetime, report: dict) -> None:
         candidates = self._list_candidates()
@@ -351,6 +393,9 @@ class Companion:
                 return True
             self._mealie_failed(exc)
             raise _Abort() from None
+        if is_left_alone(recipe, self.config.leave_alone_tag):
+            self.state.ai_finish(rid, recipe["updatedAt"])
+            return True
         if self.config.ai_tags:
             try:
                 recipe = self._tidy_one(recipe)
@@ -370,7 +415,7 @@ class Companion:
             self.state.ai_finish(rid, upd)
             return True
         try:
-            suggest(self.ai, self.suggestions, recipe, now=self.now)
+            made = suggest(self.ai, self.suggestions, recipe, level=self.config.cleanup_level, now=self.now)
         except AiUnavailable as exc:
             self._ai_failed(str(exc), now)
             return False
@@ -383,13 +428,50 @@ class Companion:
             self.state.ai_finish(rid, upd)
             return True
         else:
+            if self.config.cleanup_auto and nothing_to_check(made.data):
+                self._ai_answered(now)
+                after = self._apply_steps(recipe)
+                if after:
+                    self.state.ai_finish(rid, after["updatedAt"])
+                    return True
             self.totals["suggestions"] += 1
             self.state.count("suggestions")
             self._note("suggestion", name, f"Clean-up suggestion waiting: {name} (see it with: show {recipe['slug']})")
+            self._tell(SUGGESTION, recipe, f"Clearer steps for {name} wait for your OK.")
             log.info("Clean-up suggestion waiting for %r: see it with `show %s`", name, recipe["slug"])
         self._ai_answered(now)
         self.state.ai_finish(rid, upd)
         return True
+
+    def _apply_steps(self, recipe: dict) -> dict | None:
+        """CLEANUP_AUTO: write the suggestion that was just saved, without asking. The recipe after it, or
+        None if it was not written: the suggestion then waits for someone, like any other."""
+        name = recipe.get("name") or recipe["slug"]
+        if self.config.dry_run or WRITES_STOPPED in self.problems:
+            return None
+        try:
+            with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                result = apply_suggestion(self.client, self.store, self.suggestions, recipe,
+                                          ai_tag=self.config.ai_tag, unasked=True, now=self.now)
+        except (Busy, CleanupRefused, EditedMeanwhile) as exc:
+            log.info("The new steps for %r wait for your OK: %s", name, exc)
+            return None
+        except VerifyError as exc:
+            self.state.stop_writes(str(exc), self.now())
+            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            return None
+        except HttpError as exc:
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                self._mealie_failed(exc)
+                raise _Abort() from None
+            log.warning("New steps for %r: Mealie refused the edit (%s)", name, exc)
+            return None
+        self.totals["stepsApplied"] += 1
+        self.state.count("stepsApplied")
+        log.info("Clearer steps put on %r without asking (undo with: undo %s)", name, recipe["slug"])
+        self._note("processed", name, f"Clearer steps put on {name} (undo with: undo {recipe['slug']})")
+        self._tell(PROCESSED, recipe, f"{name} got clearer steps. You can undo that under History.")
+        return result.recipe
 
     def _tag_settings(self):
         """tags.yml, read for each recipe (edits count at the next check). None if it is broken."""
@@ -411,8 +493,8 @@ class Companion:
     # --- tag clean-up (no AI) -----------------------------------------------------------
 
     @property
-    def _own_tags(self) -> tuple[str, str]:
-        return (self.config.ai_tag, self.config.review_tag)
+    def _own_tags(self) -> tuple[str, str, str]:
+        return self.config.own_tags
 
     def _tidy_settings(self):
         """tags.yml if clean-up may write now, else None."""
@@ -477,7 +559,8 @@ class Companion:
         done = 0
         for s in recipes:
             rid, upd = s["id"], s["updatedAt"]
-            if (rid, upd) in self._tidy_left_alone or self._still_new(s):
+            if ((rid, upd) in self._tidy_left_alone or self._still_new(s)
+                    or is_left_alone(s, self.config.leave_alone_tag)):
                 continue
             if tag_cleanup.plan_recipe(s, settings, own_tags=self._own_tags).empty:
                 continue
@@ -540,6 +623,12 @@ class Companion:
                              "Mealie with: tags approve --deletes   or keep one with: tags reject <name>",
                              "tags", "review"):
             self.tag_queue.mark_told(new)
+        fresh = set(new) - self._unused_told  # a message to NOTIFY_URL that failed comes again, these don't
+        if fresh:
+            self._unused_told |= fresh
+            names = ", ".join(f"{new[i]['name']} ({new[i].get('kind', 'tag')})" for i in new if i in fresh)
+            self.people.note(UNUSED, f"On no recipe any more: {names}. Delete or keep them on the Waiting page.",
+                             title="unused tags", level="review")
 
     def _delete_tags(self, unused: list) -> None:
         deleted = []
@@ -558,6 +647,8 @@ class Companion:
             self.state.count("tagsDeleted", len(deleted))
             self.alerts.event("Mealie Companion: unused tags deleted",
                               f"Deleted from Mealie, on no recipe any more: {', '.join(deleted)}.", "tags", "review")
+            self.people.note(UNUSED, f"Deleted from Mealie, on no recipe any more: {', '.join(deleted)}.",
+                             title="unused tags deleted", level="review")
 
     # --- AI tags ------------------------------------------------------------------------
 
@@ -570,7 +661,7 @@ class Companion:
         settings = self._tag_settings()
         if settings is None:
             return recipe  # nothing tagged; the file problem shows in status and the log
-        own = (self.config.ai_tag, self.config.review_tag)
+        own = self.config.own_tags
         try:
             picks, model = tagging.make_picks(self.ai, recipe, settings, own_tags=own,
                                               auto_left=self.tag_queue.auto_left(settings.new_names_per_day, now))
@@ -585,6 +676,7 @@ class Companion:
             log.info("New %s %r wanted for %r: waiting for your OK", n["kind"], n["name"], name)
             self._note("tags", name, f"New {n['kind']} wanted for {name}: {n['name']} (OK it with: tags approve "
                                      f"{n['name']})")
+            self._tell(TAGS_WAIT, recipe, f"New {n['kind']} for {name}: “{n['name']}” waits for your OK.")
         if picks.dropped:
             log.info("AI tags for %r, left out: %s", name, "; ".join(picks.dropped))
         if picks.empty:
@@ -601,6 +693,8 @@ class Companion:
             tagging.save_suggestion(self.tag_suggestions, recipe, picks, model, now=self.now)
             self.totals["tagSuggestions"] += 1
             log.info("Tag suggestion waiting for %r (%s): see it with `tags show %s`", name, added, recipe["slug"])
+            self._note("tags", name, f"Tag suggestion waiting for {name}: {added} (see it with: tags show {recipe['slug']})")
+            self._tell(TAGS_WAIT, recipe, f"Tags for {name} wait for your OK: {added}.")
             return recipe
         if not picks.writes:
             self._ask_about_tags(recipe, picks, model)
@@ -638,6 +732,7 @@ class Companion:
         self.totals["tagSuggestions"] += 1
         log.info("%s for %r needs your OK: see it with `tags show %s`", tags, name, recipe["slug"])
         self._note("tags", name, f"{tags} for {name}: only with your OK (see it with: tags show {recipe['slug']})")
+        self._tell(TAGS_WAIT, recipe, f"Tags for {name} wait for your OK: {tags}.")
 
     def _ai_failed(self, error: str, now: datetime) -> None:
         if self.ai_down_since is None:
@@ -652,6 +747,7 @@ class Companion:
             log.info("The AI is answering again")
         self.ai_down_since = None
         self._ai_next_try = None
+        self._ai_trouble, self._ai_known = None, True
         if self.state.ai_alert and self.alerts.event(
                 "Mealie Companion: AI is back",
                 "The AI is answering again. Recipes that waited for it are being handled.", "ai"):
@@ -675,8 +771,13 @@ class Companion:
                     log.info("%r goes on without the AI (AI_CATCH_UP is off)", entry.get("name"))
                 continue
             oldest = since if oldest is None else min(oldest, since)
-        if oldest is not None and now - oldest >= AI_ALERT_AFTER and not self.state.ai_alert:
+        if oldest is not None and now - oldest >= AI_ALERT_AFTER:
             count = len(self.state.ai_waiting)
+            self._ai_trouble = self._ai_trouble or Problem(
+                AI_EVENT, WARNING, f"{count} recipe{'s have' if count != 1 else ' has'} waited more than "
+                f"{int(AI_ALERT_AFTER.total_seconds() // 60)} minutes for the AI ({self.ai_last_error}). The ingredients of "
+                "new recipes are still read.", iso(now))
+        if oldest is not None and now - oldest >= AI_ALERT_AFTER and not self.state.ai_alert:
             if self.alerts.event("Mealie Companion: recipes wait for the AI",
                                  f"{count} recipe(s) have waited {int((now - oldest).total_seconds() // 60)} min "
                                  f"for the AI ({self.ai_last_error}). Parsing goes on; "
@@ -793,6 +894,10 @@ class Companion:
             if recipe["updatedAt"] != upd:  # changed since the list: let it settle again
                 self._observed.pop(rid, None)
                 return
+            if is_left_alone(recipe, self.config.leave_alone_tag):
+                log.info("Leaving %r alone: it has the tag %r", name, self.config.leave_alone_tag)
+                self._done(rid, upd)  # without the tag it is a newer version: then it is looked at again
+                return
             if is_marked(recipe):
                 self._done(rid, upd)
                 self._queue_for_ai(rid, name, upd)
@@ -819,11 +924,11 @@ class Companion:
                 raise _Abort() from None
             else:
                 report["errors"] += 1
-                self._failed(rid, name, upd, str(exc))
+                self._failed(summary, name, str(exc))
         except Exception as exc:  # a bug or an unexpected recipe: never stop the loop for it
             log.exception("Processing %r failed", name)
             report["errors"] += 1
-            self._failed(rid, name, upd, f"{type(exc).__name__}: {exc}")
+            self._failed(summary, name, f"{type(exc).__name__}: {exc}")
         else:
             self._failures.pop(rid, None)
             self.state.remove_skip(rid)
@@ -862,7 +967,8 @@ class Companion:
         self._failures.pop(rid, None)
         self._observed.pop(rid, None)
 
-    def _failed(self, rid: str, name: str, upd: str, error: str) -> None:
+    def _failed(self, summary: dict, name: str, error: str) -> None:
+        rid, upd = summary["id"], summary["updatedAt"]
         prev = self._failures.get(rid)
         attempts = prev[1] + 1 if prev and prev[0] == upd else 1
         self.totals["failed"] += 1
@@ -871,6 +977,9 @@ class Companion:
             self.alerts.event("Mealie Companion: recipe skipped",
                               f"{name!r} was skipped after {attempts} failed attempts ({error}). "
                               "It is tried again if the recipe is edited.", "skipped")
+            self.people.note(SKIPPED, f"{name} was skipped after {attempts} tries. Companion tries again when someone edits "
+                             "the recipe.", title="recipe skipped", recipe=name, owner=summary.get("userId") or "",
+                             level=WARNING, details=f"({error})")
         else:
             log.warning("Processing %r failed (attempt %d of %d): %s", name, attempts, MAX_FAILURES, error)
             self._failures[rid] = (upd, attempts)
@@ -880,6 +989,10 @@ class Companion:
     def _note(self, event: str, recipe: str, line: str) -> None:
         if self.alerts.allowed(event):
             self._notes.append((event, recipe, line))
+
+    def _tell(self, event: str, recipe: dict, line: str) -> None:
+        """The same for people's own messages: in words for the web page, not for the commands."""
+        self.people.note(event, line, recipe=recipe.get("name") or recipe["slug"], owner=recipe.get("userId") or "")
 
     def _note_parse(self, outcome, recipe: dict) -> None:
         dry = self.config.dry_run
@@ -894,6 +1007,11 @@ class Companion:
                                        f"{review_reason(outcome)}")
         if outcome.created_foods:
             self._note("foods", name, f"New foods from {name}: {', '.join(outcome.created_foods)}")
+        self._tell(PROCESSED, recipe, f"{name}: {accepted} of {total} ingredient lines {'would be ' if dry else ''}linked.")
+        if outcome.review and self.config.review_tag:
+            self._tell(REVIEW, recipe, f"{name} needs a look: {review_reason(outcome)}.")
+        if outcome.created_foods:
+            self._tell(FOODS, recipe, f"New foods from {name}: {', '.join(outcome.created_foods)}.")
         if not dry:
             self.state.count("parsed")
             self.state.count("review", int(outcome.review and bool(self.config.review_tag)))
@@ -943,6 +1061,8 @@ class Companion:
         lines = [f"Since the last summary: {c.get('parsed', 0)} parsed, {c.get('review', 0)} tagged for review, "
                  f"{c.get('foods', 0)} new foods, {c.get('suggestions', 0)} clean-up suggestions, "
                  f"{c.get('skipped', 0)} skipped."]
+        if c.get("stepsApplied"):
+            lines.append(f"Steps: {c['stepsApplied']} recipes got clearer steps without asking.")
         if any(c.get(k) for k in ("tagged", "tidied", "tagsDeleted")):
             lines.append(f"Tags: {c.get('tagged', 0)} recipes tagged, {c.get('tidied', 0)} tidied, "
                          f"{c.get('tagsDeleted', 0)} unused tags deleted.")

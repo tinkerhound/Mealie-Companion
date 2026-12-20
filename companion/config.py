@@ -16,6 +16,7 @@ works the same.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,9 +24,11 @@ from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 from . import settings as files
-from .options import (AI_UNAVAILABLE_MODES, BY_KEY, FILE_KEYS, LOG_LEVELS, NOTIFY_EVENTS, NOTIFY_GROUPINGS,  # noqa: F401
+from .history import ADMIN, SETTINGS_CHANGED, ActivityLog, note_change
+from .options import (ADMIN_GROUPS, ADMIN_KEYS, AI_UNAVAILABLE_MODES, BY_KEY, FILE_KEYS, LOG_LEVELS, NOTIFY_EVENTS, NOTIFY_GROUPINGS,  # noqa: F401
                       NOTIFY_LEVELS, NOTIFY_SWITCHES, OPTIONS, PARSERS, SECRET_KEYS, TAG_CLEANUP_MODES,
-                      ConfigError, as_text, check, default)
+                      ConfigError, Option, as_text, check, default)
+from .people import SETTINGS
 
 
 class NotSetUp(ConfigError):
@@ -78,6 +81,8 @@ class Config:
     notify_grouping: str = default("NOTIFY_GROUPING")
     notify_summary: bool = default("NOTIFY_SUMMARY")
     notify_summary_time: str = default("NOTIFY_SUMMARY_TIME")
+    notify_people: bool = default("NOTIFY_PEOPLE")
+    notify_servers: str = default("NOTIFY_SERVERS")
     mealie_link: str = default("MEALIE_LINK")
     mealie_link_use: str = default("MEALIE_LINK_USE")
     mealie_link_home: str = default("MEALIE_LINK_HOME")
@@ -86,6 +91,15 @@ class Config:
     signin_tries: int = default("SIGNIN_TRIES")
     signin_wait_minutes: int = default("SIGNIN_WAIT_MINUTES")
     approve_all: str = default("APPROVE_ALL")
+    leave_alone_tag: str = default("LEAVE_ALONE_TAG")
+    undo_days: int = default("UNDO_DAYS")
+    cleanup_level: str = default("CLEANUP_LEVEL")
+    cleanup_auto: bool = default("CLEANUP_AUTO")
+
+    @property
+    def own_tags(self) -> tuple[str, str, str]:
+        """Companion's own tags: the AI never uses them, and tidying never touches them."""
+        return self.ai_tag, self.review_tag, self.leave_alone_tag
 
     @property
     def ai_on(self) -> bool:
@@ -130,6 +144,8 @@ class Config:
             "AI_API_KEY": f"set, from {self.ai_key_source}" if self.ai_api_key else "(none)",
             "AI_TIMEOUT_SECONDS": str(self.ai_timeout_seconds),
             "CLEANUP": str(self.cleanup).lower(),
+            "CLEANUP_LEVEL": self.cleanup_level,
+            "CLEANUP_AUTO": str(self.cleanup_auto).lower(),
             "AI_TAG": self.ai_tag or "(off)",
             "AI_UNAVAILABLE": self.ai_unavailable,
             "AI_WAIT_HOURS": str(self.ai_wait_hours),
@@ -141,6 +157,8 @@ class Config:
             **{f"NOTIFY_{e.upper()}": self.notify_switches.get(e, "auto") for e in NOTIFY_EVENTS},
             "NOTIFY_GROUPING": self.notify_grouping,
             "NOTIFY_SUMMARY": (f"on at {self.notify_summary_time}" if self.notify_summary else "off"),
+            "NOTIFY_PEOPLE": str(self.notify_people).lower(),
+            "NOTIFY_SERVERS": self.notify_servers or "(none)",
             "MEALIE_LINK": self.mealie_link or "(none)",
             "MEALIE_LINK_USE": self.mealie_link_use,
             "MEALIE_LINK_HOME": self.mealie_link_home or "(the Mealie address)",
@@ -149,6 +167,8 @@ class Config:
             "SIGNIN_TRIES": str(self.signin_tries),
             "SIGNIN_WAIT_MINUTES": str(self.signin_wait_minutes),
             "APPROVE_ALL": self.approve_all,
+            "UNDO_DAYS": str(self.undo_days) if self.undo_days else "0 (forever)",
+            "LEAVE_ALONE_TAG": self.leave_alone_tag or "(off)",
         }
 
 
@@ -321,12 +341,14 @@ class SettingsChanged(Exception):
 _SECRET_FOR = {"MEALIE_URL": "MEALIE_TOKEN", "AI_BASE_URL": "AI_API_KEY"}
 
 
-def save_changes(data_dir: Path, changes: Mapping[str, Any], *, expected: files.Version | None = None) -> Config:
+def save_changes(data_dir: Path, changes: Mapping[str, Any], *, expected: files.Version | None = None,
+                 only_check: bool = False) -> Config:
     """Check and save some settings (for the web page); the service uses them at its next check.
 
     ``expected`` is ``settings.version()`` from when the values were shown: if the files were
     changed since, nothing is saved (SettingsChanged). Raises ConfigError with every problem,
-    Busy while someone else is saving. Nothing is saved unless everything is valid.
+    Busy while someone else is saving. Nothing is saved unless everything is valid, or with
+    ``only_check``. What changed goes in the history.
     """
     with files.lock(data_dir):
         if expected is not None and files.version(data_dir) != expected:
@@ -347,8 +369,39 @@ def save_changes(data_dir: Path, changes: Mapping[str, Any], *, expected: files.
         new = _build(raw, Path(data_dir), {key: files.SECRETS_FILE for key in SECRET_KEYS}, problems,
                      no_token="MEALIE_TOKEN is required (create an API token in Mealie)")
         check_notify_url(new)
-        files.write(data_dir, new.values())
+        if not only_check:
+            files.write(data_dir, new.values())
+            note_settings(old, new)  # in the lock: the service must not take it for a change by hand
         return new
+
+
+def note_settings(old: Config, new: Config, *, by_hand: bool = False) -> None:
+    """Put what changed in the history: what only admins may see apart from the rest."""
+    mark = _files_mark(new.data_dir)
+    for need in (SETTINGS, ADMIN):
+        lines = [in_words(o, old.value(o.key), new.value(o.key)) for o in OPTIONS
+                 if (o.group in ADMIN_GROUPS or o.key in ADMIN_KEYS) == (need == ADMIN)
+                 and old.value(o.key) != new.value(o.key)]
+        note_change(new.data_dir, SETTINGS_CHANGED, lines, need=need, files=mark, **({"byHand": True} if by_hand else {}))
+
+
+def note_settings_by_hand(old: Config, new: Config) -> None:
+    """The service found other settings in the files. If nothing on record made them, someone used an editor."""
+    last = ActivityLog(new.data_dir).recent(limit=1, kind=SETTINGS_CHANGED)
+    if not last or last[0].get("files") != _files_mark(new.data_dir):
+        note_settings(old, new, by_hand=True)
+
+
+def _files_mark(data_dir: Path) -> str:
+    return hashlib.sha256(repr(files.version(data_dir)).encode()).hexdigest()[:16]
+
+
+def in_words(o: Option, old: Any, new: Any) -> str:
+    """One changed option as the web page calls it. A secret only as "changed"."""
+    if o.secret:
+        return f"{o.label}: {'changed' if old and new else 'added' if new else 'removed'}"
+    a, b = ({"true": "on", "false": "off"}.get(t, t) if o.kind == "bool" else t or "empty" for t in (as_text(old), as_text(new)))
+    return f"{o.label}: {a} → {b}"
 
 
 def check_notify_url(config: Config):

@@ -59,15 +59,17 @@ def _safe(what: str, read, fallback):
 
 
 def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime, mealie: str, group: str,
-          kinds: tuple[str, ...], may_undo: bool) -> dict:
-    """Everything the template needs, as plain text and numbers. ``kinds``: what this person can approve."""
+          kinds: tuple[str, ...], may_undo: bool, sees=None) -> dict:
+    """Everything the template needs, as plain text and numbers. ``kinds``: what this person can approve;
+    ``sees``: whether they may read an event."""
     tz = tz or timezone.utc
     status = read_status(Path(data_dir) / STATUS_FILE)
     problems = [p for p in (status or {}).get("problems") or [] if isinstance(p, dict)]
     codes = {p.get("code") for p in problems}
     waiting = _safe("the waiting list", lambda: [i for i in list_waiting(data_dir) if i.kind in kinds], None)
     changes = _safe("the history", lambda: latest_changes(data_dir, SHOWN_CHANGES, since=today), [])
-    events = _safe("the activity log", lambda: ActivityLog(data_dir).recent(limit=SHOWN_CHANGES), [])
+    events = _safe("the activity log", lambda: ActivityLog(data_dir).recent(
+        limit=SHOWN_CHANGES, want=sees), [])
     return {
         "head": _head(status, problems, _done_today(changes, today), now, len(waiting or ())),
         "problems": [{"text": p.get("message") or p.get("code") or "?", "bad": p.get("level") in (HARD, SOFT)}
