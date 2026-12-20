@@ -22,7 +22,7 @@ from ..store import Busy, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import tags_page, waiting_page
+from . import history_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 
@@ -287,6 +287,19 @@ class Site:
 
         if not self.jobs.start("all", work, what=kind):
             raise Refused(STILL_BUSY, 409)
+
+    # --- undo ---------------------------------------------------------------------------------
+
+    def undo(self, config: Config, change_id: str, force: bool) -> dict:
+        """Undo one change. Returns what to tell the person. Raises history_page.NeedsForce."""
+        try:
+            note = history_page.undo_change(config, MealieClient(config.mealie_url, config.token), change_id, force=force)
+        except waiting_page.CantDo as exc:
+            return {"text": str(exc), "lines": [], "bad": True}
+        except HttpError as exc:
+            return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
+        log.info("On the web page: %s", note["text"])
+        return note
 
     # --- the Mealie connection --------------------------------------------------------------
 

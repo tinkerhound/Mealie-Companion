@@ -105,6 +105,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
     What most people need is always in view; the rest is in a closed box "Advanced options".
   - Tags: the tag options, the tag list (switch tags off), custom tags, and the check of how the AI sorted the
     tags already in Mealie, which can be started there too.
+  - History: everything Companion changed, with filters, a search, the steps and ingredients before and after, and Undo
+    (also on Home). Undo asks first, undoes only the change you clicked, and asks once more if someone edited the recipe since.
+  - On a phone, Tags, Settings and Mealie are behind a Menu button.
   - Waiting: everything that needs your OK, in full, with Approve and Reject, and its number in the menu. Choose which tags
     to add and which recipes get a new name; "Suggest again" asks the AI once more, for example after you edited the recipe.
     Unused tags can be deleted all at once (`APPROVE_ALL`: off, unused-tags or everything).
@@ -120,6 +123,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   - For a reverse proxy: `PUBLIC_ADDRESS` and `TRUSTED_PROXY`. `WEB_PORT` (Docker) changes the port or turns the page off.
   - Unraid template: the port and a WebUI entry.
 ### Changed (dev)
+- Home is no longer green while something waits for your OK, and says how many things do.
+- The menu highlight and page changes are quicker.
+- Waiting: the words that were not in the recipe are folded away behind their number.
 - **Docker values are ignored once `settings.yml` exists**, except `PUID`, `PGID`, `TZ` and the
   data folder. The log lists the ones you can remove and warns when one differs from the file.
 - AI tags: a second category only when the recipe says it is served both ways; seasons, holidays

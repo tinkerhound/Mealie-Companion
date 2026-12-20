@@ -50,6 +50,14 @@ class UndoRefused(Exception):
     pass
 
 
+class EditedSince(UndoRefused):
+    """Someone edited the recipe after Companion's last write; ``force`` undoes anyway."""
+
+
+class NotTheLatest(UndoRefused):
+    """The change asked for (``only``) is not the one that would be undone now."""
+
+
 @dataclass
 class WriteResult:
     recipe: dict  # the recipe as Mealie returned it (or would be sent, in a dry run)
@@ -247,20 +255,24 @@ def _last_write_time(store: SnapshotStore, recipe_id: str) -> str | None:
 
 
 def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: bool = False,
-         deleted: dict[str, str] | None = None, now: Callable[[], datetime] = utc_now) -> WriteResult:
+         deleted: dict[str, str] | None = None, only: str | None = None,
+         now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Revert the most recent change Companion made to a recipe.
 
     Running it again reverts the change before that, and so on. ``deleted`` (id -> name): tags
     and categories Companion itself deleted from Mealie; those the recipe had are made again.
+    ``only``: the snapshot file name of the change someone looked at; nothing else is undone.
     """
     recipe = client.get_recipe(slug_or_id)
     found = _latest_undoable(store, recipe)
+    if only and (found is None or found[0].name != only):
+        raise NotTheLatest(f"That is not the latest change by Companion to {recipe['name']!r}")
     if not found:
         raise UndoRefused(f"No change by Companion to undo for {recipe['name']!r}")
     path, snap = found
     last = _last_write_time(store, recipe["id"])
     if snap["status"] == WRITTEN and recipe["updatedAt"] != last and not force:
-        raise UndoRefused(f"{recipe['name']!r} was changed after Companion's last write; "
+        raise EditedSince(f"{recipe['name']!r} was changed after Companion's last write; "
                           "use --force to undo anyway (later edits to these fields are lost)")
 
     changes = copy.deepcopy(snap["old"])

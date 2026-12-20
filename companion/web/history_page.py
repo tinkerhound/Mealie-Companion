@@ -1,0 +1,179 @@
+"""The History page: everything Companion did, and Undo.
+
+Undo is the same function as the ``undo`` command. This module only shows the changes, checks that the
+change someone clicked is still the one that can be undone, and puts the outcome in words.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from ..cleanup_feature import ingredient_line
+from ..config import Config
+from ..history import (FEATURE_WORDS, STATUS_WORDS, ActivityLog, Change, browse, change_and_snapshot, describe_event,
+                       undoable, when)
+from ..httpclient import NOT_FOUND, HttpError
+from ..mealie import MealieClient
+from ..report import describe_line
+from ..state import stop_writes, write_lock, writes_stopped
+from ..store import FAILED, PENDING, UNDONE, Busy, SnapshotStore, utc_now
+from ..tag_cleanup import deleted_names
+from ..writer import EditedMeanwhile, EditedSince, NotTheLatest, UndoRefused, VerifyError, undo
+from .waiting_page import LOCK_WAIT, SHOWN, CantDo
+
+OTHER = "other"
+# in the address: (the word on the page, the features; none = everything)
+FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup",)),
+    "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OTHER: ("Other", ())}
+FIND_MAX = 100
+# what an undo puts back, in this order
+PARTS = {"recipeIngredient": "ingredients", "recipeInstructions": "steps", "recipeCategory": "categories", "tags": "tags"}
+
+
+class NeedsForce(Exception):
+    """The recipe was edited in Mealie since: ask once more."""
+
+
+# --- what the page shows ------------------------------------------------------------------------
+
+
+def _first_big(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def what(c: Change) -> str:
+    """"Steps made clearer", or "Undone: steps made clearer"."""
+    words = FEATURE_WORDS.get(c.feature, c.feature)
+    if c.feature == "undo":
+        words = f"undone: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undone"
+    return _first_big(words)
+
+
+def change_row(c: Change, link: Callable[[str], str], undo_ids: set[str]) -> dict[str, Any]:
+    done = c.status != FAILED  # a failed change put nothing on and took nothing off
+    return {"id": c.id, "title": c.name or c.slug or "?", "what": what(c), "added": c.added if done else (),
+            "removed": c.removed if done else (), "link": link(c.slug),
+            "state": _first_big(STATUS_WORDS.get(c.status, "")), "undo": c.id in undo_ids}
+
+
+def event_row(e: dict) -> dict[str, Any]:
+    return {"id": "", "title": describe_event(e), "what": "", "added": (), "removed": (), "link": "", "state": "",
+            "undo": False}
+
+
+def newest_first(rows: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    """(stored time, row) pairs; those without a readable time go last."""
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    return sorted(rows, key=lambda r: when(r[0]) or oldest, reverse=True)
+
+
+def undo_ids(data_dir: Path, changes: list[Change]) -> set[str]:
+    """Which changes get an Undo button, for the recipes of these changes."""
+    return set().union(*(undoable(data_dir, rid) for rid in {c.id.partition("/")[0] for c in changes}))
+
+
+def build(data_dir: Path, *, kind: str, find: str, shown: int, at: Callable[[str], str],
+          link: Callable[[str], str]) -> dict[str, Any]:
+    """Everything the template needs. One more than ``shown`` is looked for, to know if there is more."""
+    changes = [] if kind == OTHER else browse(data_dir, features=FILTERS[kind][1], find=find, limit=shown + 1)
+    events = []
+    if kind in ("", OTHER):
+        events = ActivityLog(data_dir).recent(limit=100_000 if find else shown + 1)
+        events = [e for e in events if isinstance(e, dict) and find.casefold() in describe_event(e).casefold()][:shown + 1]
+    buttons = undo_ids(data_dir, [c for c, _ in changes])
+    rows = newest_first([(c.at, {**change_row(c, link, buttons), "parts": before_after(c, snap)}) for c, snap in changes]
+                        + [(e.get("at", ""), event_row(e)) for e in events])
+    return {"filters": [{"kind": k, "word": word} for k, (word, _) in FILTERS.items()],
+            "rows": [{**row, "at": at(t)} for t, row in rows[:shown]], "more": len(rows) > shown}
+
+
+def before_after(c: Change, snap: dict) -> list[dict[str, Any]]:
+    """The steps and ingredients before and after a change. (Tags and categories have their bubbles.)"""
+    old, sent = snap.get("old") or {}, snap.get("sent") or {}
+    if c.status == FAILED:
+        return []
+    out = []
+    if "recipeIngredient" in sent:
+        was_parsed, is_parsed = c.feature == "undo" and c.undoes == "parse", c.feature == "parse"
+        out.append({"name": "Ingredients", "old": _ingredients(old, was_parsed), "new": _ingredients(sent, is_parsed),
+                    "old_split": was_parsed, "new_split": is_parsed})
+    if "recipeInstructions" in sent:
+        out.append({"name": "Steps", "old": _steps(old), "new": _steps(sent)})
+    return [part for part in out if part["old"] != part["new"]]
+
+
+def _ingredients(side: dict, split: bool) -> list[dict[str, str]]:
+    """``split``: parsed lines as amount | unit | food, so you can see where each part went."""
+    return [{"title": x.get("title") or "", "text": describe_line(x) if split else ingredient_line({**x, "title": ""})}
+            for x in side.get("recipeIngredient") or []]
+
+
+def _steps(side: dict) -> list[dict[str, str]]:
+    return [{"title": x.get("title") or "", "text": x.get("text") or ""} for x in side.get("recipeInstructions") or []]
+
+
+# --- undo -------------------------------------------------------------------------------------------
+
+
+def _look_up(data_dir: Path, change_id: str) -> tuple[Change, dict]:
+    try:
+        change, snap = change_and_snapshot(data_dir, change_id)
+    except (KeyError, ValueError, OSError, AttributeError, TypeError):
+        raise CantDo("Companion can't find that change any more.") from None
+    if change.status == UNDONE:
+        raise CantDo("That one was undone already.")
+    if change.status == FAILED or change.feature == "undo":
+        raise CantDo("There is nothing to undo there.")
+    return change, snap
+
+
+def _in_words(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def question(data_dir: Path, change_id: str, *, edited: bool = False) -> dict[str, Any]:
+    """What to ask before an undo. Raises CantDo if there is nothing to undo."""
+    change, snap = _look_up(data_dir, change_id)
+    parts = [word for key, word in PARTS.items() if key in (snap.get("old") or {})]
+    return {"id": change_id, "name": change.name or change.slug or "?", "what": what(change), "edited": edited,
+            "parts": _in_words(parts) if parts else "", "added": change.added, "removed": change.removed}
+
+
+def undo_change(config: Config, client: MealieClient, change_id: str, *, force: bool = False) -> dict[str, Any]:
+    """Undo exactly this change: {"text", "lines", "bad"}. Also works in a dry run and while writing is
+    stopped, as the command does: it is the way back. Raises NeedsForce, CantDo or HttpError."""
+    data_dir = config.data_dir
+    try:
+        with write_lock(data_dir, timeout=LOCK_WAIT):
+            change, _ = _look_up(data_dir, change_id)
+            name = change.name or change.slug or "The recipe"
+            recipe_id, _, file_name = change_id.partition("/")
+            undo(client, SnapshotStore(data_dir), recipe_id, force=force, deleted=deleted_names(data_dir), only=file_name)
+    except Busy:
+        raise CantDo("Companion is busy with another recipe. Try again in a minute.") from None
+    except EditedSince:
+        raise NeedsForce from None
+    except NotTheLatest:
+        raise CantDo("Nothing was changed: Mealie never got that change." if change.status == PENDING else
+                     f"Nothing was changed: Companion changed {name} again after this. Undo the newest change "
+                     "first.") from None
+    except EditedMeanwhile:
+        raise CantDo("Someone edited the recipe in Mealie at the same moment, so nothing was changed. Try again.") from None
+    except UndoRefused as exc:
+        raise CantDo(f"Nothing was changed. {exc}.") from None
+    except VerifyError as exc:
+        stop_writes(data_dir, str(exc), utc_now())
+        raise CantDo(f"Something went wrong: {exc}. Companion has stopped changing recipes. Check the recipe in "
+                     "Mealie.") from None
+    except HttpError as exc:
+        if exc.kind == NOT_FOUND:
+            raise CantDo("The recipe is not in Mealie any more, so there is nothing to undo.") from None
+        raise
+    lines = []
+    if writes_stopped(data_dir):
+        lines.append("Companion still does not change recipes by itself. When all is well, run “companion resume” in "
+                     "the container.")
+    return {"text": f"Undone for {name}: {what(change)[:1].lower()}{what(change)[1:]}.", "lines": lines, "bad": False}

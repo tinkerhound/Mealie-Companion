@@ -16,7 +16,7 @@ from ..options import TAGS
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
-from . import home, settings_page, tags_page, waiting_page
+from . import history_page, home, settings_page, tags_page, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -182,7 +182,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("settings"), url_for("tags"), url_for("waiting"),
+        pages = {url_for("connect"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  *(url_for(m["page"]) for m in tags_page.MENU),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
         back = request.form.get("back", "")
@@ -216,12 +216,15 @@ def create_app(site: Site) -> Flask:
 
     # --- waiting --------------------------------------------------------------------------------
 
+    def kind_and_shown(kinds) -> tuple[str, int]:
+        """The filter and how many to show, from the address or the form."""
+        kind, shown = request.values.get("kind", ""), request.values.get("show", waiting_page.SHOWN, type=int)
+        return kind if kind in kinds else "", min(max(shown, waiting_page.SHOWN), 1000)
+
     @app.route("/waiting", methods=["GET", "POST"])
     def waiting():
-        config, values = g.config, request.values
-        kind = values.get("kind", "")
-        kind = kind if kind in waiting_page.KINDS else ""
-        shown = min(max(values.get("show", waiting_page.SHOWN, type=int), waiting_page.SHOWN), 1000)
+        config = g.config
+        kind, shown = kind_and_shown(waiting_page.KINDS)
         confirm = None
         if request.method == "POST":
             do, item, seen = (request.form.get(k, "") for k in ("do", "id", "seen"))
@@ -261,6 +264,41 @@ def create_app(site: Site) -> Flask:
         return render_template("waiting.html", title="Waiting for you", view=view, kind=kind, shown=shown, note=note,
                                more=shown + waiting_page.SHOWN, confirm=confirm, again=again,
                                all=site.jobs.of("all"), ai_on=config.ai_on, dry_run=config.dry_run)
+
+    # --- history --------------------------------------------------------------------------------
+
+    @app.route("/history", methods=["GET", "POST"])
+    def history():
+        config, ask, status = g.config, None, 200
+        kind, shown = kind_and_shown(history_page.FILTERS)
+        find = request.values.get("find", "").strip()[:history_page.FIND_MAX]
+        place = {"kind": kind or None, "find": find or None, "show": shown if shown > waiting_page.SHOWN else None}
+        if request.method == "POST":
+            do, change = request.form.get("do"), request.form.get("id", "")
+            try:
+                if do == "ask":
+                    ask = history_page.question(site.data_dir, change)
+                elif do == "undo":
+                    try:
+                        g.person.note = site.undo(config, change, request.form.get("force") == "yes")
+                    except history_page.NeedsForce:
+                        ask, status = history_page.question(site.data_dir, change, edited=True), 409
+            except waiting_page.CantDo as exc:
+                g.person.note = {"text": str(exc), "lines": [], "bad": True}
+            if ask is None:
+                return redirect(url_for("history", **place), 303)
+        note, g.person.note = g.person.note, None
+        mealie, group, now = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", site.now()
+        try:
+            view = None if ask else history_page.build(
+                site.data_dir, kind=kind, find=find, shown=shown, at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
+                link=lambda slug: home.recipe_link(mealie, group, slug))
+        except Exception as exc:  # any shape of damage in a file
+            log.error("The history can't be shown", exc_info=exc)
+            view = None
+        return render_template("history.html", title="History", view=view, ask=ask, note=note, kind=kind, find=find,
+                               shown=shown, place=place, more={**place, "show": shown + waiting_page.SHOWN},
+                               find_max=history_page.FIND_MAX, dry_run=config.dry_run), status
 
     # --- settings -------------------------------------------------------------------------------
 

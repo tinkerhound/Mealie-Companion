@@ -25,14 +25,14 @@
 {% elif not waiting.count %}
 <div class="card soft">Nothing is waiting.</div>
 {% else %}
-<div class="card row"><div class="grow"><div class="strong">{{ waiting.count }} thing{{ ' needs' if waiting.count == 1 else 's need' }} your OK</div><div class="soft sm">{{ waiting.kinds | join(', ') }}</div></div><a class="b p" href="{{ url_for('waiting') }}">Look at {{ 'it' if waiting.count == 1 else 'them' }}</a></div>
+<div class="card row"><div class="grow"><div class="strong">{{ waiting.text }}</div><div class="soft sm">{{ waiting.kinds | join(', ') }}</div></div><a class="b p" href="{{ url_for('waiting') }}">Look at {{ 'it' if waiting.count == 1 else 'them' }}</a></div>
 {% endif %}
 <h2>Latest changes</h2>
 {% if changes %}
 <div class="card list">
-{% for c in changes %}<div class="row"><div class="grow"><div class="strong">{% if c.link %}<a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</div>{% if c.what %}<div class="sm">{{ c.what }}</div>{% endif %}<div class="soft sm">{{ c.at }}</div></div>{{ parts.bubbles(c) }}</div>
-{% endfor %}
+{% for c in changes %}{{ parts.change(c) }}{% endfor %}
 </div>
+<p><a class="b" href="{{ url_for('history') }}">All history</a></p>
 {% else %}
 <div class="card soft">Companion has not changed anything yet.</div>
 {% endif %}

@@ -548,7 +548,9 @@ class HomeTests(WebTest):
             TagQueue(self.data).want_name(f"Name {i}", kind="tag", recipe_id="r1", recipe_name="Pie",
                                           now=NOW + timedelta(seconds=i))
         page = self.home()
-        self.assertIn("7 things need your OK", page)
+        self.assertIn("recipes changed today. 7 things need your OK.</p>", page)
+        self.assertIn("All good", page)
+        self.assertIn('class="big look"', page)  # Companion is fine, but not green: you are not done
         self.assertIn("7 new names", page)
         self.assertIn('href="/waiting">Look at them</a>', page)
         self.assertIn('<span class="num">7<', page)

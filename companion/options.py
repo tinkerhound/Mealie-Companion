@@ -189,7 +189,7 @@ OPTIONS: tuple[Option, ...] = (
            "everything = also approve all step suggestions, tag suggestions or new names at once. It asks if you are "
            "sure first.", choices=APPROVE_ALL_MODES),
 
-    Option("DRY_RUN", ADVANCED, "bool", False, "Dry run", "Show what would change, but change nothing in Mealie."),
+    Option("DRY_RUN", ADVANCED, "bool", False, "Dry run", "Show what would change, but change nothing in Mealie. Only Undo still works for real."),
     Option("POLL_SECONDS", ADVANCED, "int", 120, "Check every", "Seconds between two checks for new recipes.",
            minimum=10),
     Option("SETTLE_SECONDS", ADVANCED, "int", 60, "Leave new recipes alone for",

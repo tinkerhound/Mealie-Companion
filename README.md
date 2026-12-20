@@ -62,8 +62,8 @@ folder. From then on it reads only those files:
 
 ## Web page (beta)
 `http://<your server>:9926` shows whether Companion, Mealie and the AI are fine, what is waiting
-for you and the latest changes. **Settings** and **Tags** have their own pages. Approving and undo on the
-page are planned; until then use the commands below.
+for you and the latest changes. **Waiting**, **History**, **Settings** and **Tags** have their own pages. On a
+phone, Tags and Settings are behind the **Menu** button.
 
 - **Sign in with your own Mealie account.** Only Mealie admins get in for now. Companion passes the
   password on to Mealie once and never stores or logs it. Accounts with single sign-on can't sign
@@ -348,7 +348,16 @@ does not look at those.
 - **Many at once:** by default only for deleting unused tags. `APPROVE_ALL` (Settings, Web page) can be `off`,
   `unused-tags` or `everything`. It always asks if you are sure.
 
-In a dry run, Approve only shows what would happen. Or use the commands, which do the same:
+In a dry run, Approve only shows what would happen.
+
+**History** shows everything Companion changed, newest first. Filter by kind, or find a recipe or a tag:
+- **What changed** opens the steps or ingredients before and after.
+- **Undo** takes back the newest change to a recipe; after that you can undo the one before it. It asks first,
+  because you can't take an undo back.
+- If someone edited the recipe in Mealie since, it asks once more and says what would be lost.
+- Undo is real, also in a dry run and while Companion has stopped changing recipes: it is the way back.
+
+Or use the commands, which do the same:
 ```bash
 docker exec mealie-companion companion waiting              # everything that needs your OK
 docker exec mealie-companion companion history              # the last 20 changes, newest first
@@ -358,7 +367,7 @@ docker exec mealie-companion companion history --limit 100  # further back
 `waiting` puts clean-up suggestions, tag suggestions, new names and unused tags in one list,
 each with the command to say yes or no. `history` shows every recipe change, with the tags it
 put on or took off, and other events such as a tag deleted from Mealie. Where a line ends with
-`undo <slug>`, that command takes back that change. Both only read Companion's own files, so
+`undo <slug>`, that command takes back that change. `waiting` and `history` only read Companion's own files, so
 they change nothing and work while Mealie is down. Times are in the container's time zone (`TZ`).
 
 ## What Mealie does itself

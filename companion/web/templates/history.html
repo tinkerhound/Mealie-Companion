@@ -1,0 +1,38 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% set fields %}{% for name, value in place.items() if value %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}{% endset %}
+{% block content %}
+<p class="soft">Everything Companion changed, newest first. Undo takes back the newest change to a recipe; after that you can undo the one before it.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if ask %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}{{ fields }}
+<h2>Undo this change to {{ ask.name }}?</h2>
+<p class="strong">{{ ask.what }}</p>
+{% if ask.edited %}<p role="alert"><span class="pill bad">Check</span> Someone edited this recipe in Mealie after Companion's last change.{% if ask.parts %} Undo puts the old {{ ask.parts }} back, so edits made to the {{ ask.parts }} since then are lost. Other edits stay.{% endif %}</p>
+{% elif ask.parts %}<p>The recipe gets its old {{ ask.parts }} back, and Companion does not make this change again by itself.</p>
+{% else %}<p>You will not see a difference in the recipe: Companion only noted there that it had looked at it.</p>{% endif %}
+{{ parts.bubbles({'added': ask.removed, 'removed': ask.added, 'state': ''}, 'Goes back on', 'Comes off') }}
+{% if dry_run %}<p><span class="strong">Dry run is on, but an undo is real:</span> it changes this recipe in Mealie.</p>{% endif %}
+<p class="soft sm">You can't take an undo back.</p>
+<input type="hidden" name="id" value="{{ ask.id }}">{% if ask.edited %}<input type="hidden" name="force" value="yes">{% endif %}
+<div class="row end"><a class="b" href="{{ url_for('history', **place) }}">Cancel</a><button class="b p" name="do" value="undo">{{ 'Undo anyway' if ask.edited else 'Yes, undo it' }}</button></div>
+</form>
+{% elif view is none %}
+<div class="card">The history can't be read. The log says more.</div>
+{% else %}
+<form class="find" method="get" action="{{ here }}" role="search">{% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
+<input type="search" name="find" value="{{ find }}" maxlength="{{ find_max }}" placeholder="Find a recipe or a tag" aria-label="Find a recipe or a tag" autocomplete="off"><button class="b">Find</button></form>
+<div class="filters" role="group" aria-label="Show">
+{% for f in view.filters %}<a href="{{ url_for('history', kind=f.kind or none, find=find or none) }}"{% if f.kind == kind %} class="on" aria-current="true"{% endif %}>{{ f.word }}</a>
+{% endfor %}
+</div>
+{% if view.rows %}
+<div class="card list">
+{% for c in view.rows %}{{ parts.change(c, fields) }}{% endfor %}
+</div>
+{% if view.more %}<p class="mid"><a class="b" href="{{ url_for('history', **more) }}">Show more</a></p>{% endif %}
+{% else %}
+<div class="card soft">{% if find or kind %}Nothing found. <a href="{{ url_for('history') }}">Show everything</a>{% else %}Companion has not changed anything yet.{% endif %}</div>
+{% endif %}
+{% endif %}
+{% endblock %}

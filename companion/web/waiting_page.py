@@ -160,7 +160,7 @@ def _changing(config: Config) -> Iterator[None]:
     except VerifyError as exc:
         stop_writes(config.data_dir, str(exc), utc_now())
         raise CantDo(f"Something went wrong: {exc}. Companion has stopped changing recipes. Check the recipe in Mealie; "
-                     "“companion undo” puts it back.", stop=True) from None
+                     "Undo on the History page puts it back.", stop=True) from None
     except EditedMeanwhile:
         raise CantDo("Someone edited the recipe in Mealie at the same moment, so nothing was changed.",
                      outdated=True) from None

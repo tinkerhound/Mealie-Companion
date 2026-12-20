@@ -70,24 +70,28 @@ fieldset{border:1px solid var(--edge)}fieldset legend{float:left;margin-right:10
 .filters{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}.filters a{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:22px;background:var(--solid);color:var(--ink);text-decoration:none}.filters a:hover{border-color:var(--soft)}.filters a.on{background:var(--org);border-color:transparent;color:#fff;font-weight:500}
 .wait h2{margin:0}.wait .top{align-items:baseline;margin-bottom:10px}.row.end.bulk{margin:0 0 12px}.ba{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;margin-bottom:12px}.ba>div{background:var(--hover);border:1px solid var(--line);border-radius:13px;padding:12px 14px}.ba ol{margin:6px 0 0;padding-left:22px}.ba li{margin-bottom:6px}
 .wait .chips{padding:2px 0 12px;align-items:center}.both{display:flex;gap:2px}.both[hidden]{display:none}.chips .both{min-height:0;padding:0;border:0}.aslink{background:none;border:0;color:var(--link);text-decoration:underline;min-height:40px;padding:0 10px}.chips label span .sm{display:inline;min-height:0;padding:0;border:0}.b:disabled{opacity:.5;cursor:default;transform:none}
+/* The History page: the search box, and what changed below a line, over its full width. */
+.find{display:flex;gap:8px;margin:14px 0}.find input{flex:1}.row>form{margin-left:auto}.row>details.more{flex:1 0 100%;margin:-6px 0 -8px}.more .ba{margin:4px 0 12px}.tint>.bubbles{margin:0 0 12px}
 .stay{position:sticky;bottom:12px;z-index:1;background:var(--solid);border-top:1px solid var(--edge);margin-top:0;padding:12px 18px;flex-wrap:wrap}
 /* One sorted tag: the name to merge into shows only when it is needed. */
 .sort{margin-top:0}.sort summary{color:var(--ink);text-decoration:none;gap:10px}.sort summary h2{margin:0}.sort .c{flex-direction:column;align-items:flex-end}.sort .into{max-width:260px}.sort .c:not(:has([value=merge]:checked,[value=tag]:checked)) .into{display:none}
 progress{width:100%;height:10px;accent-color:#c4500f;margin:0 0 12px}
 .go{display:flex;flex-direction:column;color:var(--ink);text-decoration:none}.go:hover .strong{text-decoration:underline}
-.phone,nav a.phone{display:none}
+/* The other pages, in the Menu on a phone. */
+.pages{flex-direction:column;gap:2px;margin:0 0 12px;padding-bottom:12px;border-bottom:1px solid var(--line)}.pages a{display:flex;align-items:center;gap:14px;min-height:46px;padding:0 12px;border-radius:13px;color:var(--ink);text-decoration:none}.pages a:hover{background:var(--hover)}.pages a.on{background:var(--tint);font-weight:500}
+.phone{display:none}
 footer{margin-top:36px;color:var(--soft);font-size:13px;text-align:center}footer p{margin:0 0 4px}
 .narrow{max-width:520px}.narrow .b{margin-top:16px}
 @media(prefers-reduced-transparency:reduce){:root{--card:var(--solid)}}
-@media(max-width:760px){.brand,nav hr,.sub,nav a.wide{display:none}.stay{bottom:84px}.sort .c{align-items:flex-start}.phone,nav a.phone{display:flex}.f .c,.pick{justify-content:flex-start}.side{inset:auto 12px 12px;width:auto;flex-direction:row}nav{flex:5;flex-direction:row;padding:0 0 0 4px;gap:0}nav a,.me{flex:1;flex-direction:column;gap:2px;justify-content:center;height:auto;min-height:58px;font-size:13px;padding:0;border:0}nav a.on{color:var(--link)}.num{position:absolute;top:4px;left:calc(50% + 4px);margin:0;min-width:20px;padding:0 5px;font-size:12px;line-height:19px}.glow{inset:4px 3px}.me{font-weight:400}.me .av{width:24px;height:24px;font-size:12px}.me .lb{max-width:90px;line-height:19px}[popover]{inset:auto 12px 84px auto}main.app{margin-left:0;padding:22px 16px 104px}.stat{grid-template-columns:minmax(0,1fr)}h1{font-size:26px}.big img{width:68px;height:68px}}
+@media(max-width:760px){.brand,nav hr,.sub,nav a.wide,.me.wide{display:none}.stay{bottom:84px}.sort .c{align-items:flex-start}.phone{display:flex}.me.phone{position:relative;z-index:0}.f .c,.pick{justify-content:flex-start}.side{inset:auto 12px 12px;width:auto;flex-direction:row}nav{flex:3;flex-direction:row;padding:0 0 0 4px;gap:0}nav a,.me{flex:1;flex-direction:column;gap:2px;justify-content:center;height:auto;min-height:58px;font-size:13px;padding:0;border:0}nav a.on,.me.on{color:var(--link)}.num{position:absolute;top:4px;left:calc(50% + 4px);margin:0;min-width:20px;padding:0 5px;font-size:12px;line-height:19px}.glow{inset:4px 3px}.me{font-weight:400}.me.on{font-weight:500}.me .lb{line-height:19px}[popover]{inset:auto 12px 84px auto}main.app{margin-left:0;padding:22px 16px 104px}.stat{grid-template-columns:minmax(0,1fr)}h1{font-size:26px}.big img{width:68px;height:68px}}
 
 .still *{transition:none!important}
 
 /* Movement: small and quick, and none for people who ask their device for less of it. Browsers that can't glide between two pages just show the next one. */
 @media(prefers-reduced-motion:no-preference){
 @view-transition{navigation:auto}
-::view-transition-old(*),::view-transition-new(*){animation-duration:.18s}
-::view-transition-group(menu-on),::view-transition-group(menu-sub){animation-duration:.28s;animation-timing-function:cubic-bezier(.3,0,.2,1)}
+::view-transition-old(*),::view-transition-new(*){animation-duration:.12s}
+::view-transition-group(menu-on),::view-transition-group(menu-sub){animation-duration:.18s;animation-timing-function:cubic-bezier(.1,.7,.2,1)}
 a,button,.b,.av{transition:background-color .15s,border-color .15s,box-shadow .15s,transform .15s}
 .b:hover{transform:translateY(-1px)}.b:active,.ib:active,.me:active,.seg button:active,nav a:active{transform:scale(.97)}
 .ib:hover .i,nav a:hover .i,.me:hover .av{transform:scale(1.08)}.i{transition:transform .15s}

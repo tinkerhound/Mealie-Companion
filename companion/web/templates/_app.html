@@ -13,9 +13,10 @@
 {% set subglow %}<span class="glow sub-glow"></span>{% endset %}
 <a title="Home" href="{{ url_for('home_page') }}"{% if page == 'home_page' %} class="on" aria-current="page"{% endif %}>{% if page == 'home_page' %}{{ glow }}{% endif %}{{ parts.icon('home') }}<span class="lb">Home</span></a>
 <a title="Waiting for you" href="{{ url_for('waiting') }}"{% if page == 'waiting' %} class="on" aria-current="page"{% endif %}>{% if page == 'waiting' %}{{ glow }}{% endif %}{{ parts.icon('waiting') }}<span class="lb">Waiting</span>{% if waiting_count %}<span class="num">{{ waiting_count if waiting_count < 100 else '99+' }}<span class="hide"> waiting for you</span></span>{% endif %}</a>
+<a title="History" href="{{ url_for('history') }}"{% if page == 'history' %} class="on" aria-current="page"{% endif %}>{% if page == 'history' %}{{ glow }}{% endif %}{{ parts.icon('history') }}<span class="lb">History</span></a>
+{# On a phone there is room for three pages; the rest is behind the Menu button. #}
 {% set in_tags = page in ('tags', 'tags_options', 'tags_list', 'tags_own', 'tags_existing') %}
 <a class="wide{{ ' on' if in_tags }}" href="{{ url_for(tags_menu[0].page) }}"{% if in_tags %} aria-expanded="true"{% endif %}>{% if in_tags %}{{ glow }}{% endif %}{{ parts.icon('tags') }}<span class="lb">Tags</span></a>
-<a class="phone{{ ' on' if in_tags }}" href="{{ url_for('tags') }}">{% if in_tags %}{{ glow }}{% endif %}{{ parts.icon('tags') }}<span class="lb">Tags</span></a>
 {% if in_tags %}
 <div class="sub">
 {% for m in tags_menu %}<a href="{{ url_for(m.page) }}"{% if page == m.page %} class="on" aria-current="page"{% endif %}>{% if page == m.page %}{{ subglow }}{% endif %}{{ m.name }}</a>
@@ -23,9 +24,8 @@
 </div>
 {% endif %}
 {% set in_settings = page in ('settings', 'settings_group') %}
-{# On a computer the groups unfold below; on a phone they are a page of their own. #}
+{# On a computer the groups unfold below; on a phone Tags and Settings are lists of their own. #}
 <a class="wide{{ ' on' if in_settings }}" href="{{ url_for('settings_group', slug=settings_menu[0].slug) }}"{% if in_settings %} aria-expanded="true"{% endif %}>{% if in_settings %}{{ glow }}{% endif %}{{ parts.icon('settings') }}<span class="lb">Settings</span></a>
-<a class="phone{{ ' on' if in_settings }}" href="{{ url_for('settings') }}">{% if in_settings %}{{ glow }}{% endif %}{{ parts.icon('settings') }}<span class="lb">Settings</span></a>
 {% if in_settings %}
 <div class="sub">
 {% for m in settings_menu %}<a href="{{ url_for('settings_group', slug=m.slug) }}"{% if slug == m.slug %} class="on" aria-current="page"{% endif %}>{% if slug == m.slug %}{{ subglow }}{% endif %}{{ m.name }}</a>
@@ -33,11 +33,17 @@
 </div>
 {% endif %}
 <hr>
-<a title="Mealie" href="{{ mealie_link }}" target="_blank" rel="noopener noreferrer">{{ parts.icon('mealie') }}<span class="lb">Mealie</span></a>
+<a class="wide" title="Mealie" href="{{ mealie_link }}" target="_blank" rel="noopener noreferrer">{{ parts.icon('mealie') }}<span class="lb">Mealie</span></a>
 </nav>
-<button class="me" type="button" popovertarget="me" aria-label="Your menu, {{ person.name }}" title="Your menu"><span class="av" aria-hidden="true">{{ person.name[:1]|upper }}</span><span class="lb">{{ person.name }}</span></button>
+<button class="me wide" type="button" popovertarget="me" aria-label="Your menu, {{ person.name }}" title="Your menu"><span class="av" aria-hidden="true">{{ person.name[:1]|upper }}</span><span class="lb">{{ person.name }}</span></button>
+<button class="me phone{{ ' on' if in_tags or in_settings }}" type="button" popovertarget="me">{% if in_tags or in_settings %}{{ glow }}{% endif %}{{ parts.icon('menu') }}<span class="lb">Menu</span></button>
 </div>
 <div id="me" popover>
+<div class="pages phone" role="navigation" aria-label="More pages">
+<a href="{{ url_for('tags') }}"{% if in_tags %} class="on"{% if page == 'tags' %} aria-current="page"{% endif %}{% endif %}>{{ parts.icon('tags') }}Tags</a>
+<a href="{{ url_for('settings') }}"{% if in_settings %} class="on"{% if page == 'settings' %} aria-current="page"{% endif %}{% endif %}>{{ parts.icon('settings') }}Settings</a>
+<a href="{{ mealie_link }}" target="_blank" rel="noopener noreferrer">{{ parts.icon('mealie') }}Mealie</a>
+</div>
 <p class="strong">{{ person.name }}</p>
 <form data-view method="post" action="{{ url_for('view') }}">{{ parts.token() }}
 <input type="hidden" name="back" value="{{ here }}">

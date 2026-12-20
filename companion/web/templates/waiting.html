@@ -5,11 +5,6 @@
 <input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="show" value="{{ shown }}">
 <input type="hidden" name="id" value="{{ w.id }}"><input type="hidden" name="seen" value="{{ w.seen }}">{% endmacro %}
 {% macro recipe(w) %}{% if w.link %}<a href="{{ w.link }}" target="_blank" rel="noopener noreferrer">{{ w.name }}</a>{% else %}{{ w.name }}{% endif %}{% endmacro %}
-{% macro outcome(r) %}<div class="{{ 'error' if r.bad else 'good' }}" role="{{ 'alert' if r.bad else 'status' }}">{{ r.text }}{% for line in r.lines %}<div class="sm">{{ line }}</div>{% endfor %}</div>{% endmacro %}
-{% macro steps(title, list) %}<div><span class="strong">{{ title }}</span><ol>
-{% for s in list %}<li>{% if s.title %}<span class="strong">{{ s.title }}</span><br>{% endif %}{{ s.text }}{% if s.from %} <span class="soft sm">(from {{ s.from }})</span>{% endif %}</li>
-{% endfor %}
-</ol></div>{% endmacro %}
 {% macro choices(w, label) %}
 <input type="hidden" name="choose" value="yes">
 <div class="chips" role="group" aria-label="{{ label }}">
@@ -20,7 +15,7 @@
 {% endmacro %}
 {% block content %}
 <p class="soft">Nothing here changes in Mealie until you approve it.</p>
-{% if note %}{{ outcome(note) }}{% endif %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if all and all.running %}
 {{ parts.progress(all, 'Approving all of them', 'of them' if not all.total else 'items') }}
 {% elif confirm %}
@@ -34,9 +29,9 @@
 {% elif view is none %}
 <div class="card">The waiting list can't be read. The log says more.</div>
 {% else %}
-{% if all %}{% if all.error %}{{ parts.problem(all.error) }}{% else %}{{ outcome(all.result) }}{% endif %}{% endif %}
+{% if all %}{% if all.error %}{{ parts.problem(all.error) }}{% else %}{{ parts.outcome(all.result) }}{% endif %}{% endif %}
 {% if again and again.running %}<p class="card tint" role="status" data-busy>The AI is looking at {{ again.about.name }} again. This can take a few minutes. <a href="{{ url_for('waiting', kind=kind or none) }}">Reload the page</a> to see if it is ready.</p>
-{% elif again and again.error %}{{ parts.problem(again.about.name ~ ': ' ~ again.error) }}{% elif again %}{{ outcome(again.result) }}{% endif %}
+{% elif again and again.error %}{{ parts.problem(again.about.name ~ ': ' ~ again.error) }}{% elif again %}{{ parts.outcome(again.result) }}{% endif %}
 {% if dry_run %}
 <div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Approve only shows what would happen, and the item stays here.</div><a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a></div>
 {% endif %}
@@ -53,9 +48,10 @@
 <div class="row top"><h2 class="grow">{% if w.kind == 'steps' %}Clearer steps for {{ recipe(w) }}{% elif w.kind == 'tags' %}Tags for {{ recipe(w) }}{% elif w.kind == 'new-tag' %}New {{ w.what }}: {{ w.name }}{% else %}Delete the {{ w.what }} {{ w.name }}{% endif %}</h2><span class="soft sm">{{ w.at }}</span></div>
 {% if w.outdated %}<p><span class="pill bad">Outdated</span> The recipe was edited in Mealie after the AI looked at it, so this can't be approved any more.{% if ai_on %} Let the AI look again, or reject it.{% endif %}</p>{% endif %}
 {% if w.kind == 'steps' %}
-<div class="ba">{{ steps('Now', w.old) }}{{ steps('Suggested', w.new) }}</div>
+<div class="ba">{{ parts.steps('Now', w.old) }}{{ parts.steps('Suggested', w.new) }}</div>
 {% for text in w.warnings %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
-<p class="soft sm">Added by the AI: {{ w.additions | join('; ') or 'nothing listed' }}.{% if w.words %} Words that were not in the recipe: {{ w.words | join(', ') }}.{% endif %}</p>
+<p class="soft sm">Added by the AI: {{ w.additions | join('; ') or 'nothing listed' }}.</p>
+{% if w.words %}<details><summary>Show {{ w.words | length }} word{{ 's' if w.words | length != 1 }} that {{ 'were' if w.words | length != 1 else 'was' }} not in the recipe</summary><p class="sm">{{ w.words | join(', ') }}</p></details>{% endif %}
 {% elif w.kind == 'tags' %}
 {{ choices(w, 'Tags to add to ' ~ w.name) }}
 <p class="soft sm">Switch off what you don't want. Approve adds the rest.{% if w.time %} Time, by the AI: {{ w.time }}.{% endif %}</p>

@@ -3,6 +3,8 @@
   'home': 'M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10',
   'mealie': 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   'waiting': 'M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 3',
+  'history': 'M9 6h11M9 12h11M9 18h11M4.5 6v.01M4.5 12v.01M4.5 18v.01',
+  'menu': 'M4 6h16M4 12h16M4 18h16',
   'tags': 'M3 12V4h8l10 10-8 8L3 12zM7.5 8.5v.01',
   'settings': 'M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4M17 5v4M7 15v4M11 15v4',
   'out': 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9'} %}
@@ -10,11 +12,29 @@
 {% endmacro %}
 
 {# What a change put on and took off, and its state. Always the word, never only the colour. #}
-{% macro bubbles(c) %}{% if c.added or c.removed or c.state %}<div class="bubbles">
-{% if c.added %}<span class="names"><span class="sm ok">Added</span>{% for n in c.added %}<span class="pill ok">{{ n }}</span>{% endfor %}</span>{% endif %}
-{% if c.removed %}<span class="names"><span class="sm bad">Removed</span>{% for n in c.removed %}<span class="pill bad">{{ n }}</span>{% endfor %}</span>{% endif %}
+{% macro bubbles(c, on='Added', off='Removed') %}{% if c.added or c.removed or c.state %}<div class="bubbles">
+{% if c.added %}<span class="names"><span class="sm ok">{{ on }}</span>{% for n in c.added %}<span class="pill ok">{{ n }}</span>{% endfor %}</span>{% endif %}
+{% if c.removed %}<span class="names"><span class="sm bad">{{ off }}</span>{% for n in c.removed %}<span class="pill bad">{{ n }}</span>{% endfor %}</span>{% endif %}
 {% if c.state %}<span class="pill">{{ c.state }}</span>{% endif %}
 </div>{% endif %}{% endmacro %}
+
+{# One line of the history, on Home and on History itself. An Undo button asks first, on the History page. #}
+{% macro change(c, fields=none) %}<div class="row"><div class="grow"><div class="strong">{% if c.link %}<a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</div>{% if c.what %}<div class="sm">{{ c.what }}</div>{% endif %}<div class="soft sm">{{ c.at }}</div></div>{{ bubbles(c) }}
+{% if c.undo %}<form method="post" action="{{ url_for('history') }}">{{ token() }}{{ fields or '' }}<input type="hidden" name="id" value="{{ c.id }}"><button class="b" name="do" value="ask" aria-label="Undo for {{ c.title }}: {{ c.what }}">Undo</button></form>{% endif %}
+{% if c.parts %}<details class="more"><summary class="sm">What changed</summary>
+{% for p in c.parts %}<div class="ba">{{ steps(p.name ~ ' before' ~ (split if p.old_split else ''), p.old) }}{{ steps(p.name ~ ' after' ~ (split if p.new_split else ''), p.new) }}</div>
+{% endfor %}</details>{% endif %}</div>
+{% endmacro %}
+{% set split = ' (amount | unit | food)' %}
+
+{# Two lists beside each other: before and after. #}
+{% macro steps(title, list) %}<div><span class="strong">{{ title }}</span><ol>
+{% for s in list %}<li>{% if s.title %}<span class="strong">{{ s.title }}</span><br>{% endif %}{{ s.text }}{% if s.from %} <span class="soft sm">(from {{ s.from }})</span>{% endif %}</li>
+{% endfor %}
+</ol></div>{% endmacro %}
+
+{# What a button did. #}
+{% macro outcome(r) %}<div class="{{ 'error' if r.bad else 'good' }}" role="{{ 'alert' if r.bad else 'status' }}">{{ r.text }}{% for line in r.lines %}<div class="sm">{{ line }}</div>{% endfor %}</div>{% endmacro %}
 
 {% macro token() %}<input type="hidden" name="form_token" value="{{ form_token }}">{% endmacro %}
 

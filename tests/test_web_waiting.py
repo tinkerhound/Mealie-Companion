@@ -138,6 +138,15 @@ class WaitingTests(WebTest):
 
     # --- steps ---
 
+    def test_new_words_are_folded_away(self):
+        b = self.start()
+        r = self.steps_wait()
+        self.assertNotIn("not in the recipe</summary>", b.get("/waiting").text)
+        store = SuggestionStore(self.data)
+        store.save({**store.get(r["id"]), "newWords": ["large", "remaining"]})
+        self.assertIn('<details><summary>Show 2 words that were not in the recipe</summary><p class="sm">large, remaining</p>'
+                      "</details>", b.get("/waiting").text)
+
     def test_approve_steps(self):
         b = self.start()
         r = self.steps_wait()

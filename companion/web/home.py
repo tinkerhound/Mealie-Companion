@@ -8,11 +8,12 @@ from urllib.parse import quote
 
 from ..config import Config
 from ..health import (ADDRESS, HARD, SOFT, TOKEN, UNREACHABLE, evaluate, parse_time, read_status)
-from ..history import (FEATURE_WORDS, STATUS_WORDS, ActivityLog, Change, describe_event, latest_changes, when)
+from ..history import ActivityLog, Change, latest_changes, when
 from ..log import get_logger
 from ..state import STATUS_FILE
-from ..store import FAILED, WRITTEN
+from ..store import WRITTEN
 from ..waiting import list_waiting
+from .history_page import change_row, event_row, newest_first, undo_ids
 from .waiting_page import KINDS, how_many
 
 log = get_logger("web")
@@ -48,10 +49,6 @@ def recipe_link(mealie: str, group: str, slug: str) -> str:
     return f"{mealie}/g/{quote(group, safe='')}/r/{quote(slug, safe='')}" if group and slug else ""
 
 
-def _first_big(text: str) -> str:
-    return text[:1].upper() + text[1:]
-
-
 def _safe(what: str, read, fallback):
     """One damaged file must not take the whole page down."""
     try:
@@ -71,7 +68,7 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
     changes = _safe("the history", lambda: latest_changes(data_dir, SHOWN_CHANGES, since=today), [])
     events = _safe("the activity log", lambda: ActivityLog(data_dir).recent(limit=SHOWN_CHANGES), [])
     return {
-        "head": _head(status, problems, _done_today(changes, today), now),
+        "head": _head(status, problems, _done_today(changes, today), now, len(waiting or ())),
         "problems": [{"text": p.get("message") or p.get("code") or "?", "bad": p.get("level") in (HARD, SOFT)}
                      for p in problems if p.get("code") != TOKEN],  # that one has its own card
         "connect": TOKEN in codes,
@@ -80,8 +77,9 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
                   {"title": "Notifications", "word": "On" if config.notify_url else "Off",
                    "tone": "ok" if config.notify_url else "", "note": ""}],
         "waiting": None if waiting is None else {
-            "count": len(waiting), "kinds": [how_many(k, n) for k in KINDS if (n := sum(i.kind == k for i in waiting))]},
-        "changes": _rows(changes, events, now, tz, mealie, group),
+            "text": needs_ok(len(waiting)), "count": len(waiting), "kinds": [how_many(k, n) for k in KINDS if (n := sum(i.kind == k for i in waiting))]},
+        "changes": _rows(changes[:SHOWN_CHANGES], events, _safe("the Undo buttons", lambda: undo_ids(
+            data_dir, changes[:SHOWN_CHANGES]), set()), now, tz, mealie, group),
     }
 
 
@@ -90,7 +88,11 @@ def _done_today(changes: list[Change], today: datetime) -> int:
                 and (when(c.at) or today - timedelta(days=1)) >= today})
 
 
-def _head(status: dict | None, problems: list[dict], done: int, now: datetime) -> dict:
+def needs_ok(n: int) -> str:
+    return f"{n} thing{' needs' if n == 1 else 's need'} your OK"
+
+
+def _head(status: dict | None, problems: list[dict], done: int, now: datetime, waiting: int) -> dict:
     if status is None:
         return {"title": "Starting", "text": "The first check is not finished yet. Reload this page in a minute.",
                 "more": [], "tone": "start"}
@@ -102,10 +104,12 @@ def _head(status: dict | None, problems: list[dict], done: int, now: datetime) -
         text = "The first check is running."
     if not status.get("dryRun"):
         text += f" {done} recipe{'s' if done != 1 else ''} changed today."
+    if waiting:
+        text += f" {needs_ok(waiting)}."
     said = {p.get("message") for p in problems}
     more = [r for r in reasons if r not in said]  # for example: no check for an hour
     title, tone = (("Something is wrong", "bad") if not healthy else ("Needs a look", "look") if problems
-                   else ("All good", "ok"))
+                   else ("All good", "look" if waiting else "ok"))  # Companion is fine, but you are not done
     return {"title": title, "text": text, "more": more, "tone": tone}
 
 
@@ -136,20 +140,8 @@ def _ai_card(status: dict | None, config: Config) -> dict:
     return {"title": "AI", "word": word, "tone": tone, "note": config.ai_model if config.ai_on else ""}
 
 
-def _rows(changes: list[Change], events: list[dict], now: datetime, tz, mealie: str, group: str) -> list[dict]:
-    rows = []
-    for c in changes[:SHOWN_CHANGES]:
-        what = FEATURE_WORDS.get(c.feature, c.feature)
-        if c.feature == "undo":
-            what = f"undone: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undone"
-        done = c.status != FAILED  # a failed change put nothing on and took nothing off
-        rows.append((c.at, {
-            "title": c.name or c.slug, "what": _first_big(what),
-            "added": c.added if done else (), "removed": c.removed if done else (),
-            "link": recipe_link(mealie, group, c.slug),
-            "state": _first_big(STATUS_WORDS.get(c.status, ""))}))
-    for e in events:
-        rows.append((e.get("at", ""), {"title": describe_event(e), "what": "", "added": (), "removed": (), "link": "", "state": ""}))
-    oldest = datetime.min.replace(tzinfo=timezone.utc)
-    rows.sort(key=lambda r: when(r[0]) or oldest, reverse=True)
+def _rows(changes: list[Change], events: list[dict], undo: set[str], now: datetime, tz, mealie: str,
+          group: str) -> list[dict]:
+    rows = newest_first([(c.at, change_row(c, lambda slug: recipe_link(mealie, group, slug), undo)) for c in changes]
+                        + [(e.get("at", ""), event_row(e)) for e in events])
     return [{**row, "at": day_and_time(at, now, tz)} for at, row in rows[:SHOWN_CHANGES]]

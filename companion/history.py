@@ -1,4 +1,4 @@
-"""History: what Companion did, for the ``history`` command now and the web page later.
+"""History: what Companion did, for the ``history`` command and the web page.
 
 Two sources, read together:
 
@@ -163,6 +163,46 @@ def latest_changes(data_dir: Path, limit: int, *, since: datetime | None = None)
     return out
 
 
+def browse(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "",
+           limit: int = 20) -> list[tuple[Change, dict]]:
+    """The newest changes with their snapshots, for the History page. ``features``: only these;
+    ``find``: only with this text in the recipe's name or address, or in a tag put on or taken off.
+    The file names hold the time and the feature, so without ``find`` only what is shown is read."""
+    out: list[tuple[Change, dict]] = []
+    wanted = find.casefold()
+    for path in sorted(SnapshotStore(data_dir).root.glob("*/*.json"), key=lambda p: p.name, reverse=True):
+        if len(out) >= limit:
+            break
+        if features and _feature_of(path.name) not in features:
+            continue
+        try:
+            snap = read_json(path)
+            change = _change(path, snap) if isinstance(snap, dict) else None
+        except (OSError, ValueError, AttributeError, TypeError):  # a damaged file: skip it
+            continue
+        if change and (not wanted or any(wanted in text.casefold() for text in (
+                change.name, change.slug, *change.added, *change.removed))):
+            out.append((change, snap))
+    return out
+
+
+def undoable(data_dir: Path, recipe_id: str) -> set[str]:
+    """Ids of the changes to a recipe that can have an Undo button now: the newest written one, and
+    newer ones whose result is unknown (undo asks Mealie whether those arrived)."""
+    out: set[str] = set()
+    try:
+        for path, snap in reversed(SnapshotStore(data_dir).history(recipe_id)):
+            if snap.get("feature") == "undo":
+                continue
+            if snap.get("status") == WRITTEN or (snap.get("status") == PENDING and snap.get("markerValue")):
+                out.add(f"{recipe_id}/{path.name}")
+                if snap["status"] == WRITTEN:
+                    break
+    except (ValueError, OSError, AttributeError):  # a damaged file: undo could not read it either
+        return set()
+    return out
+
+
 def _stamp(file_name: str) -> str:
     """The UTC time from a snapshot file name (20261214T231923.123456Z-cleanup.json)."""
     raw = file_name.split("-", 1)[0]
@@ -279,5 +319,10 @@ def snapshot(data_dir: Path, change_id: str) -> dict:
     return read_json(path)
 
 
-__all__ = ["ActivityLog", "Change", "recipe_changes", "snapshot", "timeline", "describe_change", "describe_event",
+def change_and_snapshot(data_dir: Path, change_id: str) -> tuple[Change, dict]:
+    snap = snapshot(data_dir, change_id)
+    return _change(Path(change_id), snap), snap
+
+
+__all__ = ["ActivityLog", "Change", "browse", "change_and_snapshot", "recipe_changes", "snapshot", "undoable", "timeline", "describe_change", "describe_event",
            "show_time", "KINDS", "PENDING", "UNDONE", "WRITTEN"]
