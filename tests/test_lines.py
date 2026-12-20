@@ -237,14 +237,87 @@ class DecideTests(unittest.TestCase):
 
     def test_new_food_refused_for_bad_names(self):
         rules = Rules(create_foods=True)
-        for name, text in (("chopped onion", "1 chopped onion"), ("14 oz tomatoes", "1 can 14 oz tomatoes"),
-                           ("basil", "2 tbsp parsley"),
-                           ("dry lavender buds", "1 tablespoon (2 g) dry lavender buds"),
-                           ("dried oregano", "1 tsp dried oregano")):
+        for name, text in (("14 oz tomatoes", "1 can 14 oz tomatoes"), ("basil", "2 tbsp parsley"),
+                           ("onion chopped", "1 onion chopped"),
+                           ("dry lavender buds", "1 tablespoon (2 g) dry lavender buds")):
             with self.subTest(name=name):
                 d = decide(text, result(1, None, {"name": name}), rules)
                 self.assertIsNone(d.create_food)
         low = decide("2 cups blackberries", result(2, CUP, {"name": "blackberries"}, food_conf=0.5), rules)
+        self.assertIsNone(low.create_food)
+
+    def test_detail_word_links_to_existing_food(self):
+        water, oregano, banana, pepper, onion = (food("water"), food("Oregano"), food("banana", "bananas"),
+                                                 food("black pepper"), food("onion"))
+        catalog = Catalog([water, oregano, banana, pepper, onion, BASIL, BAY_LEAF], [CUP, TSP])
+        for name, text, linked, note in (
+                ("warm water", "1 1/2 cups warm water", water, "warm"),
+                ("hot water", "1 cup hot water", water, "hot"),
+                ("dried oregano", "1 teaspoon dried oregano", oregano, "dried"),
+                ("ripe bananas", "3 ripe bananas", banana, "ripe"),
+                ("chopped onion", "1 chopped onion", onion, "chopped"),
+                ("finely chopped onion", "1 finely chopped onion", onion, "finely chopped"),
+                ("freshly ground black pepper", "1 teaspoon freshly ground black pepper", pepper, "freshly ground"),
+                ("dried bay leaves", "2 dried bay leaves", BAY_LEAF, "dried"),
+                ("fresh basil leaves", "4 fresh basil leaves", BASIL, "fresh leaves")):
+            for create in (False, True):
+                with self.subTest(name=name, create=create):
+                    d = decide_line(Pick(0, text), text_line(text), result(1, None, {"name": name}), catalog,
+                                    Rules(create_foods=create))
+                    self.assertEqual(d.status, ACCEPTED)
+                    self.assertEqual(d.line["food"], linked)
+                    self.assertEqual(d.line["note"], note)
+                    self.assertIsNone(d.create_food)
+
+    def test_detail_word_keeps_the_rest_of_the_note(self):
+        d = decide("2 cups fresh basil, torn", result(2, CUP, {"name": "fresh basil"}, note="torn"))
+        self.assertEqual((d.line["food"], d.line["note"]), (BASIL, "fresh, torn"))
+
+    def test_a_food_with_the_whole_name_goes_first(self):
+        water, warm = food("water"), food("warm water")
+        d = decide_line(Pick(0, "1 cup warm water"), text_line("1 cup warm water"),
+                        result(1, CUP, {"name": "warm water"}), Catalog([water, warm], [CUP]), Rules())
+        self.assertEqual((d.line["food"], d.line["note"]), (warm, ""))
+
+    def test_other_products_keep_their_whole_name(self):
+        plain = ("sauce", "dog", "mustard", "milk", "cranberries", "red pepper", "yogurt", "virgin olive oil",
+                 "firm tofu", "curd cottage cheese", "cottage cheese", "grain rice", "rice", "wheat", "beef",
+                 "pressed olive oil", "sesame oil", "tomatoes", "flake oats")
+        catalog = Catalog([food(n) for n in plain], [CUP])
+        for name in ("hot sauce", "hot dog", "dry mustard", "dry milk", "dried cranberries", "crushed red pepper",
+                     "frozen yogurt", "extra virgin olive oil", "extra firm tofu", "small curd cottage cheese",
+                     "medium grain rice", "shredded wheat", "minced beef", "cold pressed olive oil",
+                     "toasted sesame oil", "dried tomatoes", "large flake oats"):
+            for create in (False, True):
+                with self.subTest(name=name, create=create):
+                    d = decide(f"1 cup {name}", result(1, CUP, {"name": name}), Rules(create_foods=create))
+                    e = decide_line(Pick(0, f"1 cup {name}"), text_line(f"1 cup {name}"),
+                                    result(1, CUP, {"name": name}), catalog, Rules(create_foods=create))
+                    for got in (d, e):
+                        self.assertIsNone(got.create_food)
+                        self.assertIsNone(got.line["food"])
+                        self.assertEqual(got.line["note"], name)
+
+    def test_new_food_gets_the_plain_name(self):
+        rules = Rules(create_foods=True)
+        for name, text, new, note in (("dried oregano", "1 tsp dried oregano", "oregano", "dried"),
+                                      ("ripe bananas", "3 ripe bananas", "bananas", "ripe"),
+                                      ("fresh Jalapeño", "1 fresh Jalapeño", "Jalapeño", "fresh"),
+                                      ("chopped onion", "1 chopped onion", "onion", "chopped")):
+            with self.subTest(name=name):
+                d = decide(text, result(1, None, {"name": name}, note="to taste"), rules)
+                self.assertEqual((d.status, d.create_food), (ACCEPTED, new))
+                self.assertEqual(d.line["note"], f"{note}, to taste")
+                self.assertEqual(d.fallback_line["note"], f"{name}, to taste")
+                self.assertIsNone(d.fallback_line["food"])
+                old = text_line(text)
+                d = decide(text, result(1, None, {"name": name}), rules, old)
+                made = food(new)
+                self.assertEqual(build_ingredients([old], [d], CATALOG, {new: made})[0]["food"], made)
+                kept = build_ingredients([old], [d], CATALOG, {new: None})[0]
+                self.assertEqual((kept["food"], kept["note"]), (None, name))
+        self.assertIsNone(decide("1 tsp dried oregano", result(1, TSP, {"name": "dried oregano"})).create_food)
+        low = decide("3 ripe bananas", result(3, None, {"name": "ripe bananas"}, food_conf=0.5), rules)
         self.assertIsNone(low.create_food)
 
     def test_part_word_links_to_existing_food(self):

@@ -46,6 +46,34 @@ PART_WORDS = frozenset("""
     leaf leaves sprig sprigs bud buds stalk stalks stem stems
 """.split())
 
+# Words that may come off the front of a food name: "warm water" is the food water, with
+# "warm" in the note. Not all of PREP_WORDS: "crushed red pepper", "frozen yogurt", "toasted
+# sesame oil" and "extra firm tofu" are other products than the name without the first word.
+DETAIL_WORDS = frozenset("""
+    chopped diced minced sliced grated shredded peeled cored seeded pitted halved quartered cubed
+    julienned trimmed rinsed drained softened melted beaten whisked sifted packed heaping fresh
+    freshly finely roughly coarsely thinly thickly large small medium cold warm room temperature
+    cooked uncooked thawed ripe
+""".split())
+# These come off only in front of a food that ends with one of the words given. "dried
+# cranberries", "dry mustard" and "hot sauce" keep their whole name.
+_DRIED_FOODS = frozenset("""
+    basil oregano thyme rosemary sage parsley cilantro coriander dill mint tarragon chive chives
+    chervil marjoram savory lavender bay leaf leaves herb herbs seasoning
+""".split())
+_HOT_FOODS = frozenset("water milk coffee tea broth stock cream".split())
+DETAIL_WORDS_BEFORE = {
+    "dried": _DRIED_FOODS,
+    "dry": _DRIED_FOODS | {"wine", "sherry", "vermouth"},
+    "hot": _HOT_FOODS,
+}
+# "freshly ground black pepper": the word after freshly goes to the note too.
+_AFTER_FRESHLY = frozenset("ground squeezed grated cracked".split())
+# A first word left over that shows the name was one whole: "small curd cottage cheese",
+# "medium grain rice", "cold pressed oil", "shredded wheat", "minced beef" (ground meat).
+_KEEPS_WHOLE = frozenset("curd grain flake pressed brew brewed cut cuts smoked squeezed cracked wheat".split())
+_MEATS = frozenset("meat beef pork lamb veal turkey chicken".split())
+
 NUMBER_WORDS = frozenset("""
     a an one two three four five six seven eight nine ten eleven twelve half quarter dozen
     couple few several
@@ -226,6 +254,40 @@ def _food_without_part_words(name: str, text: str, catalog: Catalog) -> tuple[di
     return food, " ".join(parts)
 
 
+def _without_details(name: str) -> tuple[str, str]:
+    """"dried oregano" -> ("oregano", "dried"). ("", "") if nothing can safely come off."""
+    written = name.split()
+    words = [normalize(w) for w in written]
+    n = 0
+    while n < len(words) - 1:
+        word = words[n]
+        if not (word in DETAIL_WORDS or words[-1] in DETAIL_WORDS_BEFORE.get(word, ())
+                or (n and words[n - 1] == "freshly" and word in _AFTER_FRESHLY)):
+            break
+        n += 1
+    rest = words[n:]
+    if (not n or set(rest) & PREP_WORDS or rest[0] in _KEEPS_WHOLE
+            or (words[n - 1] == "minced" and rest[0] in _MEATS)):
+        return "", ""
+    return " ".join(written[n:]), " ".join(words[:n])
+
+
+def _find_known_food(name: str, text: str, catalog: Catalog) -> tuple[dict | None, str]:
+    """The food in Mealie that the parser's name means, and the words of the name that go to the
+    note: "flour" -> (flour, ""), "dried basil leaves" -> (basil, "dried leaves")."""
+    plain, details = _without_details(name)
+    for shorter, taken in ((name, ""), (plain, details)):
+        if not shorter:
+            continue
+        food = catalog.find_food_by_name(shorter)
+        if food is not None and catalog.food_in_text(food, text):
+            return food, taken
+        food, part_words = _food_without_part_words(shorter, text, catalog)
+        if food is not None:
+            return food, " ".join(w for w in (taken, part_words) if w)
+    return None, ""
+
+
 def _join_note(*parts: str | None) -> str:
     return ", ".join(p.strip() for p in parts if p and p.strip())
 
@@ -279,6 +341,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
     food = None
     pending_name = None
     note_food = None  # food name kept as text in the note
+    pending_note = ""  # the note once that food is created
     parsed_food = ing.get("food")
     if parsed_food:
         food_id = parsed_food.get("id")
@@ -292,19 +355,17 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
                 return d
         else:
             name = (parsed_food.get("name") or "").strip()
-            existing = catalog.find_food_by_name(name)
-            base_food, part_words = _food_without_part_words(name, text, catalog)
-            if existing and catalog.food_in_text(existing, text):
-                food = existing
-            elif base_food:
-                food = base_food
-                note = _join_note(part_words, note)
+            food, taken = _find_known_food(name, text, catalog)
+            if food is not None:
+                note = _join_note(taken, note)
             elif name:
-                problem = _new_food_problem(name, text, conf.get("food"))
+                plain, taken = _without_details(name)  # a new food gets the plain name too
+                problem = _new_food_problem(plain or name, text, conf.get("food"))
                 food_conf = conf.get("food")
                 if (rules.create_foods and problem is None
                         and isinstance(food_conf, (int, float)) and food_conf >= rules.min_confidence):
-                    pending_name = name
+                    pending_name = plain or name
+                    pending_note = _join_note(taken, note)
                 note_food = name
 
     base = copy.deepcopy(old)
@@ -323,7 +384,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
         fallback = {**copy.deepcopy(base), "food": None, "note": _join_note(note_food, note)}
         if pending_name:
             d.create_food = pending_name
-            d.line = base  # food filled in after it is created
+            d.line = {**base, "note": pending_note}  # food filled in after it is created
             d.fallback_line = fallback
             d.status, d.reason = ACCEPTED, f"new food {pending_name!r} will be created"
             return d

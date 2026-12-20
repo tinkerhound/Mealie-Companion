@@ -173,8 +173,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 ### Fixed
 - Clean-up checks now read numbers that touch letters ("375F", "9x13"), so a rewritten
   temperature is no longer rejected and a changed pan size is caught.
-- A new food is not created from names with "dry" or "dried" ("dry lavender buds");
-  the name stays in the note instead.
+- "warm water", "dried oregano" and "ripe bananas" now link to the foods water, oregano and banana,
+  with the other word in the note. With `CREATE_FOODS=true` a missing food is made with the plain
+  name ("oregano"). Names where the word makes it another product ("hot sauce", "dry mustard",
+  "dried cranberries") are not shortened: no link to the shorter name, and no new food.
 - "basil leaves" links to an existing food "basil" (the part word goes to the note), and
   "bay leaves" matches "bay leaf". No new food is created with leaf, sprig, bud, stalk or
   stem in its name.
