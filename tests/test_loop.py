@@ -5,6 +5,7 @@ import dataclasses
 import json
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -564,6 +565,55 @@ class LoopTest(unittest.TestCase):
         thread.join(5)
         self.assertFalse(thread.is_alive())
         self.assertTrue(comp.last_cycle["good"])
+
+
+class CheckNowTest(unittest.TestCase):
+    """An access key can ask for a check now; otherwise the loop waits for POLL_SECONDS."""
+
+    def running(self, poll=3600):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        config = Config(mealie_url="http://127.0.0.1:9", token="t", data_dir=Path(tmp.name), poll_seconds=poll)
+        comp = Companion(config, MealieClient(config.mealie_url, config.token))
+        cycles = threading.Semaphore(0)
+        comp.cycle = lambda: cycles.release()
+        thread = threading.Thread(target=comp.run, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (comp.stop.set(), thread.join(5)))
+        self.assertTrue(cycles.acquire(timeout=5))
+        return comp, cycles, thread
+
+    def test_asked_for(self):
+        comp, cycles, _ = self.running()
+        self.assertFalse(cycles.acquire(timeout=0.3))
+        comp.check_now.set()
+        self.assertTrue(cycles.acquire(timeout=3))
+        self.assertFalse(cycles.acquire(timeout=1.5))  # once, then it waits again
+        self.assertFalse(comp.check_now.is_set())
+
+    def test_asked_for_during_a_check_gives_another_one(self):
+        comp, cycles, _ = self.running()
+        asked = []
+
+        def cycle():
+            if not asked:
+                asked.append(1), comp.check_now.set()
+            cycles.release()
+        comp.cycle = cycle
+        comp.check_now.set()
+        self.assertTrue(cycles.acquire(timeout=3))
+        self.assertTrue(cycles.acquire(timeout=3))
+
+    def test_stopping_is_quick_and_the_normal_wait_still_works(self):
+        comp, cycles, thread = self.running(poll=1)
+        self.assertTrue(cycles.acquire(timeout=3))
+        comp.config = dataclasses.replace(comp.config, poll_seconds=3600)
+        time.sleep(1.2)
+        start = time.monotonic()
+        comp.stop.set()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertLess(time.monotonic() - start, 1)
 
 
 class LockTest(unittest.TestCase):

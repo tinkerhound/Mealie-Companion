@@ -137,11 +137,16 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - `CLEANUP_AUTO` (off by default): put clearer steps on a recipe without asking, when there is nothing to check.
 - Backup: settings, tag list, people and their choices in one file, without secrets. On the web page (Settings,
   Backup) and with the commands `backup` and `restore`. Restoring shows first what would change.
+- Access keys (Settings, Access keys): let a home dashboard, Home Assistant or a script read the status, the
+  settings without secrets, what is waiting and the history, as JSON under `/api/v1/`. Off until an admin makes a key.
+  Advanced options per key, each off by default: check for recipes now, ask for suggestions, run tests, and use from
+  outside your home. No key can approve, undo or change settings.
 - History also shows changes to settings, the tag list and people, with who made them. Everyone only sees what
   they may change themselves.
 - `UNDO_DAYS` (30): how long a change can be undone. The change itself stays in the history.
 
 ### Fixed (dev)
+- `eval parse` no longer stops at a recipe that has the `LEAVE_ALONE_TAG`: it says so and goes on.
 - Approving the tags of a recipe no longer makes its waiting step suggestion out of date, and the other way around.
 
 ### Changed (dev)

@@ -42,14 +42,15 @@ SETTINGS_CHANGED = "settings-changed"
 TAG_LIST_CHANGED = "tag-list-changed"
 PEOPLE_CHANGED = "people-changed"
 RESTORED = "restored"
+ACCESS_KEYS = "access-keys"
 OWN_KINDS = {SETTINGS_CHANGED: "Settings changed", TAG_LIST_CHANGED: "Tag list changed", PEOPLE_CHANGED: "People changed",
-             RESTORED: "Backup restored"}
+             RESTORED: "Backup restored", ACCESS_KEYS: "Access keys"}
 ADMIN = "admin"
 KINDS = (TAG_CREATED, TAG_DELETED, NAME_APPROVED, NAME_REJECTED, DELETE_APPROVED, DELETE_REJECTED,
          TAGS_SORTED, *OWN_KINDS)
 MAX_LINES, MAX_LINE = 40, 300
 log = get_logger("history")
-BY = (actor.SERVICE, actor.COMMAND, actor.WEB)  # who did it; for a person on the web page also "who" (the name)
+BY = (actor.SERVICE, actor.COMMAND, actor.WEB, actor.KEY)  # who did it; for a person on the web page also "who" (the name)
 
 
 class ActivityLog:
@@ -304,7 +305,7 @@ def describe_change(c: Change) -> str:
 def by_words(by: str, who: str = "") -> str:
     """Who did it, for the web page. "" when that was not stored."""
     if who:
-        return f"by {who}"
+        return f"by the access key {who}" if by == actor.KEY else f"by {who}"
     return {actor.SERVICE: "by Companion", actor.COMMAND: "with a command", actor.WEB: "on the web page"}.get(by, "")
 
 

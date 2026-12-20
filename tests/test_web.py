@@ -371,6 +371,10 @@ class ProtectionTests(WebTest):
                 continue
             with self.subTest(rule.rule):
                 r = b.get(rule.rule)
+                if rule.endpoint.startswith("api_"):  # for access keys: see test_api
+                    self.assertTrue(rule.rule.startswith("/api/v1/"))
+                    self.assertEqual((r.status_code, r.json["error"]), (401, "no_key"))
+                    continue
                 self.assertEqual((r.status_code, r.headers["Location"]), (302, "/sign-in"))
 
     def test_forms_need_their_token_and_our_origin(self):

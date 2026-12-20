@@ -34,6 +34,7 @@ the owner (``approve``) or are deleted (``auto``).
 from __future__ import annotations
 
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -127,8 +128,9 @@ class _TryLater(Exception):
 class Companion:
     def __init__(self, config: Config, client: MealieClient, *, notifier=None, now=utc_now,
                  stop: threading.Event | None = None, ai: AiClient | None = None, tz=None,
-                 make_client=None):
+                 make_client=None, check_now: threading.Event | None = None):
         self.config = config
+        self.check_now = check_now or threading.Event()  # set = don't wait for the next check
         self.client = client
         self._make_client = make_client or (lambda c: MealieClient(c.mealie_url, c.token, leave_alone=c.leave_alone_tag))
         self._settings_seen = settings_files.NO_FILES  # so the first cycle reads the files once more
@@ -184,9 +186,18 @@ class Companion:
                  self.config.parser, ", DRY RUN (nothing is changed)" if self.config.dry_run else "")
         self.write_status()
         while not self.stop.is_set():
+            self.check_now.clear()  # before the check: whoever asks during it gets another one
             self.cycle()
-            self.stop.wait(self.config.poll_seconds)
+            self._wait(self.config.poll_seconds)
         log.info("Stopped")
+
+    def _wait(self, seconds: float) -> None:
+        """Until the next check, or until someone asks for one now, or to stop."""
+        end = time.monotonic() + seconds
+        while not self.check_now.is_set():
+            left = end - time.monotonic()
+            if left <= 0 or self.stop.wait(min(left, 1)):
+                return
 
     def cycle(self) -> dict:
         self._check_settings()

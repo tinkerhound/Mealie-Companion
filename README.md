@@ -71,8 +71,8 @@ Approve or runs a command. Only Undo still works. Take the tag off and the recip
 everyone's choices for their own messages. Restoring first shows what would change; you choose which parts you want
 back. How it was before is saved in `backups/` in the data folder.
 
-- **Not in it**, so nobody can use the file to get in: the Mealie token, `NOTIFY_URL`, the AI key and people's
-  message addresses. It does have the names of people, so keep it to yourself.
+- **Not in it**, so nobody can use the file to get in: the Mealie token, `NOTIFY_URL`, the AI key, access keys and
+  people's message addresses. It does have the names of people, so keep it to yourself.
 - Recipes, the history and the undo data are not in it either. To keep those, copy the whole data folder.
 - On a new server: connect to Mealie first, then restore. The Mealie address is never restored. If the backup has
   another AI server, the AI key is removed: a key is only sent to the server it was entered for.
@@ -136,6 +136,68 @@ first setup only works from your home network. For fail2ban and the like, each f
 one warning in the container's log (so not with `LOG_LEVEL: ERROR`):
 ```
 2026-12-15 20:15:42 WARNING Failed sign-in from 198.51.100.7: wrong name or password
+```
+
+## Access keys: home dashboards, Home Assistant and scripts (beta)
+**Settings, Access keys** (Mealie admins only) makes a key with which something can read Companion without signing in.
+There are none until you make one. A key is shown once and only a hash of it is stored; make one for each thing that
+uses it, so you can remove one without breaking the others.
+
+Send it in a header, never in the address: `Authorization: Bearer mck_...`
+
+| Address | What it gives |
+|---|---|
+| `GET /api/v1/status` | One flat list: `state` (`ok`, `look`, `problem`, `starting`), `waiting`, `changed_today`, `last_check`, `mealie`, `ai`, `problem` and more |
+| `GET /api/v1/settings` | The settings; of secrets only whether they are set |
+| `GET /api/v1/waiting` | What needs your OK, with the whole suggestion (`?limit=`, at most 100) |
+| `GET /api/v1/history` | Changes to recipes and tags, without who did it (`?limit=`) |
+| `GET /api/v1/` | What this key may do |
+
+**Advanced options**, each off until you switch it on for that key:
+
+| Switch | Address | What it starts |
+|---|---|---|
+| Check for recipes now | `POST /api/v1/check` | The normal check, without waiting for `POLL_SECONDS`. It does what Companion does by itself, so it can change recipes |
+| Ask for suggestions | `POST /api/v1/suggest` with `{"recipe": "tomato-soup", "what": "steps"}` (or `tags`) | The AI makes a suggestion, which waits for your OK |
+| Run tests | `POST /api/v1/tests` with `{"kind": "cleanup", "recipes": ["tomato-soup"]}` (or `tags`, `parse`; at most 10 recipes) | The same as the `eval` commands: a report, nothing is saved or changed. `level` (cleanup) and `parser` (parse) try another setting |
+| Also from outside your home | | Otherwise a key only works on your home network. From outside only with https, through your reverse proxy |
+
+- **No key can approve, reject, undo, restore or change a setting.** Those addresses do not exist for keys. A key is
+  not a sign-in for the web page either.
+- Suggestions and tests run in the background: the answer has an `id`. Ask `GET /api/v1/jobs/<id>` until `state` is
+  no longer `running`; `POST /api/v1/jobs/<id>/stop` stops it after the recipe it is busy with. One runs at a time,
+  and a restart forgets them.
+- Limits: 100 recipes a day per key for suggestions and tests together, 120 requests a minute, one check per 30
+  seconds. After 10 wrong keys a visitor's wrong keys get "wait" for 15 minutes; good keys keep working.
+- Errors are JSON too: `{"error": "switched_off", "message": "..."}`. With 429, `Retry-After` says how long to wait.
+- Removing a key or switching something off counts at once. History (Companion) shows who made or removed a key, its
+  first use, and each suggestion and test it started.
+- If `access_keys.json` in the data folder gets damaged, no key works until it is repaired or removed.
+
+With `curl`, keep the key in a file that only you can read. It has one line, `Authorization: Bearer mck_...`:
+```bash
+curl -H @companion-key.txt http://<your server>:9926/api/v1/status
+curl -H @companion-key.txt --json '{"kind": "parse", "recipes": ["tomato-soup"]}' http://<your server>:9926/api/v1/tests
+```
+
+Home Assistant (an example, not tried in a real one yet), with `mealie_companion: "Bearer mck_..."` in `secrets.yaml`:
+```yaml
+sensor:
+  - platform: rest
+    name: Mealie Companion
+    resource: http://<your server>:9926/api/v1/status
+    headers:
+      Authorization: !secret mealie_companion
+    value_template: "{{ value_json.state }}"
+    json_attributes: [waiting, changed_today, last_check, mealie, ai, problem]
+    scan_interval: 300
+
+rest_command:  # only with "Check for recipes now" on
+  companion_check:
+    url: http://<your server>:9926/api/v1/check
+    method: post
+    headers:
+      Authorization: !secret mealie_companion
 ```
 
 ## Ingredient ranges

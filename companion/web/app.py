@@ -11,7 +11,7 @@ from pathlib import Path
 from flask import Flask, Response, abort, g, redirect, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
-from .. import actor, backup
+from .. import access_keys as keys, actor, backup
 from ..config import ConfigError, SettingsChanged
 from ..history import may_read
 from ..log import get_logger
@@ -21,7 +21,7 @@ from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
-from . import history_page, home, my_page, people_page, settings_page, tags_page, waiting_page
+from . import api, history_page, home, my_page, people_page, settings_page, tags_page, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -70,6 +70,7 @@ def create_app(site: Site) -> Flask:
         g.config = config = site.config()
         g.seen = site.mark()
         g.person, g.sid, g.can = None, "", frozenset()
+        g.api = api.is_api(request.path, request.endpoint)  # for access keys; a sign-in does not count there
         public = config.public_address if config else ""
         g.browser = request.cookies.get(FORM_COOKIE, "")
         g.new_browser = not 20 <= len(g.browser) <= 100
@@ -91,6 +92,8 @@ def create_app(site: Site) -> Flask:
             told.add(v.untrusted_proxy)
             log.warning("Visitors come through a proxy at %s that is not in TRUSTED_PROXY. They all count as one "
                         "visitor for wrong passwords. If it is your proxy, add it in settings.yml", v.untrusted_proxy)
+        if g.api:
+            return check_key()
         if request.endpoint == "static":
             return None
         if request.method == "POST":
@@ -140,7 +143,7 @@ def create_app(site: Site) -> Flask:
         response.headers.update(HEADERS)
         response.headers["Cache-Control"] = ("public, max-age=86400" if request.endpoint == "static"
                                              and response.status_code == 200 else "no-store")
-        if g.get("new_browser") and request.endpoint != "static":
+        if g.get("new_browser") and request.endpoint != "static" and not g.get("api"):
             set_cookie(response, FORM_COOKIE, g.browser)
         return response
 
@@ -177,6 +180,9 @@ def create_app(site: Site) -> Flask:
             return 0
 
     def message(title: str, text: str, status: int):
+        if g.get("api"):
+            return api.error(status, {404: "not_found", 405: "not_found", 413: "too_much", 421: "unknown_address"}.get(
+                status, "bad_request" if status < 500 else "went_wrong"), text)
         return render_template("message.html", title=title, text=text), status
 
     @app.errorhandler(HTTPException)
@@ -221,7 +227,7 @@ def create_app(site: Site) -> Flask:
     def view():
         """Light or dark. Kept in this browser only."""
         pages = {url_for("connect"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
-                 url_for("my_notifications"), url_for("backup_page"),
+                 url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
         back = request.form.get("back", "")
@@ -399,7 +405,9 @@ def create_app(site: Site) -> Flask:
     def settings():
         return render_template("settings_list.html", title="Settings", items=[
             {**m, "url": url_for("settings_group", slug=m["slug"])} for m in settings_page.menu_for(g.person.admin)]
-            + ([{"name": "Backup", "about": "Keep a copy of how Companion is set up, or put one back.",
+            + ([{"name": "Access keys", "about": "Let a home dashboard, Home Assistant or a script read Companion.",
+                 "url": url_for("access_keys")},
+                {"name": "Backup", "about": "Keep a copy of how Companion is set up, or put one back.",
                  "url": url_for("backup_page")}] if g.person.admin else []))
 
     @app.route("/settings/<slug>", methods=["GET", "POST"])
@@ -438,6 +446,47 @@ def create_app(site: Site) -> Flask:
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), problems=problems, seen=g.seen,
             mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm,
             saved="saved" in request.args and request.method == "GET"), status
+
+    # --- access keys (admins only: not in NEEDS) ------------------------------------------------------
+
+    @app.route("/access-keys", methods=["GET", "POST"])
+    def access_keys():
+        problem, status, draft = "", 200, None
+        if request.method == "POST":
+            do, kid = request.form.get("do"), request.form.get("id", "")
+            name, can, outside = request.form.get("name", ""), request.form.getlist("can"), request.form.get("outside") == "yes"
+            try:
+                if do == "remove":
+                    said(f"The key {site.remove_key(kid)} is removed. It does not work any more.")
+                elif do == "save":
+                    said(f"Saved. It counts for {site.save_key(kid, name, can, outside, request.form.get('seen', ''))} from now on.")
+                elif do == "make":
+                    name, text = site.make_key(name, can, outside)
+                    g.person.note = {"text": "", "lines": [], "bad": False, "key": text, "name": name}
+                return redirect(url_for("access_keys"), 303)
+            except keys.KeyChanged as exc:
+                said(str(exc), bad=True)
+                return redirect(url_for("access_keys"), 303)
+            except keys.KeyProblem as exc:  # keep what was typed
+                problem, status, draft = str(exc), 400, {"id": kid if do == "save" else "", "name": name, "can": can,
+                                                         "outside": outside}
+        note, g.person.note = g.person.note, None
+        made = note if note and note.get("key") else None
+        rows = [{"id": k.id, "name": k.name, "can": k.can, "outside": k.outside, "seen": k.mark, "by": k.made_by,
+                 "made": day_and_time(k.made_at), "last": day_and_time(k.last_at) if k.last_at else "",
+                 **({**draft, "title": k.name, "open": True} if draft and draft["id"] == k.id else {"title": k.name})}
+                for k in sorted(site.keys.load().values(), key=lambda k: k.name.casefold())]
+        return render_template(
+            "access_keys.html", title="Access keys", note=None if made else note, made=made, problem=problem, rows=rows,
+            new=draft if draft and not draft["id"] else {"name": "", "can": (), "outside": False},
+            tasks=[{"key": k, "name": name, "help": text} for k, (name, text) in keys.TASKS.items()],
+            per_day=keys.ASK_PER_DAY, address=f"{'https' if g.https else 'http'}://{request.host}"), status
+
+    @app.errorhandler(keys.KeysDamaged)
+    def keys_damaged(exc: keys.KeysDamaged):
+        log.error("%s. No access key works until it is right again", exc)
+        return message("The list of access keys can't be read", "The file access_keys.json in Companion's data folder is "
+                       "damaged. No key works until it is repaired or removed. Removing it removes all keys.", 500)
 
     # --- backup (admins only: not in NEEDS) -----------------------------------------------------------
 
@@ -729,6 +778,10 @@ def create_app(site: Site) -> Flask:
     @app.errorhandler(Refused)
     def refused(exc: Refused):
         return message("That did not work", str(exc), exc.status)
+
+    # --- for access keys --------------------------------------------------------------------------
+
+    check_key = api.add_to(app, site)
 
     # --- first start ----------------------------------------------------------------------------
 

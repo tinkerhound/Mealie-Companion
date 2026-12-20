@@ -60,7 +60,11 @@ class PermissionTests(PeopleWeb):
         """A new page is for admins only until someone lists it in NEEDS."""
         self.start()
         admin_only = {r.endpoint for r in self.app.url_map.iter_rules()} - OPEN - set(NEEDS)
-        self.assertEqual(admin_only, {"connect", "people", "person", "people_groups", "backup_page", "backup_file"})
+        for_keys = {e for e in admin_only if e.startswith("api_")}  # never by signing in: see test_api
+        self.assertEqual(for_keys, {"api_about", "api_status", "api_settings", "api_waiting", "api_history", "api_jobs", "api_job",
+                                    "api_stop", "api_check", "api_suggest", "api_tests"})
+        self.assertEqual(admin_only - for_keys, {"connect", "people", "person", "people_groups", "backup_page", "backup_file",
+                                                 "access_keys"})
 
     def test_pages_per_permission(self):
         self.start()

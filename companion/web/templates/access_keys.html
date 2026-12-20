@@ -1,0 +1,50 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block title %}{{ title }} · Settings{% endblock %}
+{% macro switch(id, name, value, label, help, on, first=false) %}
+<div class="f{{ ' first' if first }}"><div class="t"><label for="{{ id }}">{{ label }}</label><p class="soft sm" id="{{ id }}-help">{{ help }}</p></div>
+<div class="c"><input class="sw" type="checkbox" role="switch" id="{{ id }}" name="{{ name }}" value="{{ value }}" aria-describedby="{{ id }}-help"{% if on %} checked{% endif %}></div></div>
+{% endmacro %}
+{% macro switches(k, id) %}
+{% for t in tasks %}{{ switch(id ~ '-' ~ t.key, 'can', t.key, t.name, t.help, t.key in k.can, loop.first) }}{% endfor %}
+{{ switch(id ~ '-outside', 'outside', 'yes', 'Also from outside your home', 'Otherwise the key only works on your home network. From outside it only works with https, through your reverse proxy.', k.outside) }}
+{% endmacro %}
+{% block content %}
+<p class="soft">A key lets a home dashboard, Home Assistant or a script read Companion without signing in. No key can approve, undo or change anything in Companion's settings.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{{ parts.problem(problem) }}
+{% if made %}
+<div class="card tint" role="status">
+<h2>The key for {{ made.name }}</h2>
+<p><code class="name">{{ made.key }}</code></p>
+<p class="strong">Copy it now: it is never shown again.</p>
+<p class="soft sm">Lost it? Remove it and make a new one. Send it in the header <code>Authorization: Bearer</code>, never in the address. To try it, open <code class="name">{{ address }}/api/v1/status</code> with it.</p>
+</div>
+{% endif %}
+{% for k in rows %}
+<details class="adv own"{% if k.open %} open{% endif %}>
+<summary><span class="strong">{{ k.title }}</span><span class="pill">{{ 'looks and starts tasks' if k.can else 'only looks' }}</span></summary>
+<div class="in"><p class="soft sm">Made {{ k.made }}{% if k.by %} by {{ k.by }}{% endif %}. {% if k.last %}Last used: {{ k.last }} (to the hour).{% else %}Not used yet.{% endif %}</p>
+<form method="post" data-settings action="{{ here }}">{{ parts.token() }}
+<input type="hidden" name="id" value="{{ k.id }}"><input type="hidden" name="seen" value="{{ k.seen }}">
+<label for="k{{ loop.index }}-name">Name</label>
+<input id="k{{ loop.index }}-name" name="name" value="{{ k.name }}" maxlength="40" autocomplete="off">
+{{ switches(k, 'k' ~ loop.index) }}
+<div class="save"><span class="soft sm" data-unsaved role="status"></span><button class="b p" name="do" value="save">Save</button><button class="b" name="do" value="remove">Remove key</button></div>
+</form></div>
+</details>
+{% else %}<div class="card"><span class="strong">There are no keys</span><div class="soft sm">So nothing can read Companion without signing in.</div></div>
+{% endfor %}
+<form class="card" method="post" data-settings action="{{ here }}">{{ parts.token() }}
+<h2>Make a key</h2>
+<p class="soft sm">One for each thing that uses it, so you can remove one without breaking the others.</p>
+<label for="new-name">Name</label>
+<input id="new-name" name="name" value="{{ new.name }}" maxlength="40" autocomplete="off" placeholder="Home Assistant">
+<details class="adv"{% if new.can or new.outside %} open{% endif %}>
+<summary><span class="strong">Advanced options</span></summary>
+<div class="in"><p class="soft sm">Without these the key can only look: the status, the settings without secrets, what is waiting and the history. Suggestions and tests share a limit of {{ per_day }} recipes a day for each key.</p>
+{{ switches(new, 'new') }}</div>
+</details>
+<div class="save"><span class="soft sm" data-unsaved role="status"></span><button class="b p" name="do" value="make">Make the key</button></div>
+</form>
+{% endblock %}

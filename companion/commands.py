@@ -8,7 +8,7 @@ from __future__ import annotations
 import collections
 from datetime import datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Callable, TextIO
 
 from . import __version__
 from .catalog import Catalog
@@ -25,7 +25,7 @@ from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes
                     write_lock, writes_stopped)
 from .store import SnapshotStore, utc_now, write_json
 from .tag_cleanup import deleted_names
-from .writer import UndoRefused, VerifyError, undo
+from .writer import LeftAlone, UndoRefused, VerifyError, undo
 
 log = get_logger("cmd")
 
@@ -308,6 +308,20 @@ def history_cmd(config: Config, slug: str | None, limit: int, out: TextIO) -> in
 # --- eval -----------------------------------------------------------------------------
 
 
+# Told about each recipe of an eval when it is done: (what was asked for, the name, the result in a few words, the
+# report about it). What it raises ends the eval. With it no report file is written.
+Each = Callable[[str, str, str, str], None]
+
+
+def _save_report(config: Config, kind: str, report: str, report_path: Path | None) -> Path:
+    if report_path is None:
+        report_path = Path(config.data_dir) / "eval" / f"{kind}-{utc_now().strftime('%Y%m%dT%H%M%SZ')}.md"
+    report_path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    report_path.write_text(report, encoding="utf-8")
+    report_path.chmod(0o640)
+    return report_path
+
+
 def read_slugs(path: Path) -> list[str]:
     slugs = []
     for raw in path.read_text(encoding="utf-8").splitlines():
@@ -317,11 +331,12 @@ def read_slugs(path: Path) -> list[str]:
     return slugs
 
 
-def eval_parse(config: Config, file: Path, out: TextIO, *, report_path: Path | None = None,
-               parser: str | None = None, client: MealieClient | None = None) -> int:
+def eval_parse(config: Config, file: Path | None, out: TextIO, *, report_path: Path | None = None,
+               parser: str | None = None, client: MealieClient | None = None, slugs: list[str] | None = None,
+               each: Each | None = None) -> int:
     """Parse each listed recipe as a dry run and write a Markdown report. Changes nothing."""
     client = client or client_for(config)
-    slugs = read_slugs(Path(file))
+    slugs = read_slugs(Path(file)) if slugs is None else slugs
     if not slugs:
         print(f"No recipe slugs in {file}", file=out)
         return ERROR
@@ -338,6 +353,14 @@ def eval_parse(config: Config, file: Path, out: TextIO, *, report_path: Path | N
         except HttpError as exc:
             sections.append(f"## {slug}\n\nCould not read: {exc}\n")
             counts["recipes failed"] += 1
+            if each:
+                each(slug, "", "could not be read", sections[-1])
+            continue
+        except LeftAlone as exc:  # only this one; the others are still looked at
+            sections.append(f"## {slug}\n\nNot looked at: {exc}\n")
+            counts["left alone"] += 1
+            if each:
+                each(slug, recipe["name"], "left alone", sections[-1])
             continue
         counts["recipes"] += 1
         counts["recipes needing review"] += int(outcome.review)
@@ -349,6 +372,8 @@ def eval_parse(config: Config, file: Path, out: TextIO, *, report_path: Path | N
             result = describe_line(d.line, d.create_food) if d.status == ACCEPTED else d.reason
             rows.append(f"| {d.status} | {_md(d.text)} | {_md(result)} |")
         sections.append(f"## {recipe['name']} (`{recipe['slug']}`)\n\n" + "\n".join(rows) + "\n")
+        if each:
+            each(slug, recipe["name"], "would get the review tag" if outcome.review else "nothing to check", sections[-1])
 
     lines_total = sum(counts[s] for s in (ACCEPTED, REJECTED, UNCHANGED, SKIPPED))
     summary = [
@@ -358,7 +383,8 @@ def eval_parse(config: Config, file: Path, out: TextIO, *, report_path: Path | N
         f"{str(config.create_foods).lower()}. Nothing was changed in Mealie.",
         "",
         f"- Recipes: {counts['recipes']} read, {counts['recipes failed']} could not be read, "
-        f"{counts['recipes needing review']} would get the review tag",
+        f"{counts['recipes needing review']} would get the review tag"
+        + (f", {counts['left alone']} left alone (LEAVE_ALONE_TAG)" if counts["left alone"] else ""),
         f"- Lines: {lines_total} — parsed {counts[ACCEPTED]}, left as text {counts[REJECTED]}, "
         f"nothing to gain {counts[UNCHANGED]}, not sent {counts[SKIPPED]}",
         "",
@@ -368,14 +394,10 @@ def eval_parse(config: Config, file: Path, out: TextIO, *, report_path: Path | N
         "",
     ]
     report = "\n".join(summary) + "\n" + "\n".join(sections)
-    if report_path is None:
-        report_path = Path(config.data_dir) / "eval" / f"parse-{utc_now().strftime('%Y%m%dT%H%M%SZ')}.md"
-    report_path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
-    report_path.write_text(report, encoding="utf-8")
-    report_path.chmod(0o640)
     for line in summary[4:7]:
         print(line, file=out)
-    print(f"Full report: {report_path}", file=out)
+    if each is None:
+        print(f"Full report: {_save_report(config, 'parse', report, report_path)}", file=out)
     return OK if counts["recipes"] else ERROR
 
 
@@ -498,8 +520,9 @@ def reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | No
     return OK
 
 
-def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path | None = None,
-                 client: MealieClient | None = None, ai=None) -> int:
+def eval_cleanup(config: Config, file: Path | None, out: TextIO, *, report_path: Path | None = None,
+                 client: MealieClient | None = None, ai=None, slugs: list[str] | None = None,
+                 each: Each | None = None) -> int:
     """Ask for a suggestion for each listed recipe and write a report. Saves no suggestions
     and changes nothing in Mealie."""
     import time
@@ -509,7 +532,7 @@ def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path |
     if ai is None:
         return REFUSED
     client = client or client_for(config)
-    slugs = read_slugs(Path(file))
+    slugs = read_slugs(Path(file)) if slugs is None else slugs
     if not slugs:
         print(f"No recipe slugs in {file}", file=out)
         return ERROR
@@ -522,6 +545,8 @@ def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path |
         except HttpError as exc:
             sections.append(f"## {slug}\n\nCould not read: {exc}\n")
             counts["could not be read"] += 1
+            if each:
+                each(slug, "", "could not be read", sections[-1])
             continue
         print(f"  {recipe['name']}...", file=out)
         try:
@@ -541,6 +566,8 @@ def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path |
         except AiUnavailable as exc:
             print(f"Stopped: {exc}", file=out)
             counts["AI unreachable"] += 1
+            if each:
+                raise
             break
         except CleanupRefused as exc:
             result, body = "skipped", [str(exc)]
@@ -548,18 +575,16 @@ def eval_cleanup(config: Config, file: Path, out: TextIO, *, report_path: Path |
         seconds = time.monotonic() - start
         sections.append(f"## {recipe['name']} (`{recipe['slug']}`): {result}, {seconds:.0f} s\n\n```\n"
                         + "\n".join(body) + "\n```\n")
+        if each:
+            each(slug, recipe["name"], result, sections[-1])
     summary = [f"# Clean-up eval: {getattr(ai, 'model', '?')}, {datetime.now().strftime('%Y-%m-%d %H:%M')}", "",
                f"Companion {__version__}. Nothing was changed in Mealie and no suggestion was saved.", "",
                "- " + ", ".join(f"{k}: {v}" for k, v in counts.items()), "",
                "Read every suggestion that passed: does it invent or drop anything the checks missed?", ""]
     report = "\n".join(summary) + "\n" + "\n".join(sections)
-    if report_path is None:
-        report_path = Path(config.data_dir) / "eval" / f"cleanup-{utc_now().strftime('%Y%m%dT%H%M%SZ')}.md"
-    report_path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
-    report_path.write_text(report, encoding="utf-8")
-    report_path.chmod(0o640)
     print(summary[4], file=out)
-    print(f"Full report: {report_path}", file=out)
+    if each is None:
+        print(f"Full report: {_save_report(config, 'cleanup', report, report_path)}", file=out)
     return OK if counts["passed"] + counts["failed the checks"] + counts["unusable reply"] \
         + counts["no changes needed"] else ERROR
 
@@ -678,7 +703,8 @@ EVAL_TAGS_MAX = 30  # without a list file: the newest recipes, so a big library 
 
 
 def eval_tags(config: Config, file: Path | None, out: TextIO, *, report_path: Path | None = None,
-              client: MealieClient | None = None, ai=None) -> int:
+              client: MealieClient | None = None, ai=None, slugs: list[str] | None = None,
+              each: Each | None = None) -> int:
     """Ask the AI for tags for each listed recipe (no file: the newest ones) and write a report.
     Saves no suggestion, puts no name on the waiting list and changes nothing in Mealie.
 
@@ -696,8 +722,8 @@ def eval_tags(config: Config, file: Path | None, out: TextIO, *, report_path: Pa
     if settings is None:
         return REFUSED
     client = client or client_for(config)
-    if file is not None:
-        wanted = read_slugs(Path(file))
+    if slugs is not None or file is not None:
+        wanted = read_slugs(Path(file)) if slugs is None else slugs
         if not wanted:
             print(f"No recipe slugs in {file}", file=out)
             return ERROR
@@ -725,6 +751,8 @@ def eval_tags(config: Config, file: Path | None, out: TextIO, *, report_path: Pa
             print(f"{key}\n  Could not read: {exc}", file=out)
             sections.append(f"## {key}\n\nCould not read: {exc}\n")
             counts["could not be read"] += 1
+            if each:
+                each(key, "", "could not be read", sections[-1])
             continue
         body: list[str] = []
         if tidy:
@@ -741,23 +769,29 @@ def eval_tags(config: Config, file: Path | None, out: TextIO, *, report_path: Pa
         except AiUnavailable as exc:
             print(f"Stopped: {exc}", file=out)
             counts["AI unreachable"] += 1
+            if each:
+                raise
             break
         except AiBadReply as exc:
             body.append(f"  Unusable AI reply: {exc}")
             counts["unusable reply"] += 1
+            result = "unusable AI reply"
         else:
             body += describe(recipe["name"], picks)[1:]
             cats = has_cats + picks.categories + [a["name"] for a in picks.auto if a["kind"] == "category"]
             tags = has_tags + picks.tags + picks.ask + [a["name"] for a in picks.auto if a["kind"] == "tag"]
             used.update(set(cats + tags))
             asked_for.update(f"{n['name']} ({n['kind']})" for n in picks.new_names)
-            counts["would be tagged" if not picks.empty else "nothing to add"] += 1
+            result = "would be tagged" if not picks.empty else "nothing to add"
+            counts[result] += 1
             if not cats:
                 body.append("  CHECK: no category")
                 counts["without a category"] += 1
         title = f"{recipe['name']} ({recipe['slug']}), {time.monotonic() - start:.0f} s"
         print("\n".join([title, *body]), file=out)
         sections.append(f"## {title}\n\n```\n" + "\n".join(body) + "\n```\n")
+        if each:
+            each(key, recipe["name"], result, sections[-1])
 
     def listed(c: collections.Counter) -> str:
         return ", ".join(f"{n} {v}x" for n, v in sorted(c.items(), key=lambda x: (-x[1], x[0].casefold()))) or "none"
@@ -769,13 +803,9 @@ def eval_tags(config: Config, file: Path | None, out: TextIO, *, report_path: Pa
                         *(f"- {line}" for line in summary), "",
                         "For each recipe: is the course right, is any tag wrong, is an obvious one missing?", "",
                         *sections])
-    if report_path is None:
-        report_path = Path(config.data_dir) / "eval" / f"tags-{utc_now().strftime('%Y%m%dT%H%M%SZ')}.md"
-    report_path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
-    report_path.write_text(report, encoding="utf-8")
-    report_path.chmod(0o640)
     print("\n" + "\n".join(summary), file=out)
-    print(f"Nothing was changed or saved in Mealie. Full report: {report_path}", file=out)
+    if each is None:
+        print(f"Nothing was changed or saved in Mealie. Full report: {_save_report(config, 'tags', report, report_path)}", file=out)
     return OK if counts["would be tagged"] + counts["nothing to add"] + counts["unusable reply"] else ERROR
 
 

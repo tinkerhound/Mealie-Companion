@@ -1,0 +1,529 @@
+"""``/api/v1/``: what an access key can open. For home dashboards, Home Assistant and scripts.
+
+Looking is for every key. Starting something needs the switch for it on that key (``access_keys.TASKS``). There
+is no address here to approve, reject, undo, restore or change a setting, so no key can do that. A sign-in on the
+web page does not count here, and a key counts nowhere else: ``app.look_at_the_request`` sends every request to one
+of the two checks, never to both.
+
+Everything is JSON. An error is ``{"error": "a_code", "message": "words for a person"}``.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import dataclasses
+import io
+import re
+import secrets
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Callable
+from urllib.parse import urlsplit
+
+from flask import Flask, g, jsonify, request
+
+from .. import __version__, actor, commands
+from ..access_keys import ASK_PER_DAY, CHECK, PREFIX, SUGGEST, TASKS, TEST, AccessKey, KeyProblem, KeysDamaged
+from ..config import Config
+from ..health import ADDRESS, HARD, TOKEN, UNREACHABLE, evaluate, read_status
+from ..history import ACCESS_KEYS, ADMIN, ActivityLog, describe_event, latest_changes, note_change
+from ..log import get_logger
+from ..mealie import MealieClient
+from ..options import CLEANUP_LEVELS, OPTIONS, PARSERS, as_text
+from ..state import STATUS_FILE
+from ..store import Busy
+from ..waiting import DELETE_TAG, NEW_TAG, STEPS, TAGS, list_waiting
+from . import home, waiting_page
+from .history_page import what
+from .jobs import JobFailed
+from .site import Site
+
+log = get_logger("api")
+
+KEY_TRIES, KEY_WAIT = 10, 15 * 60  # wrong keys per visitor; apart from the sign-in limit
+CHECK_EVERY = 30  # seconds between two checks that keys ask for
+MAX_RECIPES = 10  # in one test
+MAX_ITEMS = 100  # in one answer
+KEEP_JOBS = 20
+MAX_TEXT = 250  # Home Assistant refuses a state of more than 255 characters
+_SLUG = re.compile(r"\w[\w-]{0,199}")  # no dots or slashes: it becomes part of an address in Mealie
+_USER = re.compile(r"(://)[^/@\s]*@")
+
+RUNNING, DONE, FAILED, STOPPED = "running", "done", "failed", "stopped"
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, text: str, *, wait: float = 0):
+        super().__init__(text)
+        self.status, self.code, self.wait = status, code, wait
+
+
+def error(status: int, code: str, text: str, *, wait: float = 0):
+    answer = jsonify(error=code, message=text)
+    answer.status_code = status
+    if status == 401:
+        answer.headers["WWW-Authenticate"] = "Bearer"
+    if wait:
+        answer.headers["Retry-After"] = str(max(1, int(-(-wait // 1))))
+    return answer
+
+
+# --- work that takes minutes ------------------------------------------------------------------------
+
+
+class Stopped(Exception):
+    """Someone stopped this job, or its key is gone."""
+
+
+@dataclass
+class KeyJob:
+    id: str
+    key_id: str
+    kind: str
+    about: dict[str, Any]
+    started: datetime
+    total: int
+    state: str = RUNNING
+    results: list[dict[str, Any]] = field(default_factory=list)
+    error: str = ""
+    finished: datetime | None = None
+    stop: threading.Event = field(default_factory=threading.Event, repr=False)
+
+    def to_data(self, results: bool = True) -> dict[str, Any]:
+        return {"id": self.id, "kind": self.kind, **self.about, "state": self.state, "done": len(self.results), "total": self.total,
+                "started": _time(self.started), "finished": _time(self.finished), "problem": self.error,
+                **({"results": list(self.results)} if results else {})}
+
+
+class KeyJobs:
+    """One at a time for all keys together, so the AI gets one question at a time from here. The last ones are
+    kept in memory, so a script can come back for the outcome. A restart forgets them."""
+
+    def __init__(self, now: Callable[[], datetime]):
+        self.now = now
+        self._lock = threading.Lock()
+        self._jobs: OrderedDict[str, KeyJob] = OrderedDict()
+
+    def busy(self) -> bool:
+        with self._lock:
+            return any(j.state == RUNNING for j in self._jobs.values())
+
+    def of(self, key_id: str) -> list[KeyJob]:
+        """The jobs of this key, the newest first."""
+        with self._lock:
+            return [j for j in reversed(self._jobs.values()) if j.key_id == key_id]
+
+    def get(self, key_id: str, job_id: str) -> KeyJob | None:
+        """Only for the key that started it."""
+        return next((j for j in self.of(key_id) if j.id == job_id), None)
+
+    def start(self, key_id: str, kind: str, about: dict[str, Any], total: int, count: Callable[[], None],
+              work: Callable[[KeyJob], None]) -> KeyJob | None:
+        """None if another one is still running. ``count`` runs when it is sure that this one starts; what it
+        raises means it does not."""
+        with self._lock:
+            if any(j.state == RUNNING for j in self._jobs.values()):
+                return None
+            count()
+            job = KeyJob(secrets.token_hex(8), key_id, kind, about, self.now(), total)
+            self._jobs[job.id] = job
+            while len(self._jobs) > KEEP_JOBS:
+                self._jobs.popitem(last=False)
+
+        def run() -> None:
+            state = FAILED
+            try:
+                work(job)
+                state = DONE
+            except Stopped:
+                state, job.error = STOPPED, "Stopped before it was finished."
+            except JobFailed as exc:
+                job.error = str(exc)
+            except Exception as exc:
+                log.error("The job %r of an access key failed", kind, exc_info=exc)
+                job.error = "Something went wrong. The log of the container says more."
+            finally:
+                job.finished, job.state = self.now(), state  # the state last: then everything else is there
+
+        try:  # with the context of this request, so the history knows which key it was
+            threading.Thread(target=contextvars.copy_context().run, args=(run,), name=f"key-{kind}", daemon=True).start()
+        except RuntimeError:  # no more threads: never leave a job that looks as if it runs
+            job.finished, job.state, job.error = self.now(), FAILED, "The server is too busy."
+        return job
+
+
+class LookingClient(MealieClient):
+    """Mealie for the work of a key. Whatever goes wrong above it, it can't change anything there."""
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        ask = self.http.request
+
+        def only_looking(method: str, path: str, **more: Any) -> Any:
+            if method != "GET" and (method, path) != ("POST", "/api/parser/ingredients"):  # that one only answers
+                raise RuntimeError(f"an access key tried to change Mealie ({method})")
+            return ask(method, path, **more)
+
+        self.http.request = only_looking  # type: ignore[method-assign]
+
+
+# --- what can be looked at ------------------------------------------------------------------------------
+
+
+def _time(t: datetime | None) -> str | None:
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if t else None
+
+
+def _short(text: str) -> str:
+    return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1] + "…"
+
+
+def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
+    """Flat, and always with the same names, so a dashboard can count on them. ``None``: not known."""
+    data = read_status(site.data_dir / STATUS_FILE)
+    s = data or {}
+    problems = [p for p in s.get("problems") or [] if isinstance(p, dict)]
+    codes = {p.get("code") for p in problems}
+    healthy, reasons = evaluate(data, site.now()) if data else (None, [])
+    texts = [str(p.get("message") or p.get("code") or "?") for p in sorted(problems, key=lambda p: p.get("level") != HARD)]
+    waits = home._safe("the waiting list", lambda: [i.kind for i in list_waiting(site.data_dir)], None)
+    today = site.today_start()
+    changed = home._safe("the history", lambda: home._done_today(latest_changes(site.data_dir, 1, since=today), today), None)
+    ai = s.get("ai") or {}
+    if not config.ai_on:
+        ai_word = "off"
+    elif ai.get("stage") == "on":
+        ai_word = "ready" if ai.get("answering") else "not_answering"
+    else:
+        ai_word = "paused" if str(ai.get("stage")).startswith("paused") else "not_used"
+    return {
+        "state": "starting" if data is None else "problem" if not healthy else "look" if problems else "ok",
+        "healthy": healthy,
+        "problem": _short((texts or reasons or [""])[0]),
+        "problems": len(problems),
+        "waiting": None if waits is None else len(waits),
+        "waiting_steps": None if waits is None else waits.count(STEPS),
+        "waiting_tags": None if waits is None else waits.count(TAGS),
+        "waiting_new_names": None if waits is None else waits.count(NEW_TAG),
+        "waiting_deletes": None if waits is None else waits.count(DELETE_TAG),
+        "changed_today": changed,
+        "last_check": (s.get("lastCycle") or {}).get("at"),
+        "last_good_check": s.get("lastGoodCycle"),
+        "mealie": "refused" if TOKEN in codes else "not_reachable" if codes & {UNREACHABLE, ADDRESS} else
+                  "connected" if s.get("lastGoodCycle") else "unknown",
+        "mealie_version": s.get("mealieVersion"),
+        "ai": ai_word,
+        "dry_run": config.dry_run,
+        "writing_stopped": bool(s.get("writesStopped")),
+        "job_running": busy,
+        "version": __version__,
+    }
+
+
+def settings(config: Config) -> dict[str, Any]:
+    """Every setting as text, as in settings.yml. Of a secret only whether there is one."""
+    return {"settings": {o.key: _USER.sub(r"\1***@", as_text(config.value(o.key))) for o in OPTIONS if not o.secret},
+            "secrets_set": [o.key for o in OPTIONS if o.secret and config.value(o.key)]}
+
+
+def waiting(site: Site, limit: int) -> dict[str, Any]:
+    """What waits for an OK, the oldest first, with the whole suggestion."""
+    items = list_waiting(site.data_dir)
+    out = []
+    for item in items[:limit]:
+        saved = waiting_page.saved_item(site.data_dir, item.id)
+        if saved is None:  # just handled
+            continue
+        card = waiting_page._card(item, saved, lambda slug: "")
+        out.append({"id": item.id, "kind": item.kind, "title": item.title, "detail": item.detail, "since": item.since,
+                    "recipe": item.target if item.kind in (STEPS, TAGS) else None, "recipes": list(item.recipes),
+                    "suggestion": {k: v for k, v in card.items() if k not in ("id", "kind", "link")}})
+    return {"total": len(items), "items": out}
+
+
+def history(site: Site, limit: int) -> dict[str, Any]:
+    """Changes to recipes and tags, the newest first. Never who did it, and nothing that is only for admins or
+    that needs a permission to read."""
+    rows: list[tuple[str, dict[str, Any]]] = [(c.at, {
+        "type": "recipe", "name": c.name or c.slug, "recipe": c.slug, "what": what(c), "state": c.status,
+        "added": list(c.added), "removed": list(c.removed), "by": c.by or None})
+        for c in latest_changes(site.data_dir, limit)]
+    rows += [(str(e.get("at") or ""), {
+        "type": "tag", "name": str(e.get("name") or ""), "recipe": None, "what": describe_event(e), "state": None,
+        "added": [], "removed": [], "by": e.get("by")})
+        for e in ActivityLog(site.data_dir).recent(limit=limit, want=lambda e: not e.get("need"))]
+    return {"items": [{"at": at, **row} for at, row in home.newest_first(rows)[:limit]]}
+
+
+# --- the addresses ------------------------------------------------------------------------------------------
+
+
+def is_api(path: str, endpoint: str | None) -> bool:
+    return path == "/api" or path.startswith("/api/") or (endpoint or "").startswith("api_")
+
+
+def add_to(app: Flask, site: Site) -> Callable[[], Any]:
+    """Puts the addresses in the app. Returns the check for each request to them."""
+    jobs = KeyJobs(site.now)
+    last_check = [float("-inf")]
+    check_lock = threading.Lock()
+
+    def check_key():
+        """None = go on, with ``g.key``; anything else is the answer."""
+        try:
+            _check_key()
+        except ApiError as exc:
+            return error(exc.status, exc.code, str(exc), wait=exc.wait)
+        return None
+
+    def _check_key() -> None:
+        if PREFIX in request.path or any(PREFIX in part for pair in request.args.items(multi=True) for part in pair):
+            raise ApiError(400, "key_in_address", "Never put a key in the address: addresses end up in logs. Send it in the "
+                           "header Authorization: Bearer <key>. Remove this key on the page Access keys and make a new one.")
+        if g.config is None:
+            raise ApiError(503, "not_set_up", "Companion is not set up yet.")
+        scheme, _, text = request.headers.get("Authorization", "").strip().partition(" ")
+        text = text.strip()
+        if scheme.lower() != "bearer" or not text:
+            raise ApiError(401, "no_key", "Send an access key in the header Authorization: Bearer <key>.")
+        try:
+            key = site.keys.find(text) if text.startswith(PREFIX) and len(text) < 200 else None
+        except KeysDamaged as exc:
+            if not site.key_told.start("", "damaged file", 1, 3600):
+                log.error("%s. No access key works until the file is repaired or removed", exc)
+            raise ApiError(503, "keys_damaged", "The list of keys can't be read. The log of the container says more.") from None
+        address = g.visitor.address
+        if key is None:
+            # A key can't be guessed (256 random bits). So this limit is only for wrong ones: in Docker, many
+            # visitors can share one address, and one bad script must not stop the dashboard beside it.
+            left = site.key_limit.start("", address, KEY_TRIES, KEY_WAIT)
+            if not site.key_told.start("", address, 1, 3600):
+                log.warning("Refused a wrong access key from %s (said once an hour)", address)
+            if left:
+                raise ApiError(429, "too_many_wrong_keys", "Too many wrong keys. Wait before you try again.", wait=left)
+            raise ApiError(401, "wrong_key", "This key does not work. It may have been removed.")
+        if not g.at_home:
+            if not key.outside:
+                raise ApiError(403, "only_at_home", "This key only works from your home network.")
+            if not g.https:
+                raise ApiError(403, "needs_https", "From outside your home a key only works with https.")
+        wait = site.key_pace.wait(key.id)
+        if wait:
+            raise ApiError(429, "too_many_requests", "Too many requests in a minute with this key.", wait=wait)
+        g.key = key
+        actor.act_as(actor.Actor(actor.KEY, key.name))
+        try:
+            if site.keys.used(key):
+                note_change(site.data_dir, ACCESS_KEYS, [f"First use of the key {key.name}"], need=ADMIN)
+        except (Busy, OSError, KeysDamaged) as exc:  # looking goes on without it
+            log.debug("The last use of a key was not saved: %s", type(exc).__name__)
+
+    # --- helpers for the addresses ---
+
+    def allowed(task: str) -> AccessKey:
+        if task not in g.key.can:
+            raise ApiError(403, "switched_off", f"“{TASKS[task][0]}” is off for this key. An admin can switch it on in "
+                           "Companion under Settings, Access keys.")
+        return g.key
+
+    def limit(default: int) -> int:
+        text = request.args.get("limit", str(default))
+        if not (text.isascii() and text.isdecimal() and len(text) < 6 and int(text) > 0):
+            raise ApiError(400, "bad_request", f"limit must be a number from 1 to {MAX_ITEMS}.")
+        return min(int(text), MAX_ITEMS)
+
+    def body(**known: bool) -> dict[str, Any]:
+        """The JSON that was sent, with only these names in it (True: must be there)."""
+        data = request.get_json(force=True, silent=True)
+        if not isinstance(data, dict):
+            raise ApiError(400, "bad_request", f"Send a JSON object with: {', '.join(known)}.")
+        if set(data) - set(known):
+            raise ApiError(400, "bad_request", f"Not known: {', '.join(sorted(map(str, set(data) - set(known))))[:100]}. "
+                                               f"These are: {', '.join(known)}.")
+        for name, must in known.items():
+            if must and not data.get(name):
+                raise ApiError(400, "bad_request", f"{name} is missing.")
+        return data
+
+    def one_of(data: dict[str, Any], name: str, choices: tuple[str, ...], fallback: str = "") -> str:
+        value = data.get(name, fallback)
+        if value not in choices:
+            raise ApiError(400, "bad_request", f"{name} must be one of: {', '.join(choices)}.")
+        return value
+
+    def slug(value: Any) -> str:
+        text = value.strip() if isinstance(value, str) else ""
+        if "://" in text:  # the address of the recipe in Mealie works too
+            text = urlsplit(text).path.rstrip("/").rpartition("/")[2]
+        if not _SLUG.fullmatch(text):
+            raise ApiError(400, "bad_request", "A recipe is the last part of its address in Mealie, for example tomato-soup.")
+        return text
+
+    def need_ai() -> None:
+        if not g.config.ai_on:
+            raise ApiError(409, "ai_off", "This needs the AI, and that is off in Companion.")
+
+    def start(task: str, kind: str, about: dict[str, Any], recipes: int, note: str, work: Callable[[KeyJob], None]):
+        key = allowed(task)
+
+        def count() -> None:
+            if site.keys.ask(key.id, recipes) < 0:
+                raise ApiError(429, "enough_for_today", f"This key may have at most {ASK_PER_DAY} recipes looked at in a day "
+                                                        "(UTC).", wait=3600)
+
+        if site.jobs.busy():  # people go first
+            raise ApiError(409, "busy", "Companion is busy with something that was started on its pages. Try again later.", wait=60)
+        try:
+            job = jobs.start(key.id, kind, about, recipes, count, work)
+        except KeyProblem as exc:  # the key was removed a moment ago
+            raise ApiError(401, "wrong_key", str(exc)) from None
+        except (Busy, OSError, KeysDamaged) as exc:
+            log.error("A job of an access key was not started: %s", type(exc).__name__)
+            raise ApiError(503, "not_now", "Companion can't write to its data folder right now. Nothing was started.", wait=60) from None
+        if job is None:
+            raise ApiError(409, "busy", "Another job of an access key is still running. One at a time.", wait=60)
+        log.info("The access key %s started: %s", key.name, note)
+        note_change(site.data_dir, ACCESS_KEYS, [note], need=ADMIN)
+        return jsonify(job.to_data()), 202
+
+    def go_on(job: KeyJob, task: str) -> None:
+        """Before each recipe: is it still wanted, and is the key still allowed to?"""
+        if job.stop.is_set() or not site.keys.may(job.key_id, task):
+            raise Stopped
+
+    def mealie(config: Config) -> LookingClient:
+        return LookingClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+
+    @app.errorhandler(ApiError)
+    def api_error(exc: ApiError):
+        return error(exc.status, exc.code, str(exc), wait=exc.wait)
+
+    # --- looking ---
+
+    @app.get("/api/v1/", strict_slashes=False)
+    def api_about():
+        key = g.key
+        asked = key.asked if key.day == site.now().date().isoformat() else 0
+        return jsonify(name=key.name, version=__version__, may_start=list(key.can), recipes_left_today=max(0, ASK_PER_DAY - asked),
+                       look=["/api/v1/status", "/api/v1/settings", "/api/v1/waiting", "/api/v1/history", "/api/v1/jobs"],
+                       start={"/api/v1/check": CHECK in key.can, "/api/v1/suggest": SUGGEST in key.can,
+                              "/api/v1/tests": TEST in key.can})
+
+    @app.get("/api/v1/status")
+    def api_status():
+        return jsonify(status(site, g.config, jobs.busy()))
+
+    @app.get("/api/v1/settings")
+    def api_settings():
+        return jsonify(settings(g.config))
+
+    @app.get("/api/v1/waiting")
+    def api_waiting():
+        return jsonify(waiting(site, limit(20)))
+
+    @app.get("/api/v1/history")
+    def api_history():
+        return jsonify(history(site, limit(20)))
+
+    @app.get("/api/v1/jobs")
+    def api_jobs():
+        return jsonify(items=[j.to_data(results=False) for j in jobs.of(g.key.id)])
+
+    @app.get("/api/v1/jobs/<job_id>")
+    def api_job(job_id: str):
+        return jsonify(my_job(job_id).to_data())
+
+    def my_job(job_id: str) -> KeyJob:
+        job = jobs.get(g.key.id, job_id)
+        if job is None:
+            raise ApiError(404, "not_found", "This key has no such job. A restart of Companion forgets them.")
+        return job
+
+    # --- starting: each needs its own switch ---
+
+    @app.post("/api/v1/jobs/<job_id>/stop")
+    def api_stop(job_id: str):
+        """Stops after the recipe it is busy with. A key may always stop its own job."""
+        job = my_job(job_id)
+        job.stop.set()
+        return jsonify(job.to_data(results=False)), 202
+
+    @app.post("/api/v1/check")
+    def api_check():
+        allowed(CHECK)
+        with check_lock:
+            left = last_check[0] + CHECK_EVERY - site.clock()
+            if left > 0:
+                raise ApiError(429, "just_checked", f"A check was asked for less than {CHECK_EVERY} seconds ago.", wait=left)
+            last_check[0] = site.clock()
+        before = (read_status(site.data_dir / STATUS_FILE) or {}).get("lastCycle") or {}
+        site.check_now.set()
+        log.info("The access key %s asked for a check now", g.key.name)
+        return jsonify(asked=True, last_check=before.get("at"),
+                       message="The check starts in a moment. It is done when last_check in /api/v1/status changes."), 202
+
+    @app.post("/api/v1/suggest")
+    def api_suggest():
+        allowed(SUGGEST)
+        data = body(recipe=True, what=True)
+        kind, recipe, config = one_of(data, "what", (STEPS, TAGS)), slug(data["recipe"]), g.config
+        need_ai()
+
+        def work(job: KeyJob) -> None:
+            with site.in_words():
+                go_on(job, SUGGEST)
+                client = mealie(config)
+                found = client.get_recipe(recipe)
+                said = waiting_page.suggest_again(config, site.make_ai(config), client, f"{kind}:{found['id']}")
+                job.results.append({"recipe": found["slug"], "name": found["name"], "result": said["text"], "report": ""})
+
+        return start(SUGGEST, "suggest", {"what": kind, "recipe": recipe}, 1, f"Asked the AI for new {kind} for {recipe}", work)
+
+    @app.post("/api/v1/tests")
+    def api_tests():
+        allowed(TEST)
+        data = body(kind=True, recipes=True, level=False, parser=False)
+        kind = one_of(data, "kind", ("cleanup", "tags", "parse"))
+        if not isinstance(data["recipes"], list) or len(data["recipes"]) > MAX_RECIPES:
+            raise ApiError(400, "bad_request", f"recipes must be a list of at most {MAX_RECIPES} recipes.")
+        recipes = list(dict.fromkeys(slug(r) for r in data["recipes"]))
+        about: dict[str, Any] = {"test": kind}
+        config = g.config
+        if "level" in data:
+            if kind != "cleanup":
+                raise ApiError(400, "bad_request", "level is only for the test cleanup.")
+            config = dataclasses.replace(config, cleanup_level=one_of(data, "level", CLEANUP_LEVELS))
+        if "parser" in data:
+            if kind != "parse":
+                raise ApiError(400, "bad_request", "parser is only for the test parse.")
+            config = dataclasses.replace(config, parser=one_of(data, "parser", PARSERS))
+        about |= {"level": config.cleanup_level} if kind == "cleanup" else {"parser": config.parser} if kind == "parse" else {}
+        if kind != "parse":
+            need_ai()
+
+        def work(job: KeyJob) -> None:
+            said = io.StringIO()
+
+            def each(asked: str, name: str, result: str, report: str) -> None:
+                job.results.append({"recipe": asked, "name": name, "result": result, "report": report})
+                if len(job.results) < job.total:
+                    go_on(job, TEST)
+
+            with site.in_words():
+                go_on(job, TEST)
+                client = mealie(config)
+                if kind == "parse":
+                    commands.eval_parse(config, None, said, client=client, slugs=recipes, each=each)
+                else:
+                    run = commands.eval_cleanup if kind == "cleanup" else commands.eval_tags
+                    run(config, None, said, client=client, ai=site.make_ai(config), slugs=recipes, each=each)
+            if not job.results:  # refused before the first one, for example a mistake in tags.yml
+                raise JobFailed(_short(said.getvalue().strip()) or "Nothing was tested.")
+
+        words = {"cleanup": f"clean-up ({config.cleanup_level})", "tags": "tags", "parse": f"parser ({config.parser})"}[kind]
+        return start(TEST, "test", about, len(recipes),
+                     f"Started a test: {words}, {len(recipes)} recipe{'s' if len(recipes) != 1 else ''}", work)
+
+    return check_key

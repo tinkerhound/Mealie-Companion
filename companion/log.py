@@ -15,6 +15,7 @@ import sys
 LOGGER_NAME = "companion"
 _MASK = "***"
 _BEARER = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+")
+_ACCESS_KEY = re.compile(r"mck_[A-Za-z0-9_-]+")  # our own access keys, wherever they turn up
 
 
 class RedactingFormatter(logging.Formatter):
@@ -31,7 +32,7 @@ class RedactingFormatter(logging.Formatter):
         text = super().format(record)
         for secret in self._secrets:
             text = text.replace(secret, _MASK)
-        return _BEARER.sub(r"\1" + _MASK, text)
+        return _ACCESS_KEY.sub(_MASK, _BEARER.sub(r"\1" + _MASK, text))
 
 
 _formatter = RedactingFormatter("%(asctime)s %(levelname)-7s %(message)s", "%Y-%m-%d %H:%M:%S")

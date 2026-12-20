@@ -5,7 +5,7 @@
 {% set may_wait = 'approve' in can or 'delete-tags' in can %}
 {% set may_tags, may_set, admin = 'tags' in can, 'settings' in can, person.admin %}
 {% set in_tags = page in ('tags', 'tags_options', 'tags_list', 'tags_own', 'tags_existing') %}
-{% set in_settings = page in ('settings', 'settings_group', 'backup_page') %}
+{% set in_settings = page in ('settings', 'settings_group', 'access_keys', 'backup_page') %}
 {% set in_people = page in ('people', 'person', 'people_groups') %}
 {# The phone's bar has room for two pages and More: Home with Waiting, or with History for who has no Waiting. #}
 {% set in_more = in_tags or in_settings or in_people or page == 'my_notifications' or (page == 'history' and may_wait) %}
@@ -36,7 +36,7 @@
 {% endif %}
 {% if may_set %}
 {{ item(url_for('settings_group', slug=settings_menu[0].slug), 'settings', 'Settings', in_settings, wide=true, unfolded=true) }}
-{% if in_settings %}<div class="sub">{% for m in settings_menu %}{{ sub(url_for('settings_group', slug=m.slug), m.name, slug == m.slug) }}{% endfor %}{% if admin %}{{ sub(url_for('backup_page'), 'Backup', page == 'backup_page') }}{% endif %}</div>{% endif %}
+{% if in_settings %}<div class="sub">{% for m in settings_menu %}{{ sub(url_for('settings_group', slug=m.slug), m.name, slug == m.slug) }}{% endfor %}{% if admin %}{{ sub(url_for('access_keys'), 'Access keys', page == 'access_keys') }}{{ sub(url_for('backup_page'), 'Backup', page == 'backup_page') }}{% endif %}</div>{% endif %}
 {% endif %}
 {% if admin %}
 {{ item(url_for('people'), 'people', 'People', in_people, wide=true, count=new_people, counted='waiting for access', unfolded=true) }}

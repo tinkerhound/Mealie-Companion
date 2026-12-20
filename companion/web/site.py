@@ -5,15 +5,16 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
-from .. import actor, backup, people, settings as files
+from .. import access_keys, actor, backup, people, settings as files
 from ..ai import AiBadReply, AiClient, AiUnavailable
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
-from ..history import ADMIN, PEOPLE_CHANGED, TAG_LIST_CHANGED, note_change
+from ..history import ACCESS_KEYS, ADMIN, PEOPLE_CHANGED, TAG_LIST_CHANGED, note_change
 from ..httpclient import AUTH, FORBIDDEN, HttpError, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT
 from ..log import add_secrets, get_logger
 from ..mealie import MealieClient, sign_in
@@ -67,6 +68,10 @@ class Site:
         self.messages = Courier(self.data_dir, now=now, tz=tz)  # everyone's own messages
         self._tests: dict[str, list[float]] = {}  # person -> when they sent a test
         self.forms = FormTokens()
+        self.keys = access_keys.AccessKeys(self.data_dir, now=now)
+        self.key_limit, self.key_told = TryLimit(clock), TryLimit(clock)  # wrong keys; what the log said about them
+        self.key_pace = access_keys.Pace(clock=clock)
+        self.check_now = threading.Event()  # the recipe loop does not wait for its next check when this is set
         self.limit = TryLimit(clock)
         self.jobs = Jobs()
         self.outdated: set[tuple[str, str]] = set()  # (item, mark): the recipe changed since
@@ -159,6 +164,24 @@ class Site:
             log.error("Cannot save the tags: %s", exc)
             raise Refused("Companion can't write to its data folder. The log says why.", 500) from None
 
+    @contextmanager
+    def in_words(self) -> Iterator[None]:
+        """Around work in the background: what can go wrong, as a JobFailed for the person."""
+        try:
+            yield
+        except AiUnavailable:
+            raise JobFailed("The AI does not answer. Is its server running? Nothing was changed.") from None
+        except AiBadReply:
+            raise JobFailed("The AI gave an answer Companion can't use. Nothing was changed. Try again.") from None
+        except HttpError as exc:
+            raise JobFailed(self._mealie_trouble(exc)) from None
+        except TagSettingsError as exc:
+            raise JobFailed("Nothing was saved: " + "; ".join(exc.problems)) from None
+        except Busy:
+            raise JobFailed("Companion was busy, so nothing was saved. Try again in a minute.") from None
+        except waiting_page.CantDo as exc:
+            raise JobFailed(str(exc)) from None
+
     def _ask_ai(self, kind: str, config: Config, work: Callable[[Job, AiClient, MealieClient], Any], **about: Any) -> None:
         """Ask the AI in the background; the page shows how far it is."""
         if not config.ai_on:
@@ -166,20 +189,8 @@ class Site:
         ai, client = self.make_ai(config), MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
 
         def run(job: Job) -> Any:
-            try:
+            with self.in_words():
                 return work(job, ai, client)
-            except AiUnavailable:
-                raise JobFailed("The AI does not answer. Is its server running? Nothing was changed.") from None
-            except AiBadReply:
-                raise JobFailed("The AI gave an answer Companion can't use. Nothing was changed. Try again.") from None
-            except HttpError as exc:
-                raise JobFailed(self._mealie_trouble(exc)) from None
-            except TagSettingsError as exc:
-                raise JobFailed("Nothing was saved: " + "; ".join(exc.problems)) from None
-            except Busy:
-                raise JobFailed("Companion was busy, so nothing was saved. Try again in a minute.") from None
-            except waiting_page.CantDo as exc:
-                raise JobFailed(str(exc)) from None
 
         if not self.jobs.start(kind, run, **about):
             raise Refused(STILL_BUSY, 409)
@@ -338,6 +349,41 @@ class Site:
             raise Refused("Companion can't write to its data folder. The log says why.", 500) from None
         log.info("People: %s%s", what, self._by())
         return result
+
+    # --- access keys ------------------------------------------------------------------------------
+
+    def _change_keys(self, change: Callable[[], Any]) -> Any:
+        """Raises KeyProblem (a mistake, or someone else was first), KeysDamaged or Refused."""
+        try:
+            return change()
+        except Busy:
+            raise Refused("Companion is busy. Try again in a minute.", 503) from None
+        except OSError as exc:
+            log.error("Cannot save the access keys: %s", exc)
+            raise Refused("Companion can't write to its data folder. The log says why.", 500) from None
+
+    def _keys_changed(self, line: str) -> None:
+        note_change(self.data_dir, ACCESS_KEYS, [line], need=ADMIN)
+        log.info("Access keys%s: %s", self._by(), line)
+
+    def make_key(self, name: str, can: Iterable[str], outside: bool) -> tuple[str, str]:
+        """(its name, the key itself: to show once)."""
+        key, text = self._change_keys(lambda: self.keys.make(name, can, outside, by=actor.current().name))
+        self._keys_changed(f"Made the key {key.name}: {access_keys.describe(key)}")
+        return key.name, text
+
+    def save_key(self, key_id: str, name: str, can: Iterable[str], outside: bool, seen: str) -> str:
+        old, new = self._change_keys(lambda: self.keys.save(key_id, name, can, outside, seen))
+        if old.mark != new.mark:
+            renamed = f" (was {old.name})" if old.name != new.name else ""
+            self._keys_changed(f"Changed the key {new.name}{renamed}: {access_keys.describe(new)}")
+        return new.name
+
+    def remove_key(self, key_id: str) -> str:
+        """It stops working at once; a job it runs stops after the recipe it is busy with."""
+        key = self._change_keys(lambda: self.keys.remove(key_id))
+        self._keys_changed(f"Removed the key {key.name}")
+        return key.name
 
     def undo_size(self) -> int:
         try:
