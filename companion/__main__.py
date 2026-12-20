@@ -392,6 +392,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     except Busy as exc:
         print(f"Refused: {exc}. Try again in a minute.", file=out)
         return c.REFUSED
+    finally:
+        actor.act_as(actor.Actor())
     raise AssertionError(f"unhandled command {command}")
 
 
