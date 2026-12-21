@@ -15,8 +15,17 @@ and takes back tags the AI picks itself when the numbers or the text say otherwi
 * ``Make Ahead``  the recipe doesn't say so: no overnight wait, no storing for days, no
                   ``AHEAD_CHILL_MINUTES`` or more in the fridge or freezer
 
-The AI's numbers are never trusted below what the recipe's own text says: a step that simmers
-40 minutes makes the whole recipe at least that long.
+The AI's numbers are checked against the recipe's own text:
+
+* never below it: the times in the steps ADDED UP (low end of ranges), plus the work the AI counts
+  that isn't already a timed step ("fry 10 minutes" is work; "bake 30 minutes" is not). Steps done
+  "meanwhile", a head start ("30 minutes before baking, heat the pot") and "every / after N minutes"
+  don't add up. An optional overnight wait counts only with its stated minimum.
+* not far above it: a total at least ``TOO_HIGH`` times every time in the text plus all the work is
+  brought down to that, but only when every wait in the recipe has a time (no "rise until doubled",
+  "chill", "bake until golden"), nothing sits overnight or in a slow cooker, and the recipe gives no
+  longer total of its own.
+* the evening after an overnight or slow-cooker wait is at least the steps after that wait, added up.
 """
 
 from __future__ import annotations
@@ -32,6 +41,7 @@ DECIDED_HERE = (QUICK, QUICK_PREP, OVERNIGHT)  # the AI does not pick these
 OVERNIGHT_MINUTES = 360
 AHEAD_CHILL_MINUTES = 120  # a shorter chill is a step of the recipe, not making it ahead
 EVENING_WAIT_MAX = 180  # a longer wait is started earlier in the day, not on the evening
+TOO_HIGH = 2  # an AI total this many times what the text allows (all times + all work) is brought down
 
 TIME_SCHEMA = {
     "type": "object",
@@ -60,6 +70,18 @@ _STORE = re.compile(r"\b(stor(?:e|ed|es|ing)\b(?![ -]bought)|keeps?\b|lasts?\b|u
 _DAYS = re.compile(r"\b(days?|weeks?|months?)\b", re.I)
 _COLD = re.compile(r"\b(refrigerat|fridge|freez|chill)", re.I)
 _LEFTOVERS = re.compile(r"\bleft[ -]?overs?\b", re.I)
+# Steps that don't add to the time in a row with the others.
+_PARALLEL = re.compile(r"\b(meanwhile|in the meantime|at the same time)\b|(?<!a )\bwhile\b", re.I)  # not "after a while"
+_LEAD_BEFORE = re.compile(r"\W*(?:(?:about|around|roughly|at least|start)\s+)*", re.I)  # "30 minutes before baking"
+_NOT_A_STEP = re.compile(r"\b(?:after|every|each|last|first|within)\s+(?:the\s+)?(?:about\s+)?$", re.I)
+# The timed part of a sentence is waiting (bake, rest) or work (fry, stir).
+_WAITING = re.compile(r"\b(bak(?!ing\s+(?:soda|powder|sheet|dish|pan|tray|tin|paper|mat|parchment)\b)|roast|simmer|boil|braise|poach|steam|(?<!the )rest(?:s|ed|ing)?\b(?!\s+of)|"
+                      r"ris(?:e|es|ing|en)\b|proof|prove|chill|cool|refrigerat|freez|marinat|soak|steep|"
+                      r"set\b(?!\s+(?:aside|the|your|oven|a|an|timer)\b)|sit(?:s|ting)?\b|stand(?:s|ing)?\b|"
+                      r"leav(?:e|es|ing)\b|air[ -]?fr|slow[ -]?cook|pressure[ -]?cook|crock[ -]?pot)", re.I)
+_WORKING = re.compile(r"\b(fr(?:y|ies|ied)\b|saut|cook(?!ie)|brown|stir|whisk|knead|mix|beat|sear|grill|toss|"
+                      r"scramble|flip|fold|chop|mash|blend|caramelize)", re.I)
+_TO_BOIL = re.compile(r"\bto (?:a )?(?:rolling )?boil\b", re.I)  # "bring to a boil" is only a few minutes
 
 
 def _number(text: str) -> float:
@@ -76,9 +98,27 @@ def _number(text: str) -> float:
     return total
 
 
+def _minutes(number: str, unit: str) -> float:
+    return _number(number) * (60 if unit.lower().startswith("h") else 1)
+
+
 def durations(text: str) -> list[float]:
     """Minutes for each time in the text; the low end of a range ("12 to 18 hours" -> 720)."""
-    return [_number(n) * (60 if unit.lower().startswith("h") else 1) for n, unit in _DURATION.findall(text or "")]
+    return [_minutes(n, unit) for n, unit in _DURATION.findall(text or "")]
+
+
+def _step_times(sentence: str) -> list[float]:
+    """The times in a sentence that follow the other steps: not a head start ("30 minutes before
+    baking, heat the pot") and not "every 5 minutes" or "after 20 minutes"."""
+    found = []
+    for m in _DURATION.finditer(sentence):
+        before, after = sentence[:m.start()], sentence[m.end():]
+        if _LEAD_BEFORE.fullmatch(before) and re.match(r"\s*before\b", after, re.I):
+            continue
+        if _NOT_A_STEP.search(before):
+            continue
+        found.append(_minutes(m.group(1), m.group(2)))
+    return found
 
 
 @dataclass(frozen=True)
@@ -104,19 +144,31 @@ class Times:
 
 
 def read_times(answer: dict | None, recipe: dict) -> Times | None:
-    """The AI's estimate, raised to what the recipe's text says at least. None if it gave none."""
+    """The AI's estimate, checked against the recipe's text (see the top of this file). None if it
+    gave none."""
     if not answer or answer.get("handsOnMinutes", 0) <= 0 or answer.get("totalMinutes", 0) <= 0:
         return None
     sentences = [s for step in recipe.get("recipeInstructions") or []
                  for s in re.split(r"(?<=[.!?;])\s+|\n", step.get("text") or "") if s and not _KEEPING.search(s)]
     longest = evening_wait = 0.0
-    must_wait = may_wait = False
+    must_wait = may_wait = untimed_wait = False
     started_early = bool(_SLOW_COOKER.search(recipe.get("name") or ""))  # work or waiting before the evening
-    for s in sentences:
+    in_a_row: list[float] = []  # per sentence: minutes that come after the steps before it
+    timed_work = every_time = 0.0
+    long_wait_at = -1  # the last sentence with an overnight, slow-cooker or other long wait
+    for i, s in enumerate(sentences):
         slow = bool(_SLOW_COOKER.search(s))
         night = bool(_OVERNIGHT.search(s) or _DAY_BEFORE.search(s))
         found = durations(s)
         longest = max([longest, *found])
+        every_time += sum(found)
+        steps = [] if _PARALLEL.search(s) else _step_times(s)
+        in_a_row.append(sum(steps))
+        waiting = _WAITING.search(_TO_BOIL.sub("", s))
+        if steps and _WORKING.search(s) and not waiting:
+            timed_work += sum(steps)
+        if waiting and not found:
+            untimed_wait = True  # "rise until doubled", "bake until golden": the text can't say how long
         if not night:
             evening_wait = max([evening_wait, *(d for d in found if d < EVENING_WAIT_MAX)])
         if _OVERNIGHT.search(s) and not _OPTIONAL.search(s):
@@ -124,13 +176,26 @@ def read_times(answer: dict | None, recipe: dict) -> Times | None:
         if not slow and any(d >= OVERNIGHT_MINUTES for d in found):
             must_wait = True
         may_wait = may_wait or night
-        started_early = started_early or slow or night or any(d >= EVENING_WAIT_MAX for d in found)
+        if slow or night or any(d >= EVENING_WAIT_MAX for d in found):
+            started_early, long_wait_at = True, i
     overnight = must_wait or (may_wait and bool(answer.get("overnight")))
     hands_on = answer["handsOnMinutes"]
-    total = max(hands_on, answer["totalMinutes"], longest, sum(durations(recipe.get("totalTime") or "")),
-                OVERNIGHT_MINUTES if overnight else 0)
-    # Nothing can be done ahead: the evening is the whole recipe.
-    evening = min(total, max(answer.get("eveningMinutes", 0), evening_wait)) if started_early or overnight else total
+    own_total = sum(durations(recipe.get("totalTime") or ""))
+    # Lowest: the steps one after the other, plus the work that isn't one of those timed steps.
+    at_least = sum(in_a_row) + max(0.0, hands_on - timed_work)
+    # Most the text allows: every time in it plus all the work, overlapping or not.
+    at_most = every_time + hands_on
+    said = answer["totalMinutes"]
+    if (sum(in_a_row) and said >= TOO_HIGH * at_most and own_total <= at_most
+            and not (untimed_wait or may_wait or started_early or overnight)):
+        said = at_most
+    total = max(hands_on, said, longest, at_least, own_total, OVERNIGHT_MINUTES if overnight else 0)
+    if started_early or overnight:
+        # The evening: the steps after the long wait, one after the other.
+        after = sum(in_a_row[long_wait_at + 1:]) if long_wait_at >= 0 else evening_wait
+        evening = min(total, max(answer.get("eveningMinutes", 0), after))
+    else:
+        evening = total  # nothing can be done ahead: the evening is the whole recipe
     return Times(hands_on, round(total), round(evening), overnight)
 
 

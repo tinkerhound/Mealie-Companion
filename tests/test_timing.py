@@ -67,12 +67,15 @@ class Scenarios(unittest.TestCase):
                          ["Quick Prep", "Slow Cooker", "Weeknight"])
 
     def test_soup_is_not_quick_and_bread_is_not_for_a_weeknight(self):
+        # 40 + 20 minutes one after the other: an hour, so not for a weeknight either (was kept before)
         soup = recipe("Boil then cook 40 minute.", "Add rice, cook 20 minute.")
-        self.assertEqual(self.tags(soup, tags=["Quick", "Weeknight"], hands_on=20, total=25), ["Weeknight"])
+        self.assertEqual(self.tags(soup, tags=["Quick", "Weeknight"], hands_on=20, total=25), [])
         self.assertIn("Quick: does not fit the times", self.picks.dropped[0])
+        self.assertEqual(self.picks.dropped[1], "Weeknight: 60 min on the evening itself (weeknight_minutes: 45)")
         bread = recipe("Stir.", "Leave 12 to 18 hours, or overnight.", "Shape. Let rise 1-2 hours.", "Bake 30 minutes.")
         self.assertEqual(self.tags(bread, tags=["Easy", "Weeknight"], hands_on=15, total=900, evening=30),
                          ["Quick Prep", "Overnight", "Easy"])
+        self.assertEqual(self.picks.times.evening, 90)  # rise 60 + bake 30 after the night
 
     def test_lasagna_is_not_easy_or_weeknight(self):
         r = recipe("Cook 10 minutes.", "Bake 25 minutes.", ingredients=12)
@@ -115,6 +118,145 @@ class Scenarios(unittest.TestCase):
         p = Picks(tags=["Easy"], times=Times(5, 10, 10, False))
         self.assertEqual(Picks.from_data(p.to_data()), p)
         self.assertIsNone(Picks.from_data({"tags": ["Easy"]}).times)  # a suggestion saved by an older version
+
+
+def times(rec, *, hands_on, total, evening=None, overnight=False):
+    return read_times(answer(hands_on=hands_on, total=total, evening=evening, overnight=overnight)["time"], rec)
+
+
+class StepsAddUp(unittest.TestCase):
+    """The times in the steps one after the other, the work on top, and an AI total far too high.
+    The recipes are the TEST recipes on the demo server, with what the real AI said (2026-12-20)."""
+
+    def setUp(self):
+        self.s = ts.TagSettings()
+
+    def tags(self, rec, **kw):
+        self.picks = check_picks(answer(**kw), rec, self.s)
+        return self.picks.tags
+
+    LASAGNA = recipe(
+        "heat the oil in big pan on medium high",
+        "add the onion and cook it til soft about 5 minutes, then the garlic 1 minute more",
+        "Add beef, break it up and brown it, 8-10 minutes. drain fat if theres alot.",
+        "pour in tomato sauce, oregano and salt and let simmer 15 minutes stirring sometimes",
+        "Meanwhile cook noodles in salted boiling water for 8 minutes, drain and lay them flat on a towel.",
+        "mix ricotta, egg and half the parmesan in bowl", "Preheat oven 375F",
+        "In a 9x13 dish spread a little sauce on bottom. Layer 4 noodles, 1/3 of ricotta mix. Repeat two more times.",
+        "sprinkle the rest of the parmesan on top",
+        "Cover with foil and bake 25 minutes. Take foil off and bake 10 minutes more until bubbly.",
+        "let it rest 10 minutes before cutting or it will fall apart.", ingredients=12)
+    BREAD = recipe(
+        "Stir flour, salt and yeast together in a large bowl. Add the water and mix until a shaggy dough forms, "
+        "about 1 minute. No kneading needed.",
+        "Cover the bowl and leave at room temperature 12 to 18 hours, or overnight, until bubbly and doubled.",
+        "Turn dough out on a floured counter, fold it over itself a few times and shape into a ball. "
+        "Let rise 1-2 hours on parchment paper.",
+        "30 minutes before baking put a dutch oven with its lid in the oven and preheat to 450°F.",
+        "Carefully lower the dough into the hot pot, cover and bake 30 minutes. Remove the lid, lower the oven "
+        "to 425°F and bake 15 minutes more until deep golden.",
+        "Cool on a rack at least 1 hour before slicing.", ingredients=4)
+    MUFFINS = recipe(
+        "Preheat oven to 350 degrees F and line a 12 cup muffin tin with liners.",
+        "Mash bananas in a bowl with fork. Stir in melted butter, then sugar, egg and vanilla.",
+        "Sprinkle baking soda and salt over and mix in. Add flour, oats and cinnamon and stir just until no dry "
+        "flour left, dont overmix.",
+        "Fill cups about 3/4 full. Bake 18-20 minutes, until a toothpick comes out clean.",
+        "cool in the pan 5 minutes then move to a rack.", ingredients=10)
+    ROASTED_SOUP = recipe(
+        "Roast the tomatoes, onion and garlic with the oil at 425F for 30 minutes.",
+        "Simmer with the broth and salt for 15 minutes.",
+        "Blend until smooth. Can be made 2 days ahead and reheated.", ingredients=6)
+    STIR_FRY = recipe(
+        "Heat the oil in a wok on high.", "Fry the tofu 6 minutes until golden, then take it out.",
+        "Cook the broccoli, pepper and garlic 5 minutes.",
+        "Add the tofu and soy sauce, stir 1 minute and serve over the rice.", ingredients=8)
+    COOKIES = recipe(
+        "Heat the oven to 350F.", "Mix everything in one bowl.", "Scoop 12 balls on a tray and press them flat.",
+        "Bake 10 minutes. Cool 10 minutes on the tray.", ingredients=6)
+    POTATOES = recipe(
+        "peel potatoes (or dont, skins are fine) and cut in chunks. put in pot with the garlic, cover with cold "
+        "water and add a pinch of salt.",
+        "bring to boil and cook about 15-20 minutes till a fork slides in easy.",
+        "drain well and mash with the butter. add milk a splash at a time til its as creamy as you want.",
+        "season with salt and pepper to taste.", ingredients=7)
+
+    def test_muffins_far_too_high_come_down(self):
+        # bake 18 + cool 5 + 15 work = 38; the AI said 235
+        self.assertEqual(times(self.MUFFINS, hands_on=15, total=235), Times(15, 38, 38, False))
+
+    def test_bread_evening_is_everything_after_the_night(self):
+        # rise 60 + bake 30 + 15 + cool 60; the head start of the pot overlaps the rise
+        t = times(self.BREAD, hands_on=15, total=900, evening=60, overnight=True)
+        self.assertEqual((t.evening, t.overnight), (165, True))
+        self.assertGreaterEqual(t.total, 900)
+
+    def test_roasted_soup_work_comes_on_top(self):
+        # roast 30 + simmer 15 + 10 work = 55, so not for a weeknight (limit 45)
+        self.assertEqual(self.tags(self.ROASTED_SOUP, tags=["Weeknight", "Make Ahead"], hands_on=10, total=45),
+                         ["Quick Prep", "Make Ahead"])
+        self.assertEqual(self.picks.times.total, 55)
+        self.assertEqual(self.picks.dropped, ["Weeknight: 55 min on the evening itself (weeknight_minutes: 45)"])
+
+    def test_numbers_that_were_right_stay(self):
+        # lasagna: all times + all work = 117, the AI's 180 is under twice that
+        self.assertEqual(times(self.LASAGNA, hands_on=35, total=180).total, 180)
+        # stir fry: frying is the work itself, so 12 min of steps + 3 more of work, under the AI's 16
+        self.assertEqual(times(self.STIR_FRY, hands_on=15, total=16).total, 16)
+        self.assertEqual(times(self.POTATOES, hands_on=10, total=25).total, 25)
+        self.assertEqual(self.tags(self.STIR_FRY, hands_on=15, total=16), ["Quick"])
+
+    def test_cookies_get_their_mixing_time_too(self):
+        # bake 10 + cool 10 + 10 of mixing and scooping: 30, still Quick
+        self.assertEqual(times(self.COOKIES, hands_on=10, total=20).total, 30)
+        self.assertEqual(self.tags(self.COOKIES, hands_on=10, total=20), ["Quick"])
+
+    def test_timed_work_is_not_counted_twice(self):
+        self.assertEqual(times(recipe("Fry 10 minutes."), hands_on=15, total=12).total, 15)
+        self.assertEqual(times(recipe("Bake 30 minutes."), hands_on=15, total=30).total, 45)
+        # "simmer, stirring" is waiting, not work
+        self.assertEqual(times(recipe("Simmer 20 minutes, stirring now and then."), hands_on=10, total=20).total, 30)
+
+    def test_what_does_not_add_up(self):
+        def total(*steps):
+            return times(recipe(*steps), hands_on=1, total=1).total - 1  # minus the 1 minute of work
+        self.assertEqual(total("Simmer the sauce 20 minutes.", "Meanwhile, boil the pasta 10 minutes."), 20)
+        self.assertEqual(total("Bake 20 minutes. While it bakes, whisk the glaze 5 minutes."), 20)
+        self.assertEqual(total("Simmer 30 minutes, stirring once in a while."), 30)
+        # a head start isn't added, though nothing is shorter than its longest time
+        self.assertEqual(times(recipe("30 minutes before baking, heat the oven.", "Bake 25 minutes."),
+                               hands_on=1, total=1).total, 30)
+        self.assertEqual(total("Bake 25 minutes.", "Let it rest 10 minutes before cutting."), 35)
+        self.assertEqual(total("Simmer 30 minutes, stirring every 5 minutes."), 30)
+        self.assertEqual(total("Bake 25-30 minutes, checking after 20 minutes."), 25)
+        self.assertEqual(total("Mix. Keeps 2 hours in the fridge.", "Bake 10 minutes."), 10)
+        # an optional overnight wait counts with its stated minimum; grilling is itself the work
+        self.assertEqual(times(recipe("Marinate 2 hours or overnight.", "Grill 15 minutes."),
+                               hands_on=15, total=20).total, 135)
+
+    def test_too_high_stays_when_the_text_cant_tell(self):
+        def total(*steps, **more):
+            return times(recipe(*steps, **more), hands_on=15, total=240).total
+        self.assertEqual(total("Mix.", "Bake 20 minutes."), 35)  # all times + all work
+        self.assertEqual(total("Mix. Let rise until doubled.", "Bake 20 minutes."), 240)
+        self.assertEqual(total("Mix.", "Chill.", "Bake 20 minutes."), 240)
+        self.assertEqual(total("Mix.", "Bake until golden.", "Cool 10 minutes."), 240)
+        self.assertEqual(total("Mix.", "Bake 20 minutes.", totalTime="3 hours"), 240)  # its own total is longer
+        self.assertEqual(total("Mix and bake."), 240)  # no times at all
+        self.assertEqual(total("Mix.", "Chill overnight.", "Bake 20 minutes."), 360)  # never under a night
+        self.assertEqual(total("Put it in the slow cooker 2 hours."), 240)
+        self.assertEqual(times(recipe("Bake 20 minutes."), hands_on=15, total=69).total, 69)  # under twice 35
+        self.assertEqual(times(recipe("Bake 20 minutes."), hands_on=15, total=70).total, 35)
+        # "bring to a boil" and "baking soda" are no waits without a time
+        self.assertEqual(total("Add the baking soda.", "Bring to a boil, then simmer 20 minutes."), 35)
+
+    def test_evening_after_the_night_leaves_out_the_day_before(self):
+        r = recipe("Simmer the stew 2 hours.", "Chill overnight.", "Reheat 15 minutes.", "Bake 20 minutes.")
+        t = times(r, hands_on=20, total=900, evening=10, overnight=True)
+        self.assertEqual((t.evening, t.overnight), (35, True))
+        r = recipe("Brown the meat 10 minutes.", "Cook in the slow cooker on low 8 hours.", "Stir in cream, cook 5 minutes.")
+        self.assertEqual(times(r, hands_on=20, total=500, evening=10).evening, 10)
+        self.assertEqual(times(r, hands_on=20, total=500, evening=2).evening, 5)
 
 
 class Upgrade(unittest.TestCase):

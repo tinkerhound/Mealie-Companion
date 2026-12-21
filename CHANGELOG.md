@@ -146,6 +146,12 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - `UNDO_DAYS` (30): how long a change can be undone. The change itself stays in the history.
 
 ### Fixed (dev)
+- AI tags: recipe times are checked better. The times in the steps are now added up (before, only
+  the longest one counted), with the work that isn't a timed step on top; steps done "meanwhile" and
+  a head start ("30 minutes before baking") don't add up. An AI total at least twice everything the
+  steps allow is brought down, but only when every wait in the recipe has a time. After an overnight
+  or slow-cooker wait, the evening is the steps that follow it. So a 30 + 15 minute soup with 10
+  minutes of work no longer gets `Weeknight`, and muffins are no longer timed at 4 hours.
 - `eval parse` no longer stops at a recipe that has the `LEAVE_ALONE_TAG`: it says so and goes on.
 - Approving the tags of a recipe no longer makes its waiting step suggestion out of date, and the other way around.
 
