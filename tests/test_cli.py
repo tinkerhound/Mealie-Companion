@@ -192,7 +192,7 @@ class CliTest(unittest.TestCase):
         code, out = self.cli("set-cutoff")
         self.assertEqual(code, 0, out)
         state = State.load(self.data)
-        self.assertEqual(state.cutoff, self.fake.recipes[self.slug]["createdAt"])
+        self.assertEqual(state.cutoff, self.fake.recipes[self.slug]["createdAt"].replace("Z", "+00:00"))
         self.cli("set-cutoff", "--all")
         self.assertIsNone(State.load(self.data).cutoff)
         self.assertTrue(State.load(self.data).has_cutoff)

@@ -34,11 +34,18 @@ RECIPE_KEYS = ("id", "slug", "name", "updatedAt", "createdAt", "recipeIngredient
 SUMMARY_KEYS = ("id", "slug", "name", "createdAt", "updatedAt")
 
 
+def same_stamp(value: Any) -> Any:
+    """``updatedAt`` in one spelling. Mealie writes the same time as "...Z" in a recipe and as
+    "...+00:00" in the recipe list; compared as text, every recipe would look freshly edited."""
+    return value[:-6] + "Z" if isinstance(value, str) and value.endswith("+00:00") else value
+
+
 def check_recipe(data: Any, what: str = "recipe") -> dict:
     _check(data, dict, RECIPE_KEYS, what)
     for key in ("recipeIngredient", "recipeInstructions", "tags"):
         _check(data[key], list, (), f"{what} {key}")
     _check(data["extras"] if data["extras"] is not None else {}, dict, (), f"{what} extras")
+    data["updatedAt"] = same_stamp(data["updatedAt"])
     return data
 
 
@@ -100,7 +107,8 @@ class MealieClient:
         params: dict[str, Any] = {"orderBy": "createdAt", "orderDirection": "asc", "perPage": per_page}
         if created_after:
             params["queryFilter"] = f'createdAt > "{created_after}"'
-        yield from self._pages("/api/recipes", params, SUMMARY_KEYS, "recipe list")
+        for item in self._pages("/api/recipes", params, SUMMARY_KEYS, "recipe list"):
+            yield {**item, "updatedAt": same_stamp(item["updatedAt"])}
 
     def newest_created_at(self) -> str | None:
         """``createdAt`` of the newest recipe, as Mealie stores it; None for an empty library.

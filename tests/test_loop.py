@@ -106,7 +106,7 @@ class LoopTest(unittest.TestCase):
         comp = self.companion()
         comp.cycle()
         state = json.loads((self.data / "state.json").read_text())
-        self.assertEqual(state["cutoff"], self.fake.recipes[old]["createdAt"])
+        self.assertEqual(state["cutoff"], self.fake.recipes[old]["createdAt"].replace("Z", "+00:00"))
         new = self.recipe("New Cake")
         self.settle(comp)
         self.assertTrue(self.marked(new))

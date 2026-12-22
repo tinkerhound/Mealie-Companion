@@ -4,7 +4,8 @@ It copies the behaviours of Mealie v3.33.0 that matter to Companion (see BRIEF.m
 - PATCH replaces each top-level field sent, whole; other fields are untouched.
 - A food or unit sent in an ingredient without a known id is *created* by the save.
 - ``extras`` values are stored as strings.
-- ``updatedAt`` changes on every save; it has no time zone.
+- ``updatedAt`` changes on every save. The same time is written "...Z" in a recipe and "...+00:00" in
+  the recipe list (seen on v3.33.0).
 - A non-owner cannot edit a locked recipe (403).
 - Recipe lists are summaries without ingredients or extras.
 - A wrong token gets 401 on everything except /api/app/about.
@@ -31,6 +32,13 @@ TOKEN = "fake-good-token"
 SUMMARY_FIELDS = ("id", "userId", "householdId", "groupId", "name", "slug", "image", "recipeServings",
                   "recipeYieldQuantity", "recipeYield", "description", "recipeCategory", "tags", "tools",
                   "rating", "orgURL", "dateAdded", "dateUpdated", "createdAt", "updatedAt")
+
+
+def _summary(recipe: dict) -> dict:
+    out = {k: recipe[k] for k in SUMMARY_FIELDS}
+    for key in ("createdAt", "updatedAt"):
+        out[key] = re.sub(r"Z$", "+00:00", out[key])
+    return out
 
 
 def new_id() -> str:
@@ -83,7 +91,7 @@ class FakeMealie:
 
     def now(self) -> str:
         self._clock += timedelta(seconds=1)
-        return self._clock.strftime("%Y-%m-%dT%H:%M:%S.%f")
+        return self._clock.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
     def add_person(self, username, password, *, admin=False, group_id=None, sso=False, user=None) -> dict:
         user = user or {"id": new_id(), "username": username, "fullName": username.title(),
@@ -268,10 +276,10 @@ class FakeMealie:
                            reverse=q.get("orderDirection") == "desc")
             m = re.fullmatch(r'createdAt > "([^"]+)"', q.get("queryFilter", ""))
             if m:
-                items = [r for r in items if r["createdAt"] > m.group(1)]
+                items = [r for r in items if r["createdAt"] > re.sub(r"(\+00:00|Z)?$", "Z", m.group(1), count=1)]
             elif q.get("queryFilter"):
                 return 400, {"detail": "unsupported filter in fake"}
-            return 200, self._page([{k: r[k] for k in SUMMARY_FIELDS} for r in items], q)
+            return 200, self._page([_summary(r) for r in items], q)
         m = re.fullmatch(r"/api/recipes/([^/]+)", path)
         if m:
             recipe = self._find_recipe(unquote(m.group(1)))

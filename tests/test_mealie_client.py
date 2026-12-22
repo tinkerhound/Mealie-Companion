@@ -190,6 +190,14 @@ class ShapeChecks(ClientTestCase):
         err = self.assertKind(h.BAD_RESPONSE, self.client.parse_ingredients, ["1 egg"], "nlp")
         self.assertIn("sent 1 lines, got 0", str(err))
 
+    def test_the_same_time_reads_the_same_in_the_list_and_in_the_recipe(self):
+        """Real Mealie writes "+00:00" in the list and "Z" in the recipe (seen on v3.33.0)."""
+        slug = self.fake.add_recipe("Two Spellings", ["1 cup flour"])["slug"]
+        raw = self.client.http.request("GET", "/api/recipes", params={"page": 1, "perPage": 50})["items"]
+        self.assertTrue(next(r for r in raw if r["slug"] == slug)["updatedAt"].endswith("+00:00"), "the fake is like Mealie")
+        listed = next(r for r in self.client.iter_recipes() if r["slug"] == slug)
+        self.assertEqual(listed["updatedAt"], self.client.get_recipe(slug)["updatedAt"])
+
     def test_list_wrong_shape(self):
         self.fake.fail_next("GET", "/api/foods", ("body", b'[{"id": 1}]'))
         self.assertKind(h.BAD_RESPONSE, self.client.list_foods)
