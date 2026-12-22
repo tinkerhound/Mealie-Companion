@@ -169,10 +169,11 @@ class Site:
         """Around work in the background: what can go wrong, as a JobFailed for the person."""
         try:
             yield
-        except AiUnavailable:
-            raise JobFailed("The AI does not answer. Is its server running? Nothing was changed.") from None
-        except AiBadReply:
-            raise JobFailed("The AI gave an answer Companion can't use. Nothing was changed. Try again.") from None
+        except AiUnavailable as exc:
+            raise JobFailed(exc.for_people) from None
+        except AiBadReply as exc:
+            raise JobFailed(f"The AI gave an answer Companion can't use ({exc}). Nothing was changed. "
+                            "Try again.") from None
         except HttpError as exc:
             raise JobFailed(self._mealie_trouble(exc)) from None
         except TagSettingsError as exc:

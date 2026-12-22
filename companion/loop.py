@@ -748,7 +748,7 @@ class Companion:
     def _ai_failed(self, error: str, now: datetime) -> None:
         if self.ai_down_since is None:
             self.ai_down_since = now
-            log.warning("The AI is not answering (%s). Recipes wait for it (AI_UNAVAILABLE=%s); "
+            log.warning("The AI is not working (%s). Recipes wait for it (AI_UNAVAILABLE=%s); "
                         "parsing goes on.", error, self.config.ai_unavailable)
         self.ai_last_error = error
         self._ai_next_try = now + AI_RETRY_EVERY

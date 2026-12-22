@@ -44,9 +44,10 @@ _RETRYABLE = {NETWORK, TIMEOUT, SERVER, RATE_LIMITED}
 
 class HttpError(Exception):
     def __init__(self, kind: str, message: str, *, status: int | None = None,
-                 method: str = "", path: str = "", retry_after: float | None = None):
+                 method: str = "", path: str = "", retry_after: float | None = None, detail: str = ""):
         self.kind = kind
         self.status = status
+        self.detail = detail  # the server's own answer body (shortened), when it sent one
         self.method = method
         self.path = path
         self.retry_after = retry_after
@@ -170,7 +171,7 @@ class JsonClient:
                 except ValueError:
                     pass
             message = f"HTTP {status}" + (f": {detail}" if detail else "")
-            raise fail(kind, message, status=status, retry_after=retry_after) from None
+            raise fail(kind, message, status=status, retry_after=retry_after, detail=detail) from None
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, (TimeoutError, socket.timeout)):
                 raise fail(TIMEOUT, f"no answer within {timeout:g} s") from None

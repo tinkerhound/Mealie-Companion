@@ -6,7 +6,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from companion.ai import AiBadReply, AiClient, AiUnavailable, check_schema
+from companion.ai import AiBadReply, AiClient, AiUnavailable, check_schema, server_error
 from companion.commands import ai_status
 from companion.config import ConfigError, load_config
 from tests.fake_ai import KEY, FakeAI, chat
@@ -182,8 +182,11 @@ class AiKeyTests(unittest.TestCase):
 class AiUnreachableTests(unittest.TestCase):
     def test_asleep_ai(self):
         ai = AiClient(f"http://127.0.0.1:{free_port()}/v1", "m", timeout=10)
-        with self.assertRaisesRegex(AiUnavailable, "not reachable"):
+        with self.assertRaisesRegex(AiUnavailable, "not reachable") as caught:
             ai.ask("t", {}, SCHEMA)
+        self.assertFalse(caught.exception.answered)
+        self.assertRegex(caught.exception.for_people,
+                         r"^The AI does not answer \(cannot connect \(.+\)\)\. Is its server running\? Nothing was changed\.$")
         with self.assertRaises(AiUnavailable):
             ai.check()
 
@@ -210,3 +213,65 @@ class SchemaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AiServerErrorTests(unittest.TestCase):
+    """The AI server answers, but with an error: say its own words, not "does not answer"."""
+
+    def ask(self, status, body):
+        with FakeAI() as fake:
+            fake.replies.append((status, body))
+            with self.assertRaises(AiUnavailable) as caught:
+                AiClient(fake.url, "fake-model", timeout=10).ask("t", {}, SCHEMA)
+        return caught.exception
+
+    def test_ollama_error_is_passed_on(self):
+        exc = self.ask(500, {"error": "error starting llama-server: llama-server binary not found"})
+        self.assertTrue(exc.answered)
+        self.assertEqual(exc.status, 500)
+        self.assertEqual(exc.for_people, "The AI server answered with an error (HTTP 500): error starting "
+                                         "llama-server: llama-server binary not found. Nothing was changed.")
+        self.assertIn("llama-server binary not found", str(exc))  # the log keeps it too
+
+    def test_openai_style_error(self):
+        exc = self.ask(400, {"error": {"message": "context length exceeded", "type": "invalid_request_error"}})
+        self.assertEqual(exc.for_people, "The AI server answered with an error (HTTP 400): context length "
+                                         "exceeded. Nothing was changed.")
+
+    def test_missing_model_says_what_to_check(self):
+        exc = self.ask(404, {"error": "model 'fake-model' not found"})
+        self.assertIn("(HTTP 404): model 'fake-model' not found.", exc.for_people)
+        self.assertIn("Check the AI address (it ends in /v1) and the model name under Settings, AI.", exc.for_people)
+
+    def test_error_without_a_message_gets_a_default(self):
+        exc = self.ask(502, b"")
+        self.assertEqual(exc.for_people, "The AI server answered with an error (HTTP 502): it had a problem of its "
+                                         "own and said nothing more; check that the AI app is running and up to "
+                                         "date. Nothing was changed.")
+        for status, words in [(503, "not ready yet"), (429, "too many requests"), (404, "model was not found"),
+                              (401, "refused the AI key"), (504, "took too long"), (418, "said nothing more")]:
+            with self.subTest(status=status):
+                self.assertIn(f"(HTTP {status}): ", self.ask(status, b"").for_people)
+                self.assertIn(words, self.ask(status, b"").for_people)
+
+    def test_wrong_key_says_what_to_check(self):
+        with FakeAI(key=KEY) as fake:
+            with self.assertRaises(AiUnavailable) as caught:
+                AiClient(fake.url, "fake-model", "wrong", timeout=10).ask("t", {}, SCHEMA)
+        self.assertEqual(caught.exception.for_people, "The AI server answered with an error (HTTP 401): bad key. "
+                                                      "Check the AI key under Settings, AI. Nothing was changed.")
+
+    def test_server_error_text(self):
+        self.assertEqual(server_error('{"detail": "busy"}'), "busy")
+        self.assertEqual(server_error("<html><body><h1>502 Bad Gateway</h1></body></html>"), "502 Bad Gateway")
+        self.assertEqual(server_error('{"other": 1}'), '{"other": 1}')
+        self.assertEqual(server_error(""), "")
+        self.assertTrue(server_error("x" * 500).endswith("..."))
+
+    def test_slow_ai(self):
+        with FakeAI(delay=2) as fake:
+            with self.assertRaises(AiUnavailable) as caught:
+                AiClient(fake.url, "fake-model", timeout=0.5).ask("t", {}, SCHEMA)
+        self.assertFalse(caught.exception.answered)
+        self.assertEqual(caught.exception.for_people,
+                         "The AI does not answer (no answer within 0.5 s). Is its server running? Nothing was changed.")

@@ -189,7 +189,7 @@ class WaitingTests(WebTest):
         self.ai.down = True
         self.click(b, "again", "Butter Cookies")
         self.wait()
-        self.assertIn("Butter Cookies: The AI does not answer", b.get("/waiting").text)
+        self.assertIn("Butter Cookies: The AI server answered with an error (HTTP 503): model not loaded.", b.get("/waiting").text)
         self.assertEqual(len(list_waiting(self.data)), 1)
         self.ai.down = False
         self.ai.replies = [json.dumps({"steps": [{"text": t, "from": [n]} for n, t in enumerate(STEPS, 1)], "additions": []})]

@@ -146,6 +146,13 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - `UNDO_DAYS` (30): how long a change can be undone. The change itself stays in the history.
 
 ### Fixed (dev)
+- AI errors are said as they are. When the AI server answers with an error, the page (and the
+  access-key job) now shows its own message, for example "The AI server answered with an error
+  (HTTP 500): error starting llama-server: llama-server binary not found", instead of "The AI does
+  not answer". With no message from the server, a plain default per error code is shown (not ready
+  yet, too many requests, model not found, key refused, a problem of its own). When there is no
+  answer at all, the reason is given (cannot connect, no answer within N s). An unusable AI answer
+  now says why too (cut off, not JSON, wrong shape).
 - AI tags: recipe times are checked better. The times in the steps are now added up (before, only
   the longest one counted), with the work that isn't a timed step on top; steps done "meanwhile" and
   a head start ("30 minutes before baking") don't add up. An AI total at least twice everything the

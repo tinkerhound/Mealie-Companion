@@ -21,7 +21,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
-from .httpclient import AUTH, FORBIDDEN, NOT_FOUND, HttpError, JsonClient
+from .httpclient import AUTH, BAD_RESPONSE, FORBIDDEN, NOT_FOUND, HttpError, JsonClient
 from .log import get_logger
 
 log = get_logger("ai")
@@ -40,7 +40,34 @@ class AiError(Exception):
 
 
 class AiUnavailable(AiError):
-    """The AI could not be reached or refused the request. Try again later."""
+    """The AI could not be reached, refused the request or failed on it. Try again later.
+
+    ``answered`` is True when the AI server did answer, with an error; ``said`` is that
+    error in the server's own words (for example Ollama's "llama-server binary not found"),
+    or why there was no answer (no connection, too slow). ``for_people`` puts it in words.
+    """
+
+    def __init__(self, message: str, *, answered: bool = False, said: str = "", status: int | None = None,
+                 hint: str = ""):
+        super().__init__(message)
+        self.answered = answered
+        self.said = said
+        self.status = status
+        self.hint = hint
+
+    @property
+    def for_people(self) -> str:
+        if self.answered:
+            code = f" (HTTP {self.status})" if self.status else ""
+            text = f"The AI server answered with an error{code}: {self.said or _default_said(self.status)}"
+        else:
+            text = "The AI does not answer"
+            text += f" ({self.said})" if self.said else ""
+            text += ". Is its server running?"
+        text = _sentence(text)
+        if self.hint:
+            text += f" {self.hint}"
+        return text + " Nothing was changed."
 
 
 class AiBadReply(AiError):
@@ -131,11 +158,80 @@ class AiClient:
 
 
 def _unavailable(exc: HttpError) -> AiUnavailable:
+    said = server_error(exc.detail) if exc.status else _no_answer(str(exc))
+    about = {"answered": exc.status is not None, "said": said, "status": exc.status}
     if exc.kind in (AUTH, FORBIDDEN):
-        return AiUnavailable(f"the AI refused the request ({exc}); check AI_API_KEY")
+        return AiUnavailable(f"the AI refused the request ({exc}); check AI_API_KEY",
+                             hint="Check the AI key under Settings, AI.", **about)
     if exc.kind == NOT_FOUND:
-        return AiUnavailable(f"the AI address was not found ({exc}); check AI_BASE_URL ends in /v1")
-    return AiUnavailable(f"the AI is not reachable ({exc}); will try again later")
+        return AiUnavailable(f"the AI address or model was not found ({exc}); check AI_BASE_URL ends in /v1 "
+                             "and AI_MODEL", hint="Check the AI address (it ends in /v1) and the model name "
+                                                  "under Settings, AI.", **about)
+    if exc.status is not None:
+        return AiUnavailable(f"the AI server answered with an error ({exc}); will try again later", **about)
+    if exc.kind == BAD_RESPONSE:
+        return AiUnavailable(f"the AI server sent an answer that is not JSON ({exc}); check AI_BASE_URL",
+                             answered=True, said="its answer is not JSON",
+                             hint="Check the AI address under Settings, AI.")
+    return AiUnavailable(f"the AI is not reachable ({exc}); will try again later", **about)
+
+
+def server_error(body: str) -> str:
+    """The error message from an AI server's answer body, as short plain text.
+
+    OpenAI-style servers send ``{"error": {"message": ...}}``, Ollama ``{"error": "..."}``;
+    anything else is passed on as it came (already shortened by the HTTP client).
+    """
+    body = (body or "").strip()
+    if not body:
+        return ""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return _plain(body)
+    if isinstance(data, str):
+        return _plain(data)
+    if isinstance(data, dict):
+        error = data.get("error", data.get("detail", data.get("message")))
+        if isinstance(error, dict):
+            error = error.get("message") or error.get("type") or error
+        if isinstance(error, str) and error.strip():
+            return _plain(error)
+    return _plain(body)
+
+
+def _default_said(status: int | None) -> str:
+    """What an error code means, for when the AI server sends no message of its own."""
+    if status in (401, 403):
+        return "it refused the AI key"
+    if status == 404:
+        return "the address or the model was not found"
+    if status == 408 or status == 504:
+        return "it took too long"
+    if status == 413:
+        return "the request was too big for it"
+    if status == 429:
+        return "it is busy with too many requests; Companion tries again later"
+    if status == 503:
+        return "it is not ready yet (still starting or loading the model); Companion tries again later"
+    if status is not None and status >= 500:
+        return "it had a problem of its own and said nothing more; check that the AI app is running and up to date"
+    return "it said nothing more"
+
+
+def _no_answer(text: str) -> str:
+    """Why there was no answer, without the method and path in front."""
+    return _plain(text.split(": ", 1)[1] if ": " in text else text)
+
+
+def _plain(text: str, limit: int = 300) -> str:
+    text = re.sub(r"<[^>]+>", " ", text)  # an HTML error page
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit].rstrip() + "..."
+
+
+def _sentence(text: str) -> str:
+    return text if text.endswith((".", "!", "?", "...")) else text + "."
 
 
 _THINK = re.compile(r"<think>.*?</think>", re.S)

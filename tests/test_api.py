@@ -426,7 +426,7 @@ class StartTests(ApiTest):
         self.ai.down = True
         job = self.done(ask("/api/v1/tests", {"kind": "cleanup", "recipes": ["cake", "pie"]}))
         self.assertEqual(job["state"], "failed")
-        self.assertIn("The AI does not answer", job["problem"])
+        self.assertIn("The AI server answered with an error (HTTP 503): model not loaded.", job["problem"])
         self.ai.down = False
         self.fake.fail_next("GET", "/api/recipes/cake", 500, times=10)
         job = self.done(ask("/api/v1/suggest", {"recipe": "cake", "what": "steps"}))

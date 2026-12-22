@@ -187,7 +187,7 @@ class TagsTests(WebTest):
         self.ai.down = True
         self.save(b, "/tags/custom", name="Sunday Dinner", meaning="a roast", mode="auto", do="try")
         self.wait()
-        self.assertIn("The AI does not answer", b.get("/tags/custom").text)
+        self.assertIn("The AI server answered with an error (HTTP 503): model not loaded.", b.get("/tags/custom").text)
 
     def test_one_question_at_a_time(self):
         b = self.with_ai()
