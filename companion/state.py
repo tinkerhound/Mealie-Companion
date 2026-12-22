@@ -30,7 +30,7 @@ WRITE_LOCK_FILE = "write.lock"  # held while a recipe is being changed (service 
 CUTOFF_REQUEST_FILE = "set-cutoff.json"  # left by set-cutoff while the service runs
 STOP_FILE = "writes-stopped.json"  # present while writing is stopped; resume deletes it
 STATE_VERSION = 1
-_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary")
+_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure")
 
 # Files that show the data folder has been used before.
 # (Not the lock file: it is created before the state is read.)
@@ -329,6 +329,21 @@ class State:
 
     def set_ai_alert(self, value: dict) -> None:
         self._set("aiAlert", dict(value))
+
+    # --- recipes that still get the other measurements, oldest first ({id: name}) ---------
+
+    @property
+    def to_measure(self) -> dict[str, str]:
+        return dict(self.data["measure"])
+
+    def measure_later(self, recipe_id: str, name: str) -> None:
+        if recipe_id not in self.data["measure"]:
+            self.data["measure"][recipe_id] = name
+            self._dirty = True
+
+    def measured(self, recipe_id: str) -> None:
+        if self.data["measure"].pop(recipe_id, None) is not None:
+            self._dirty = True
 
     # --- daily summary: counts since the last one, and the day it was sent --------------
 

@@ -1,5 +1,6 @@
 {% extends "_app.html" %}
 {% import "_parts.html" as parts with context %}
+{% macro measures(r) %}{% if r.measures %}<div class="ba"><div><span class="strong">With the other measurements</span><ul>{% for text in r.measures %}<li>{{ text }}</li>{% endfor %}</ul></div></div>{% endif %}{% endmacro %}
 {% block above %}<p class="above"><a href="{{ url_for('home_page') }}">Home</a></p>{% endblock %}
 {% block content %}
 {% if dry_run %}<p class="soft">What Companion would do with your new recipes. While the dry run is on, it changes nothing in Mealie by itself.</p>{% endif %}
@@ -11,7 +12,8 @@
 <h2>Do {{ ask.name }} for real?</h2>
 <p>Companion then changes this one recipe in Mealie, exactly as you see it here. The dry run stays on for all others.</p>
 <p>You can undo it on the History page.{% if ask.foods %} Only the new foods stay in Mealie then: {{ ask.foods }}.{% endif %}</p>
-<div class="ba">{{ parts.steps('Now', ask.old) }}{{ parts.steps('In Mealie after this (amount | unit | food)', ask.new) }}</div>
+{% if ask.old %}<div class="ba">{{ parts.steps('Now', ask.old) }}{{ parts.steps('In Mealie after this (amount | unit | food)', ask.new) }}</div>{% endif %}
+{{ measures(ask) }}
 <input type="hidden" name="id" value="{{ ask.id }}"><input type="hidden" name="seen" value="{{ ask.seen }}">
 <div class="row end"><a class="b" href="{{ here }}">Cancel</a><button class="b p" name="do" value="real">Yes, change this one</button></div>
 </form>
@@ -33,7 +35,8 @@
 <div class="soft sm">{{ r.at }}</div></div>
 {% if "settings" in can %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="seen" value="{{ r.seen }}"><button class="b" name="do" value="ask" aria-label="Do {{ r.name }} for real">Do this one for real</button></form>{% endif %}
 <details class="more"><summary class="sm">Show every line</summary>
-<div class="ba">{{ parts.steps('Now', r.old) }}{{ parts.steps('Would become (amount | unit | food)', r.new) }}</div></details>
+{% if r.old %}<div class="ba">{{ parts.steps('Now', r.old) }}{{ parts.steps('Would become (amount | unit | food)', r.new) }}</div>{% endif %}
+{{ measures(r) }}</details>
 </div>
 {% endfor %}
 </div>

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..catalog import Catalog
+from ..cleanup_feature import SuggestionStore
 from ..commands import settings_for
 from ..config import Config
 from ..health import HARD, WRITES_STOPPED, read_status
@@ -14,6 +15,7 @@ from ..httpclient import NOT_FOUND, HttpError
 from ..lines import ACCEPTED
 from ..log import get_logger
 from ..mealie import MealieClient
+from ..measure_feature import MeasureSettings, steps_wait
 from ..preview import Changed, PreviewStore, do_for_real, mark
 from ..state import STATUS_FILE
 from ..writer import LeftAlone
@@ -57,7 +59,8 @@ def build(data_dir: Path, *, shown: int, at: Callable[[str], str], link: Callabl
 def card(e: dict, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
     lines = e.get("lines") or []
     return {"id": e["recipeId"], "seen": mark(e), "name": e["name"], "link": link(e["slug"]), "at": at(e["at"]),
-            "about": f"Companion understood {e['linked']} of {e['of']} ingredient lines", "review": e.get("review") or "",
+            "about": f"Companion understood {e['linked']} of {e['of']} ingredient lines" if e["of"] else
+                     "Its ingredients are fine already", "measures": e.get("measures") or [], "review": e.get("review") or "",
             "foods": ", ".join(e.get("foods") or []),
             "old": [{"text": x["text"] or "(empty or a title)"} for x in lines],
             "new": [{"text": x["result"] if x["status"] == ACCEPTED else f"Stays as it is: {x['result']}"} for x in lines]}
@@ -77,7 +80,9 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str) ->
     """Write this one recipe while the dry run stays on: {"text", "lines", "bad"}. Raises CantDo or HttpError."""
     if not config.dry_run:
         raise CantDo("The dry run is off now, so Companion does the new recipes by itself.")
-    name = find(config.data_dir, recipe_id, seen)["name"]
+    entry = find(config.data_dir, recipe_id, seen)
+    name, measure = entry["name"], MeasureSettings.of(config)
+    later = bool(entry.get("measures")) and steps_wait(SuggestionStore(config.data_dir), recipe_id, measure)
     status = read_status(Path(config.data_dir) / STATUS_FILE) or {}
     for p in status.get("problems") or []:
         if isinstance(p, dict) and p.get("level") == HARD and p.get("code") != WRITES_STOPPED:  # that one: _changing
@@ -85,7 +90,8 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str) ->
     with _changing(dataclasses.replace(config, dry_run=False)):
         try:
             outcome = do_for_real(client, config.data_dir, recipe_id, seen,
-                                  Catalog(client.list_foods(), client.list_units()), settings_for(config, dry_run=False))
+                                  Catalog(client.list_foods(), client.list_units()), settings_for(config, dry_run=False),
+                                  measure=measure)
         except Changed as exc:
             raise CantDo(f"Nothing was changed: {exc}.") from None
         except LeftAlone as exc:
@@ -102,5 +108,8 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str) ->
         lines.append(f"New foods in Mealie: {', '.join(outcome.created_foods)}.")
     if outcome.failed_foods:
         lines.append(f"Mealie did not take these new foods, so they stay in the note: {', '.join(outcome.failed_foods)}.")
+    if later:
+        lines.append("The other measurements are not in it yet: new steps for this recipe wait for your OK first. They come "
+                     "after that, once the dry run is off.")
     lines.append("Look at it in Mealie. If it isn't right: History, Undo. The dry run is still on for all other recipes.")
     return {"text": f"{name} is changed in Mealie now.", "lines": lines, "bad": bool(outcome.failed_foods)}

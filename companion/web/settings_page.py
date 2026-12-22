@@ -10,7 +10,7 @@ import re
 from typing import Any, Mapping
 
 from ..config import Config
-from ..options import (ADMIN_GROUPS, ADMIN_KEYS, ADVANCED, AI, BY_KEY, CLEANUP, GROUPS, MEALIE, NOTIFICATIONS, NOTIFY_EVENTS, OPTIONS, PARSING,
+from ..options import (ADMIN_GROUPS, ADMIN_KEYS, ADVANCED, AI, BY_KEY, CLEANUP, GROUPS, MEALIE, MEASURES, NOTIFICATIONS, NOTIFY_EVENTS, OPTIONS, PARSING,
                        TAGS, WEB, Option, as_text)
 from ..plain_words import HELP, plain
 
@@ -18,6 +18,7 @@ ABOUT = {
     MEALIE: "The connection to Mealie, and where links to recipes go.",
     PARSING: "How Companion turns ingredient lines into amounts, units and foods.",
     CLEANUP: "Let the AI suggest steps that are easier to follow.",
+    MEASURES: "Show the other system too, such as °C with °F and grams with ounces. For new recipes. The original stays in front.",
     AI: "The AI that suggests tags and clearer steps. Ingredients work without it.",
     NOTIFICATIONS: "Messages to your phone or another service.",
     WEB: "Wrong passwords, and opening Companion through your own web address.",
@@ -28,7 +29,7 @@ SLUGS = {g.lower().replace(" ", "-"): g for g in GROUPS if g != TAGS}  # those a
 NAMES = {ADVANCED: "General", PARSING: "Ingredients", CLEANUP: "Clearer steps", WEB: "Sign-in"}
 # The menu, in parts: what happens to recipes, what Companion talks to, who gets in.
 RECIPES, CONNECTIONS, ACCESS = "Recipes", "Connections", "Access and safety"
-ORDER = {ADVANCED: RECIPES, PARSING: RECIPES, CLEANUP: RECIPES, MEALIE: CONNECTIONS, AI: CONNECTIONS,
+ORDER = {ADVANCED: RECIPES, PARSING: RECIPES, CLEANUP: RECIPES, MEASURES: RECIPES, MEALIE: CONNECTIONS, AI: CONNECTIONS,
          NOTIFICATIONS: CONNECTIONS, WEB: ACCESS}
 _SLUG_OF = {g: slug for slug, g in SLUGS.items()}
 MENU = [{"slug": _SLUG_OF[g], "group": g, "part": part, "name": NAMES.get(g, g), "about": ABOUT[g]} for g, part in ORDER.items()]

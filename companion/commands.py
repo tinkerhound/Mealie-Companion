@@ -12,6 +12,7 @@ from typing import Callable, TextIO
 
 from . import __version__, ai_pause, release
 from .catalog import Catalog
+from .cleanup_feature import SuggestionStore
 from .config import Config
 from .health import evaluate, read_status
 from .httpclient import AUTH, NETWORK, TIMEOUT, HttpError
@@ -19,13 +20,14 @@ from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED, Rules
 from .log import get_logger
 from .loop import container_tz, run_self_test
 from .mealie import MealieClient
+from .measure_feature import MeasureSettings, plan as plan_measures, steps_wait, write as write_measures
 from .parse_feature import ALREADY_DONE, NOTHING_TO_DO, ParseSettings, process_recipe
 from .report import all_decisions, describe_line, legend, outcome_lines
 from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes, service_running, stop_writes,
                     write_lock, writes_stopped)
 from .store import SnapshotStore, utc_now, write_json
 from .tag_cleanup import deleted_names
-from .writer import LeftAlone, UndoRefused, VerifyError, take_back_undo, undo
+from .writer import EditedMeanwhile, LeftAlone, UndoRefused, VerifyError, take_back_undo, undo
 
 log = get_logger("cmd")
 
@@ -62,6 +64,11 @@ def dry_run(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     _header(recipe, out)
     print("Dry run: nothing is changed in Mealie.", file=out)
     _print_outcome(outcome, out, dry_run=True)
+    more = plan_measures(outcome.write.recipe if outcome.write else recipe, MeasureSettings.of(config)).said
+    if more:
+        print("The other measurements that would be added:", file=out)
+        for text in more:
+            print(f"  {text}", file=out)
     return OK
 
 
@@ -95,6 +102,45 @@ def process(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     _print_outcome(outcome, out, dry_run=dry)
     if outcome.write and outcome.write.snapshot:
         print(f"Saved. Undo with: undo {recipe['slug']}", file=out)
+    return OK
+
+
+def measure_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, *, for_real: bool = False) -> int:
+    """Add the other measurements to one recipe, also an older one or one that had them before."""
+    settings = MeasureSettings.of(config)
+    if not settings.on:
+        print("Refused: MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE are all off, so there is nothing to add.", file=out)
+        return REFUSED
+    client = client or client_for(config)
+    dry = config.dry_run and not for_real
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not dry:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    suggestions = SuggestionStore(config.data_dir)
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            recipe = client.get_recipe(slug)
+            if steps_wait(suggestions, recipe["id"], settings):
+                print(f"Refused: new steps for this recipe wait for your OK. First: apply {recipe['slug']} or "
+                      f"reject {recipe['slug']}", file=out)
+                return REFUSED
+            todo, result = write_measures(client, SnapshotStore(config.data_dir), suggestions, recipe, settings, dry_run=dry)
+    except (Busy, EditedMeanwhile, LeftAlone) as exc:
+        print(f"Refused: {exc}.", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
+        return ERROR
+    _header(recipe, out)
+    if result is None:
+        print("Nothing to add: no measurements, or the other ones are there already.", file=out)
+        return OK
+    for text in todo.said:
+        print(f"  {text}", file=out)
+    print("DRY_RUN is on: nothing is changed in Mealie. To write only this recipe: "
+          f"measure {recipe['slug']} --for-real" if dry else f"Saved. Undo with: undo {recipe['slug']}", file=out)
     return OK
 
 

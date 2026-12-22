@@ -284,6 +284,33 @@ with a unit round to the nearest quarter (1/4 cup, 1/4 tsp), and to whole number
 
 **Limits:** when you scale a recipe in Mealie, the amount scales but the note does not.
 
+## The other measurements in brackets
+Companion can put the other system behind each measurement in a new recipe. It works both ways: a recipe in cups and °F
+gets metric, a recipe in grams and °C gets US. The original always stays, in front. Companion does the math itself; no AI
+is needed. All of it is off by default, and any mix works (Settings, Measurements):
+
+| Setting | What you get |
+|---|---|
+| `MEASURE_STEPS=true` | In the steps: `Bake at 350°F (175°C) in a 9x13-inch (23x33 cm) pan` |
+| `MEASURE_LINES=amount` | Under an ingredient, what it comes to: `(905 g)` under `2 pounds ground beef`, `(1.1 lb)` under `500 g flour` |
+| `MEASURE_LINES=rule` | Under an ingredient, how to work it out: `(1 lb = 454 g)` |
+| `MEASURE_NOTE=true` | One note under the recipe with all ingredients: `2 pounds (905 g) ground beef` |
+| `MEASURE_ADD` | `both` = whichever the recipe does not use; `metric` or `us` = only add that one |
+
+- **Why under the ingredient, and not right behind the amount?** Mealie always shows amount, unit and food together, and the
+  ingredient's note in small letters under it. Putting it in between would mean giving up the link to the food.
+- **With `amount`, watch the servings.** It is in the ingredient's note, and Mealie does not recalculate notes: with twice the
+  servings the line says 4 pounds, but still 905 g. Notes also go along to the shopping list. `rule` is always right.
+- It rounds as in a kitchen: ovens to 5 degrees, meat temperatures to 1 degree, pans to 1 cm.
+- Only what lacks it gets it. `350°F (175°C)`, `1 cup (120 g) flour` or an ingredient with `900 g` in its name or note stays as it is.
+- Left alone too: teaspoons and tablespoons, and what is not certain (`350 degrees`
+  without F or C, `9x13 pan` without inches). Cups become millilitres, not grams: that is different for each food.
+- With step clean-up on, the brackets in the steps come after the new steps have your OK.
+- Undo works, and a recipe you undid is not done again. An older recipe:
+```bash
+docker exec mealie-companion companion measure <recipe-slug>
+```
+
 ## AI on or AI off
 Companion works fully **without AI**: leave `AI_BASE_URL` and `AI_MODEL` empty.
 Parsing, the review tag, undo, health and alerts don't need it.
@@ -625,6 +652,7 @@ Run them in the container: `docker exec mealie-companion companion <command>` (u
 | `status` | How Companion is doing |
 | `dry-run <recipe-slug>` | Shows what one recipe would become. Changes nothing |
 | `process <recipe-slug>` | Does one recipe now, even if it was done before. In a dry run it only shows it; `--for-real` writes this one |
+| `measure <recipe-slug>` | Adds the other measurements to one recipe, as set under Measurements. `--for-real` as above |
 | `undo <recipe-slug>` | Takes back the latest change; again: the one before. `--force`: also if someone edited it since. `--back`: takes back the last undo |
 | `eval parse /data/list.txt` | Tries a list of recipes (one slug per line) and writes a report. Changes nothing |
 | `set-cutoff` | Chooses which recipes count as new. `set-cutoff --help` shows how |

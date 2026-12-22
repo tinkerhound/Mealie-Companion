@@ -70,6 +70,17 @@ class DryRunPageTests(WebTest):
         self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][0]["quantity"], 1.25)  # Mealie gets the decimal
         self.assertIn("1 1/4 | cup | flour", b.get("/history").text)
 
+    def test_the_other_measurements_are_in_the_list_and_in_the_question(self):
+        b = self.start(MEASURE_LINES="amount")
+        slug = self.recipe()
+        self.loop.cycle()
+        page = b.get("/dry-run").text
+        self.assertIn("2 cups flour (480 ml)", page)
+        self.assertIn("2 cups flour (480 ml)", self.press(b, do="ask", **self.button(page)))
+        self.press(b, do="real", **self.button(page))
+        self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][0]["note"], "(480 ml)")
+        self.assertIn("2 cups flour (480 ml)", b.get("/history?kind=measurements").text)
+
     def test_turning_it_off_names_what_comes(self):
         b = self.start(CREATE_FOODS="true")
         self.recipe()

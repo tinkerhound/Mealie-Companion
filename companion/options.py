@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .lines import RANGE_MODES
+from .measures import DIRECTIONS
 
 PARSERS = ("nlp", "brute", "openai")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
@@ -41,6 +42,8 @@ NOTIFY_SWITCHES = ("auto", "on", "off")
 TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
 # CLEANUP_LEVEL: how much a suggestion for clearer steps may change. The same checks for all three.
 CLEANUP_LEVELS = ("light", "normal", "thorough")
+# MEASURE_LINES: what goes behind an ingredient line: nothing | what it comes to ("905 g") | the rule ("1 lb = 454 g")
+MEASURE_LINES_MODES = ("off", "amount", "rule")
 NOTIFY_GROUPINGS = ("per-check", "per-recipe")
 # Which Mealie address links open; auto = by where the visitor is.
 LINK_MODES = ("public", "home", "auto")
@@ -51,8 +54,8 @@ _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
 # Groups, in the order they are shown.
-MEALIE, PARSING, CLEANUP, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GROUPS = (
-    "Mealie", "Parsing", "Clean-up", "Tags", "AI", "Notifications", "Web page", "Running")
+MEALIE, PARSING, CLEANUP, MEASURES, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GROUPS = (
+    "Mealie", "Parsing", "Clean-up", "Measurements", "Tags", "AI", "Notifications", "Web page", "Running")
 
 
 # Only Mealie's admins may see and change these on the web page: who gets in, where messages go, and what
@@ -147,6 +150,20 @@ OPTIONS: tuple[Option, ...] = (
     Option("CLEANUP_AUTO", CLEANUP, "bool", False, "Apply clearer steps by itself",
            "Put new steps on the recipe without asking, but only when there is nothing to check: no warning, and the "
            "AI added nothing. The rest still waits for you. Each one can be undone."),
+
+    Option("MEASURE_STEPS", MEASURES, "bool", False, "In the steps",
+           "Put the other measurement in brackets behind each one in the steps of new recipes: 350°F (175°C), 9x13-inch "
+           "(23x33 cm), 1 cup (240 ml). Companion does the math, not the AI. While a suggestion for clearer steps waits for "
+           "your OK, this waits too."),
+    Option("MEASURE_LINES", MEASURES, "choice", "off", "In the ingredient lines",
+           "In each ingredient's note, which Mealie shows small under the ingredient. off = nothing; amount = what it comes to, "
+           "(905 g) under 2 pounds beef, but Mealie does not change that when you change the servings, and it goes along to the "
+           "shopping list; rule = (1 lb = 454 g), which is always right.", choices=MEASURE_LINES_MODES),
+    Option("MEASURE_NOTE", MEASURES, "bool", False, "In a note under the recipe",
+           "One note with the ingredients in the other measurement, for the servings the recipe has."),
+    Option("MEASURE_ADD", MEASURES, "choice", "both", "Which one to add",
+           "both = the other one, whichever the recipe uses; metric = only add grams, millilitres, cm and °C; us = only add "
+           "ounces, pounds, cups, inches and °F.", choices=DIRECTIONS),
 
     Option("AI_TAGS", TAGS, "bool", False, "AI tags",
            "Give new recipes a category and tags from the tag list. Needs the AI."),

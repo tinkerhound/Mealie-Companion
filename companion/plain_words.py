@@ -26,6 +26,15 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "middle": ("Middle, rounded", "The middle, rounded to an amount you can measure."),
         "middle-exact": ("Exact middle", "“4-5 cups” becomes 4 1/2 cups."),
         "high": ("Highest", "“4-5 cups” becomes 5 cups.")},
+    "MEASURE_LINES": {
+        "off": ("Nothing", "The lines stay as they are."),
+        "amount": ("The amount", "(905 g) under 2 pounds beef. Mealie does not recalculate it: with other servings it is wrong. It "
+                                 "also goes along to your shopping list."),
+        "rule": ("The rule", "(1 lb = 454 g) under 2 pounds beef. Always right, but you do the last bit of math.")},
+    "MEASURE_ADD": {
+        "both": ("The other one", "Whichever the recipe uses, the other one is added."),
+        "metric": ("Only metric", "Adds °C, grams, millilitres and cm."),
+        "us": ("Only US", "Adds °F, ounces, pounds, cups and inches.")},
     "CLEANUP_LEVEL": {
         "light": ("Only the wording", "Every step stays where it is."),
         "normal": ("Wording and order", "Steps may also move, be joined or be split where that clearly helps."),
@@ -80,6 +89,11 @@ HELP = {
     "CREATE_FOODS": "Add a food to Mealie when a recipe has one that Mealie does not know. Companion's Mealie user needs "
                     "the right “manage group data”.",
     "CLEANUP_LEVEL": "",
+    "MEASURE_STEPS": "350°F (175°C), 9x13-inch (23x33 cm), 1 cup (240 ml). While a suggestion for clearer steps waits for your "
+                     "OK, this waits too.",
+    "MEASURE_LINES": "In brackets, small under each ingredient: that is where Mealie shows an ingredient's note.",
+    "MEASURE_NOTE": "All ingredients like “2 pounds (905 g) beef”, for the servings the recipe has now.",
+    "MEASURE_ADD": "",
     "TAG_CLEANUP": "Starts after you checked the list on the page Tidy old tags.",
     "AI_BASE_URL": "Of your own AI server, such as Ollama: http://192.168.1.20:11434/v1. An online service that works "
                    "like OpenAI is fine too. Empty = no AI.",

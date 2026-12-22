@@ -16,6 +16,7 @@ from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Chan
                        describe_event, undoable, when)
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
+from ..measure_feature import as_read
 from ..report import describe_line
 from ..state import stop_writes, write_lock, writes_stopped
 from ..store import FAILED, PENDING, UNDONE, Busy, SnapshotStore, trimmed, utc_now
@@ -27,11 +28,12 @@ OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and 
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup",)),
+    "measurements": ("Measurements", ("measure",)),
     "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
 SHOWN_LINES = 5
 # what an undo puts back, in this order
-PARTS = {"recipeIngredient": "ingredients", "recipeInstructions": "steps", "recipeCategory": "categories", "tags": "tags"}
+PARTS = {"recipeIngredient": "ingredients", "recipeInstructions": "steps", "notes": "notes", "recipeCategory": "categories", "tags": "tags"}
 
 
 class NeedsForce(Exception):
@@ -114,16 +116,25 @@ def before_after(c: Change, snap: dict) -> list[dict[str, Any]]:
     out = []
     if "recipeIngredient" in sent:
         was_parsed, is_parsed = c.feature == "undo" and c.undoes == "parse", c.feature == "parse"
-        out.append({"name": "Ingredients", "old": _ingredients(old, was_parsed), "new": _ingredients(sent, is_parsed),
+        measures = "measure" in (c.feature, c.undoes)
+        out.append({"name": "Ingredients", "old": _ingredients(old, was_parsed, measures), "new": _ingredients(sent, is_parsed, measures),
                     "old_split": was_parsed, "new_split": is_parsed})
     if "recipeInstructions" in sent:
         out.append({"name": "Steps", "old": _steps(old), "new": _steps(sent)})
+    if "notes" in sent:
+        out.append({"name": "Notes", "old": _notes(old), "new": _notes(sent)})
     return [part for part in out if part["old"] != part["new"]]
 
 
-def _ingredients(side: dict, split: bool) -> list[dict[str, str]]:
+def _notes(side: dict) -> list[dict[str, str]]:
+    return [{"title": x.get("title") or "", "text": " · ".join(t.strip() for t in (x.get("text") or "").splitlines() if t.strip())}
+            for x in side.get("notes") or []]
+
+
+def _ingredients(side: dict, split: bool, plain: bool = False) -> list[dict[str, str]]:
     """``split``: parsed lines as amount | unit | food, so you can see where each part went."""
-    return [{"title": x.get("title") or "", "text": describe_line(x) if split else ingredient_line({**x, "title": ""}, fractions=True)}
+    return [{"title": x.get("title") or "", "text": describe_line(x) if split else as_read({**x, "title": ""}) if plain else
+             ingredient_line({**x, "title": ""}, fractions=True)}
             for x in side.get("recipeIngredient") or []]
 
 

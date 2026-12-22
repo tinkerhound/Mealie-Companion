@@ -28,6 +28,10 @@ and gets its AI pass once the AI is back. One alert when a recipe has waited
 A program of the owner's own can say that the AI is paused (ai_pause.py): then it is not asked, and
 there are no alerts about it. When the pause is over the AI is tried at once.
 
+Then the measure stage (``MEASURE_STEPS``, ``MEASURE_LINES``, ``MEASURE_NOTE``; no AI): it adds the other system of
+measurement. It comes last, so the AI and the person who checks its steps see the recipe as it was written: a recipe
+waits while the AI still has to look at its steps, or while new steps wait for an OK.
+
 Hourly, the tidy stage (``AI_TAGS=true``, a reviewed tags.yml, ``TAG_CLEANUP`` not off, no dry
 run): older recipes with ``existing_recipes: auto``, then tags left on no recipe, which wait for
 the owner (``approve``) or are deleted (``auto``).
@@ -54,14 +58,15 @@ from .lines import Rules
 from .report import review_reason
 from .log import add_secrets, get_logger
 from .mealie import MealieClient
+from .measure_feature import MeasureSettings
 from .my_notify import (AI as AI_EVENT, FOODS, PROCESSED, REVIEW, SKIPPED, SUGGESTION, TAGS as TAGS_WAIT, UNUSED, Courier)
 from .notify import notify_policy
-from .preview import PreviewStore, entry_of
+from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
-from .writer import EditedMeanwhile, VerifyError, is_left_alone
-from . import ai_pause, tag_cleanup, tagging
+from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone
+from . import ai_pause, measure_feature, tag_cleanup, tagging
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -144,6 +149,7 @@ class Companion:
         self.state = State.load(self.data_dir)
         self.alerts = Alerts(notifier, self.state.alerted, log, notify_policy(config))
         self.settings = _parse_settings(config)
+        self.measure = MeasureSettings.of(config)
         self.problems: dict[str, Problem] = {}
         self.started_at = now()
         self.last_good: datetime | None = None
@@ -159,7 +165,8 @@ class Companion:
         self.user: dict | None = None
         self.mealie_version: str | None = None
         self.totals = {"updated": 0, "reviewTagged": 0, "nothingToDo": 0, "skipped": 0, "failed": 0,
-                       "suggestions": 0, "stepsApplied": 0, "tagged": 0, "tagSuggestions": 0, "tidied": 0, "tagsDeleted": 0}
+                       "suggestions": 0, "stepsApplied": 0, "tagged": 0, "tagSuggestions": 0, "tidied": 0, "tagsDeleted": 0,
+                       "measured": 0}
         self.ai = (ai or AiClient.from_config(config)) if (config.cleanup or config.ai_tags) else None
         self.suggestions = SuggestionStore(self.data_dir)
         self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
@@ -293,9 +300,9 @@ class Companion:
             self._next_self_test = None
         if old.parser != new.parser:
             self._next_self_test = None
-        parse_settings = _parse_settings(new)
-        if parse_settings != self.settings:
-            self.settings = parse_settings
+        parse_settings, measure = _parse_settings(new), MeasureSettings.of(new)
+        if (parse_settings, measure) != (self.settings, self.measure):
+            self.settings, self.measure = parse_settings, measure
             self._dry_seen.clear()  # after a dry run these recipes are still to do
         if _ai_settings(old) != _ai_settings(new):
             self.ai = AiClient.from_config(new) if (new.cleanup or new.ai_tags) else None
@@ -323,6 +330,7 @@ class Companion:
         self._parse_stage(now, report)
         if self._ai_stage_on:
             self._ai_stage(now, report)
+        self._measure_stage()
         self._tidy_stage(now)
         self._forget_undo_data(now)
         return True
@@ -372,6 +380,73 @@ class Companion:
                 break
         if len(ready) > MAX_PER_CYCLE:
             log.info("%d more recipe(s) wait for the next cycles", len(ready) - MAX_PER_CYCLE)
+
+    # --- the other measurements (no AI) ---------------------------------------------------
+
+    def _queue_for_measures(self, recipe: dict) -> None:
+        if self.measure.on and not measure_feature.marker(recipe):
+            self.state.measure_later(recipe["id"], recipe.get("name") or recipe["slug"])
+
+    def _measure_stage(self) -> None:
+        if not self.measure.on:
+            for rid in self.state.to_measure:
+                self.state.measured(rid)
+            return
+        if self.config.dry_run or any(p.level == HARD for p in self.problems.values()):
+            return
+        done = 0
+        for rid, name in self.state.to_measure.items():
+            if done >= MAX_PER_CYCLE or self.stop.is_set() or WRITES_STOPPED in self.problems:
+                return
+            for_ai = self._ai_stage_on and self.config.cleanup and self.measure.steps and rid in self.state.ai_waiting
+            if for_ai or measure_feature.steps_wait(self.suggestions, rid, self.measure):
+                continue
+            done += 1
+            try:
+                if self._measure_one(rid, name):
+                    self.state.measured(rid)
+            except Exception as exc:
+                if isinstance(exc, _Abort):
+                    raise
+                log.exception("Adding the other measurements to %r failed", name)  # a bug: not again and again
+                self.state.measured(rid)
+
+    def _measure_one(self, rid: str, name: str) -> bool:
+        """False: it stays in the queue for the next cycle."""
+        try:
+            recipe = self.client.get_recipe(rid)
+            if (measure_feature.marker(recipe) or is_left_alone(recipe, self.config.leave_alone_tag)
+                    or self._locked_for_us(recipe)):
+                return True
+            with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                _, result = measure_feature.write(self.client, self.store, self.suggestions, recipe, self.measure, now=self.now)
+        except LeftAlone:
+            return True
+        except (Busy, EditedMeanwhile) as exc:
+            log.info("The other measurements for %r wait for the next cycle: %s", name, exc)
+            return False
+        except VerifyError as exc:
+            self.state.stop_writes(str(exc), self.now())
+            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            return True
+        except HttpError as exc:
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                self._mealie_failed(exc)
+                raise _Abort() from None
+            if exc.kind != NOT_FOUND:
+                log.warning("The other measurements for %r: Mealie refused the edit (%s)", name, exc)
+            return True
+        if result is None:
+            return True
+        self.totals["measured"] += 1
+        self.state.count("measured")
+        # Our own edit: not a reason to look at it again.
+        old, new = recipe["updatedAt"], result.recipe["updatedAt"]
+        if self.state.seen_at(rid) == old:
+            self.state.mark_seen(rid, new)
+        if self.state.ai_done_at(rid) == old:
+            self.state.ai_finish(rid, new)
+        return True
 
     # --- the AI stage -------------------------------------------------------------------
 
@@ -982,6 +1057,7 @@ class Companion:
             if is_marked(recipe):
                 self._done(rid, upd)
                 self._queue_for_ai(rid, name, upd)
+                self._queue_for_measures(recipe)
                 return
             if self._locked_for_us(recipe):
                 self._skip(rid, name, upd, "locked by its owner; Companion's user may not edit it")
@@ -1028,16 +1104,21 @@ class Companion:
                 self._done(rid, outcome.write.recipe["updatedAt"])
                 suggestions_after_parse(self.data_dir, recipe, outcome.write.recipe, now=self.now)
                 self._queue_for_ai(rid, name, outcome.write.recipe["updatedAt"])
+                self._queue_for_measures(recipe)
             elif outcome.outcome == DONE:  # dry run: report once, remember only in memory
                 report["processed"] += 1
                 self._dry_seen.add((rid, upd))
-                self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now())))
+                self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures_of(recipe, outcome, self.measure))))
                 self._observed.pop(rid, None)
                 self._queue_for_ai(rid, name, upd)  # a suggestion changes nothing in Mealie
             else:
                 self.totals["nothingToDo"] += 1
                 self._done(rid, upd)
                 self._queue_for_ai(rid, name, upd)
+                self._queue_for_measures(recipe)
+                measures = measures_of(recipe, outcome, self.measure) if self.config.dry_run else []
+                if measures:  # its ingredients are fine, but this would still change it
+                    self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures)))
 
     def _locked_for_us(self, recipe: dict) -> bool:
         user = self.user or {}
@@ -1163,6 +1244,8 @@ class Companion:
                  f"{c.get('skipped', 0)} skipped."]
         if c.get("stepsApplied"):
             lines.append(f"Steps: {c['stepsApplied']} recipes got clearer steps without asking.")
+        if c.get("measured"):
+            lines.append(f"Measurements: {c['measured']} recipes got the other ones too.")
         if any(c.get(k) for k in ("tagged", "tidied", "tagsDeleted")):
             lines.append(f"Tags: {c.get('tagged', 0)} recipes tagged, {c.get('tidied', 0)} tidied, "
                          f"{c.get('tagsDeleted', 0)} unused tags deleted.")

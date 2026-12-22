@@ -28,8 +28,8 @@ from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, read_json, u
 log = get_logger("writer")
 
 MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup", "tags": "mealieCompanionTags",
-           "tidy": "mealieCompanionTidy"}
-WRITABLE = ("recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras")
+           "tidy": "mealieCompanionTidy", "measure": "mealieCompanionMeasure"}
+WRITABLE = ("recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes")
 
 # Fields that a PATCH of other fields must leave exactly as they were.
 STABLE_FIELDS = ("id", "slug", "name", "description", "recipeServings", "recipeYield", "recipeYieldQuantity",
@@ -144,6 +144,11 @@ def _compare_ingredients(sent: list, got: list) -> list[str]:
     return problems
 
 
+def _compare_notes(sent: list, got: list) -> list[str]:
+    said = lambda notes: [((n or {}).get("title") or "", (n or {}).get("text") or "") for n in notes or []]  # noqa: E731
+    return [] if said(sent) == said(got) else ["notes differ"]
+
+
 def _compare_steps(sent: list, got: list) -> list[str]:
     if len(sent) != len(got):
         return [f"step count {len(got)}, sent {len(sent)}"]
@@ -174,6 +179,8 @@ def verify_answer(sent: dict, before: dict, after: dict) -> list[str]:
         elif key == "extras":
             if {k: str(v) for k, v in value.items()} != {k: str(v) for k, v in (got or {}).items()}:
                 problems.append("extras differ")
+        elif key == "notes":
+            problems += _compare_notes(value, got or [])
         elif got != value:
             problems.append(f"{key} differs")
     for key in STABLE_FIELDS:

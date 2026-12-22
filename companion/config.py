@@ -96,6 +96,10 @@ class Config:
     leave_alone_tag: str = default("LEAVE_ALONE_TAG")
     undo_days: int = default("UNDO_DAYS")
     update_check: bool = default("UPDATE_CHECK")
+    measure_steps: bool = default("MEASURE_STEPS")
+    measure_lines: str = default("MEASURE_LINES")
+    measure_note: bool = default("MEASURE_NOTE")
+    measure_add: str = default("MEASURE_ADD")
     cleanup_level: str = default("CLEANUP_LEVEL")
     cleanup_auto: bool = default("CLEANUP_AUTO")
 
@@ -174,6 +178,10 @@ class Config:
             "UNDO_DAYS": str(self.undo_days) if self.undo_days else "0 (forever)",
             "LEAVE_ALONE_TAG": self.leave_alone_tag or "(off)",
             "UPDATE_CHECK": str(self.update_check).lower(),
+            "MEASURE_STEPS": str(self.measure_steps).lower(),
+            "MEASURE_LINES": self.measure_lines,
+            "MEASURE_NOTE": str(self.measure_note).lower(),
+            "MEASURE_ADD": self.measure_add,
         }
 
 

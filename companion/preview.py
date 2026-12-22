@@ -14,10 +14,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .cleanup_feature import suggestions_after_parse
+from . import measure_feature
+from .cleanup_feature import SuggestionStore, suggestions_after_parse
 from .lines import ACCEPTED, REJECTED
 from .log import get_logger
 from .mealie import MealieClient
+from .measure_feature import MeasureSettings
 from .parse_feature import DONE, ParseOutcome, ParseSettings, is_marked, process_recipe
 from .report import all_decisions, describe_line, review_reason
 from .state import iso
@@ -32,7 +34,14 @@ class Changed(Exception):
     """It is not what the person saw any more. Nothing was written."""
 
 
-def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime) -> dict:
+def measures_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings) -> list[str]:
+    """The other measurements this recipe would get, after its ingredients are read."""
+    if not settings.on or measure_feature.marker(recipe):
+        return []
+    return measure_feature.plan(outcome.write.recipe if outcome.write else recipe, settings).said
+
+
+def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime, measures: list[str] | None = None) -> dict:
     lines = [{"status": d.status, "text": d.text or "",
               "result": describe_line(d.line, d.create_food) if d.status == ACCEPTED else d.reason}
              for d in all_decisions(outcome)]
@@ -40,7 +49,7 @@ def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime) -> dict:
     return {"recipeId": recipe["id"], "slug": recipe["slug"], "name": outcome.recipe_name,
             "updatedAt": recipe["updatedAt"], "at": iso(now), "lines": lines, "linked": counts[ACCEPTED],
             "asText": counts[REJECTED], "of": len(outcome.decisions), "foods": outcome.created_foods,
-            "review": review_reason(outcome) if outcome.review else ""}
+            "review": review_reason(outcome) if outcome.review else "", **({"measures": measures} if measures else {})}
 
 
 def mark(entry: dict) -> str:
@@ -111,7 +120,7 @@ class PreviewStore:
 
 
 def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str, catalog, settings: ParseSettings,
-                *, now: Callable[[], datetime] = utc_now) -> ParseOutcome:
+                *, measure: MeasureSettings = MeasureSettings(), now: Callable[[], datetime] = utc_now) -> ParseOutcome:
     """Write one previewed recipe. The caller holds the write lock and has checked that writing is not
     stopped. Raises Changed, VerifyError, LeftAlone, EditedMeanwhile or HttpError."""
     previews, store = PreviewStore(data_dir), SnapshotStore(data_dir)
@@ -126,16 +135,22 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
         raise Changed("the recipe was edited in Mealie in the meantime. Companion looks at it again by itself")
     dry = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=True)
     again = process_recipe(client, store, recipe, catalog, dry, now=now)
-    if again.outcome != DONE:
+    measures = measures_of(recipe, again, measure)
+    if again.outcome != DONE and not measures:
         previews.remove(recipe_id)
         raise Changed("there is nothing to do for it any more")
-    fresh = entry_of(recipe, again, now())
+    fresh = entry_of(recipe, again, now(), measures)
     if mark(fresh) != seen:
         previews.save(fresh)
         raise Changed("the result would be different now. Please look at it again")
     real = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=False)
     outcome = process_recipe(client, store, recipe, catalog, real, now=now)
     after_real(data_dir, recipe, outcome)
+    suggestions = SuggestionStore(data_dir)
+    # With new steps waiting for an OK it comes after those: the loop does it, as for any other recipe.
+    if measures and not measure_feature.steps_wait(suggestions, recipe_id, measure):
+        measure_feature.write(client, store, suggestions, outcome.write.recipe if outcome.write else recipe, measure, now=now)
+        previews.remove(recipe_id)
     return outcome
 
 

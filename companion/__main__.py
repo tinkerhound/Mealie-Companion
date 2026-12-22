@@ -36,6 +36,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("process", help="process one recipe now, even if it was processed before")
     sp.add_argument("slug")
     sp.add_argument("--for-real", action="store_true", help="write this one recipe even while DRY_RUN is on")
+    sp = sub.add_parser("measure", help="add the other measurements (°C with °F, grams with ounces) to one recipe, as set "
+                                        "with MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE")
+    sp.add_argument("slug")
+    sp.add_argument("--for-real", action="store_true", help="write this one recipe even while DRY_RUN is on")
     sp = sub.add_parser("undo", help="revert Companion's latest change to a recipe (again: the one before)")
     sp.add_argument("slug")
     sp.add_argument("--force", action="store_true", help="undo even if someone edited the recipe since")
@@ -341,6 +345,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.dry_run(config, args.slug, out)
         if command == "process":
             return c.process(config, args.slug, out, for_real=args.for_real)
+        if command == "measure":
+            return c.measure_cmd(config, args.slug, out, for_real=args.for_real)
         if command == "undo":
             return c.undo_cmd(config, args.slug, args.force, out, back=args.back)
         if command == "status":
