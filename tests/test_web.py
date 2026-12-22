@@ -21,6 +21,7 @@ from companion.config import NotSetUp, copy_docker_values, load_config, load_sav
 from companion.history import TAG_DELETED, ActivityLog
 from companion.log import get_logger
 from companion.options import BY_KEY, OPTIONS
+from companion.people import NO_ACCESS, PERMISSIONS, person_mark
 from companion.state import State, acquire_lock, iso
 from companion.store import WRITTEN, SnapshotStore, write_json
 from companion.waiting import TagQueue
@@ -567,10 +568,34 @@ class HomeTests(WebTest):
                     dryRun=True, ai={"stage": "on", "answering": False})
         page = self.home(DRY_RUN="true", AI_BASE_URL="http://ai.test/v1", AI_MODEL="small:1b", AI_TAGS="true")
         self.assertIn('class="big bad"', page)
-        for words in ("<h2>Mealie is not answering</h2>", "Mealie is away", "Not reachable", "Not answering", "small:1b",
+        for words in ("<h2>Mealie is not answering</h2>", "Mealie is away", "Not reachable", "Not answering",
                       "Dry run is on"):
             self.assertIn(words, page)
         self.assertNotIn("changed today", page)
+
+    def test_boxes_open_their_settings(self):
+        self.status()
+        site = self.connected(AI_BASE_URL="http://ai.test/v1", AI_MODEL="small:1b", AI_TAGS="true")
+        b = self.signed_in()
+        page = b.get("/").text
+        for slug in ("mealie", "ai", "notifications"):
+            self.assertIn(f'<a href="/settings/{slug}" class="card">', page)
+            self.assertEqual(b.get(f"/settings/{slug}").status_code, 200)
+        self.assertNotIn("small:1b", page)  # long names do not fit; it is in the settings
+        self.signed_in("robin")  # known from now on
+        for can, links in ((["see"], ()), (["see", "settings"], ("mealie", "ai"))):  # notifications: admins only
+            with self.subTest(can=can):
+                people = site.people
+                uid = next(p["user"]["id"] for p in self.fake.people if p["user"]["username"] == "robin")
+                people.save_person(uid, NO_ACCESS, {k: k in can for k in PERMISSIONS}, person_mark(people.load(), uid))
+                page = self.signed_in("robin").get("/").text
+                self.assertEqual(re.findall(r'<a href="/settings/([a-z]+)" class="card">', page), list(links))
+
+    def test_ai_is_not_ready_before_the_first_check(self):
+        self.status(ai={"stage": "on", "answering": True}, lastCycle=None, lastGoodCycle=None)
+        page = self.home(AI_BASE_URL="http://ai.test/v1", AI_MODEL="small:1b", AI_TAGS="true")
+        self.assertEqual(page.count(">Not checked yet<"), 2)  # Mealie and the AI
+        self.assertNotIn(">Ready<", page)
 
     def test_color_of_the_top_box(self):
         ai = {"AI_BASE_URL": "http://ai.test/v1", "AI_MODEL": "small:1b", "AI_TAGS": "true"}

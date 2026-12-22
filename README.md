@@ -305,6 +305,18 @@ minutes, and one when the AI is back. Nothing is sent for a short outage.
 an applied clean-up). Recipes the AI did not change get no tag. Rename it with `AI_TAG`,
 or set `AI_TAG` empty for no tag. `undo` removes the tag again.
 
+### If the AI runs on a PC
+Companion can only use the AI while that computer is awake and answers. Home says "The AI is not answering" when it doesn't.
+
+- **Best: turn off sleep** on that computer. The screen may still switch off.
+- **Let it sleep? Use Wake-on-LAN.** Turn it on in the computer's BIOS/UEFI and in the network card's settings, and use a
+  network cable: over Wi-Fi it often does not work. Companion does not send the wake signal itself. Another device on
+  the same network has to, such as your server or router, for example on a schedule.
+- **Give it a fixed address** in your router, so `AI_BASE_URL` stays right.
+- **Let the AI listen on the network.** Ollama answers only its own computer until you set `OLLAMA_HOST=0.0.0.0` there. It
+  has no password, so only do this on a home network you trust, and never open its port to the internet.
+- **Start the AI program when the computer starts**, so it is back after an update or a power cut.
+
 ### Step clean-up (beta, AI on)
 The AI **suggests** clearer, better-ordered steps; nothing changes until you apply it.
 With `CLEANUP=true`, the service asks for a suggestion on each new recipe after parsing

@@ -88,7 +88,7 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
         "dry_run": config.dry_run,
         "preview": preview_page.safe_summary(data_dir) if config.dry_run else None,
         "cards": [_mealie_card(status, codes), _ai_card(status, config),
-                  {"title": "Notifications", "word": "On" if config.notify_url else "Off",
+                  {"title": "Notifications", "slug": "notifications", "word": "On" if config.notify_url else "Off",
                    "tone": "ok" if config.notify_url else "", "note": ""}],
         "waiting": None if waiting is None else {
             "text": needs_ok(len(waiting)), "count": len(waiting), "kinds": [how_many(k, n) for k in kinds if (n := sum(i.kind == k for i in waiting))]},
@@ -156,7 +156,7 @@ def _mealie_card(status: dict | None, codes: set) -> dict:
         word, tone = "Not checked yet", ""
     else:
         word, tone = "Connected", "ok"
-    return {"title": "Mealie", "word": word, "tone": tone, "note": version}
+    return {"title": "Mealie", "slug": "mealie", "word": word, "tone": tone, "note": version}
 
 
 def _ai_card(status: dict | None, config: Config) -> dict:
@@ -165,12 +165,17 @@ def _ai_card(status: dict | None, config: Config) -> dict:
     if not config.ai_on:
         word, tone = "Off", ""
     elif stage == "on":
-        word, tone = ("Ready", "ok") if ai.get("answering") else ("Not answering", "bad")
+        if not ai.get("answering"):
+            word, tone = "Not answering", "bad"
+        elif not (status or {}).get("lastCycle"):  # just started: nobody asked it anything yet
+            word, tone = "Not checked yet", ""
+        else:
+            word, tone = "Ready", "ok"
     elif stage.startswith("paused"):
         word, tone = "Paused in dry run", ""
     else:
         word, tone = "Set up, not used", ""
-    return {"title": "AI", "word": word, "tone": tone, "note": config.ai_model if config.ai_on else ""}
+    return {"title": "AI", "slug": "ai", "word": word, "tone": tone, "note": ""}
 
 
 def _rows(changes: list[Change], events: list[dict], undo: set[str], now: datetime, tz, mealie: str,

@@ -16,10 +16,12 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   letter of the name, as before.
 - Home shows recipes that were skipped, and recipes the AI gave no usable answer for, each with the reason.
 - A warning when `CREATE_FOODS` is on but Companion's user may not add foods in Mealie.
+- README: how to set up a PC that runs the AI (sleep, Wake-on-LAN, a fixed address).
 ### Changed (easier to use)
 - **The top box on Home says what the color means.** Green is "All good". Orange is something for you: "Needs your OK" or
   "Needs a look". Red is something that does not work, and it says what, such as "The AI is not answering".
-  Each has its own icon, so it does not depend on the color alone.
+  Each has its own icon, so it does not depend on the color alone. The Mealie, AI and Notifications boxes open their
+  settings, and the AI model is only shown there. After a restart the AI says "Not checked yet" until the first check.
 - The sign-in page is calmer: the name and password stand out, and tick boxes have the same look as the fields.
 - **Amounts are shown as fractions**, such as 1/4 and 1 1/3 instead of 0.25 and 1.333, on every page and in the
   commands. What is stored in Mealie does not change. Units with fractions off in Mealie keep decimals.

@@ -262,6 +262,7 @@ def create_app(site: Site) -> Flask:
                           mealie=site.mealie_link(config, g.near), group=site.connection(config).get("groupSlug") or "",
                           kinds=waiting_page.kinds_for(g.can), may_undo=UNDO in g.can, sees=may_read_event)
         return render_template("home.html", title="Home", connected="connected" in request.args,
+                               may_open={m["slug"] for m in settings_page.menu_for(g.person.admin)} if SETTINGS in g.can else set(),
                                may_decide=bool(waiting_page.kinds_for(g.can)), **view)
 
     @app.route("/dry-run", methods=["GET", "POST"])
