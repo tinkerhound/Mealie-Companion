@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .amounts import amount
 from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED, Decision
 from .parse_feature import ParseOutcome
 
@@ -10,17 +11,12 @@ WORDS = {ACCEPTED: "parsed", REJECTED: "left as text, for review", UNCHANGED: "n
          SKIPPED: "not sent to the parser"}
 
 
-def fmt_qty(q) -> str:
-    if q in (None, 0, 0.0):
-        return ""
-    return f"{q:g}" if isinstance(q, (int, float)) else str(q)
-
-
 def describe_line(line: dict | None, new_food: str | None = None) -> str:
     if not line:
         return ""
     food = (line.get("food") or {}).get("name") or (f"{new_food} (new food)" if new_food else "")
-    parts = [fmt_qty(line.get("quantity")), (line.get("unit") or {}).get("name") or "", food]
+    unit = line.get("unit") or {}
+    parts = [amount(line.get("quantity"), unit), unit.get("name") or "", food]
     text = " | ".join(p for p in parts if p)
     note = (line.get("note") or "").strip()
     if note:

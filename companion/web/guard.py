@@ -1,6 +1,7 @@
 """Who is asking, and may they: visitor address, proxy and host checks, sign-in limit, sessions.
 
-Nothing here knows about Flask or Mealie. All of it is in memory: a restart signs everyone out.
+Nothing here knows about Flask or Mealie. All of it is in memory: a restart signs everyone out, except who chose
+"Remember me" (``remember.py``).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from urllib.parse import urlsplit
 
 from ..options import networks
@@ -223,13 +225,18 @@ class Session:
     user_id: str
     name: str
     admin: bool
-    token: str = field(repr=False)  # the person's Mealie session: in memory only
+    token: str = field(repr=False)  # the person's Mealie session: in memory, and encrypted on disk with "Remember me"
     mealie_url: str
     expires: float
     checked: float
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     note: dict | None = None  # what their last click did: shown once, on the next page
     backup: dict | None = field(default=None, repr=False)  # a file they sent, while they look at what it would change
+    # Only with "Remember me":
+    since: datetime | None = None  # when they signed in with their password
+    key: bytes = field(default=b"", repr=False)  # opens what is kept on disk; never written there
+    ends_at: float = 0.0  # when the Mealie session does
+    lasts: float = 0.0  # seconds a new one is valid
 
 
 class Sessions:
@@ -238,14 +245,15 @@ class Sessions:
         self._lock = threading.Lock()
         self._sessions: dict[str, Session] = {}
 
-    def add(self, *, user_id: str, name: str, admin: bool, token: str, mealie_url: str, seconds: int) -> str:
-        """Returns the random id for the cookie; only its hash is kept."""
+    def add(self, *, user_id: str, name: str, admin: bool, token: str, mealie_url: str, seconds: float,
+            sid: str = "", **remembered) -> str:
+        """Returns the random id for the cookie; only its hash is kept. ``sid``: one that was remembered."""
         now = self.clock()
-        sid = secrets.token_urlsafe(32)
+        sid = sid or secrets.token_urlsafe(32)
         with self._lock:
             for key in [k for k, s in self._sessions.items() if s.expires <= now]:
                 del self._sessions[key]
-            self._sessions[_hash(sid)] = Session(user_id, name, admin, token, mealie_url, now + seconds, now)
+            self._sessions[_hash(sid)] = Session(user_id, name, admin, token, mealie_url, now + seconds, now, **remembered)
         return sid
 
     def get(self, sid: str) -> Session | None:
@@ -256,6 +264,15 @@ class Sessions:
     def drop(self, sid: str) -> None:
         with self._lock:
             self._sessions.pop(_hash(sid), None)
+
+    def kept(self) -> list[tuple[str, Session]]:
+        """The ones with "Remember me", by the hash of their id."""
+        with self._lock:
+            return [(k, s) for k, s in self._sessions.items() if s.since]
+
+    def drop_kept(self, key: str) -> None:
+        with self._lock:
+            self._sessions.pop(key, None)
 
     def drop_user(self, user_id: str) -> None:
         with self._lock:

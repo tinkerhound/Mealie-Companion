@@ -2,7 +2,7 @@
 {% import "_parts.html" as parts with context %}
 {% block content %}
 {% if connected %}<p class="good" role="status">Connected again. Companion uses it at its next check.</p>{% endif %}
-<div class="big {{ head.tone }}"><img src="{{ asset('icon.svg') }}" alt=""><div><h2>{{ head.title }}</h2><p>{{ head.text }}</p></div></div>
+<div class="big {{ head.tone }}">{{ parts.icon("waiting" if head.tone == "start" else "state-" ~ head.tone) }}<div><h2>{{ head.title }}</h2><p>{{ head.text }}</p></div></div>
 {% if problems or head.more %}
 <div class="card list">
 {% for text in head.more %}<div><span class="pill bad">Problem</span> {{ text }}</div>{% endfor %}

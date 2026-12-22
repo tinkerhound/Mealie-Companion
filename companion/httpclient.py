@@ -137,7 +137,24 @@ class JsonClient:
                     return answer
         raise AssertionError("unreachable")
 
+    def download(self, path: str, *, limit: int) -> bytes:
+        """A file as it is, tried once. More than ``limit`` bytes is an error."""
+        raw = self._send("GET", path, None, None, self.timeout, limit=limit)
+        if len(raw) > limit:
+            raise HttpError(BAD_RESPONSE, f"the file is bigger than {limit} bytes", method="GET", path=path)
+        return raw
+
     def _once(self, method: str, path: str, params, body, timeout: float, form=None) -> Any:
+        raw = self._send(method, path, params, body, timeout, form)
+        if not raw.strip():
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise HttpError(BAD_RESPONSE, f"answer is not JSON: {_short(raw, 120)}", method=method, path=path) from None
+
+    def _send(self, method: str, path: str, params, body, timeout: float, form=None, *, limit: int | None = None) -> bytes:
+        """The answer's body; with ``limit`` at most one byte more than that."""
         url = self.base_url + path
         if params:
             url += "?" + urlencode({k: v for k, v in params.items() if v is not None}, doseq=True)
@@ -156,7 +173,7 @@ class JsonClient:
 
         try:
             with self._opener.open(req, timeout=timeout) as resp:
-                raw = resp.read()
+                return resp.read() if limit is None else resp.read(limit + 1)
         except urllib.error.HTTPError as exc:
             status = exc.code
             kind = _kind_for_status(status)
@@ -185,10 +202,3 @@ class JsonClient:
             raise fail(TIMEOUT, f"no answer within {timeout:g} s") from None
         except (ConnectionError, http.client.HTTPException, OSError) as exc:
             raise fail(NETWORK, f"connection failed ({type(exc).__name__})") from None
-
-        if not raw.strip():
-            return None
-        try:
-            return json.loads(raw)
-        except ValueError:
-            raise fail(BAD_RESPONSE, f"answer is not JSON: {_short(raw, 120)}") from None

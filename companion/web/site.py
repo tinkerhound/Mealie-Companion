@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import secrets
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
@@ -17,7 +18,7 @@ from ..config import Config, ConfigError, SettingsChanged, check_notify_url, fin
 from ..history import ACCESS_KEYS, ADMIN, PEOPLE_CHANGED, TAG_LIST_CHANGED, note_change
 from ..httpclient import AUTH, FORBIDDEN, HttpError, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT
 from ..log import add_secrets, get_logger
-from ..mealie import MealieClient, sign_in
+from ..mealie import MealieClient, renew_sign_in, sign_in
 from ..my_notify import (SIGNIN, Changed, Courier, MySettings, Note, check_address, new_topic, tidy_address, topic_of)
 from ..notify import notify_policy
 from ..options import BY_KEY, check, default
@@ -29,6 +30,8 @@ from ..waiting import list_waiting
 from . import history_page, preview_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
+from .pictures import Pictures
+from .remember import Remembered, SignIn, id_of, key_of
 
 log = get_logger("web")
 
@@ -64,6 +67,9 @@ class Site:
         self.data_dir = Path(data_dir)
         self.tz, self.now, self.clock = tz, now, clock
         self.sessions = Sessions(clock)
+        self.remembered = Remembered(self.data_dir, now)
+        self._remember_lock = threading.Lock()
+        self._ask_again = 0.0  # Mealie was away when a remembered person came back: not before this
         self.people = People(self.data_dir)
         self.messages = Courier(self.data_dir, now=now, tz=tz)  # everyone's own messages
         self._tests: dict[str, list[float]] = {}  # person -> when they sent a test
@@ -74,6 +80,7 @@ class Site:
         self.check_now = threading.Event()  # the recipe loop does not wait for its next check when this is set
         self.limit = TryLimit(clock)
         self.jobs = Jobs()
+        self.pictures = Pictures(clock)
         self.outdated: set[tuple[str, str]] = set()  # (item, mark): the recipe changed since
         self.make_ai = AiClient.from_config  # tests put a fake here
         self.code_limit = TryLimit(clock)
@@ -599,7 +606,7 @@ class Site:
         self.limit.succeeded(name, address, str(user["id"]), (user.get("username") or "", user.get("email") or ""))
         return token, seconds, user
 
-    def sign_in(self, config: Config, name: str, password: str, address: str) -> str:
+    def sign_in(self, config: Config, name: str, password: str, address: str, remember: bool = False) -> str:
         """A person signs in to the page; returns the id for their cookie."""
         token, seconds, user = self.mealie_sign_in(config.mealie_url, name, password, address)
         group = self.companion_group(config)
@@ -613,9 +620,108 @@ class Site:
         self._remember_person(user)
         has_access = self.people.access(str(user["id"]), user["admin"] is True)
         log.info("Signed in from %s%s", address, "" if has_access else " (no access yet)")
-        return self.sessions.add(user_id=str(user["id"]), name=user.get("fullName") or user["username"],
-                                 admin=user["admin"] is True, token=token, mealie_url=config.mealie_url,
-                                 seconds=seconds)
+        who = {"user_id": str(user["id"]), "name": user.get("fullName") or user["username"],
+               "admin": user["admin"] is True, "token": token, "mealie_url": config.mealie_url}
+        if remember and config.remember_days:
+            sid, since = secrets.token_urlsafe(32), self.now()
+            try:
+                self.remembered.save(SignIn(id_of(sid), key_of(sid), who["user_id"], since, token,
+                                            since + timedelta(seconds=seconds), config.mealie_url), new=True)
+            except (OSError, Busy) as exc:  # signed in all the same, only not for as long
+                log.error("Can't remember a sign-in: %s", exc)
+            else:
+                return self._remembered_session(config, sid, since, seconds, seconds, who)
+        return self.sessions.add(**who, seconds=seconds)
+
+    # --- remember me ----------------------------------------------------------------------------
+
+    def _remembered_session(self, config: Config, sid: str, since: datetime, left: float, life: float, who: dict) -> str:
+        """``left``: seconds until the token ends; ``life``: how long a new one is valid."""
+        end = since + timedelta(days=config.remember_days)
+        return self.sessions.add(**who, seconds=(end - self.now()).total_seconds(), sid=sid, since=since, key=key_of(sid),
+                                 ends_at=self.clock() + left, lasts=life)
+
+    def _come_back(self, sid: str, config: Config) -> Session | None:
+        """Someone with "Remember me", after a restart. Mealie has to say first that they are still welcome: raises
+        Refused while it is away."""
+        if not self.remembered.has(sid):
+            return None
+        with self._remember_lock:  # a page asks for several things at once
+            found = self.sessions.get(sid) or self.remembered.open(sid, config.remember_days)
+            if not isinstance(found, SignIn):
+                return found
+            left = (found.ends - self.now()).total_seconds()
+            if left <= 0 or found.mealie_url != config.mealie_url:
+                self.sign_out(sid)
+                return None
+            away = Refused("Mealie does not answer, so Companion can't check who you are. You don't have to sign in "
+                           "again: try it in a minute.", 503)
+            if self.clock() < self._ask_again:
+                raise away
+            try:
+                user = self._client(found.mealie_url, found.token).current_user()
+            except HttpError as exc:
+                if exc.kind in (AUTH, FORBIDDEN):
+                    self.sign_out(sid)
+                    return None
+                self._ask_again = self.clock() + 15
+                raise away from None
+            group = self.companion_group(config)
+            if str(user["id"]) != found.person or (group and user["groupId"] != group):
+                self.sign_out(sid)
+                return None
+            self._remembered_session(config, sid, found.since, left, left, {
+                "user_id": found.person, "name": user.get("fullName") or user["username"], "admin": user["admin"] is True,
+                "token": found.token, "mealie_url": found.mealie_url})
+            self._renew(found.id, self.sessions.get(sid))  # what is left may be short
+            return self.sessions.get(sid)
+
+    def sign_out(self, sid: str) -> None:
+        self.sessions.drop(sid)
+        self._forget_kept(lambda: self.remembered.drop(id_of(sid)))
+
+    def sign_out_everywhere(self, user_id: str) -> None:
+        self.sessions.drop_user(user_id)
+        self._forget_kept(lambda: self.remembered.drop_person(user_id))
+
+    @staticmethod
+    def _forget_kept(work: Callable[[], None]) -> None:
+        try:
+            work()
+        except (OSError, Busy) as exc:
+            log.error("Can't take a sign-in out of remembered.json: %s. Delete that file and restart to sign everyone out", exc)
+
+    def renew_sign_ins(self) -> None:
+        """Called every few minutes. Mealie's tokens are only valid for some days, so the remembered ones are changed
+        for new ones halfway. After a restart that waits until the person comes back: only their cookie opens it."""
+        config = self.config()
+        if config is None:
+            return
+        self._forget_kept(lambda: self.remembered.clean(config.remember_days))
+        for rid, s in self.sessions.kept():
+            if s.mealie_url != config.mealie_url or not self.remembered.current(s.since, config.remember_days):
+                self.sessions.drop_kept(rid)
+                self._forget_kept(lambda: self.remembered.drop(rid))
+            elif s.ends_at - self.clock() <= s.lasts / 2:
+                self._renew(rid, s)
+
+    def _renew(self, rid: str, s: Session) -> None:
+        with s.lock:
+            try:
+                token, seconds = renew_sign_in(s.mealie_url, s.token, timeout=TIMEOUT_S)
+            except HttpError as exc:
+                if exc.kind in (AUTH, FORBIDDEN):
+                    self.sessions.drop_kept(rid)
+                    self._forget_kept(lambda: self.remembered.drop(rid))
+                else:
+                    log.info("A remembered sign-in is not renewed yet (%s)", exc.kind)
+                return
+            s.token, s.ends_at, s.lasts = token, self.clock() + seconds, seconds
+            try:
+                self.remembered.save(SignIn(rid, s.key, s.user_id, s.since, token,
+                                            self.now() + timedelta(seconds=seconds), s.mealie_url))
+            except (OSError, Busy) as exc:
+                log.error("Can't save a renewed sign-in: %s", exc)
 
     def seconds_left(self, sid: str) -> int:
         s = self.sessions.get(sid)
@@ -623,12 +729,14 @@ class Site:
 
     def person(self, sid: str, config: Config) -> Session | None:
         """Who is signed in. Every few minutes Mealie is asked again: a removed user is out, and
-        someone who is no longer an admin loses access. While Mealie is down they stay signed in."""
-        s = self.sessions.get(sid)
+        someone who is no longer an admin loses access. While Mealie is down they stay signed in.
+        Raises Refused if they only have to wait for Mealie (see _come_back)."""
+        s = self.sessions.get(sid) or (self._come_back(sid, config) if sid else None)
         if s is None:
             return None
-        if s.mealie_url != config.mealie_url:  # never send their token to another address
-            self.sessions.drop(sid)
+        if s.mealie_url != config.mealie_url or (  # never send their token to another address
+                s.since and not self.remembered.current(s.since, config.remember_days)):
+            self.sign_out(sid)
             return None
         if self.clock() - s.checked >= CHECK_EVERY and s.lock.acquire(blocking=False):
             try:
@@ -640,7 +748,7 @@ class Site:
                 s.checked = self.clock()
             except HttpError as exc:
                 if exc.kind in (AUTH, FORBIDDEN):
-                    self.sessions.drop(sid)
+                    self.sign_out(sid)
                     return None
                 s.checked = self.clock() - CHECK_EVERY + RETRY_AFTER
             finally:

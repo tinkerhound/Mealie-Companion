@@ -9,9 +9,20 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   The question "Turn the dry run off?" says how many recipes come next, which ones, and which new foods.
 - **Put back:** takes back the last undo (`undo <slug> --back`), also the edits a forced undo overwrote.
 - The history says which lines need a look, and why.
+- **Remember me** on the sign-in page: stay signed in for up to 30 days, also after a restart (`REMEMBER_DAYS`, 0 = off).
+  Your Mealie sign-in is kept encrypted, with a key that is only in your browser's cookie. "Sign out on every device" is
+  in the menu when another device remembers you. The README says what is kept and which risks stay. New package: `cryptography`.
+- Your Mealie profile picture is in the menu, and everyone's is in the People list. Without a picture you see the first
+  letter of the name, as before.
 - Home shows recipes that were skipped, and recipes the AI gave no usable answer for, each with the reason.
 - A warning when `CREATE_FOODS` is on but Companion's user may not add foods in Mealie.
 ### Changed (easier to use)
+- **The top box on Home says what the color means.** Green is "All good". Orange is something for you: "Needs your OK" or
+  "Needs a look". Red is something that does not work, and it says what, such as "The AI is not answering".
+  Each has its own icon, so it does not depend on the color alone.
+- The sign-in page is calmer: the name and password stand out, and tick boxes have the same look as the fields.
+- **Amounts are shown as fractions**, such as 1/4 and 1 1/3 instead of 0.25 and 1.333, on every page and in the
+  commands. What is stored in Mealie does not change. Units with fractions off in Mealie keep decimals.
 - **Settings in plain words:** every choice has a clear name and a line that says what it does, instead of values such as
   `nlp` or `wait-then-continue`. Those stay the same in Docker and the files. Numbers show their unit.
 - The settings start with **General** (was Running), where the dry run is. Parsing is now called Ingredients, and Clean-up
@@ -34,6 +45,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - An undo names the new foods that stay in Mealie.
 - The image uses fixed versions of Python and its libraries.
 ### Fixed (safer first use)
+- The Dry run page no longer says that nothing was changed in Mealie right after you did a recipe for real.
 - **New recipes are now picked up on a real Mealie.** It writes the same time in two ways, so Companion took every new
   recipe for one that was still being edited and waited forever. Commands for one recipe were not affected.
 - A save that got no answer is no longer sent again over an edit made in the meantime.

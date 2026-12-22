@@ -14,6 +14,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from .amounts import amount
 from .catalog import FRACTIONS, Catalog, word_variants
 
 # Words that may disappear without changing what the line means.
@@ -171,7 +172,7 @@ def check(text: str, *, qty: float, unit: dict | None, food_names: list[str], no
     elif qty:
         match = _used_for(qty, text, found)
         if match is None:
-            return Result(f"the parser's amount ({qty:g}) is not the amount in the line")
+            return Result(f"the parser's amount ({amount(qty, unit)}) is not the amount in the line")
         used, amount_end = match, match[-1].end
 
     # 2. the unit right after the amount

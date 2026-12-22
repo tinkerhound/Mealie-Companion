@@ -24,6 +24,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from . import line_check
+from .amounts import amount
 from .catalog import FRACTIONS, Catalog, normalize, phrase_in_text
 
 # statuses
@@ -157,10 +158,9 @@ def skip_reason(line: dict) -> str | None:
 
 
 def parsed_line_text(line: dict) -> str:
-    """An already-parsed line as Mealie shows it: "1 Bag Oreo Cookies (16 ounces)"."""
-    qty = line.get("quantity")
-    words = [f"{qty:g}" if isinstance(qty, (int, float)) and qty else "",
-             (line.get("unit") or {}).get("name") or "", (line.get("food") or {}).get("name") or "",
+    """An already-parsed line as Mealie shows it: "1/2 Bag Oreo Cookies (16 ounces)"."""
+    unit = line.get("unit") or {}
+    words = [amount(line.get("quantity"), unit), unit.get("name") or "", (line.get("food") or {}).get("name") or "",
              (line.get("note") or "").strip()]
     return " ".join(w for w in words if w)
 
@@ -441,7 +441,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
     d.status, d.line = ACCEPTED, base
     d.reason = "food name kept in the note" if note_food else "ok"
     if in_range:
-        d.reason = f"range {in_range[2]}: used {qty:g} ({rules.ranges}); recipe gets the review tag"
+        d.reason = f"range {in_range[2]}: used {amount(qty, unit)} ({rules.ranges}); recipe gets the review tag"
     return d
 
 

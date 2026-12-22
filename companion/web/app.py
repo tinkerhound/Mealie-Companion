@@ -36,7 +36,7 @@ YEAR = 365 * 24 * 3600
 SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
-NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
+NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -112,7 +112,11 @@ def create_app(site: Site) -> Flask:
         if request.endpoint in SETUP:
             return redirect(url_for("sign_in"))
         g.sid = request.cookies.get(SESSION_COOKIE, "")
-        g.person = site.person(g.sid, config)
+        try:
+            g.person = site.person(g.sid, config)
+        except Refused as exc:
+            if request.endpoint not in OPEN:
+                return message("Mealie is away", str(exc), exc.status)
         if request.endpoint in OPEN:
             return None
         if g.person is None:
@@ -142,8 +146,8 @@ def create_app(site: Site) -> Flask:
     @app.after_request
     def finish(response: Response) -> Response:
         response.headers.update(HEADERS)
-        response.headers["Cache-Control"] = ("public, max-age=86400" if request.endpoint == "static"
-                                             and response.status_code == 200 else "no-store")
+        response.headers["Cache-Control"] = ({"static": "public, max-age=86400", "picture": "private, max-age=60"}.get(
+            request.endpoint, "no-store") if response.status_code == 200 else "no-store")
         if g.get("new_browser") and request.endpoint != "static" and not g.get("api"):
             set_cookie(response, FORM_COOKIE, g.browser)
         return response
@@ -163,7 +167,8 @@ def create_app(site: Site) -> Flask:
                 "new_people": new_people(), "people_menu": people_page.MENU,
                 "settings_menu": settings_page.menu_for(bool(g.get("person")) and g.person.admin),
                 "tags_menu": tags_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"),
-                "dry_run_on": bool(config and config.dry_run), "page": request.endpoint, "my_messages": bool(config and config.notify_people),
+                "dry_run_on": bool(config and config.dry_run), "page": request.endpoint,
+                "elsewhere": site.remembered.others(g.person.user_id, g.sid) if g.get("person") else 0, "my_messages": bool(config and config.notify_people),
                 "mealie_link": site.mealie_link(config, g.near) if config and g.get("person") else "",
                 "asset": lambda name: url_for("static", filename=name, v=marks[name])}
 
@@ -204,22 +209,25 @@ def create_app(site: Site) -> Flask:
     def sign_in():
         if g.person is not None:
             return redirect(url_for("home_page"))
-        error, status, name = "", 200, ""
+        error, status, name, remember = "", 200, "", request.form.get("remember") == "yes"
         if request.method == "POST":
             name = request.form.get("name", "")
             try:
-                sid = site.sign_in(g.config, name, request.form.get("password", ""), g.visitor.address)
+                sid = site.sign_in(g.config, name, request.form.get("password", ""), g.visitor.address, remember)
             except Refused as exc:
                 error, status = str(exc), exc.status
             else:
                 response = redirect(url_for("home_page"), 303)
                 set_cookie(response, SESSION_COOKIE, sid, max_age=site.seconds_left(sid))
                 return response
-        return render_template("sign_in.html", error=error, name=name, finishing="done" in request.args), status
+        return render_template("sign_in.html", error=error, name=name, finishing="done" in request.args,
+                               remember=remember, remember_days=g.config.remember_days), status
 
     @app.post("/sign-out")
     def sign_out():
-        site.sessions.drop(g.sid)
+        if g.person and request.form.get("everywhere") == "yes":
+            site.sign_out_everywhere(g.person.user_id)
+        site.sign_out(g.sid)
         response = redirect(url_for("sign_in"), 303)
         response.delete_cookie(SESSION_COOKIE, path="/")
         return response
@@ -236,6 +244,14 @@ def create_app(site: Site) -> Flask:
         if request.form.get("theme") in THEMES:
             set_cookie(response, THEME_COOKIE, request.form["theme"], max_age=YEAR)
         return response
+
+    @app.get("/picture/<user_id>")
+    def picture(user_id: str):
+        """Someone's profile picture in Mealie: your own, and for admins everyone on the People page."""
+        if user_id != g.person.user_id and not (g.person.admin and user_id in site.people.load()["people"]):
+            abort(404)
+        data, kind = site.pictures.get(g.config.mealie_url, user_id)
+        return Response(data, content_type=kind)
 
     # --- home ---------------------------------------------------------------------------------
 
@@ -755,7 +771,7 @@ def create_app(site: Site) -> Flask:
                     confirm = True
                 elif do == "forget":
                     site.change_people(f"{name} taken off the list", lambda p: p.forget(user_id, seen))
-                    site.sessions.drop_user(user_id)
+                    site.sign_out_everywhere(user_id)
                     site.no_messages(user_id)
                     if user_id == g.person.user_id:
                         return redirect(url_for("sign_in"), 303)

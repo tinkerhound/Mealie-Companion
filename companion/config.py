@@ -91,6 +91,7 @@ class Config:
     trusted_proxy: str = default("TRUSTED_PROXY")
     signin_tries: int = default("SIGNIN_TRIES")
     signin_wait_minutes: int = default("SIGNIN_WAIT_MINUTES")
+    remember_days: int = default("REMEMBER_DAYS")
     approve_all: str = default("APPROVE_ALL")
     leave_alone_tag: str = default("LEAVE_ALONE_TAG")
     undo_days: int = default("UNDO_DAYS")
@@ -167,6 +168,7 @@ class Config:
             "TRUSTED_PROXY": self.trusted_proxy or "(none)",
             "SIGNIN_TRIES": str(self.signin_tries),
             "SIGNIN_WAIT_MINUTES": str(self.signin_wait_minutes),
+            "REMEMBER_DAYS": str(self.remember_days) if self.remember_days else "0 (off)",
             "APPROVE_ALL": self.approve_all,
             "UNDO_DAYS": str(self.undo_days) if self.undo_days else "0 (forever)",
             "LEAVE_ALONE_TAG": self.leave_alone_tag or "(off)",

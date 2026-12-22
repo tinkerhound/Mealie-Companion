@@ -123,7 +123,7 @@ def before_after(c: Change, snap: dict) -> list[dict[str, Any]]:
 
 def _ingredients(side: dict, split: bool) -> list[dict[str, str]]:
     """``split``: parsed lines as amount | unit | food, so you can see where each part went."""
-    return [{"title": x.get("title") or "", "text": describe_line(x) if split else ingredient_line({**x, "title": ""})}
+    return [{"title": x.get("title") or "", "text": describe_line(x) if split else ingredient_line({**x, "title": ""}, fractions=True)}
             for x in side.get("recipeIngredient") or []]
 
 

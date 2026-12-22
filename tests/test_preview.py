@@ -59,6 +59,17 @@ class DryRunPageTests(WebTest):
         for words in ("1 recipe would change.", "2 | cup | flour", "a bit of love", "Stays as it is", "Do this one for real"):
             self.assertIn(words, page)
 
+    def test_amounts_are_fractions(self):
+        b = self.start()
+        slug = self.recipe(lines=["1.25 cups flour"])
+        self.loop.cycle()
+        page = b.get("/dry-run").text
+        self.assertIn("1 1/4 | cup | flour", page)
+        self.assertIn("Amounts are shown as fractions", page)
+        self.press(b, do="real", **self.button(page))
+        self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][0]["quantity"], 1.25)  # Mealie gets the decimal
+        self.assertIn("1 1/4 | cup | flour", b.get("/history").text)
+
     def test_turning_it_off_names_what_comes(self):
         b = self.start(CREATE_FOODS="true")
         self.recipe()
@@ -83,7 +94,10 @@ class DryRunPageTests(WebTest):
         question = self.press(b, do="ask", **which)
         self.assertIn("Do Oat Muffins for real?", question)
         self.assertEqual(self.fake.count("PATCH"), 0)
-        self.assertIn("Oat Muffins is changed in Mealie now.", self.press(b, do="real", **which))
+        after = self.press(b, do="real", **which)
+        self.assertIn("Oat Muffins is changed in Mealie now.", after)
+        self.assertNotIn("Nothing has been changed", after)
+        self.assertIn("changes nothing in Mealie by itself", after)
         self.assertEqual((self.marked(first), self.marked(second)), (True, False))
         self.assertTrue(load_saved(self.data).dry_run)
         self.assertEqual([e["slug"] for e in self.loop.previews.all()], [second])
@@ -159,7 +173,7 @@ class DryRunPageTests(WebTest):
         self.loop.cycle()
         self.assertTrue(self.marked(slug))
         self.assertEqual(PreviewStore(self.data).all(), [])
-        self.assertEqual(b.get("/dry-run").status_code, 200)
+        self.assertNotIn("While the dry run is on", b.get("/dry-run").text)
 
     def test_damaged_file(self):
         b = self.start()

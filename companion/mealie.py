@@ -57,8 +57,18 @@ def sign_in(base_url: str, username: str, password: str, *, visitor: str = "", t
     Mealie logs that address and not Companion's. Don't log or show the text of an error from here.
     """
     http = JsonClient(base_url, {"X-Forwarded-For": visitor} if visitor else None, timeout=timeout, retries=0)
-    data = _check(http.request("POST", "/api/auth/token", form={"username": username, "password": password}),
-                  dict, ("access_token",), "sign-in answer")
+    return _session(http.request("POST", "/api/auth/token", form={"username": username, "password": password}))
+
+
+def renew_sign_in(base_url: str, token: str, *, timeout: float = 15) -> tuple[str, int]:
+    """A new session token for one that still works: (token, seconds it is valid). The old one works until its
+    own end. 401 = it has ended, the person is gone, or their password was changed since."""
+    http = JsonClient(base_url, {"Authorization": f"Bearer {token}"}, timeout=timeout, retries=0)
+    return _session(http.request("POST", "/api/auth/refresh"))
+
+
+def _session(answer: Any) -> tuple[str, int]:
+    data = _check(answer, dict, ("access_token",), "sign-in answer")
     seconds = data.get("expires_in")
     if not isinstance(data["access_token"], str) or not data["access_token"]:
         raise HttpError(BAD_RESPONSE, "sign-in answer: no token")

@@ -74,7 +74,8 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
     events = _safe("the activity log", lambda: ActivityLog(data_dir).recent(
         limit=SHOWN_CHANGES, want=sees), [])
     return {
-        "head": _head(status, problems, _done_today(changes, today), now, len(waiting or ()), len(skipped)),
+        "head": _head(status, problems, _done_today(changes, today), now, len(waiting or ()), len(skipped),
+                      ai_down=_ai_card(status, config)["tone"] == "bad"),
         "skipped": [{"name": s["name"], "reason": s["reason"], "at": day_and_time(s["at"], now, tz)}
                     for s in skipped[:SHOWN_SKIPPED]],
         "ai_failed": [{"name": s["name"], "reason": s["reason"], "slug": s["slug"], "at": day_and_time(s["at"], now, tz)}
@@ -111,7 +112,8 @@ def needs_ok(n: int) -> str:
 
 
 def _head(status: dict | None, problems: list[dict], done: int, now: datetime, waiting: int,
-          skipped: int = 0) -> dict:
+          skipped: int = 0, ai_down: bool = False) -> dict:
+    """The top box. Green: all good. Orange: something for you to look at. Red: something does not work."""
     if status is None:
         return {"title": "Starting", "text": "The first check is not finished yet. Reload this page in a minute.",
                 "more": [], "tone": "start"}
@@ -129,8 +131,18 @@ def _head(status: dict | None, problems: list[dict], done: int, now: datetime, w
         text += f" {skipped} recipe{'s were' if skipped != 1 else ' was'} skipped."
     said = {p.get("message") for p in problems}
     more = [r for r in reasons if r not in said]  # for example: no check for an hour
-    title, tone = (("Something is wrong", "bad") if not healthy else ("Needs a look", "look") if problems or skipped
-                   else ("All good", "look" if waiting else "ok"))  # Companion is fine, but you are not done
+    if not healthy or any(p.get("level") in (HARD, SOFT) for p in problems):
+        away = healthy and all(p.get("code") == UNREACHABLE for p in problems if p.get("level") in (HARD, SOFT))
+        title, tone = "Mealie is not answering" if away else "Something is wrong", "bad"
+    elif ai_down:
+        title, tone = "The AI is not answering", "bad"
+        text += " Recipes that need the AI wait until it is back."
+    elif problems or skipped:
+        title, tone = "Needs a look", "look"
+    elif waiting:
+        title, tone = "Needs your OK", "look"
+    else:
+        title, tone = "All good", "ok"
     return {"title": title, "text": text, "more": more, "tone": tone}
 
 

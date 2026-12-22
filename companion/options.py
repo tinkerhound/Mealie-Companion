@@ -207,6 +207,9 @@ OPTIONS: tuple[Option, ...] = (
     Option("SIGNIN_WAIT_MINUTES", WEB, "int", 15, "Wait after wrong passwords",
            "Minutes to wait then. After 4 wrong tries in a day for one name the wait is a day, "
            "so that Mealie does not lock the account.", minimum=1, unit="minutes"),
+    Option("REMEMBER_DAYS", WEB, "int", 30, "Remember me lasts",
+           "Days someone stays signed in who ticks “Remember me”, at most 30. 0 = nobody can. Fewer days also count for "
+           "people who are signed in now.", minimum=0, maximum=30, unit="days"),
 
     Option("DRY_RUN", ADVANCED, "bool", True, "Dry run", "Show what would change, but change nothing in Mealie. Only Undo still works for real."),
     Option("LEAVE_ALONE_TAG", ADVANCED, "text", "", "Leave recipes alone",

@@ -10,9 +10,15 @@
   'tags': 'M3 12V4h8l10 10-8 8L3 12zM7.5 8.5v.01',
   'settings': 'M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4M17 5v4M7 15v4M11 15v4',
   'bell': 'M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 21h4',
-  'out': 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9'} %}
+  'out': 'M10 4H5v16h5M14 8l4 4-4 4M18 12H9',
+  'state-ok': 'M12 3a9 9 0 100 18 9 9 0 000-18M8 12.3l2.8 2.8L16 9.6',
+  'state-look': 'M10.6 4.3L2.9 17.6A1.6 1.6 0 004.3 20h15.4a1.6 1.6 0 001.4-2.4L13.4 4.3a1.6 1.6 0 00-2.8 0M12 9.5v4M12 16.8v.01',
+  'state-bad': 'M12 3a9 9 0 100 18 9 9 0 000-18M9 9l6 6M15 9l-6 6'} %}
 <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
 {% endmacro %}
+
+{# Someone's picture from Mealie, over the first letter of their name. Without one Companion sends an empty picture. #}
+{% macro avatar(id, name) %}<span class="av" aria-hidden="true">{{ name[:1]|upper }}<img src="{{ url_for('picture', user_id=id) }}" alt=""></span>{% endmacro %}
 
 {# What a change put on and took off, and its state. Always the word, never only the colour. #}
 {% macro bubbles(c, on='Added', off='Removed') %}{% if c.added or c.removed or c.state %}<div class="bubbles">
@@ -63,7 +69,8 @@
 {% macro legal() %}
 {# AGPL-3.0, section 13: if you run a changed version, point "Source code" at your own source. #}
 <footer>
-<p>© 2026 TinkerHound. Free software under the <a href="https://github.com/tinkerhound/Mealie-Companion/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0 license</a>, without any warranty.</p>
+<p>© 2026 TinkerHound</p>
+<p>Free software under the <a href="https://github.com/tinkerhound/Mealie-Companion/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0 license</a>, without any warranty.</p>
 <p><a href="https://github.com/tinkerhound/Mealie-Companion" target="_blank" rel="noopener noreferrer">Source code</a> · A separate project, not part of Mealie.</p>
 </footer>
 {% endmacro %}

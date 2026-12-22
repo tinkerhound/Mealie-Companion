@@ -44,7 +44,7 @@
 <p class="part">Your recipes</p>
 <a class="wide" href="{{ mealie_link }}" target="_blank" rel="noopener noreferrer">{{ parts.icon('mealie') }}<span class="lb">Open Mealie</span></a>
 </nav>
-<button class="me wide" type="button" popovertarget="me" aria-label="Your menu, {{ person.name }}" title="Your menu"><span class="av" aria-hidden="true">{{ person.name[:1]|upper }}</span><span class="lb">{{ person.name }}</span></button>
+<button class="me wide" type="button" popovertarget="me" aria-label="Your menu, {{ person.name }}" title="Your menu">{{ parts.avatar(person.user_id, person.name) }}<span class="lb">{{ person.name }}</span></button>
 <button class="me phone{{ ' on' if in_more }}" type="button" popovertarget="me">{% if in_more %}<span class="glow"></span>{% endif %}{{ parts.icon('more') }}<span class="lb">More</span>{{ number(new_people, 'waiting for access') }}</button>
 </div>
 <div id="me" popover>
@@ -61,7 +61,7 @@
 <a href="{{ mealie_link }}" target="_blank" rel="noopener noreferrer">{{ parts.icon('mealie') }}Open Mealie</a>
 <p class="part">You</p>
 </div>
-<p class="strong">{{ person.name }}</p>
+<p class="strong who">{{ parts.avatar(person.user_id, person.name) }}<span>{{ person.name }}</span></p>
 <form data-view method="post" action="{{ url_for('view') }}">{{ parts.token() }}
 <input type="hidden" name="back" value="{{ here }}">
 <p class="soft sm" id="look">Appearance</p>
@@ -73,6 +73,8 @@
 {% if my_messages %}<a class="b" href="{{ url_for('my_notifications') }}"{% if page == 'my_notifications' %} aria-current="page"{% endif %}>{{ parts.icon('bell') }}My notifications</a>{% endif %}
 <form method="post" action="{{ url_for('sign_out') }}">{{ parts.token() }}
 <button class="b">{{ parts.icon('out') }}Sign out</button></form>
+{% if elsewhere %}<form method="post" action="{{ url_for('sign_out') }}">{{ parts.token() }}<input type="hidden" name="everywhere" value="yes">
+<button class="b">Sign out on every device</button></form>{% endif %}
 </div>
 <main class="app" id="content"><div>
 {% block above %}{% endblock %}

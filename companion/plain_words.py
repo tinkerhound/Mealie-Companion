@@ -24,7 +24,7 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "text": ("Leave as written", "The line stays as text."),
         "low": ("Lowest", "“4-5 cups” becomes 4 cups."),
         "middle": ("Middle, rounded", "The middle, rounded to an amount you can measure."),
-        "middle-exact": ("Exact middle", "“4-5 cups” becomes 4.5 cups."),
+        "middle-exact": ("Exact middle", "“4-5 cups” becomes 4 1/2 cups."),
         "high": ("Highest", "“4-5 cups” becomes 5 cups.")},
     "CLEANUP_LEVEL": {
         "light": ("Only the wording", "Every step stays where it is."),
@@ -96,6 +96,8 @@ HELP = {
                "one recipe for real.",
     "LEAVE_ALONE_TAG": "The name of a tag, for example Hands off. Companion never touches a recipe that has it.",
     "UNDO_DAYS": "After that a change can't be undone any more, but it stays in the history. 0 = forever.",
+    "REMEMBER_DAYS": "For people who tick “Remember me” when they sign in. 0 = switched off, and everyone it remembers has to "
+                     "sign in again.",
     "POLL_SECONDS": "How often Companion looks for new recipes.",
     "SETTLE_SECONDS": "So that you can finish typing: Companion waits until nobody edited the recipe for this long.",
     "STALE_SECONDS": "When Mealie can't be reached for this long, Companion reports a problem.",

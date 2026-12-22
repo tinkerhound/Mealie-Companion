@@ -12,6 +12,7 @@ log = get_logger("web")
 
 DEFAULT_PORT = 9926
 MAX_BODY = 64 * 1024
+RENEW_EVERY = 300  # seconds between two looks at the remembered sign-ins
 
 
 def web_port(env: Mapping[str, str]) -> int | None:
@@ -45,6 +46,8 @@ class WebServer:
         self._stopping = False
         self._thread = threading.Thread(target=self._run, name="web", daemon=True)
         self._thread.start()
+        self._stop = threading.Event()
+        threading.Thread(target=self._renew, name="web-sign-ins", daemon=True).start()
 
     def _run(self) -> None:
         try:
@@ -54,8 +57,16 @@ class WebServer:
                 return
             log.exception("The web page stopped. Restart the container to get it back")
 
+    def _renew(self) -> None:
+        while not self._stop.wait(RENEW_EVERY):
+            try:
+                self.site.renew_sign_ins()
+            except Exception:  # try again next time
+                log.exception("Renewing the remembered sign-ins failed")
+
     def stop(self) -> None:
         self._stopping = True
+        self._stop.set()
         try:
             self._server.close()
             self._server.task_dispatcher.shutdown(timeout=2)

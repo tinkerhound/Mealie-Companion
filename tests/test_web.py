@@ -555,8 +555,9 @@ class HomeTests(WebTest):
                                           now=NOW + timedelta(seconds=i))
         page = self.home()
         self.assertIn("recipes changed today. 7 things need your OK.</p>", page)
-        self.assertIn("All good", page)
-        self.assertIn('class="big look"', page)  # Companion is fine, but not green: you are not done
+        self.assertIn("<h2>Needs your OK</h2>", page)
+        self.assertNotIn("All good", page)  # Companion is fine, but you are not done
+        self.assertIn('class="big look"', page)
         self.assertIn("7 new names", page)
         self.assertIn('href="/waiting">Look at them</a>', page)
         self.assertIn('<span class="num">7<', page)
@@ -565,10 +566,36 @@ class HomeTests(WebTest):
         self.status(problems=[{"code": "mealie_unreachable", "level": "soft", "message": "Mealie is away"}],
                     dryRun=True, ai={"stage": "on", "answering": False})
         page = self.home(DRY_RUN="true", AI_BASE_URL="http://ai.test/v1", AI_MODEL="small:1b", AI_TAGS="true")
-        for words in ("Needs a look", "Mealie is away", "Not reachable", "Not answering", "small:1b",
+        self.assertIn('class="big bad"', page)
+        for words in ("<h2>Mealie is not answering</h2>", "Mealie is away", "Not reachable", "Not answering", "small:1b",
                       "Dry run is on"):
             self.assertIn(words, page)
         self.assertNotIn("changed today", page)
+
+    def test_color_of_the_top_box(self):
+        ai = {"AI_BASE_URL": "http://ai.test/v1", "AI_MODEL": "small:1b", "AI_TAGS": "true"}
+        down = {"stage": "on", "answering": False}
+
+        def problem(level, code="x"):
+            return {"problems": [{"code": code, "level": level, "message": "Hm"}]}
+        for tone, title, status, env in (
+                ("ok", "All good", {}, {}),
+                ("ok", "All good", {"ai": {"stage": "on", "answering": True}}, ai),
+                ("ok", "All good", {"ai": down}, {}),  # the AI is switched off since
+                ("look", "Needs a look", problem("warning"), {}),
+                ("bad", "The AI is not answering", {"ai": down}, ai),
+                ("bad", "The AI is not answering", {"ai": down, **problem("warning")}, ai),
+                ("bad", "Mealie is not answering", {"ai": down, **problem("soft", "mealie_unreachable")}, ai),
+                ("bad", "Something is wrong", problem("soft", "cycle_error"), {}),
+                ("bad", "Something is wrong", problem("hard", "token"), {})):
+            with self.subTest(title=title, status=status):
+                for file in ("settings.yml", "secrets.yml"):  # else the first settings stay
+                    (self.data / file).unlink(missing_ok=True)
+                self.status(**status)
+                page = self.home(**env)
+                self.assertIn(f'<div class="big {tone}"><svg class="i"', page)
+                self.assertIn(f"<h2>{title}</h2>", page)
+                self.assertNotIn('d=""', page)  # every state has its own icon
 
     def test_skipped_recipes_are_shown(self):
         self.status()
@@ -685,7 +712,7 @@ class SettingsTests(WebTest):
         self.connected()
         page = self.signed_in().get("/settings/parsing").text
         self.assertIn('value="middle-exact"', page)
-        self.assertIn("“4-5 cups” becomes 4.5 cups.", page)
+        self.assertIn("“4-5 cups” becomes 4 1/2 cups.", page)
 
     def test_only_admins(self):
         self.connected()

@@ -2,7 +2,7 @@
 {% import "_parts.html" as parts with context %}
 {% block above %}<p class="above"><a href="{{ url_for('home_page') }}">Home</a></p>{% endblock %}
 {% block content %}
-<p class="soft">What Companion would do with your new recipes. Nothing has been changed in Mealie.</p>
+{% if dry_run %}<p class="soft">What Companion would do with your new recipes. While the dry run is on, it changes nothing in Mealie by itself.</p>{% endif %}
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if not dry_run %}
 <div class="card">The dry run is off: Companion really changes new recipes. What it did is under <a href="{{ url_for('history') }}">History</a>.</div>
@@ -23,6 +23,7 @@
 <div class="card"><p><span class="strong">{{ view.text }} would change.</span>{% if view.review %} {{ view.review }} of them {{ 'has' if view.review == 1 else 'have' }} something for you to check.{% endif %}</p>
 {% if view.foods %}<p>New foods for Mealie: {{ view.foods }}.</p>{% endif %}
 <ol class="next"><li>Open “Show every line” and see if it looks right.</li><li>Do one recipe for real, and look at it in Mealie. You can undo it.</li><li>Happy? Then turn the dry run off{% if "settings" in can %} in <a href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Settings, General</a>{% endif %}.</li></ol></div>
+<p class="soft sm">Amounts are shown as fractions, such as 1/4. Mealie stores that as 0.25 and shows 1/4 too, unless fractions are off for the unit.</p>
 <div class="card list">
 {% for r in view.rows %}
 <div class="row"><div class="grow"><div class="strong">{% if r.link %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</div>

@@ -64,6 +64,7 @@ class FakeMealie:
         self.categories: list[dict] = []
         self.faults: list[tuple[str, str, object]] = []  # (method, path prefix, action)
         self.requests: list[dict] = []
+        self.pictures: dict[str, bytes] = {}  # user id -> profile.webp; no sign-in needed, as in Mealie
         self.parse_results: dict[str, dict] = {}  # line -> ParsedIngredient override
         self.patch_mutator = None  # callable(recipe) run after a PATCH: simulates a wrong save
         self._clock = datetime(2026, 12, 13, 12, 0, 0)
@@ -234,7 +235,8 @@ class FakeMealie:
                 self._send(status, payload)
 
             def _send(self, status, payload):
-                self._send_raw(status, json.dumps(payload).encode() if payload is not None else b"")
+                self._send_raw(status, payload if isinstance(payload, bytes) else
+                               json.dumps(payload).encode() if payload is not None else b"")
 
             def _send_raw(self, status, data: bytes):
                 self.send_response(status)
@@ -252,6 +254,9 @@ class FakeMealie:
             return 200, {"production": True, "version": self.version}
         if method == "POST" and path == "/api/auth/token":
             return self._sign_in(body or {})
+        m = re.fullmatch(r"/api/media/users/([^/]+)/profile\.webp", path)
+        if m and method == "GET":
+            return (200, self.pictures[m.group(1)]) if m.group(1) in self.pictures else (404, {"detail": "not found"})
         token = (auth or "").removeprefix("Bearer ")
         user = self.user if token == self.token else self.tokens.get(token)
         if user is None:
@@ -260,6 +265,10 @@ class FakeMealie:
 
         if method == "GET" and path == "/api/users/self":
             return 200, copy.deepcopy(user)
+        if method == "POST" and path == "/api/auth/refresh":  # the old one keeps working until its end, as in Mealie
+            fresh = f"session-{new_id()}"
+            self.tokens[fresh] = user
+            return 200, {"access_token": fresh, "token_type": "bearer", "expires_in": 48 * 3600}
         if method == "POST" and path == "/api/users/api-tokens":
             made, number = f"api-{new_id()}", len(self.api_tokens) + 1
             self.tokens[made], self.api_tokens[number] = user, (made, body["name"])

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from .ai import AiBadReply, AiClient
+from .amounts import amount
 from .cleanup_checks import SUGGESTION_SCHEMA, CheckResult, check_suggestion
 from .log import get_logger
 from .mealie import MealieClient
@@ -115,15 +116,15 @@ def is_cleaned(recipe: dict) -> bool:
 # --- what the AI sees --------------------------------------------------------------------
 
 
-def ingredient_line(ing: dict) -> str:
-    """One ingredient line as a person would read it."""
+def ingredient_line(ing: dict, *, fractions: bool = False) -> str:
+    """One ingredient line as a person would read it. ``fractions``: for the web page; the AI gets decimals."""
     if ing.get("title") and not (ing.get("food") or ing.get("note")):
         return f"[{ing['title']}]"
     display = (ing.get("display") or "").strip()
     if display:
         return display
     q = ing.get("quantity")
-    parts = [f"{q:g}" if isinstance(q, (int, float)) and q else "", (ing.get("unit") or {}).get("name") or "",
+    parts = [amount(q, ing.get("unit")) if fractions else f"{q:g}" if isinstance(q, (int, float)) and q else "", (ing.get("unit") or {}).get("name") or "",
              (ing.get("food") or {}).get("name") or "", ing.get("note") or ""]
     return " ".join(p for p in parts if p).strip() or (ing.get("originalText") or "").strip()
 

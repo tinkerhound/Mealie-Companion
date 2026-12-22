@@ -53,6 +53,7 @@ folder. From then on it reads only those files:
 |---|---|
 | `settings.yml` | every setting, with a short explanation and its default |
 | `secrets.yml` | the Mealie token, `NOTIFY_URL` and `AI_API_KEY`; readable only by Companion's user |
+| `remembered.json` | sign-ins with "Remember me", encrypted; readable only by Companion's user. Deleting it is safe: after the next restart people sign in again |
 
 - Edit them with any text editor. Changes are used at the next check, without a restart.
 - A value that isn't valid is refused: the old settings stay, and the log (and an alert, if
@@ -70,6 +71,8 @@ While the dry run is on, Companion does all its work on new recipes but writes n
   which new foods Mealie would get.
 - **Do this one for real** writes only that recipe; the dry run stays on for all others. Look at it in Mealie, and use
   Undo on the History page if it isn't right. This needs the permission to change settings.
+- Amounts are shown as fractions, such as 1/4 or 1 1/3. Mealie stores them as decimals (0.25, 1.333) and shows fractions
+  too, unless "fraction" is off for that unit in Mealie. Then Companion shows the decimals as well.
 - When you turn the dry run off, Companion says how many recipes it starts with, and which.
 - An undo does not take new foods out of Mealie. Delete those in Mealie if you don't want them.
 
@@ -112,12 +115,16 @@ pages. On a phone, most of them are behind the **More** button.
 - **Sign in with your own Mealie account.** Mealie admins can do everything; what others can do is up to you
   (see **People** below). Companion passes the password on to Mealie once and never stores or logs it. Accounts
   with single sign-on can't sign in yet.
+- **Your picture** in the menu is your Mealie profile picture. Change it in Mealie; Companion shows the new one within
+  about 10 minutes. Admins also see everyone's picture under People.
 - **Wrong passwords:** after `SIGNIN_TRIES` (3) wrong ones a name or visitor waits
   `SIGNIN_WAIT_MINUTES` (15). Mealie locks an account for a day at 5 wrong passwords and its count
   does not go down by waiting, so after 4 in a day Companion stops passing on that name for a day.
   Restarting Companion ends the wait.
 - **Connection lost?** If the token was deleted in Mealie, Home shows **Connect again**.
-- A restart signs everyone out. `WEB_PORT=off` in Docker turns the page off.
+- **Remember me** keeps you signed in on that device for `REMEMBER_DAYS` (30 at most, 0 = off), also after a restart.
+  Without it, a restart signs you out. Read [what is kept, and the risks](#remember-me-what-is-kept-and-the-risks).
+- `WEB_PORT=off` in Docker turns the page off.
 
 **People: who can do what** (only for Mealie admins)
 - Someone who signs in for the first time only sees a page that says to ask their household admin. They then
@@ -159,6 +166,35 @@ one warning in the container's log (so not with `LOG_LEVEL: ERROR`):
 ```
 2026-12-15 20:15:42 WARNING Failed sign-in from 198.51.100.7: wrong name or password
 ```
+
+### Remember me: what is kept, and the risks
+Companion never keeps your password. With "Remember me" it keeps your **Mealie sign-in token** in `remembered.json` in
+the data folder. That token lets whoever has it do what you can do in Mealie, so:
+
+| Protection | What it does |
+|---|---|
+| Encrypted (AES-256-GCM) | The key is made from the cookie in your browser and is never written on the server. The file, or a copy of the data folder, does not open without that cookie |
+| Off unless you tick it | Without "Remember me" nothing is written down |
+| It ends | After `REMEMBER_DAYS`, counted from when you typed your password. Using Companion does not make it longer |
+| Checked in Mealie | Every few minutes while you use Companion, and always after a restart. Removed from Mealie or no longer an admin: that counts here too |
+| Not in backups | A backup from the Backup page does not have it. The file can only be read by Companion's own user and root |
+
+**The risks that stay**
+- **Someone who uses your device** or copies its cookies can open Companion as you. Only use it on a device of your own
+  that has a lock.
+- **Someone who controls the running server** (root, or access to Docker) can read the tokens from Companion's memory,
+  with or without "Remember me". With it they are there for longer.
+- **Without https** your password and your cookie travel unencrypted, so others on the same network could read them. That
+  is true for every sign-in, but this cookie works for longer. Use https if you don't trust everyone on your network.
+- **A token that was already stolen** keeps working in Mealie after you sign out here, until its own end (`TOKEN_TIME` in
+  Mealie, 48 hours unless you changed it). Someone who has it can renew it in Mealie. Changing your password in Mealie stops it.
+
+**Lost a device?** Sign in on another one, open the menu under your name and choose **Sign out on every device** (it is
+there when another device remembers you). Then change your password in Mealie: that ends every Mealie sign-in from before.
+To sign everyone out: set `REMEMBER_DAYS` to 0 and restart Companion.
+
+If Companion was off for longer than `TOKEN_TIME`, or restarted and you did not open it for that long, you have to sign
+in again: without your cookie Companion can't renew the token.
 
 ## Access keys: home dashboards, Home Assistant and scripts (beta)
 **Settings, Access keys** (Mealie admins only) makes a key with which something can read Companion without signing in.
@@ -230,8 +266,8 @@ a range. The `RANGES` setting decides what happens:
 |---|---|---|
 | `text` (default) | left exactly as written, recipe tagged for review | left as written |
 | `low` | 4 cups water | 2 eggs |
-| `middle` | 4.5 cups water (rounded) | 3 eggs (rounded) |
-| `middle-exact` | 4.5 cups water (not rounded) | 2.5 eggs |
+| `middle` | 4 1/2 cups water (rounded) | 3 eggs (rounded) |
+| `middle-exact` | 4 1/2 cups water (not rounded) | 2 1/2 eggs |
 | `high` | 5 cups water | 3 eggs |
 
 With any setting except `text`, the note keeps what the recipe said (for example

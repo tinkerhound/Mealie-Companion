@@ -6,7 +6,7 @@
 <p class="soft">People show up here after they sign in once with their Mealie account. Then you choose what they can do.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 <div class="card list">
-{% for p in rows %}<a class="go row" href="{{ url_for('person', user_id=p.id) }}"><span class="grow"><span class="strong">{{ p.name }}</span>{% if p.me %} <span class="soft sm">(you)</span>{% endif %}<br><span class="soft sm">{{ p.username }} · last signed in: {{ p.last }}</span></span>
+{% for p in rows %}<a class="go row" href="{{ url_for('person', user_id=p.id) }}">{{ parts.avatar(p.id, p.name) }}<span class="grow"><span class="strong">{{ p.name }}</span>{% if p.me %} <span class="soft sm">(you)</span>{% endif %}<br><span class="soft sm">{{ p.username }} · last signed in: {{ p.last }}</span></span>
 {% if p.new %}<span class="pill bad">New, waits for access</span>{% elif p.admin %}<span class="pill ok">Admin</span>{% else %}<span class="pill">{{ p.group }}{% if p.differs %}, with changes{% endif %}</span>{% endif %}</a>
 {% endfor %}
 </div>

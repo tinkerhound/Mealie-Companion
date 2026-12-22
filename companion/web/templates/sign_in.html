@@ -7,13 +7,14 @@
 <p class="soft">Step 4 of 4</p>
 <p>Companion is connected. Sign in with your own Mealie admin account to finish.</p>
 {% else %}
-<p class="soft">Sign in with your Mealie account.</p>
+<p class="soft small-mid">Sign in with your Mealie account</p>
 {% endif %}
 {{ parts.problem(error) }}
 <label for="name">Username or email</label>
 <input id="name" name="name" value="{{ name }}" autocomplete="username" autocapitalize="none" spellcheck="false" required>
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
+{% if remember_days %}<label class="check keep"><input type="checkbox" name="remember" value="yes" aria-describedby="remember-help"{% if remember %} checked{% endif %}><span>Remember me for {{ remember_days }} day{{ '' if remember_days == 1 else 's' }}</span><span id="remember-help">Only on trusted devices</span></label>{% endif %}
 <button class="b p">{{ "Finish" if finishing else "Sign in" }}</button>
 </form>
 {% endblock %}
