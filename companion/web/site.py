@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
-from .. import access_keys, actor, backup, people, settings as files
+from .. import access_keys, actor, backup, people, release, settings as files
 from ..ai import AiBadReply, AiClient, AiUnavailable
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
 from ..history import ACCESS_KEYS, ADMIN, PEOPLE_CHANGED, TAG_LIST_CHANGED, note_change
@@ -81,6 +81,7 @@ class Site:
         self.limit = TryLimit(clock)
         self.jobs = Jobs()
         self.pictures = Pictures(clock)
+        self.updates = release.Updates(self.data_dir, now=now)
         self.outdated: set[tuple[str, str]] = set()  # (item, mark): the recipe changed since
         self.make_ai = AiClient.from_config  # tests put a fake here
         self.code_limit = TryLimit(clock)
@@ -93,6 +94,16 @@ class Site:
         self._config: Config | None = None
         self._version: Any = None
         self._next_alert = self._next_people_alert = 0.0
+
+    # --- a newer version --------------------------------------------------------------------
+
+    def look_for_update(self, *, by_hand: bool = False) -> bool:
+        """True if GitHub was asked. Never before the setup is done, and never with UPDATE_CHECK off."""
+        config = self.config()
+        return bool(config and config.update_check) and self.updates.look(by_hand=by_hand)
+
+    def update_found(self, config: Config) -> release.Found:
+        return self.updates.found() if config.update_check else release.Found()
 
     # --- settings -------------------------------------------------------------------------
 

@@ -58,11 +58,19 @@ class WebServer:
             log.exception("The web page stopped. Restart the container to get it back")
 
     def _renew(self) -> None:
+        self._look_for_update()  # so that the page is right soon after an update
         while not self._stop.wait(RENEW_EVERY):
             try:
                 self.site.renew_sign_ins()
             except Exception:  # try again next time
                 log.exception("Renewing the remembered sign-ins failed")
+            self._look_for_update()
+
+    def _look_for_update(self) -> None:
+        try:
+            self.site.look_for_update()  # knows itself when it is time to
+        except Exception:
+            log.exception("Looking for a newer version failed")
 
     def stop(self) -> None:
         self._stopping = True

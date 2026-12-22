@@ -223,7 +223,10 @@ def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
         "dry_run": config.dry_run,
         "writing_stopped": bool(s.get("writesStopped")),
         "job_running": busy,
-        "version": __version__,
+        "version": site.updates.build.version,
+        "build": site.updates.build.short or None,  # None: an image without a note about its build
+        "build_date": _time(site.updates.build.date),
+        "update_available": site.update_found(config).newer,
     }
 
 

@@ -98,6 +98,8 @@ HELP = {
     "UNDO_DAYS": "After that a change can't be undone any more, but it stays in the history. 0 = forever.",
     "REMEMBER_DAYS": "For people who tick “Remember me” when they sign in. 0 = switched off, and everyone it remembers has to "
                      "sign in again.",
+    "UPDATE_CHECK": "Asks GitHub twice a day and shows it here. Nothing about you or your recipes is sent, and you always "
+                    "update Companion yourself.",
     "POLL_SECONDS": "How often Companion looks for new recipes.",
     "SETTLE_SECONDS": "So that you can finish typing: Companion waits until nobody edited the recipe for this long.",
     "STALE_SECONDS": "When Mealie can't be reached for this long, Companion reports a problem.",

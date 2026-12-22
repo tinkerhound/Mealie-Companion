@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, TextIO
 
-from . import __version__, ai_pause
+from . import __version__, ai_pause, release
 from .catalog import Catalog
 from .config import Config
 from .health import evaluate, read_status
@@ -210,7 +210,7 @@ def tags_status(config: Config) -> str:
 def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=None) -> int:
     client = client or client_for(config)
     code = OK
-    print(f"Mealie Companion {__version__}", file=out)
+    print(f"Mealie Companion {release.in_short()}", file=out)
 
     print("\nLive checks", file=out)
     try:

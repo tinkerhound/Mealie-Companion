@@ -2,6 +2,7 @@
 LOCAL-NOTES.md
 *.md
 !README.md
+!CHANGELOG.md
 .env
 .env.*
 .secrets/

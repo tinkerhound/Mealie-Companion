@@ -8,7 +8,7 @@ import unittest
 from datetime import timedelta
 from unittest import mock
 
-from companion import ai_pause, tagsettings as ts
+from companion import __version__, ai_pause, release, tagsettings as ts
 from companion.access_keys import ASK_PER_DAY, CHECK, PAUSE, PER_MINUTE, PREFIX, SUGGEST, TASKS, TEST
 from companion.ai import AiClient
 from companion.cleanup_feature import SuggestionStore, suggest
@@ -342,6 +342,22 @@ class BreakInTests(ApiTest):
                 change()
         self.assertEqual(self.writes(), [])
         self.assertEqual(client.get_recipe("cake"), recipe)
+
+
+class VersionTests(ApiTest):
+    def test_the_status_says_which_build_and_whether_there_is_a_newer_one(self):
+        ask = self.start()
+        names = ("version", "build", "build_date", "update_available")
+        self.page.updates.build = release.Build()  # built by hand
+        s = ask("/api/v1/status").json
+        self.assertEqual([s[n] for n in names], [__version__, None, None, None])
+        self.page.updates.build = release.Build("someone/a-fork", "dev", "a" * 40, NOW, 7)
+        self.assertEqual([ask("/api/v1/status").json[n] for n in names], [__version__, "aaaaaaa", iso(NOW), None])
+        write_json(self.data / release.UPDATE_FILE, {"of": "a" * 40, "newer": True, "version": "", "commit": "b" * 40, "date": None,
+                                                     "news": [], "answered": iso(NOW), "asked": iso(NOW), "failed": False})
+        self.assertIs(ask("/api/v1/status").json["update_available"], True)
+        save_changes(self.data, {"UPDATE_CHECK": "false"})
+        self.assertIsNone(ask("/api/v1/status").json["update_available"])
 
 
 class StartTests(ApiTest):

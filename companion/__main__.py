@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Mapping
 
-from . import __version__
+from . import __version__, release
 from .config import ConfigError, NotSetUp, data_dir_of, load_config
 from .log import get_logger, setup_logging
 from .store import Busy
@@ -26,7 +26,7 @@ def _positive(text: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="companion", description="Mealie Companion: parses ingredients of new "
                                                               "Mealie recipes so servings scaling works.")
-    p.add_argument("--version", action="version", version=f"Mealie Companion {__version__}")
+    p.add_argument("--version", action="version", version=f"Mealie Companion {release.in_short()}")
     sub = p.add_subparsers(dest="command", metavar="command")
     sub.add_parser("run", help="the service: check Mealie every POLL_SECONDS and process new recipes")
     sub.add_parser("config", help="check the settings and print them, secrets hidden")

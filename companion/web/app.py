@@ -18,11 +18,11 @@ from ..log import get_logger
 from ..options import TAGS
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
                       PeopleError)
-from ..state import State
+from ..state import State, iso
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
-from . import api, history_page, home, my_page, people_page, preview_page, settings_page, tags_page, waiting_page
+from . import api, history_page, home, my_page, people_page, preview_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -38,7 +38,7 @@ OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
          "my_notifications": (SEE,),
-         "settings": (SETTINGS,), "settings_group": (SETTINGS,), "tags": (CHANGE_TAGS,),
+         "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
 
 # Only our own script file, no inline scripts, nothing from outside, never inside a frame.
@@ -236,7 +236,7 @@ def create_app(site: Site) -> Flask:
     def view():
         """Light or dark. Kept in this browser only."""
         pages = {url_for("connect"), url_for("dry_run_page"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
-                 url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"),
+                 url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"), url_for("version_page"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
         back = request.form.get("back", "")
@@ -263,7 +263,8 @@ def create_app(site: Site) -> Flask:
                           kinds=waiting_page.kinds_for(g.can), may_undo=UNDO in g.can, sees=may_read_event)
         return render_template("home.html", title="Home", connected="connected" in request.args,
                                may_open={m["slug"] for m in settings_page.menu_for(g.person.admin)} if SETTINGS in g.can else set(),
-                               may_decide=bool(waiting_page.kinds_for(g.can)), **view)
+                               may_decide=bool(waiting_page.kinds_for(g.can)),
+                               update=SETTINGS in g.can and bool(site.update_found(config).newer), **view)
 
     @app.route("/dry-run", methods=["GET", "POST"])
     def dry_run_page():
@@ -455,7 +456,9 @@ def create_app(site: Site) -> Flask:
                  "about": "Let a home dashboard, Home Assistant or a script read Companion.",
                  "url": url_for("access_keys")},
                 {"name": "Backup", "part": settings_page.ACCESS, "about": "Keep a copy of how Companion is set up, or put one back.",
-                 "url": url_for("backup_page")}] if g.person.admin else []))
+                 "url": url_for("backup_page")}] if g.person.admin else [])
+            + [{"name": "Version", "part": "About", "about": "What you run, whether it is the latest, and what is new.",
+                "url": url_for("version_page")}])
 
     @app.route("/settings/<slug>", methods=["GET", "POST"])
     def settings_group(slug: str):
@@ -493,6 +496,17 @@ def create_app(site: Site) -> Flask:
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), problems=problems, seen=g.seen,
             mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(site.data_dir) if confirm else None,
             saved="saved" in request.args and request.method == "GET"), status
+
+    # --- version and release notes ----------------------------------------------------------------------
+
+    @app.route("/version", methods=["GET", "POST"])
+    def version_page():
+        if request.method == "POST":
+            site.look_for_update(by_hand=True)
+            return redirect(url_for("version_page"), 303)
+        return render_template("version.html", title="Version", v=version_view.view(
+            site.updates.build, site.update_found(g.config), site.updates.notes(), on=g.config.update_check,
+            at=lambda t: day_and_time(iso(t))))
 
     # --- access keys (admins only: not in NEEDS) ------------------------------------------------------
 

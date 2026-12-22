@@ -1,0 +1,33 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro notes(list, unfolded=false) %}
+{% for p in list %}<details class="notes"{% if unfolded %} open{% endif %}><summary>{{ p.heading or 'Notes' }}<span class="soft sm">{{ p.lines|length }}</span></summary>
+<ul>{% for line in p.lines %}<li>{% for kind, text in line %}{% if kind == 'b' %}<b>{{ text }}</b>{% elif kind == 'code' %}<code>{{ text }}</code>{% else %}{{ text }}{% endif %}{% endfor %}</li>
+{% endfor %}</ul></details>
+{% endfor %}
+{% endmacro %}
+{% block content %}
+<div class="card">
+<div class="row"><div class="grow"><h2 class="flat">Mealie Companion {{ v.version }}</h2>
+{% if v.build %}<div class="soft sm">Build {% if v.link %}<a href="{{ v.link }}" target="_blank" rel="noopener noreferrer">{{ v.build }}</a>{% else %}{{ v.build }}{% endif %}{% if v.date %} · {{ v.date }}{% endif %}{% if v.image %} · {{ v.image }}{% endif %}</div>{% endif %}
+</div><span class="pill {{ v.tone }}">{{ v.word }}</span></div>
+<p>{{ v.text }}</p>
+{% if v.can_ask %}
+<form class="row" method="post" action="{{ url_for('version_page') }}">{{ parts.token() }}<div class="grow soft sm">{% if v.answered %}Last checked: {{ v.answered }}.{% endif %}{% if v.failed %} GitHub did not answer after that.{% endif %}</div><button class="b">Check now</button></form>
+{% endif %}
+<p class="soft sm"><a href="{{ url_for('settings_group', slug='running') }}#UPDATE_CHECK">{{ 'Turn this check off' if v.on else 'Turn this check on' }}</a></p>
+</div>
+{% if v.newer %}
+<h2>What the newer one brings</h2>
+<div class="card">
+<p class="soft sm">{% if v.newer.version %}Version {{ v.newer.version }} · {% endif %}Build {{ v.newer.build }}{% if v.newer.date %} · {{ v.newer.date }}{% endif %}</p>
+{% if v.newer.parts %}{{ notes(v.newer.parts, true) }}{% else %}<p>Nothing in the release notes: a small change behind the scenes.</p>{% endif %}
+</div>
+{% endif %}
+<h2>In the version you have</h2>
+{% for n in v.versions %}
+<div class="card"><h3>{{ n.name }}</h3>{{ notes(n.parts) }}</div>
+{% else %}
+<div class="card soft">The release notes are not in this image.</div>
+{% endfor %}
+{% endblock %}

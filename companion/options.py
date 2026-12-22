@@ -230,6 +230,9 @@ OPTIONS: tuple[Option, ...] = (
     Option("STALE_SECONDS", ADVANCED, "int", 1800, "Unhealthy after",
            "Seconds without reaching Mealie before Companion counts as unhealthy. Longer than POLL_SECONDS.",
            minimum=60),
+    Option("UPDATE_CHECK", ADVANCED, "bool", True, "Look for a newer version",
+           "Ask GitHub twice a day whether there is a newer version of Companion, and show it on the page. Nothing about "
+           "you or your recipes is sent, and Companion never updates itself. false = never ask."),
     Option("LOG_LEVEL", ADVANCED, "choice", "INFO", "Log detail", "How much the log shows.", choices=LOG_LEVELS),
 )
 BY_KEY = {o.key: o for o in OPTIONS}

@@ -95,6 +95,7 @@ class Config:
     approve_all: str = default("APPROVE_ALL")
     leave_alone_tag: str = default("LEAVE_ALONE_TAG")
     undo_days: int = default("UNDO_DAYS")
+    update_check: bool = default("UPDATE_CHECK")
     cleanup_level: str = default("CLEANUP_LEVEL")
     cleanup_auto: bool = default("CLEANUP_AUTO")
 
@@ -172,6 +173,7 @@ class Config:
             "APPROVE_ALL": self.approve_all,
             "UNDO_DAYS": str(self.undo_days) if self.undo_days else "0 (forever)",
             "LEAVE_ALONE_TAG": self.leave_alone_tag or "(off)",
+            "UPDATE_CHECK": str(self.update_check).lower(),
         }
 
 

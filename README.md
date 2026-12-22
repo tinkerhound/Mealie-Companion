@@ -124,6 +124,10 @@ pages. On a phone, most of them are behind the **More** button.
 - **Connection lost?** If the token was deleted in Mealie, Home shows **Connect again**.
 - **Remember me** keeps you signed in on that device for `REMEMBER_DAYS` (30 at most, 0 = off), also after a restart.
   Without it, a restart signs you out. Read [what is kept, and the risks](#remember-me-what-is-kept-and-the-risks).
+- **Version** (under Settings) shows which build you run, whether it is the latest one for your image, the release
+  notes, and what a newer one would bring. Home says so too when there is a newer one. For this Companion asks GitHub
+  twice a day; nothing about you or your recipes is sent. `UPDATE_CHECK=false` turns it off: then it never asks, and
+  the release notes of your own version are still there. Companion never updates itself.
 - `WEB_PORT=off` in Docker turns the page off.
 
 **People: who can do what** (only for Mealie admins)

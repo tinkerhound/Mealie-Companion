@@ -40,7 +40,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import TESTED_MEALIE_VERSIONS, __version__
+from . import TESTED_MEALIE_VERSIONS, __version__, release
 from .catalog import Catalog, normalize
 from . import settings as settings_files
 from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
@@ -191,7 +191,7 @@ class Companion:
     # --- running ----------------------------------------------------------------------
 
     def run(self) -> None:
-        log.info("Mealie Companion %s started: every %d s, parser %s%s", __version__, self.config.poll_seconds,
+        log.info("Mealie Companion %s started: every %d s, parser %s%s", release.in_short(), self.config.poll_seconds,
                  self.config.parser, ", DRY RUN (nothing is changed)" if self.config.dry_run else "")
         self.write_status()
         while not self.stop.is_set():

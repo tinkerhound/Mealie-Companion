@@ -27,6 +27,9 @@
 {% if dry_run %}
 <div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Nothing is changed in Mealie yet.{% if preview and preview.count %} Companion would change {{ preview.text }}: have a look first.{% endif %}</div>{% if preview and preview.count %}<a class="b p" href="{{ url_for('dry_run_page') }}">See the dry run</a>{% endif %}{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a>{% endif %}</div>
 {% endif %}
+{% if update %}
+<div class="card row"><div class="grow"><span class="strong">There is a newer version of Companion.</span> You update it yourself, when it suits you.</div><a class="b" href="{{ url_for('version_page') }}">See what is new</a></div>
+{% endif %}
 <div class="stat">
 {% for c in cards %}{% set link = c.slug in may_open %}<{% if link %}a href="{{ url_for('settings_group', slug=c.slug) }}"{% else %}div{% endif %} class="card"><h3>{{ c.title }}</h3><span class="pill {{ c.tone }}">{{ c.word }}</span>{% if c.note %} <span class="soft sm">{{ c.note }}</span>{% endif %}</{{ 'a' if link else 'div' }}>
 {% endfor %}

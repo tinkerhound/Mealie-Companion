@@ -63,6 +63,7 @@
   <Config Name="AI catch-up" Target="AI_CATCH_UP" Default="true|false" Mode="" Description="Recipes that went on without the AI get their AI pass once it is back." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
   <Config Name="AI during dry run" Target="AI_DURING_DRY_RUN" Default="true|false" Mode="" Description="With dry run on, still save AI suggestions (they change nothing in Mealie). false = no AI work during a dry run." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
   <Config Name="Log level" Target="LOG_LEVEL" Default="INFO" Mode="" Description="DEBUG, INFO, WARNING or ERROR." Type="Variable" Display="advanced" Required="false" Mask="false">INFO</Config>
+  <Config Name="Look for a newer version" Target="UPDATE_CHECK" Default="true|false" Mode="" Description="Ask GitHub twice a day whether there is a newer version, and show it on the page. Nothing about you or your recipes is sent." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
   <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User that owns the data folder (Unraid: 99)." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group that owns the data folder (Unraid: 100)." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
 </Container>

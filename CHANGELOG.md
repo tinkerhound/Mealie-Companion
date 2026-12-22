@@ -12,6 +12,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - **Remember me** on the sign-in page: stay signed in for up to 30 days, also after a restart (`REMEMBER_DAYS`, 0 = off).
   Your Mealie sign-in is kept encrypted, with a key that is only in your browser's cookie. "Sign out on every device" is
   in the menu when another device remembers you. The README says what is kept and which risks stay. New package: `cryptography`.
+- **Version page** (under Settings): which build you run, whether it is the latest for your image, the release notes, and
+  what a newer one would bring. Home has a line when there is a newer one. Companion asks GitHub twice a day, without
+  anything about you or your recipes; `UPDATE_CHECK=false` turns that off. The status for access keys has `build`,
+  `build_date` and `update_available`.
 - Your Mealie profile picture is in the menu, and everyone's is in the People list. Without a picture you see the first
   letter of the name, as before.
 - Home shows recipes that were skipped, and recipes the AI gave no usable answer for, each with the reason.
