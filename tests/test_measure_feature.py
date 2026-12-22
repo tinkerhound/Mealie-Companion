@@ -107,6 +107,12 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(notes_of(recipe([line(8, "ounce", "cheese", "plus 50 g for the top"), line(2, "pound", "beef", "in 1-inch cubes")]), lines="amount"),
                          ["plus 50 g for the top (225 g)", "in 1-inch cubes (905 g)"])
 
+    def test_spoons_with_grams_in_the_note(self):
+        r = recipe([line(1, "tablespoon", "cornstarch", "(8g)"), line(14, "tablespoon", "unsalted butter", "(200g) softened to room temperature, see Note"),
+                    line(2, "tablespoon", "lemon juice", "fresh, (30ml)"), line(1, "teaspoon", "salt")])
+        for lines in ("amount", "rule"):
+            self.assertTrue(plan(r, MeasureSettings(lines=lines, note=True)).empty)
+
     def test_only_the_ones_without_it_get_it(self):
         r = recipe([line(2, "pound", "beef", "900 g"), line(1, "cup", "milk")], ["Bake at 350°F (175°C) in a 9-inch pan."])
         out = plan(r, ALL).changes

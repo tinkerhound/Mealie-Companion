@@ -126,11 +126,11 @@ def _line(line: dict, settings: MeasureSettings, ours: bool) -> dict:
         return line
     bare = _bare(line, ours)
     old = bare.get("note") or ""
+    if _there_already(bare):
+        return line
     other = other_amount(line["quantity"], line.get("unit"), settings.add)
     if not other:
         note = add_other(old, settings.add)  # 1 can, "14 oz": the size of the can stays the same with other servings
-    elif _there_already(bare):
-        return line
     else:
         text = other if settings.lines == "amount" else rule_for(line.get("unit"), settings.add)
         note = f"{old} ({text})".strip()
@@ -140,12 +140,10 @@ def _line(line: dict, settings: MeasureSettings, ours: bool) -> dict:
 def _notes(recipe: dict, lines: list[dict], notes: list[dict], add: str, ours: bool) -> list[dict]:
     rows = []
     for line in (_bare(x, ours) for x in lines):
-        text = as_read(line)
-        other = other_amount(line.get("quantity"), line.get("unit"), add)
-        if other:
-            new = text if _there_already(line) else as_read(line, other)
-        else:
-            new = add_other(text, add)  # a line that is only text
+        if _there_already(line):
+            continue
+        text, other = as_read(line), other_amount(line.get("quantity"), line.get("unit"), add)
+        new = as_read(line, other) if other else add_other(text, add)  # no other: only text, or a unit such as a can
         if new != text:
             rows.append(new)
     others = [n for n in notes if not ours or not (n.get("title") or "").startswith(tuple(TITLES.values()))]

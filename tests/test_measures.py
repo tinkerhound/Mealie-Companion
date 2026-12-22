@@ -74,6 +74,7 @@ class TextTests(unittest.TestCase):
             "1 cup (120 g) flour", "120 g (1 cup) flour", "1 cup / 120g / 4 oz flour", "1 cup (8 oz / 225 g) butter", "25 g (2 tbsp) butter",
             "1 cup plus 2 tablespoons (150 g) flour", "½ cup (120ml) milk", "1 cup or 240 ml milk", "1 cup (240 ml, 8 fl oz)"])
         self.check([("350˚F", "350˚F (175°C)"), ("a 9- by 13-inch pan", "a 9- by 13-inch (23x33 cm) pan"),
+                    ("a 7- or 8-inch log", "a 7- or 8-inch (18-20 cm) log"), ("8- to 10-inch", "8- to 10-inch (20-25 cm)"),
                     ("9-inch by 13-inch", "9-inch (23 cm) by 13-inch (33 cm)"),
                     ("1 cup plus 2 tablespoons flour", "1 cup (240 ml) plus 2 tablespoons flour"),
                     ("200 g ham, 1 cup milk", "200 g (7 oz) ham, 1 cup (240 ml) milk")])

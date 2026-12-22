@@ -51,7 +51,7 @@ _VULGAR = {"¼": 1 / 4, "½": 1 / 2, "¾": 3 / 4, "⅓": 1 / 3, "⅔": 2 / 3, "�
            "⅕": 1 / 5, "⅙": 1 / 6}
 _V = "[" + "".join(_VULGAR) + "]"
 _NUM = rf"(?:\d{{1,3}}(?:,\d{{3}})+(?![\d,])|\d+\s?{_V}|{_V}|\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
-_RANGE = rf"(?P<{{0}}1>{_NUM})(?:\s*(?:-|–|—|\bto\b|\bor\b)\s*(?P<{{0}}2>{_NUM}))?"
+_RANGE = rf"(?P<{{0}}1>{_NUM})(?:(?:-(?=\s*(?:to|or)\b))?\s*(?:-|–|—|\bto\b|\bor\b)\s*(?P<{{0}}2>{_NUM}))?"
 _START = r"(?<![\w.,°º˚×-])(?<!\d/)"  # not inside another number, word, size or fraction
 _UNITS = "|".join(sorted((re.escape(u) for u in (*_OF, *_SPOONS)), key=len, reverse=True))
 _SIDE = rf"(?:{_NUM})"
@@ -271,10 +271,12 @@ def add_other(text: str, add: str = BOTH) -> str:
 
 # --- of an ingredient ----------------------------------------------------------------------------------
 
-def _unit_of(unit: Mapping[str, Any] | None) -> tuple[str, str, float] | None:
+def _unit_of(unit: Mapping[str, Any] | None, spoons: bool = False) -> tuple[str, str, float] | None:
     for key in ("name", "pluralName", "abbreviation", "pluralAbbreviation"):
         word = " ".join(str((unit or {}).get(key) or "").lower().split())
         found = _OF.get(word) or _OF.get(word.rstrip("."))
+        if spoons and word.rstrip(".") in _SPOONS:
+            return "volume", US, _SPOONS[word.rstrip(".")]
         if found and found[0] != "length":
             return found
     return None
@@ -296,8 +298,8 @@ def other_amount(quantity: Any, unit: Mapping[str, Any] | None, add: str = BOTH)
 
 def says_other(quantity: Any, unit: Mapping[str, Any] | None, *texts: str) -> bool:
     """Do the words around an ingredient give its amount in the other system already? "900 g" with 2 pounds, "120 g" with
-    1 cup. Not "plus 50 g for the top" with 8 ounces: that is another amount."""
-    found = _unit_of(unit)
+    1 cup, "8 g" with 1 tablespoon. Not "plus 50 g for the top" with 8 ounces: that is another amount."""
+    found = _unit_of(unit, spoons=True)
     if not found or not isinstance(quantity, (int, float)):
         return False
     kind, system, size = found
