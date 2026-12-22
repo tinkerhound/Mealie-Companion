@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
+from companion import ai_pause
 from companion import __main__ as main_mod
 from companion.config import NotSetUp, copy_docker_values, load_config, load_saved, save_changes
 from companion.history import TAG_DELETED, ActivityLog
@@ -621,6 +622,31 @@ class HomeTests(WebTest):
                 self.assertIn(f'<div class="big {tone}"><svg class="i"', page)
                 self.assertIn(f"<h2>{title}</h2>", page)
                 self.assertNotIn('d=""', page)  # every state has its own icon
+
+    def test_a_paused_ai_is_shown_calmly(self):
+        ai = {"AI_BASE_URL": "http://ai.test/v1", "AI_MODEL": "small:1b", "AI_TAGS": "true"}
+        self.status(ai={"stage": "on", "answering": False})
+        ai_pause.start(self.data, "overloaded", "Many <b>jobs</b>", 15, NOW)
+        page = self.home(**ai)
+        for words in ('<div class="big ok">', "<h2>All good</h2>", "The AI is paused: it has too much to do (“Many &lt;b&gt;jobs&lt;/b&gt;”).",
+                      '<span class="pill ">Paused</span>'):
+            self.assertIn(words, page)
+        self.assertNotIn("Not answering", page)
+        self.assertNotIn("<b>jobs", page)
+        ai_pause.start(self.data, "", "", 15, NOW)
+        self.assertIn("The AI is paused. Recipes that need it", self.home(**ai))
+        ai_pause.end(self.data, NOW)
+        self.assertIn("<h2>The AI is not answering</h2>", self.home(**ai))
+        ai_pause.start(self.data, "", "", 15, NOW - timedelta(minutes=16))  # over by itself
+        self.assertIn("<h2>The AI is not answering</h2>", self.home(**ai))
+        ai_pause.start(self.data, "", "x", 15, NOW)
+        self.status(ai={"stage": "on", "answering": True}, problems=[{"code": "x", "level": "hard", "message": "Hm"}])
+        self.assertIn('<div class="big bad">', self.home(**ai))  # a real problem stays red
+
+    def test_a_paused_ai_that_is_off_is_not_mentioned(self):
+        self.status(ai={"stage": "off"})
+        ai_pause.start(self.data, "", "x", 15, NOW)
+        self.assertNotIn("aused", self.home())
 
     def test_skipped_recipes_are_shown(self):
         self.status()

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, TextIO
 
-from . import __version__
+from . import __version__, ai_pause
 from .catalog import Catalog
 from .config import Config
 from .health import evaluate, read_status
@@ -243,7 +243,9 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
         if (ai.get("stage") or "").startswith("paused"):
             print(f"  AI stage:   {ai['stage']}", file=out)
         if ai.get("stage") == "on":
-            line = "answering" if ai.get("answering") else f"NOT answering since {ai.get('downSince')}"
+            paused = ai_pause.current(config.data_dir, utc_now())
+            line = f"paused by a program{f': {paused.why}' if paused.why else ''}" if paused else \
+                "answering" if ai.get("answering") else f"NOT answering since {ai.get('downSince')}"
             print(f"  AI stage:   {line}; waiting {ai.get('waiting', 0)}, catch-up {ai.get('catchUp', 0)} "
                   f"(AI_UNAVAILABLE={ai.get('whenDown')})", file=out)
         if service.get("suggestionsWaiting"):

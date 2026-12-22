@@ -25,6 +25,8 @@ only this stage waits; parsing goes on. ``AI_UNAVAILABLE`` says how long a recip
 ``continue`` (not at all). A recipe that stops waiting is kept for ``AI_CATCH_UP`` (if on)
 and gets its AI pass once the AI is back. One alert when a recipe has waited
 ``AI_ALERT_AFTER``, one when the AI is back. The AI never makes the service unhealthy.
+A program of the owner's own can say that the AI is paused (ai_pause.py): then it is not asked, and
+there are no alerts about it. When the pause is over the AI is tried at once.
 
 Hourly, the tidy stage (``AI_TAGS=true``, a reviewed tags.yml, ``TAG_CLEANUP`` not off, no dry
 run): older recipes with ``existing_recipes: auto``, then tags left on no recipe, which wait for
@@ -59,7 +61,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_r
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, VerifyError, is_left_alone
-from . import tag_cleanup, tagging
+from . import ai_pause, tag_cleanup, tagging
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -169,6 +171,9 @@ class Companion:
         self.ai_down_since: datetime | None = None  # in memory: a restart tries the AI at once
         self.ai_last_error = ""
         self._ai_next_try: datetime | None = None
+        last = ai_pause.read(self.data_dir)  # one that was over before this start is old news
+        self._ai_pause_over = last.over_at if last and not last.active(now()) else None
+        self._ai_paused = False
         self.tz = tz or container_tz()  # for NOTIFY_SUMMARY_TIME
         self._notes: list[tuple[str, str, str]] = []  # (event, recipe name, line), sent after the cycle
         self.people = Courier(self.data_dir, now=self.now, tz=self.tz)  # messages to each person's own address
@@ -382,13 +387,16 @@ class Companion:
         return self.ai is not None and not (self.config.dry_run and not self.config.ai_during_dry_run)
 
     def _ai_stage(self, now: datetime, report: dict) -> None:
+        if self._ai_pause_now(now):
+            self._ai_while_down(now)
+            return
         if self.ai_down_since is not None and self._ai_next_try and now < self._ai_next_try:
             self._ai_while_down(now)
             return
         work = list(self.state.ai_waiting.items()) + list(self.state.ai_catch_up.items())
         done = 0
         for rid, entry in work:
-            if done >= AI_PER_CYCLE or self.stop.is_set():
+            if done >= AI_PER_CYCLE or self.stop.is_set() or ai_pause.current(self.data_dir, self.now()):
                 break
             if not self._ai_one(rid, entry, now):
                 break  # the AI is down: the rest wait too
@@ -396,6 +404,28 @@ class Companion:
         report["ai"] = done
         if self.ai_down_since is not None:
             self._ai_while_down(now)
+
+    def _ai_pause_now(self, now: datetime) -> bool:
+        """Did a program say that the AI is paused? When that is over, or it says "back": try the AI at once."""
+        last = ai_pause.read(self.data_dir)
+        if last and last.active(self.now()):
+            if not self._ai_paused:
+                log.info("The AI is paused by a program: %s", last.why or "no reason given")
+            self._ai_paused = True
+            self._ai_trouble, self._ai_known = None, False  # no messages: not in trouble, and not back either
+            return True
+        self._ai_paused = False
+        if last and last.over_at != self._ai_pause_over:
+            self._ai_pause_over, self._ai_next_try = last.over_at, None
+            log.info("The AI is not paused any more: trying it now")
+            if not (self.state.ai_waiting or self.state.ai_catch_up):  # no recipe to ask about
+                try:
+                    self.ai.check()
+                except Exception as exc:
+                    self._ai_failed(str(exc) or type(exc).__name__, now)
+                else:
+                    self._ai_answered(now)
+        return False
 
     def _ai_one(self, rid: str, entry: dict, now: datetime) -> bool:
         """One recipe's AI pass. False if the AI did not answer (the recipe keeps waiting)."""
@@ -794,6 +824,9 @@ class Companion:
                     log.info("%r goes on without the AI (AI_CATCH_UP is off)", entry.get("name"))
                 continue
             oldest = since if oldest is None else min(oldest, since)
+        paused = ai_pause.read(self.data_dir)
+        if paused and (paused.active(self.now()) or now - paused.until < AI_ALERT_AFTER):
+            return  # no alert during a pause, and after it the AI gets time to come back
         if oldest is not None and now - oldest >= AI_ALERT_AFTER:
             count = len(self.state.ai_waiting)
             self._ai_trouble = self._ai_trouble or Problem(
@@ -1140,7 +1173,10 @@ class Companion:
         if waiting:
             lines.append(f"Waiting for you: {waiting} clean-up suggestion{'s' if waiting != 1 else ''} (see: show).")
         ai = self._ai_status()
-        if ai["stage"] == "on":
+        paused = ai_pause.current(self.data_dir, self.now())
+        if ai["stage"] == "on" and paused:
+            lines.append(f"AI: paused by a program{f': {paused.why}' if paused.why else ''} ({ai['waiting']} recipes waiting).")
+        elif ai["stage"] == "on":
             lines.append("AI: answering." if ai["answering"] else
                          f"AI: not answering since {ai['downSince']} ({ai['waiting']} recipes waiting).")
         elif ai["stage"] != "off":

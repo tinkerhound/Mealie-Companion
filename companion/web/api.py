@@ -1,7 +1,8 @@
 """``/api/v1/``: what an access key can open. For home dashboards, Home Assistant and scripts.
 
 Looking is for every key. Starting something needs the switch for it on that key (``access_keys.TASKS``). There
-is no address here to approve, reject, undo, restore or change a setting, so no key can do that. A sign-in on the
+is no address here to approve, reject, undo, restore or change a setting, so no key can do that. A key can say that
+the AI is paused or back (``ai_pause.py``): fixed words, and a note that is only shown. A sign-in on the
 web page does not count here, and a key counts nowhere else: ``app.look_at_the_request`` sends every request to one
 of the two checks, never to both.
 
@@ -24,8 +25,8 @@ from urllib.parse import urlsplit
 
 from flask import Flask, g, jsonify, request
 
-from .. import __version__, actor, commands
-from ..access_keys import ASK_PER_DAY, CHECK, PREFIX, SUGGEST, TASKS, TEST, AccessKey, KeyProblem, KeysDamaged
+from .. import __version__, actor, ai_pause, commands
+from ..access_keys import ASK_PER_DAY, CHECK, PAUSE, PREFIX, SUGGEST, TASKS, TEST, AccessKey, KeyProblem, KeysDamaged
 from ..config import Config
 from ..health import ADDRESS, HARD, TOKEN, UNREACHABLE, evaluate, read_status
 from ..history import ACCESS_KEYS, ADMIN, ActivityLog, describe_event, latest_changes, note_change
@@ -191,11 +192,12 @@ def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
     waits = home._safe("the waiting list", lambda: [i.kind for i in list_waiting(site.data_dir)], None)
     today = site.today_start()
     changed = home._safe("the history", lambda: home._done_today(latest_changes(site.data_dir, 1, since=today), today), None)
-    ai = s.get("ai") or {}
+    ai, paused = s.get("ai") or {}, None
     if not config.ai_on:
         ai_word = "off"
     elif ai.get("stage") == "on":
-        ai_word = "ready" if ai.get("answering") else "not_answering"
+        paused = ai_pause.current(site.data_dir, site.now())
+        ai_word = "paused" if paused else "ready" if ai.get("answering") else "not_answering"
     else:
         ai_word = "paused" if str(ai.get("stage")).startswith("paused") else "not_used"
     return {
@@ -215,6 +217,9 @@ def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
                   "connected" if s.get("lastGoodCycle") else "unknown",
         "mealie_version": s.get("mealieVersion"),
         "ai": ai_word,
+        "ai_paused_reason": paused.reason or None if paused else None,  # these three only when a program said so
+        "ai_paused_text": paused.why or None if paused else None,
+        "ai_paused_until": _time(paused.until) if paused else None,
         "dry_run": config.dry_run,
         "writing_stopped": bool(s.get("writesStopped")),
         "job_running": busy,
@@ -268,6 +273,7 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
     """Puts the addresses in the app. Returns the check for each request to them."""
     jobs = KeyJobs(site.now)
     last_check = [float("-inf")]
+    last_back = [float("-inf")]
     check_lock = threading.Lock()
 
     def check_key():
@@ -364,6 +370,9 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
     def need_ai() -> None:
         if not g.config.ai_on:
             raise ApiError(409, "ai_off", "This needs the AI, and that is off in Companion.")
+        paused = ai_pause.current(site.data_dir, site.now())
+        if paused:
+            raise ApiError(409, "ai_paused", "This needs the AI, and a program said that it is paused. Try again later.", wait=60)
 
     def start(task: str, kind: str, about: dict[str, Any], recipes: int, note: str, work: Callable[[KeyJob], None]):
         key = allowed(task)
@@ -408,8 +417,9 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
         asked = key.asked if key.day == site.now().date().isoformat() else 0
         return jsonify(name=key.name, version=__version__, may_start=list(key.can), recipes_left_today=max(0, ASK_PER_DAY - asked),
                        look=["/api/v1/status", "/api/v1/settings", "/api/v1/waiting", "/api/v1/history", "/api/v1/jobs"],
+                       ai_pause_reasons=ai_pause.REASONS,
                        start={"/api/v1/check": CHECK in key.can, "/api/v1/suggest": SUGGEST in key.can,
-                              "/api/v1/tests": TEST in key.can})
+                              "/api/v1/tests": TEST in key.can, "/api/v1/ai": PAUSE in key.can})
 
     @app.get("/api/v1/status")
     def api_status():
@@ -463,6 +473,40 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
         log.info("The access key %s asked for a check now", g.key.name)
         return jsonify(asked=True, last_check=before.get("at"),
                        message="The check starts in a moment. It is done when last_check in /api/v1/status changes."), 202
+
+    @app.post("/api/v1/ai")
+    def api_ai():
+        """A program of the owner's own says that the AI is paused, or back."""
+        allowed(PAUSE)
+        data = body(state=True, reason=False, note=False, minutes=False)
+        state = one_of(data, "state", (ai_pause.PAUSED, ai_pause.BACK))
+        reason = one_of(data, "reason", tuple(ai_pause.REASONS)) if data.get("reason") else ""
+        note, minutes = data.get("note") or "", data.get("minutes", ai_pause.MINUTES)
+        if not isinstance(note, str) or PREFIX in note:
+            raise ApiError(400, "bad_request", "note must be a few words, never a key.")
+        if type(minutes) is not int or not 1 <= minutes <= ai_pause.MAX_MINUTES:  # True is not a number here
+            raise ApiError(400, "bad_request", f"minutes must be a whole number from 1 to {ai_pause.MAX_MINUTES}.")
+        now = site.now()
+        try:
+            if state == ai_pause.PAUSED:
+                pause, new = ai_pause.start(site.data_dir, reason, note, minutes, now)
+                if new:
+                    log.info("The access key %s said that the AI is paused", g.key.name)
+                return jsonify(state=state, reason=pause.reason or None, text=pause.why or None, until=_time(pause.until),
+                               message="The pause ends by itself at that time. Say paused again before then to go on.")
+            if ai_pause.end(site.data_dir, now):
+                log.info("The access key %s said that the AI is back", g.key.name)
+        except (Busy, OSError) as exc:
+            log.error("What a program said about the AI was not saved: %s", type(exc).__name__)
+            raise ApiError(503, "not_now", "Companion can't write to its data folder right now. Nothing was changed.", wait=60) from None
+        with check_lock:  # a program that keeps saying it must not keep the service busy
+            soon = site.clock() - last_back[0] >= CHECK_EVERY
+            if soon:
+                last_back[0] = site.clock()
+        if soon:
+            site.check_now.set()
+        return jsonify(state=state, reason=None, text=None, until=None, message="Companion tries the AI at its next check"
+                                                                   f"{', which starts in a moment' if soon else ''}.")
 
     @app.post("/api/v1/suggest")
     def api_suggest():

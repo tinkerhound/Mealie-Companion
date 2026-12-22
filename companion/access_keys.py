@@ -37,7 +37,7 @@ ASK_PER_DAY = 100  # recipes one key may have the AI or the parser look at in a 
 REMEMBER_USE = timedelta(hours=1)  # a dashboard asks every minute; don't write that often
 PER_MINUTE = 120  # requests of one key
 
-CHECK, SUGGEST, TEST = "check", "suggest", "test"
+CHECK, SUGGEST, TEST, PAUSE = "check", "suggest", "test", "pause"
 # What a key may start: (name, help). Looking needs no switch.
 TASKS = {
     CHECK: ("Check for recipes now", "Start the normal check right away instead of waiting for the next one. Companion "
@@ -46,6 +46,10 @@ TASKS = {
                                      "Waiting, as always. Uses your AI."),
     TEST: ("Run tests", "Try the clean-up, the tags or the parser on recipes and read the report. Saves nothing and "
                         "changes nothing. Uses your AI."),
+    PAUSE: ("Say that the AI is paused", "For a program of your own that knows when the AI can't be used, for example because "
+                                         "it is overloaded or its computer is needed for something else. It says when the AI "
+                                         "is paused and when it is back. In between, Companion does not ask the AI by itself "
+                                         "and sends no alerts about it."),
 }
 
 
@@ -230,7 +234,7 @@ class AccessKeys:
 
 def describe(key: AccessKey) -> str:
     """What it may do, in words, for the history."""
-    words = ["look", *(TASKS[t][0].lower() for t in key.can)]
+    words = ["look", *(TASKS[t][0][0].lower() + TASKS[t][0][1:] for t in key.can)]
     return ", ".join(words) + ("; also from outside your home" if key.outside else "; only at home")
 
 

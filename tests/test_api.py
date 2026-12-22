@@ -5,10 +5,11 @@ import re
 import threading
 import time
 import unittest
+from datetime import timedelta
 from unittest import mock
 
-from companion import tagsettings as ts
-from companion.access_keys import ASK_PER_DAY, CHECK, PER_MINUTE, PREFIX, SUGGEST, TASKS, TEST
+from companion import ai_pause, tagsettings as ts
+from companion.access_keys import ASK_PER_DAY, CHECK, PAUSE, PER_MINUTE, PREFIX, SUGGEST, TASKS, TEST
 from companion.ai import AiClient
 from companion.cleanup_feature import SuggestionStore, suggest
 from companion.config import load_saved, save_changes
@@ -29,7 +30,7 @@ GOOD = {"steps": [{"text": "Grease the pan.", "from": [3]}, {"text": "Mix the bu
                   {"text": "Add the flour. Bake at 350°F for 12 minutes.", "from": [2]}], "additions": []}
 LOOK = ["/api/v1/", "/api/v1/status", "/api/v1/settings", "/api/v1/waiting", "/api/v1/history", "/api/v1/jobs"]
 START = {CHECK: ("/api/v1/check", None), SUGGEST: ("/api/v1/suggest", {"recipe": "cake", "what": "steps"}),
-         TEST: ("/api/v1/tests", {"kind": "parse", "recipes": ["cake"]})}
+         TEST: ("/api/v1/tests", {"kind": "parse", "recipes": ["cake"]}), PAUSE: ("/api/v1/ai", {"state": "back"})}
 
 
 class ApiTest(WebTest):
@@ -353,6 +354,49 @@ class StartTests(ApiTest):
         self.clock.now += CHECK_EVERY
         self.assertEqual(ask("/api/v1/check", post=True).status_code, 202)
         self.assertEqual(ask("/api/v1/check").status_code, 405)  # a link or a picture can't start it
+
+    def test_pause_and_back(self):
+        ask = self.start(PAUSE)
+        write_json(self.data / "status.json", {"lastGoodCycle": iso(NOW), "lastCycle": {"at": iso(NOW)}, "staleSeconds": 1800,
+                                               "ai": {"stage": "on", "answering": False}, "problems": []})
+        self.assertEqual(ask("/api/v1/status").json["ai"], "not_answering")
+        r = ask("/api/v1/ai", {"state": "paused", "reason": "updating", "note": " To <b>v2</b>\nand\u202e on "})
+        self.assertEqual((r.status_code, r.json["state"], r.json["reason"], r.json["text"], r.json["until"]),
+                         (200, "paused", "updating", "it is being updated (“To <b>v2</b> and on”)", iso(NOW + timedelta(minutes=15))))
+        s = ask("/api/v1/status").json
+        self.assertEqual((s["ai"], s["ai_paused_reason"], s["ai_paused_text"], s["ai_paused_until"], s["state"], s["problem"]),
+                         ("paused", "updating", "it is being updated (“To <b>v2</b> and on”)", iso(NOW + timedelta(minutes=15)), "ok", ""))
+        self.assertFalse(self.page.check_now.is_set())
+        self.assertEqual(ask("/api/v1/ai", {"state": "paused", "minutes": 60}).json["until"], iso(NOW + timedelta(minutes=60)))
+        self.assertEqual(ask("/api/v1/ai", {"state": "back"}).status_code, 200)
+        self.assertTrue(self.page.check_now.is_set())  # the service tries the AI now
+        s = ask("/api/v1/status").json
+        self.assertEqual((s["ai"], s["ai_paused_reason"], s["ai_paused_text"], s["ai_paused_until"]), ("not_answering", None, None, None))
+        self.page.check_now.clear()
+        self.assertEqual(ask("/api/v1/ai", {"state": "back"}).status_code, 200)  # again: fine, but no storm of checks
+        self.assertFalse(self.page.check_now.is_set())
+        self.assertEqual((self.fake.requests, self.ai.requests), ([], []))  # the web side asks nobody
+
+    def test_pause_mistakes_change_nothing(self):
+        ask = self.start(PAUSE)
+        for body in ({}, [], {"state": "sleeping"}, {"state": ["paused"]}, {"state": "paused", "minutes": 0},
+                     {"state": "paused", "minutes": 1441}, {"state": "paused", "minutes": True}, {"state": "paused", "minutes": "15"},
+                     {"state": "paused", "minutes": 1.5}, {"state": "paused", "reason": ["overloaded"]}, {"state": "paused", "reason": "my own words"},
+                     {"state": "paused", "note": ["x"]}, {"state": "paused", "note": {"a": 1}},
+                     {"state": "paused", "do": "approve"}, {"state": "paused", "note": f"{PREFIX}abc"}):
+            r = ask("/api/v1/ai", body)
+            self.assertEqual((r.status_code, r.json["error"]), (400, "bad_request"), body)
+        self.assertFalse((self.data / ai_pause.PAUSE_FILE).exists())
+        with mock.patch("companion.ai_pause.write_json", side_effect=OSError):
+            self.assertEqual(ask("/api/v1/ai", {"state": "paused"}).json["error"], "not_now")
+
+    def test_other_keys_do_not_use_a_paused_ai(self):
+        ask = self.start(SUGGEST, TEST, PAUSE)
+        ask("/api/v1/ai", {"state": "paused"})
+        for path, body in (("suggest", {"recipe": "cake", "what": "steps"}), ("tests", {"kind": "tags", "recipes": ["cake"]})):
+            self.assertEqual(ask(f"/api/v1/{path}", body).json["error"], "ai_paused")
+        self.assertEqual(self.ai.requests, [])
+        self.assertEqual(self.done(ask("/api/v1/tests", {"kind": "parse", "recipes": ["cake"]}))["state"], "done")  # needs no AI
 
     def test_suggest_waits_for_an_ok(self):
         ask = self.start(SUGGEST)

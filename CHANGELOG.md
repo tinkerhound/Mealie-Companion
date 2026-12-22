@@ -17,6 +17,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - Home shows recipes that were skipped, and recipes the AI gave no usable answer for, each with the reason.
 - A warning when `CREATE_FOODS` is on but Companion's user may not add foods in Mealie.
 - README: how to set up a PC that runs the AI (sleep, Wake-on-LAN, a fixed address).
+- **A program of your own can say that the AI is paused** (`POST /api/v1/ai`), with a reason such as overloaded, being
+  updated or its computer being used for something else, and a note in its own words. Home shows it calmly, and no alerts are sent. The pause ends by itself unless it is renewed, and "back" makes
+  Companion try the AI at once. Needs an access key with "Say that the AI is paused" on. The README says how.
 ### Changed (easier to use)
 - **The top box on Home says what the color means.** Green is "All good". Orange is something for you: "Needs your OK" or
   "Needs a look". Red is something that does not work, and it says what, such as "The AI is not answering".

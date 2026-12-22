@@ -217,6 +217,7 @@ Send it in a header, never in the address: `Authorization: Bearer mck_...`
 |---|---|---|
 | Check for recipes now | `POST /api/v1/check` | The normal check, without waiting for `POLL_SECONDS`. It does what Companion does by itself, so it can change recipes |
 | Ask for suggestions | `POST /api/v1/suggest` with `{"recipe": "tomato-soup", "what": "steps"}` (or `tags`) | The AI makes a suggestion, which waits for your OK |
+| Say that the AI is paused | `POST /api/v1/ai` with `{"state": "paused"}` or `{"state": "back"}` | See [A program that pauses the AI](#a-program-that-pauses-the-ai) |
 | Run tests | `POST /api/v1/tests` with `{"kind": "cleanup", "recipes": ["tomato-soup"]}` (or `tags`, `parse`; at most 10 recipes) | The same as the `eval` commands: a report, nothing is saved or changed. `level` (cleanup) and `parser` (parse) try another setting |
 | Also from outside your home | | Otherwise a key only works on your home network. From outside only with https, through your reverse proxy |
 
@@ -316,6 +317,54 @@ Companion can only use the AI while that computer is awake and answers. Home say
 - **Let the AI listen on the network.** Ollama answers only its own computer until you set `OLLAMA_HOST=0.0.0.0` there. It
   has no password, so only do this on a home network you trust, and never open its port to the internet.
 - **Start the AI program when the computer starts**, so it is back after an update or a power cut.
+
+### A program that pauses the AI
+Do you have a program or script that knows when the AI can't be used? Then it can tell Companion, whatever the reason and
+whatever AI you use. Home then says calmly that the AI is paused, and why, instead of "The AI is not answering".
+
+You need an access key with **Say that the AI is paused** on (Settings, Access keys, Advanced options). Make one just
+for this. The key goes in a file that only you can read, as in the example for `curl` above.
+```bash
+curl -H @companion-key.txt --json '{"state": "paused", "reason": "overloaded"}' http://<your server>:9926/api/v1/ai
+curl -H @companion-key.txt --json '{"state": "paused", "note": "Making a backup"}' http://<your server>:9926/api/v1/ai
+curl -H @companion-key.txt --json '{"state": "back"}' http://<your server>:9926/api/v1/ai
+```
+
+| Send | What it is |
+|---|---|
+| `state` | `paused` or `back`, nothing else |
+| `reason` | Optional, one from the list below |
+| `note` | Optional, a reason in your own words. Alone, or with a `reason` from the list to say more. At most 80 characters, longer is cut |
+| `minutes` | Optional. How long the pause lasts, 1 to 1440 (default 15) |
+
+| `reason` | Home says "The AI is paused: ..." |
+|---|---|
+| `in_use` | its computer is being used for something else |
+| `overloaded` | it has too much to do |
+| `low_memory` | there is not enough free memory for it |
+| `too_hot` | its computer is too hot |
+| `starting` | it is starting up |
+| `updating` | it is being updated |
+| `maintenance` | someone is working on it |
+| `asleep` | its computer is asleep or off |
+| `no_connection` | there is no connection to it |
+| `schedule` | it is not used at this time of day |
+| `save_energy` | to save energy |
+| `limit` | its limit is used up for now |
+| `by_hand` | someone paused it |
+
+- Everyone who can open Companion sees the reason and the note on Home. They are only shown: they never change what
+  Companion does.
+- **A pause ends by itself**, so a program that crashed can't leave the AI paused for long. Send `paused` again before that
+  to go on, for example every 5 minutes. A long pause that is stuck ends when you delete `ai_pause.json` in the data folder.
+- **During a pause** Companion does not ask the AI by itself, other access keys can't use it, and no alerts about it are
+  sent. Buttons you press yourself on the page still ask it. Ingredients are still read, and `AI_UNAVAILABLE` and
+  `AI_WAIT_HOURS` count as always.
+- **After `back`**, or when the pause ends, Companion tries the AI at once. If it doesn't answer, Home says so.
+- With more than one program, the last one to say something counts.
+- `GET /api/v1/status` shows `ai` as `paused`, with `ai_paused_reason`, `ai_paused_text` (in words) and `ai_paused_until`.
+  `GET /api/v1/` lists the reasons.
+- Companion does not come with such a program. Without one nothing changes.
 
 ### Step clean-up (beta, AI on)
 The AI **suggests** clearer, better-ordered steps; nothing changes until you apply it.

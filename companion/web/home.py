@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
+from .. import ai_pause
 from ..config import Config
 from ..health import (ADDRESS, HARD, SOFT, TOKEN, UNREACHABLE, evaluate, parse_time, read_status)
 from ..history import ActivityLog, Change, latest_changes, when
@@ -21,6 +22,7 @@ log = get_logger("web")
 
 SHOWN_CHANGES = 5
 SHOWN_SKIPPED = 10
+PAUSED = "Paused"  # by a program of the owner's own
 
 
 def ago(then: datetime | None, now: datetime) -> str:
@@ -73,9 +75,11 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
     changes = _safe("the history", lambda: latest_changes(data_dir, SHOWN_CHANGES, since=today), [])
     events = _safe("the activity log", lambda: ActivityLog(data_dir).recent(
         limit=SHOWN_CHANGES, want=sees), [])
+    paused = ai_pause.current(data_dir, now)
+    ai_card = _ai_card(status, config, paused)
     return {
         "head": _head(status, problems, _done_today(changes, today), now, len(waiting or ()), len(skipped),
-                      ai_down=_ai_card(status, config)["tone"] == "bad"),
+                      ai_down=ai_card["tone"] == "bad", paused=paused if ai_card["word"] == PAUSED else None),
         "skipped": [{"name": s["name"], "reason": s["reason"], "at": day_and_time(s["at"], now, tz)}
                     for s in skipped[:SHOWN_SKIPPED]],
         "ai_failed": [{"name": s["name"], "reason": s["reason"], "slug": s["slug"], "at": day_and_time(s["at"], now, tz)}
@@ -87,7 +91,7 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
         "connect": TOKEN in codes,
         "dry_run": config.dry_run,
         "preview": preview_page.safe_summary(data_dir) if config.dry_run else None,
-        "cards": [_mealie_card(status, codes), _ai_card(status, config),
+        "cards": [_mealie_card(status, codes), ai_card,
                   {"title": "Notifications", "slug": "notifications", "word": "On" if config.notify_url else "Off",
                    "tone": "ok" if config.notify_url else "", "note": ""}],
         "waiting": None if waiting is None else {
@@ -112,7 +116,7 @@ def needs_ok(n: int) -> str:
 
 
 def _head(status: dict | None, problems: list[dict], done: int, now: datetime, waiting: int,
-          skipped: int = 0, ai_down: bool = False) -> dict:
+          skipped: int = 0, ai_down: bool = False, paused: ai_pause.Pause | None = None) -> dict:
     """The top box. Green: all good. Orange: something for you to look at. Red: something does not work."""
     if status is None:
         return {"title": "Starting", "text": "The first check is not finished yet. Reload this page in a minute.",
@@ -129,6 +133,8 @@ def _head(status: dict | None, problems: list[dict], done: int, now: datetime, w
         text += f" {needs_ok(waiting)}."
     if skipped:
         text += f" {skipped} recipe{'s were' if skipped != 1 else ' was'} skipped."
+    if paused:  # nothing is wrong, so no color of its own
+        text += f" The AI is paused{f': {paused.why}' if paused.why else ''}. Recipes that need it wait until it is back."
     said = {p.get("message") for p in problems}
     more = [r for r in reasons if r not in said]  # for example: no check for an hour
     if not healthy or any(p.get("level") in (HARD, SOFT) for p in problems):
@@ -159,11 +165,13 @@ def _mealie_card(status: dict | None, codes: set) -> dict:
     return {"title": "Mealie", "slug": "mealie", "word": word, "tone": tone, "note": version}
 
 
-def _ai_card(status: dict | None, config: Config) -> dict:
+def _ai_card(status: dict | None, config: Config, paused: ai_pause.Pause | None = None) -> dict:
     ai = (status or {}).get("ai") or {}
     stage = str(ai.get("stage") or "off")
     if not config.ai_on:
         word, tone = "Off", ""
+    elif stage == "on" and paused:
+        word, tone = PAUSED, ""
     elif stage == "on":
         if not ai.get("answering"):
             word, tone = "Not answering", "bad"
