@@ -8,6 +8,8 @@ strict and dumb: they don't trust the model's own list of what it changed.
   compared by value, so "1/2", "½" and "0.5" are the same. Number words ("ten") count too.
 - No temperature and no time from the original steps is lost or changed.
 - Every ingredient that the original steps mention is still mentioned.
+- No "not", "never", "without" ... is lost: "Do not stir" may not become "Stir".
+- The times and the temperatures of an original step stay in their order.
 - No food-safety claim ("safe to eat", "kills bacteria") that the original didn't make.
 - No web address that the original didn't have (a sign the model followed recipe text).
 - Vague amounts ("a few handfuls", "a pinch", "to taste"), approximate amounts ("about 2
@@ -103,6 +105,8 @@ _APPROX_RE = re.compile(rf"\b(?:about|approximately|approx\.?|roughly|around|~)\
 # Optional wording: the new text must keep at least as many.
 _OPTIONAL_RE = re.compile(r"\b(?:may|might|optional(?:ly)?|if (?:desired|you (?:like|wish|want|prefer))|"
                           r"have the option|to your liking|if needed|as needed)\b", re.I)
+# "Do not stir": the new text must keep at least as many.
+_NOT_RE = re.compile(r"\b(?:not|cannot|never|without|avoid(?:ing)?|nor|neither|no|rather than|instead of|\w+n't)\b", re.I)
 _URL_RE = re.compile(r"(https?://|www\.)\S+", re.I)
 _WORD_RE = re.compile(r"[a-z]+(?:'[a-z]+)?")
 
@@ -372,15 +376,92 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
     if new_opt < old_opt:
         p.append(f"optional wording dropped: the original has {old_opt} (may, if desired, optional...), "
                  f"the suggestion {new_opt}")
+    old_not, new_not = (len(_NOT_RE.findall(t.replace("’", "'"))) for t in (old_all, new_all))
+    if new_not < old_not:
+        p.append(f"a \"not\" was dropped: the original has {old_not} (not, never, without...), the suggestion {new_not}")
+    p += _changed_places(old_texts, new)
     if _URL_RE.search(new_all) and not _URL_RE.search(old_all):
         p.append("the suggestion contains a web address")
 
-    r.warnings = _added_amounts(original_steps, new, foods)
+    r.warnings = (_added_amounts(original_steps, new, foods) + _moved_facts(old_texts, new)
+                  + _other_partners(old_all, new_all, foods or _food_guesses(ingredients)))
+    if new_not > old_not:
+        r.warnings.append("a \"not\", \"never\" or \"without\" was added: check that it says the same")
     r.new_words = sorted(w for w in _words(new_all) - _words(source_all) if w not in FILLER)
     r.unchanged = [t for t in new_texts] == [t.strip() for t in old_texts]
     if not p:
         r.steps = [_build_step(original_steps, s.get("from") or [], text) for s, text in zip(new, new_texts)]
     return r
+
+
+def _in_order(found: re.Pattern, text: str, key) -> list[tuple]:
+    return list(dict.fromkeys(key(m) for m in found.finditer(_clean(text))))
+
+
+def _times_in_order(text: str) -> list[tuple]:
+    return _in_order(_TIME_RE, text, lambda m: (_range_key(m.group(1)), TIME_UNITS[m.group(2).lower()]))
+
+
+def _temps_in_order(text: str) -> list[tuple]:
+    return _in_order(_TEMP_STRICT, text, lambda m: _range_key(m.group(1)))
+
+
+def _sources(s: dict, n_old: int) -> list[int]:
+    return [k - 1 for k in dict.fromkeys(s.get("from") or []) if isinstance(k, int) and 1 <= k <= n_old]
+
+
+def _changed_places(old_texts: list[str], new: list[dict]) -> list[str]:
+    """"350F for 10 minutes, then 425F for 20" may not become "425F for 10, then 350F for 20"."""
+    out = []
+    for what, read in (("times", _times_in_order), ("temperatures", _temps_in_order)):
+        for j, old in enumerate(old_texts):
+            had = read(old)
+            now = read("\n".join(s.get("text") or "" for s in new if j in _sources(s, len(old_texts))))
+            if [f for f in now if f in had] != [f for f in had if f in now]:
+                out.append(f"the {what} of original step {j + 1} changed places")
+    return out
+
+
+def _moved_facts(old_texts: list[str], new: list[dict]) -> list[str]:
+    """A time or temperature that a new step has, but none of the steps it comes from."""
+    out = []
+    for i, s in enumerate(new, 1):
+        source = "\n".join(old_texts[k] for k in _sources(s, len(old_texts)))
+        for t in _times_in_order(s.get("text") or ""):
+            if t not in _times_in_order(source):
+                out.append(f"step {i}: the time {_show_key(t)} comes from another step")
+        for t in _temps_in_order(s.get("text") or ""):
+            if t not in _temps_in_order(source):
+                out.append(f"step {i}: the temperature {_show_key((t, ''))} comes from another step")
+    return out
+
+
+def _food_guesses(ingredients: list[dict]) -> list[str]:
+    """For lines that are still text: "2 cups brown sugar, packed" -> "sugar"."""
+    out = []
+    for ing in ingredients or []:
+        words = _WORD_RE.findall(re.split(r"[,(]", _clean(ing.get("note") or "").lower())[0])
+        if words and words[-1] not in FILLER and words[-1] not in MEASURE_UNITS:
+            out.append(words[-1])
+    return out
+
+
+def _partners(text: str, foods: list[str]) -> dict[str, set[str]]:
+    """Food -> the foods named in the same sentence."""
+    out: dict[str, set[str]] = {}
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n", text):
+        here = {f for f in foods if _mentions(sentence, f)}
+        for f in here:
+            out.setdefault(f, set()).update(here - {f})
+    return out
+
+
+def _other_partners(old: str, new: str, foods: list[str]) -> list[str]:
+    """"Add the salt to the water" may not quietly become "Add the salt to the eggs"."""
+    foods = sorted({f.strip().lower() for f in foods if f.strip()})
+    before, after = _partners(old, foods), _partners(new, foods)
+    return [f"{f} was with {', '.join(sorted(before[f]))}, and is now with {', '.join(sorted(after[f]))}"
+            for f in foods if before.get(f) and after.get(f) and not before[f] & after[f]]
 
 
 def _step_amounts(text: str) -> dict[tuple, str]:

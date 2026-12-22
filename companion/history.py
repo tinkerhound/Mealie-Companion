@@ -138,6 +138,7 @@ class Change:
     removed: tuple[str, ...] = ()
     by: str = ""  # service, command or web; "" for changes from before this was stored
     who: str = ""  # the person on the web page
+    look: tuple[str, ...] = ()  # the lines the review tag is about, each with the reason
 
     def to_data(self) -> dict:
         return dict(self.__dict__)
@@ -180,7 +181,8 @@ def _change(path: Path, snap: dict, undo_next: bool = False) -> Change:
                   slug=snap.get("slug", ""), name=snap.get("name") or "", feature=snap.get("feature", ""),
                   status=snap.get("status", ""), undo_next=undo_next, detail=detail,
                   undoes=_feature_of(snap.get("undoes") or ""), added=added, removed=removed,
-                  by=str(snap.get("by") or ""), who=str(snap.get("who") or ""))
+                  by=str(snap.get("by") or ""), who=str(snap.get("who") or ""),
+                  look=tuple(f"{x.get('text')} ({x.get('reason')})" for x in snap.get("needsLook") or []))
 
 
 def latest_changes(data_dir: Path, limit: int, *, since: datetime | None = None) -> list[Change]:
@@ -228,10 +230,16 @@ def browse(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "",
 
 def undoable(data_dir: Path, recipe_id: str) -> set[str]:
     """Ids of the changes to a recipe that can have an Undo button now: the newest written one, and
-    newer ones whose result is unknown (undo asks Mealie whether those arrived)."""
+    newer ones whose result is unknown (undo asks Mealie whether those arrived). Also an undo that can
+    be taken back."""
+    from .writer import undo_to_take_back  # it imports the store too
     out: set[str] = set()
     try:
-        for path, snap in reversed(SnapshotStore(data_dir).history(recipe_id)):
+        history = SnapshotStore(data_dir).history(recipe_id)
+        last_undo = undo_to_take_back(history)
+        if last_undo:
+            out.add(f"{recipe_id}/{last_undo[0].name}")
+        for path, snap in reversed(history):
             if snap.get("feature") == "undo":
                 continue
             if trimmed(snap):
@@ -289,7 +297,8 @@ def describe_change(c: Change) -> str:
     """One line. Ends with the undo command when that would take back exactly this change."""
     what = FEATURE_WORDS.get(c.feature, c.feature)
     if c.feature == "undo":
-        what = f"undo of: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undo"
+        what = ("undo taken back" if c.undoes == "undo" else
+                f"undo of: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undo")
     line = f"{c.name or c.slug}: {what}"
     if c.detail:
         line += f" ({c.detail})"

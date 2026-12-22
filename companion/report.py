@@ -43,6 +43,8 @@ def outcome_lines(outcome: ParseOutcome, *, dry_run: bool) -> list[str]:
         out.append("  (no ingredient lines)")
     if outcome.created_foods:
         out.append(f"  New foods {would}created: {', '.join(outcome.created_foods)}")
+    if outcome.failed_foods:
+        out.append(f"  Foods Mealie did not take (their names stay in the note): {', '.join(outcome.failed_foods)}")
     if outcome.review:
         out.append(f"  Review tag {would}added ({review_reason(outcome)})")
     return out
@@ -55,6 +57,8 @@ def review_reason(outcome: ParseOutcome) -> str:
         reasons.append("some lines stay as text")
     if any(d.status == ACCEPTED and d.review for d in outcome.decisions):
         reasons.append("an amount was chosen from a range")
+    if outcome.failed_foods:
+        reasons.append("a new food could not be added")
     return "; ".join(reasons) or "see lines above"
 
 

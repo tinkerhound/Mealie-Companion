@@ -214,17 +214,23 @@ def make_suggestion(ai: AiClient, recipe: dict, *, level: str = "normal",
         raise CleanupRefused(f"{recipe.get('name')!r} has no steps to clean up")
     reply = ai.ask(TASKS[level], request_data(recipe), SUGGESTION_SCHEMA, schema_name="recipe_steps",
                    max_tokens=MAX_REPLY_TOKENS)
-    check = check_suggestion(steps, recipe.get("recipeIngredient") or [], reply.data, level=level)
+    return _checked(recipe, reply.data, reply.model, level, now().isoformat())
+
+
+def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str) -> Suggestion:
+    """The suggestion for this version of the recipe. Raises SuggestionRejected or NoChange."""
+    steps = recipe.get("recipeInstructions") or []
+    check = check_suggestion(steps, recipe.get("recipeIngredient") or [], reply, level=level)
     data = {
         "recipeId": recipe["id"],
         "slug": recipe["slug"],
         "name": recipe.get("name"),
         "basedOnUpdatedAt": recipe["updatedAt"],
-        "createdAt": now().isoformat(),
-        "model": reply.model,
+        "createdAt": created_at,
+        "model": model,
         "level": level,
         "oldSteps": [{"title": s.get("title") or "", "text": s.get("text") or ""} for s in steps],
-        "reply": reply.data,
+        "reply": reply,
         "problems": check.problems,
         "newSteps": [_without_id(s) for s in check.steps],
         "additions": check.additions,
@@ -257,6 +263,45 @@ def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *, level: 
     log.info("Suggestion saved for %r (%d steps -> %d)", recipe.get("name"), len(s.data["oldSteps"]),
              len(s.data["newSteps"]))
     return s
+
+
+def follow_recipe(suggestions: SuggestionStore, recipe: dict, *, now: Callable[[], datetime] = utc_now) -> dict | None:
+    """The waiting suggestion, made to fit the recipe as it is now, or None if there is none (any more).
+
+    If only something else changed (the ingredients were parsed), the same answer of the AI goes
+    through all the checks again, now with the ingredients Mealie knows. If the steps are different
+    or a check fails, the suggestion goes away, so that the AI can look again.
+    """
+    saved = suggestions.get(recipe["id"])
+    if not saved or saved.get("basedOnUpdatedAt") == recipe["updatedAt"]:
+        return saved
+    try:
+        texts = [s.get("text") or "" for s in recipe.get("recipeInstructions") or []]
+        if texts != [s["text"] for s in saved["oldSteps"]]:
+            raise SuggestionRejected("the steps were edited", [])
+        new = _checked(recipe, saved["reply"], saved.get("model") or "", saved.get("level") or "normal",
+                       saved.get("createdAt") or now().isoformat())
+    except (SuggestionRejected, NoChange, KeyError, TypeError) as exc:
+        log.info("The suggestion for %r does not fit the recipe any more (%s)", recipe.get("name"), exc)
+        suggestions.log(saved, "outdated", now())
+        suggestions.remove(recipe["id"])
+        return None
+    suggestions.save(new.data)
+    return new.data
+
+
+def suggestions_after_parse(data_dir: Path, before: dict, after: dict, *,
+                            now: Callable[[], datetime] = utc_now) -> None:
+    """Companion parsed the ingredients: what the AI suggested before that still counts, if it fits."""
+    from .tagging import TagSuggestionStore  # it imports this file
+    try:
+        suggestions = SuggestionStore(data_dir)
+        saved = suggestions.get(after["id"])
+        if saved and saved.get("basedOnUpdatedAt") == before["updatedAt"]:
+            follow_recipe(suggestions, after, now=now)
+        TagSuggestionStore(data_dir).moved(before, after)
+    except (OSError, ValueError) as exc:  # never a reason to call the parse a failure
+        log.warning("Could not look at the suggestions for %r (%s)", after.get("name"), exc)
 
 
 def nothing_to_check(saved: dict) -> bool:

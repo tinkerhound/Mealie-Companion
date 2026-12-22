@@ -1,11 +1,28 @@
+# Fixed versions, the ones the tests ran with, so every build is the same. Raise them on purpose:
+# change the numbers, run the tests, build. Nothing here needs AVX2 or other newer CPU features.
+
 # Only for NOTIFY_URL schemes other than ntfy:// and http(s):// (Discord, email, Telegram ...).
-# Pure Python; nothing here needs AVX2 or other newer CPU features.
-# Pin the exact version after the first image build (pip freeze), see STATUS.md.
-apprise>=1.6,<2
-# Time zones for NOTIFY_SUMMARY_TIME (the slim image may not include them). Pure Python.
-tzdata>=2024.1
-# tags.yml (AI tags settings). Pure Python fallback; apprise already pulls it in.
-PyYAML>=6,<7
-# The web page: pages and the server for them. Pure Python (MarkupSafe has a Python fallback).
-Flask>=3.1,<4
-waitress>=3.0.1,<4
+apprise==1.13.1
+# Time zones for NOTIFY_SUMMARY_TIME (the slim image may not include them).
+tzdata==2026.6
+# tags.yml (AI tags settings). apprise needs it too.
+PyYAML==6.0.5
+# The web page: pages and the server for them.
+Flask==3.1.3
+waitress==3.0.2
+
+# What those need.
+blinker==1.9.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+click==8.5.1
+idna==3.22
+itsdangerous==2.2.0
+Jinja2==3.1.6
+Markdown==3.11.4
+MarkupSafe==3.0.4
+oauthlib==4.0.1
+requests==2.34.2
+requests-oauthlib==2.0.0
+urllib3==2.8.1
+Werkzeug==3.1.9

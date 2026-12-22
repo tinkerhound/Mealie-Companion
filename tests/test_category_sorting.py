@@ -179,7 +179,7 @@ class SortCommandWithCategories(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.data = Path(tmp.name)
-        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DATA_DIR": str(self.data),
+        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DRY_RUN": "false", "DATA_DIR": str(self.data),
                     "LOG_LEVEL": "WARNING", "AI_BASE_URL": self.ai.url, "AI_MODEL": "fake-model"}
         self.fake.add_tag("Easy")
         for name in ("Drink", "Beverages", "Cocktail"):

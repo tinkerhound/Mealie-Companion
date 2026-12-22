@@ -1,6 +1,7 @@
 # Mealie Companion
 # Builds on any x86-64 or ARM machine; no library needs AVX2 or newer CPU features.
-FROM python:3.12-slim
+# A fixed version, so a build today is the same as one next month. Raise it now and then for security fixes.
+FROM python:3.12.16-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

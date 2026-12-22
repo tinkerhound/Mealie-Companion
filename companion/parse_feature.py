@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Callable
 
 from .catalog import Catalog
-from .httpclient import HttpError
+from .httpclient import FORBIDDEN, HttpError
 from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingredients, decide_lines,
                     needs_review, select_lines)
 from .log import get_logger
@@ -42,7 +42,9 @@ class ParseOutcome:
     outcome: str
     decisions: list[Decision] = field(default_factory=list)
     skipped: list[Decision] = field(default_factory=list)
-    created_foods: list[str] = field(default_factory=list)
+    created_foods: list[str] = field(default_factory=list)  # in a dry run: the ones it would create
+    failed_foods: list[str] = field(default_factory=list)  # their names stay in the note
+    food_error: HttpError | None = None  # why, for the last of them
     review: bool = False
     write: WriteResult | None = None
 
@@ -51,6 +53,14 @@ class ParseOutcome:
         for d in self.decisions:
             out[d.status] = out.get(d.status, 0) + 1
         return out
+
+
+class SaveFailed(HttpError):
+    """The recipe could not be saved, and foods made for it are in Mealie already."""
+
+    def __init__(self, exc: HttpError, foods: list[str]):
+        super().__init__(exc.kind, str(exc), status=exc.status, retry_after=exc.retry_after, detail=exc.detail)
+        self.foods = foods
 
 
 def is_marked(recipe: dict) -> bool:
@@ -71,10 +81,16 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
     if not picks:
         return ParseOutcome(name, NOTHING_TO_DO, skipped=skipped)
 
-    parsed = client.parse_ingredients([p.text for p in picks], settings.parser)
+    parsed = client.parse_ingredients([p.sent for p in picks], settings.parser)
     decisions = decide_lines(picks, parsed, old_lines, catalog, settings.rules)
 
+    # The review tag first: if Mealie refuses it, no foods have been made for nothing.
+    review = needs_review(decisions)
+    tag = _review_tag(client, settings) if review else None
+
     created: dict[str, dict | None] = {}
+    failed: list[str] = []
+    food_error: HttpError | None = None
     made: list[str] = []  # foods this call actually created in Mealie
     for d in decisions:
         if d.status != ACCEPTED or not d.create_food or d.create_food in created:
@@ -84,12 +100,15 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
             created[d.create_food] = existing
         elif settings.dry_run:
             created[d.create_food] = None
+            made.append(d.create_food)
         else:
             try:
                 food = client.create_food(d.create_food)
             except HttpError as exc:
                 log.warning("Could not create food %r (%s); keeping its name in the note", d.create_food, exc)
                 created[d.create_food] = None
+                failed.append(d.create_food)
+                food_error = exc
             else:
                 log.info("Created food %r", food["name"])
                 catalog.add_food(food)
@@ -103,18 +122,45 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
     changes: dict = {"extras": with_marker(recipe.get("extras"), FEATURE, marker_value(summary, now()))}
     if new_lines != old_lines:
         changes["recipeIngredient"] = new_lines
-    review = needs_review(decisions)
-    if review and settings.review_tag:
-        tag = find_or_create_tag(client, settings.review_tag, create=not settings.dry_run)
-        if tag is None:  # dry run, tag does not exist yet
-            tag = {"id": None, "name": settings.review_tag, "slug": None}
+    if failed and not review:  # a food name that stayed in the note needs a look too
+        review = True
+        try:
+            tag = _review_tag(client, settings)
+        except HttpError as exc:
+            log.warning("Could not get the review tag (%s); saving %r without it", exc, name)
+    if tag:
         changes["tags"] = with_tag(recipe.get("tags") or [], tag)
 
-    write = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=settings.dry_run,
-                         note={"createdFoods": sorted(made)}, now=now)
-    outcome = ParseOutcome(name, DONE, decisions, skipped, sorted(made), review, write)
+    try:
+        write = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=settings.dry_run,
+                             note={"createdFoods": sorted(made), "needsLook": _needs_look(decisions, failed)}, now=now)
+    except HttpError as exc:
+        if made:
+            raise SaveFailed(exc, sorted(made)) from exc
+        raise
+    outcome = ParseOutcome(name, DONE, decisions, skipped, sorted(made), sorted(failed), food_error, review, write)
     log.info("%s %r: %d accepted, %d left as text for review, %d unchanged%s",
              "Would update" if settings.dry_run else "Updated", name, counts[ACCEPTED], counts[REJECTED],
              counts[UNCHANGED], " (review tag added)" if review and settings.review_tag else "")
     return outcome
 
+
+def _needs_look(decisions: list[Decision], failed: list[str]) -> list[dict]:
+    """Which lines the review tag is about, for the history."""
+    out = [{"text": d.text, "reason": d.reason} for d in decisions if d.status == REJECTED]
+    out += [{"text": d.text, "reason": "an amount was chosen from a range"} for d in decisions
+            if d.status == ACCEPTED and d.review]
+    return out + [{"text": name, "reason": "Mealie did not take this new food"} for name in failed]
+
+
+def _review_tag(client: MealieClient, settings: ParseSettings) -> dict | None:
+    if not settings.review_tag:
+        return None
+    try:
+        tag = find_or_create_tag(client, settings.review_tag, create=not settings.dry_run)
+    except HttpError as exc:
+        if exc.kind == FORBIDDEN:
+            raise HttpError(FORBIDDEN, f"Companion's user may not make the tag {settings.review_tag!r}. Make it in Mealie "
+                            "yourself, or turn on “User can manage group data” for that user", status=exc.status) from None
+        raise
+    return tag or {"id": None, "name": settings.review_tag, "slug": None}  # dry run, tag does not exist yet

@@ -30,7 +30,7 @@ WRITE_LOCK_FILE = "write.lock"  # held while a recipe is being changed (service 
 CUTOFF_REQUEST_FILE = "set-cutoff.json"  # left by set-cutoff while the service runs
 STOP_FILE = "writes-stopped.json"  # present while writing is stopped; resume deletes it
 STATE_VERSION = 1
-_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "summary")
+_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary")
 
 # Files that show the data folder has been used before.
 # (Not the lock file: it is created before the state is read.)
@@ -236,6 +236,11 @@ class State:
         if self.data["skip"].pop(recipe_id, None) is not None:
             self._dirty = True
 
+    def keep_skips(self, recipe_ids: set[str]) -> None:
+        """Forget skipped recipes that are not in Mealie any more."""
+        for rid in [r for r in self.data["skip"] if r not in recipe_ids]:
+            self.remove_skip(rid)
+
     @property
     def skip_list(self) -> dict[str, dict]:
         return dict(self.data.get("skip") or {})
@@ -289,6 +294,26 @@ class State:
         if updated_at:
             self.data["aiDone"][recipe_id] = updated_at
         self._dirty = True
+
+    def ai_failed(self, recipe_id: str, *, name: str, slug: str, updated_at: str, reason: str, now: datetime) -> None:
+        """The AI answered, but nothing could be done with it. Home shows it until the recipe changes."""
+        self.data["aiFailed"][recipe_id] = {"name": name, "slug": slug, "updatedAt": updated_at, "reason": reason,
+                                            "at": iso(now)}
+        self._dirty = True
+
+    def ai_worked(self, recipe_id: str) -> None:
+        if self.data["aiFailed"].pop(recipe_id, None) is not None:
+            self._dirty = True
+
+    def keep_ai_failed(self, versions: dict[str, str]) -> None:
+        """``versions``: id -> updatedAt of the recipes there are now. Forget the others and the edited ones."""
+        for rid, entry in list(self.data["aiFailed"].items()):
+            if versions.get(rid) != entry.get("updatedAt"):
+                self.ai_worked(rid)
+
+    @property
+    def ai_failed_list(self) -> list[dict]:
+        return [{**entry, "id": rid} for rid, entry in self.data["aiFailed"].items()]
 
     @property
     def ai_waiting(self) -> dict[str, dict]:

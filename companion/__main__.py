@@ -35,9 +35,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug", help="the recipe's slug, the last part of its address in Mealie")
     sp = sub.add_parser("process", help="process one recipe now, even if it was processed before")
     sp.add_argument("slug")
+    sp.add_argument("--for-real", action="store_true", help="write this one recipe even while DRY_RUN is on")
     sp = sub.add_parser("undo", help="revert Companion's latest change to a recipe (again: the one before)")
     sp.add_argument("slug")
     sp.add_argument("--force", action="store_true", help="undo even if someone edited the recipe since")
+    sp.add_argument("--back", action="store_true", help="take back the last undo instead")
     sp = sub.add_parser("eval", help="dry-run a list of recipes and write a report (changes nothing)")
     sp.add_argument("feature", choices=["parse", "cleanup", "tags"],
                     help="what to evaluate (cleanup and tags need the AI)")
@@ -338,9 +340,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
         if command == "dry-run":
             return c.dry_run(config, args.slug, out)
         if command == "process":
-            return c.process(config, args.slug, out)
+            return c.process(config, args.slug, out, for_real=args.for_real)
         if command == "undo":
-            return c.undo_cmd(config, args.slug, args.force, out)
+            return c.undo_cmd(config, args.slug, args.force, out, back=args.back)
         if command == "status":
             return c.status(config, out)
         if command == "waiting":

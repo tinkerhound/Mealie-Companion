@@ -82,6 +82,15 @@ def _form_in_raw_text(form: str, text: str) -> bool:
     return re.search(pattern, text, 0 if short else re.IGNORECASE) is not None
 
 
+def _form_length_at_start(form: str, text: str) -> int:
+    form = form.strip().rstrip(".")
+    if not form:
+        return 0
+    short = len(form.replace(" ", "")) <= 2
+    m = re.match(re.escape(form).replace(r"\ ", r"\s*") + r"(?![^\W\d_])", text, 0 if short else re.IGNORECASE)
+    return m.end() if m else 0
+
+
 class Catalog:
     def __init__(self, foods: Iterable[dict], units: Iterable[dict]):
         self.foods = {f["id"]: f for f in foods}
@@ -138,3 +147,15 @@ class Catalog:
 
     def unit_in_text(self, unit: dict, text: str) -> bool:
         return any(_form_in_raw_text(f, text) for f in self.unit_forms(unit))
+
+    def units_at_start(self, text: str) -> list[dict]:
+        """The units a text starts with ("cups flour", "-oz can"); the longest form wins, so
+        "fl oz" is not an ounce. Several, if Mealie has the same unit twice."""
+        text = text.lstrip(" \t\u00a0-")
+        best, out = 0, []
+        for unit in self.units.values():
+            length = max((_form_length_at_start(f, text) for f in self.unit_forms(unit)), default=0)
+            if length and length >= best:
+                out = out + [unit] if length == best else [unit]
+                best = length
+        return out

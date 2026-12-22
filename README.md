@@ -15,14 +15,17 @@ by hand. Recipes it isn't sure about get a **Needs review** tag instead of a gue
 ## What it does
 - Checks Mealie for new recipes on a timer and parses their ingredients
   (`nlp`, `brute` or Mealie's AI parser).
-- Tags low-confidence results with **Needs review** (the tag must already exist in Mealie).
+- Tags low-confidence results with **Needs review**, and says on the History page which lines to look at.
+- Leaves a line as text when part of it would get lost: every number and every word of the line has to end up in the
+  amount, the unit, the food or the note.
 - Keeps a copy of each recipe before changing it, so changes can be undone.
 - Health check, optional alerts (ntfy, webhooks or any Apprise URL), and a dry-run mode.
 - A web page for setup and a look at what Companion is doing (beta).
 
 ## Quick start
 1. In Mealie, create a user for Companion with no extra permissions, and a tag called
-   `Needs review`.
+   `Needs review`. (Only if Companion should add missing foods (`CREATE_FOODS`) or make tags itself, turn on
+   "User can manage group data" for that user. Then it makes the review tag too.)
 2. Copy `env.example` to `.env` (nothing in it is required), then:
    ```bash
    docker compose up -d --build
@@ -32,8 +35,9 @@ by hand. Recipes it isn't sure about get a **Needs review** tag instead of a gue
 4. Fill in Mealie's address and sign in with the Companion user. Companion makes its own API
    token and forgets the password. Then sign in with your own Mealie admin account.
 
-Setup starts in a dry run: nothing is written to Mealie until you set `DRY_RUN: false` in
-`settings.yml`. To set it up without the page, fill in `MEALIE_URL` and `MEALIE_TOKEN` in `.env`.
+Companion starts in a dry run: nothing is written to Mealie until you turn it off (Settings, Running, or
+`DRY_RUN: false` in `settings.yml`). Without a `DRY_RUN` setting it counts as on. See [Dry run](#dry-run-look-first).
+To set it up without the page, fill in `MEALIE_URL` and `MEALIE_TOKEN` in `.env`.
 
 **Unraid:** download the template, then pick it under Docker > Add Container:
 ```bash
@@ -59,6 +63,24 @@ folder. From then on it reads only those files:
 - To copy the Docker values again, stop the container, delete `settings.yml` and start it.
   Secrets already in `secrets.yml` are kept.
 - `companion config` shows the settings in use, secrets hidden.
+
+### Dry run: look first
+While the dry run is on, Companion does all its work on new recipes but writes nothing.
+- **Home, Look at them** (the page `/dry-run`) shows each recipe line by line: what it is now, what it would become, and
+  which new foods Mealie would get.
+- **Do this one for real** writes only that recipe; the dry run stays on for all others. Look at it in Mealie, and use
+  Undo on the History page if it isn't right. This needs the permission to change settings.
+- When you turn the dry run off, Companion says how many recipes it starts with, and which.
+- An undo does not take new foods out of Mealie. Delete those in Mealie if you don't want them.
+
+### Parsing
+| Setting | Default | What it does |
+|---|---|---|
+| `PARSER` | `nlp` | Which of Mealie's parsers: `nlp`, `brute` or `openai` (Mealie's AI parser) |
+| `MIN_CONFIDENCE` | `0.85` | A line the parser is less sure about (0 to 1) stays as text and gets the review tag |
+| `REVIEW_TAG` | `Needs review` | The tag for recipes that need a look. Empty = no tag |
+| `CREATE_FOODS` | `false` | Add foods Mealie does not know yet. Needs "User can manage group data"; without it the name stays in the note, and Home says so |
+| `BACKFILL` | `false` | Also work on recipes that were in Mealie before Companion. That can be your whole library: look at the dry run first |
 
 ### Leave a recipe alone
 Set `LEAVE_ALONE_TAG` (Settings, Running) to the name of a tag, for example `Hands off`, and put that tag on a recipe
@@ -252,8 +274,9 @@ The AI **suggests** clearer, better-ordered steps; nothing changes until you app
 With `CLEANUP=true`, the service asks for a suggestion on each new recipe after parsing
 it; `show` lists the ones waiting for you. Without it, use `suggest` by hand.
 A suggestion is thrown away if it invents or changes an amount, time or temperature, drops
-an ingredient, makes a food-safety claim, or can't keep step titles, ingredient links and
-timers.
+an ingredient, loses a "not" or "without", swaps times or temperatures, makes a food-safety claim, or
+can't keep step titles, ingredient links and timers. Foods that end up together with other foods than
+before are shown as a warning.
 
 **How much may change** (`CLEANUP_LEVEL`): `light` = only the wording, every step stays in its place; `normal` (the
 default) = also the order, and joining or splitting where that clearly helps; `thorough` = split long steps and join
@@ -273,8 +296,8 @@ docker exec mealie-companion companion eval cleanup /data/list.txt   # try many,
 With `DRY_RUN=true`, `apply` only shows what it would do.
 With `DRY_RUN=true` and `CLEANUP=true`, the service still saves suggestions, so you can
 try the AI before writing anything (`AI_DURING_DRY_RUN=false` turns that off). Once
-`DRY_RUN` is off and the recipe is parsed for real, such a suggestion is out of date:
-`apply` refuses it; `reject` it and `suggest` again.
+`DRY_RUN` is off and the recipe is parsed for real, such a suggestion is checked again and stays
+if it still fits. If someone edited the steps in between, the AI is asked again.
 Read the "Check before approving" lines: for example, an amount the AI copied from the
 ingredient list into a step. It is right today, but step text does not scale when you
 change the servings in Mealie.
@@ -469,8 +492,8 @@ In a dry run, Approve only shows what would happen.
 **History** shows everything Companion changed, newest first, and who did it: a person, Companion itself or a
 command (changes from before this was stored say nothing). Filter by kind, or find a recipe, a tag or a person:
 - **What changed** opens the steps or ingredients before and after.
-- **Undo** takes back the newest change to a recipe; after that you can undo the one before it. It asks first,
-  because you can't take an undo back.
+- **Undo** takes back the newest change to a recipe; after that you can undo the one before it. It asks first.
+- **Put back** takes back the last undo, as long as nobody changed the recipe after it.
 - If someone edited the recipe in Mealie since, it asks once more and says what would be lost.
 - Undo is real, also in a dry run and while Companion has stopped changing recipes: it is the way back.
 - **Undo is possible for 30 days** (`UNDO_DAYS`, Settings, Running; 0 = forever). After that the old version of the
@@ -492,6 +515,23 @@ each with the command to say yes or no. `history` shows every recipe change, wit
 put on or took off, and other events such as a tag deleted from Mealie. Where a line ends with
 `undo <slug>`, that command takes back that change. `waiting` and `history` only read Companion's own files, so
 they change nothing and work while Mealie is down. Times are in the container's time zone (`TZ`).
+
+## Commands
+Run them in the container: `docker exec mealie-companion companion <command>` (use your container's name).
+
+| Command | What it does |
+|---|---|
+| `status` | How Companion is doing |
+| `dry-run <recipe-slug>` | Shows what one recipe would become. Changes nothing |
+| `process <recipe-slug>` | Does one recipe now, even if it was done before. In a dry run it only shows it; `--for-real` writes this one |
+| `undo <recipe-slug>` | Takes back the latest change; again: the one before. `--force`: also if someone edited it since. `--back`: takes back the last undo |
+| `eval parse /data/list.txt` | Tries a list of recipes (one slug per line) and writes a report. Changes nothing |
+| `set-cutoff` | Chooses which recipes count as new. `set-cutoff --help` shows how |
+| `resume` | Lets Companion write again after it stopped itself. Check the recipe it names first |
+| `history`, `waiting`, `config`, `backup`, `test-notify` | See `companion <command> --help` |
+
+**When writing stops:** after each save, Companion compares Mealie's answer with what it sent. If they differ, it stops
+changing recipes and says so on Home. Look at that recipe, undo it if needed, then run `resume`.
 
 ## What Mealie does itself
 Companion adds to Mealie and does not replace it:

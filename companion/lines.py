@@ -2,14 +2,15 @@
 
 Pure logic: no network. The flow for one recipe is
 
-    picks = select_lines(recipe["recipeIngredient"])
-    parsed = mealie.parse_ingredients([p.text for p in picks], parser)
+    picks, skipped = select_lines(recipe["recipeIngredient"])
+    parsed = mealie.parse_ingredients([p.sent for p in picks], parser)
     decisions = decide_lines(picks, parsed, catalog, rules)
     # create the foods in decisions' `create_food`, then
     new_list = build_ingredients(recipe["recipeIngredient"], decisions, created_foods)
 
 Safety rules (BRIEF "Per recipe"):
 - Lines that are not accepted stay exactly as they were, byte for byte.
+- Every number and word of an accepted line is in its amount, unit, food or note (``line_check``).
 - Only food and unit records the server returned are ever sent, never a bare name or an
   id the server did not give us (Mealie would create a row for it).
 - Line order, count, `title`, `referenceId` and `originalText` are kept.
@@ -22,6 +23,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from . import line_check
 from .catalog import FRACTIONS, Catalog, normalize, phrase_in_text
 
 # statuses
@@ -86,6 +88,7 @@ _RANGE_PARTS = re.compile(r"(?:(\d+)\s+(?=\d+/\d+|[" + FRACTIONS + r"]))?(" + _N
                           + _NUMBER + r")", re.IGNORECASE)
 
 # What to do with an amount like "4-5 cups" (Mealie stores only one number).
+QTY_DECIMALS = 3  # as many as Mealie keeps
 RANGE_MODES = ("text", "low", "middle", "middle-exact", "high")
 _HAS_NUMBER = re.compile(r"[\d" + FRACTIONS + r"]")
 
@@ -97,10 +100,31 @@ class Rules:
     ranges: str = "text"  # one of RANGE_MODES
 
 
+# Short forms Mealie's parser does not know, written out before the line is sent to it. Only
+# right after a number and before another word, so "2 green teas" stays as it is.
+_SPELLED_OUT = {
+    "teaspoon": "teas teasp teaspn tspn",
+    "tablespoon": "tabl tabls tablesp tablespn tbls tblsp tblspn tbspn",
+}
+_SHORT_FORMS = {short: full for full, shorts in _SPELLED_OUT.items() for short in shorts.split()}
+_SHORT_FORM = re.compile(r"(?<=[\d" + FRACTIONS + r"])(\s*)(" + "|".join(sorted(_SHORT_FORMS, key=len, reverse=True))
+                         + r")(?:\.\s*|\s+)(?=[^\W\d_])", re.IGNORECASE)
+
+
+def parser_text(text: str) -> str:
+    """"1 1/2 teas. salt" -> "1 1/2 teaspoon salt". The recipe keeps its own words in originalText."""
+    return _SHORT_FORM.sub(lambda m: f"{m.group(1) or ' '}{_SHORT_FORMS[m.group(2).lower()]} ", text)
+
+
 @dataclass
 class Pick:
     index: int  # position in recipeIngredient
-    text: str  # what is sent to the parser
+    text: str  # the line as the recipe has it
+
+    @property
+    def sent(self) -> str:
+        """What the parser gets."""
+        return parser_text(self.text)
 
 
 @dataclass
@@ -199,14 +223,14 @@ def _round_kitchen(value: float, has_unit: bool) -> float:
 
 def choose_range_amount(low: float, high: float, mode: str, has_unit: bool) -> float:
     if mode == "low":
-        return low
+        return round(low, QTY_DECIMALS)
     if mode == "high":
-        return high
+        return round(high, QTY_DECIMALS)
     middle = (low + high) / 2
     if mode == "middle-exact":
-        return round(middle, 4)
+        return round(middle, QTY_DECIMALS)
     # Rounding must not leave the range ("1/16-1/8 tsp" would round to 0).
-    return min(max(_round_kitchen(middle, has_unit), low), high)
+    return round(min(max(_round_kitchen(middle, has_unit), low), high), QTY_DECIMALS)
 
 
 def _quantity_problem(text: str, qty) -> str | None:
@@ -293,8 +317,8 @@ def _join_note(*parts: str | None) -> str:
 
 
 def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Rules) -> Decision:
-    text = pick.text
-    d = Decision(pick.index, REJECTED, "", text=text, parsed=result)
+    text = pick.sent
+    d = Decision(pick.index, REJECTED, "", text=pick.text, parsed=result)
     ing = result.get("ingredient") or {}
     conf = result.get("confidence") or {}
 
@@ -380,6 +404,26 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
         "substitutions": _substitutions(old, ing, catalog),
     })
 
+    if unit or food or qty or pending_name:  # else the line stays as text anyway
+        names = catalog.food_names(food) if food else [pending_name] if pending_name else []
+        kept = pending_note if pending_name else _join_note(note_food, note)
+        result_ = line_check.check(text, qty=qty, unit=unit, food_names=names,
+                                   notes=[kept, *_substitution_texts(base["substitutions"], catalog)],
+                                   catalog=catalog, food_words_from=note_food or "",
+                                   range_written=in_range[2] if in_range else "")
+        problem = result_.problem
+        lost = " ".join(result_.lost_words)
+        if lost and not problem:
+            if names and _only_details(result_.lost_words, names[0]):
+                # Mealie linked "large eggs" to the food egg: the word belongs in the note.
+                note, pending_note = _join_note(lost, note), _join_note(lost, pending_note)
+                base["note"] = note
+            else:
+                problem = f"{lost!r} in the line would be lost"
+        if problem:
+            d.reason, d.review = problem, False
+            return d
+
     if note_food:
         fallback = {**copy.deepcopy(base), "food": None, "note": _join_note(note_food, note)}
         if pending_name:
@@ -399,6 +443,23 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
     if in_range:
         d.reason = f"range {in_range[2]}: used {qty:g} ({rules.ranges}); recipe gets the review tag"
     return d
+
+
+def _only_details(words: tuple[str, ...], food_name: str) -> bool:
+    """These words only describe the food ("large", "chopped"), so they can go to the note."""
+    food_words = normalize(food_name).split()
+    if not food_words or ("minced" in words and food_words[0] in _MEATS):
+        return False
+    return all(w in DETAIL_WORDS or food_words[-1] in DETAIL_WORDS_BEFORE.get(w, ()) for w in words)
+
+
+def _substitution_texts(substitutions: list, catalog: Catalog) -> list[str]:
+    out = []
+    for sub in substitutions:
+        out.append(sub.get("note") or "")
+        food = catalog.foods.get(sub.get("substituteFoodId") or "")
+        out += catalog.food_names(food) if food else []
+    return out
 
 
 def _substitutions(old: dict, ing: dict, catalog: Catalog) -> list:

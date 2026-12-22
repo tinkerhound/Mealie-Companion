@@ -4,6 +4,8 @@
 # Start it, open http://<your server>:9926 and type the setup code from the log
 # (docker logs mealie-companion). The page asks for Mealie's address and makes its own token.
 #
+# It starts in a dry run: nothing is written to Mealie until you turn that off (DRY_RUN).
+#
 # Without the page: put MEALIE_URL and MEALIE_TOKEN in .env (create the token in Mealie: User >
 # API Tokens), or uncomment the two token lines below to give it as a file. Companion copies
 # them to data/secrets.yml at the first start; after that you can remove them here.

@@ -130,7 +130,7 @@ class CourierTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.data, self.clock, self.box = Path(tmp.name), Clock(), Box()  # 2026-12-13 12:00 UTC
         self.people = People(self.data)
-        self.config = Config(mealie_url="http://m", token="t", data_dir=self.data)
+        self.config = Config(dry_run=False, mealie_url="http://m", token="t", data_dir=self.data)
         self.courier = self.new()
 
     def new(self):
@@ -403,7 +403,7 @@ class LoopTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.data, self.clock, self.box = Path(tmp.name), Clock(), Box()
         self.fake.add_unit("cup", "cups", standard=(1, "cup")), self.fake.add_food("flour"), self.fake.add_food("sugar")
-        config = Config(mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0)
+        config = Config(dry_run=False, mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0)
         self.comp = Companion(config, MealieClient(self.fake.url, TOKEN, timeout=2, retries=0, sleep=lambda s: None), now=self.clock, tz=timezone.utc)
         self.comp.people.make = self.box.make
         People(self.data).signed_in("boss", "Boss", "boss", True)

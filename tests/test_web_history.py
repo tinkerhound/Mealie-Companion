@@ -59,6 +59,57 @@ class HistoryTests(WebTest):
     def test_nothing_yet(self):
         self.assertIn("has not changed anything yet", self.start().get("/history").text)
 
+    def test_undo_says_that_new_foods_stay(self):
+        b = self.start()
+        r = self.recipe()
+        apply_change(self.client, self.store, r, {"extras": {MARKERS["parse"]: "x"}}, feature="parse",
+                     note={"createdFoods": ["turnips"]}, now=lambda: NOW)
+        change = self.buttons(b.get("/history").text)[0]
+        self.assertIn("New foods stay in Mealie: turnips.", b.post("/history", {"do": "ask", "id": change}).text)
+        self.assertIn("These new foods stay in Mealie: turnips.", self.after(b, self.undo(b, change)))
+
+    def test_taking_an_undo_back(self):
+        b = self.start()
+        r = self.recipe()
+        self.new_steps(r, "Stir.")
+        first = self.buttons(b.get("/history").text)[0]
+        self.client.patch_recipe(r["slug"], {"recipeInstructions": [
+            {**s, "text": s["text"] + " My own edit."} for s in self.live(r)["recipeInstructions"]]})
+        self.assertIn("Undone for", self.after(b, self.undo(b, first, force="yes")))
+        self.assertEqual(self.texts(r), OLD)
+        page = b.get("/history").text
+        self.assertIn(">Put back</button>", page)
+        [back] = self.buttons(page)
+        question = b.post("/history", {"do": "ask", "id": back}).text
+        self.assertIn("Take back the undo for Oat Muffins?", question)
+        self.assertIn("Put back for Oat Muffins", self.after(b, self.undo(b, back)))
+        self.assertEqual(self.texts(r), ["Stir. My own edit."])  # the edit is not lost
+        page = b.get("/history").text
+        self.assertIn("Undo taken back", page)
+        self.assertEqual(self.buttons(page), [first])  # the change itself can be undone again ...
+        again = self.undo(b, first)
+        self.assertEqual(again.status_code, 409)  # ... and it asks about the edit again
+        self.assertEqual(self.texts(r), ["Stir. My own edit."])
+
+    def test_an_undo_is_not_taken_back_over_a_later_edit(self):
+        b = self.start()
+        r = self.recipe()
+        self.new_steps(r, "Stir.")
+        self.after(b, self.undo(b, self.buttons(b.get("/history").text)[0]))
+        back = self.buttons(b.get("/history").text)[0]
+        self.client.patch_recipe(r["slug"], {"description": "newer"})
+        self.assertIn("edited after the undo", self.after(b, self.undo(b, back)))
+        self.assertEqual(self.texts(r), OLD)
+
+    def test_which_lines_need_a_look(self):
+        b = self.start()
+        look = [{"text": f"line {n}", "reason": "unclear"} for n in range(7)]
+        self.snapshot("r1", "Lemon Orzo", needsLook=look)
+        for page in (b.get("/history").text, b.get("/").text):
+            self.assertIn("Needs a look: line 0 (unclear)", page)
+            self.assertIn("And 2 more.", page)
+            self.assertNotIn("line 6", page)
+
     def test_rows_filters_and_find(self):
         b = self.start()
         self.snapshot("r1", "Lemon Orzo", NOW - timedelta(hours=3))
@@ -154,11 +205,13 @@ class HistoryTests(WebTest):
         self.assertIn("Undone: steps made clearer", page)
         self.assertEqual(self.texts(r), ["Mix well."])
         self.assertNotIn("Undone for Oat", b.get("/history").text)  # said once
-        older = self.buttons(page)
-        self.assertNotEqual(older, ids)
-        self.after(b, self.undo(b, older[0]))
+        back, older = self.buttons(page)  # take this undo back, or go one further
+        self.assertTrue(back.endswith("-undo.json"))
+        self.assertNotIn(older, ids)
+        self.after(b, self.undo(b, older))
         self.assertEqual(self.texts(r), OLD)
-        self.assertEqual(self.buttons(b.get("/history").text), [])
+        [last] = self.buttons(b.get("/history").text)  # nothing left to undo but the last undo itself
+        self.assertTrue(last.endswith("-undo.json"))
 
     def test_only_the_change_you_clicked(self):
         b = self.start()
@@ -210,7 +263,7 @@ class HistoryTests(WebTest):
         r = self.recipe()
         self.new_steps(r, "Mix well.")
         change = self.buttons(b.get("/history").text)[0]
-        self.assertIn("an undo is real", b.post("/history", {"do": "ask", "id": change}).text)
+        self.assertIn("this is real", b.post("/history", {"do": "ask", "id": change}).text)
         self.after(b, self.undo(b, change))
         self.assertEqual(self.texts(r), OLD)
 

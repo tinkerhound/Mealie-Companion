@@ -118,13 +118,20 @@ class Errors(ClientTestCase):
         self.assertKind(h.NETWORK, self.client.create_tag, "x")
         self.assertEqual(self.fake.count("POST", "/api/organizers/tags"), 1)
 
-    def test_patch_and_parse_are_retried(self):
-        self.fake.add_recipe("Coal")
-        self.fake.fail_next("PATCH", "/api/recipes/coal", 500)
-        self.client.patch_recipe("coal", {"extras": {}})
+    def test_parse_is_retried(self):
         self.fake.fail_next("POST", "/api/parser/ingredients", 500)
         self.client.parse_ingredients(["1 egg"], "nlp")
-        self.assertEqual(len(self.sleeps), 2)
+        self.assertEqual(len(self.sleeps), 1)
+
+    def test_patch_is_only_retried_after_a_look(self):
+        self.fake.add_recipe("Coal")
+        self.fake.fail_next("PATCH", "/api/recipes/coal", 500)
+        self.assertKind(h.SERVER, self.client.patch_recipe, "coal", {"extras": {}})
+        self.assertEqual(self.fake.count("PATCH"), 1)
+        looks = []
+        self.fake.fail_next("PATCH", "/api/recipes/coal", 500)
+        self.client.patch_recipe("coal", {"extras": {}}, before_retry=lambda: looks.append(1))
+        self.assertEqual((len(looks), self.fake.count("PATCH")), (1, 3))
 
     def test_timeout(self):
         client = self.make_client(timeout=0.3, retries=0)

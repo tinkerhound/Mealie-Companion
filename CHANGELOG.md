@@ -3,6 +3,27 @@
 All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3-beta.1`.
 
 ## Unreleased (dev branch)
+### Added (safer first use)
+- **Dry run page:** each new recipe line by line, what it is and what it would become, and which new foods Mealie would
+  get. "Do this one for real" writes only that recipe while the dry run stays on (also `process <slug> --for-real`).
+  The question "Turn the dry run off?" says how many recipes come next, which ones, and which new foods.
+- **Put back:** takes back the last undo (`undo <slug> --back`), also the edits a forced undo overwrote.
+- The history says which lines need a look, and why.
+- Home shows recipes that were skipped, and recipes the AI gave no usable answer for, each with the reason.
+- A warning when `CREATE_FOODS` is on but Companion's user may not add foods in Mealie.
+### Changed (safer first use)
+- **`DRY_RUN` is now on when it is missing or empty.** Set `DRY_RUN=false` to let Companion write.
+- A line is only linked when every number and word of it is kept. "2 cups + 2 tablespoons sugar", or a line that would
+  lose a word, stays as text for review. "teas." and "tbls." are understood.
+- A step suggestion that drops a "not" or swaps times or temperatures is thrown away; swapped foods are a warning.
+- A suggestion made in a dry run stays valid after the real parse if it still fits. One that is out of date says so at once.
+- An AI answer that was cut off is asked once more, with more room and without "thinking".
+- An undo names the new foods that stay in Mealie.
+- The image uses fixed versions of Python and its libraries.
+### Fixed (safer first use)
+- A save that got no answer is no longer sent again over an edit made in the meantime.
+- Amounts such as 1/3 are rounded as Mealie stores them, so the check after a save no longer stops writing.
+- The review tag is looked up before new foods are made, so a refused tag leaves no foods behind.
 ### Added
 - Watches Mealie for new recipes and parses their ingredients with Mealie's own parser
   (`nlp`, `brute` or Mealie's AI parser).

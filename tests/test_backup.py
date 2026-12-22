@@ -35,7 +35,8 @@ class BackupTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         env = {"MEALIE_URL": "http://m:1", "MEALIE_TOKEN": SECRETS[0], "NOTIFY_URL": f"ntfy://h/{SECRETS[1]}",
-               "AI_BASE_URL": "http://ai:1/v1", "AI_MODEL": "m", "AI_API_KEY": SECRETS[2], "DATA_DIR": tmp.name}
+               "AI_BASE_URL": "http://ai:1/v1", "AI_MODEL": "m", "AI_API_KEY": SECRETS[2], "DATA_DIR": tmp.name,
+               "DRY_RUN": "false"}
         copy_docker_values(load_config(env))
         return Path(tmp.name)
 

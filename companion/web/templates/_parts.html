@@ -22,7 +22,7 @@
 
 {# One line of the history, on Home and on History itself. An Undo button asks first, on the History page. #}
 {% macro change(c, fields=none) %}<div class="row"><div class="grow"><div class="strong">{% if c.link %}<a href="{{ c.link }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}</div>{% if c.what %}<div class="sm">{{ c.what }}</div>{% endif %}{% for line in c.lines or [] %}<div class="sm">{{ line }}</div>{% endfor %}<div class="soft sm">{{ c.at }}{% if c.by %} · {{ c.by }}{% endif %}</div></div>{{ bubbles(c) }}
-{% if c.undo %}<form method="post" action="{{ url_for('history') }}">{{ token() }}{{ fields or '' }}<input type="hidden" name="id" value="{{ c.id }}"><button class="b" name="do" value="ask" aria-label="Undo for {{ c.title }}: {{ c.what }}">Undo</button></form>{% endif %}
+{% if c.undo %}<form method="post" action="{{ url_for('history') }}">{{ token() }}{{ fields or '' }}<input type="hidden" name="id" value="{{ c.id }}"><button class="b" name="do" value="ask" aria-label="{{ 'Put back' if c.back else 'Undo' }} for {{ c.title }}: {{ c.what }}">{{ 'Put back' if c.back else 'Undo' }}</button></form>{% endif %}
 {% if c.parts %}<details class="more"><summary class="sm">What changed</summary>
 {% for p in c.parts %}<div class="ba">{{ steps(p.name ~ ' before' ~ (split if p.old_split else ''), p.old) }}{{ steps(p.name ~ ' after' ~ (split if p.new_split else ''), p.new) }}</div>
 {% endfor %}</details>{% endif %}</div>

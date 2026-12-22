@@ -1,0 +1,151 @@
+"""What a dry run found: for each new recipe, what Companion would write.
+
+The loop saves it in ``dry-run.json`` in the data folder, so the web page can show it before anyone
+turns the dry run off. One recipe can also be done for real while the dry run stays on
+(``do_for_real``): the parser is asked again, and only if the answer is still the one the person saw
+is it written, with the same backup and the same checks as always.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from .cleanup_feature import suggestions_after_parse
+from .lines import ACCEPTED, REJECTED
+from .log import get_logger
+from .mealie import MealieClient
+from .parse_feature import DONE, ParseOutcome, ParseSettings, is_marked, process_recipe
+from .report import all_decisions, describe_line, review_reason
+from .state import iso
+from .store import Busy, SnapshotStore, file_lock, read_json, utc_now, write_json
+
+log = get_logger("preview")
+PREVIEW_FILE = "dry-run.json"
+MAX_RECIPES = 500  # a big library with BACKFILL: the newest are kept
+
+
+class Changed(Exception):
+    """It is not what the person saw any more. Nothing was written."""
+
+
+def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime) -> dict:
+    lines = [{"status": d.status, "text": d.text or "",
+              "result": describe_line(d.line, d.create_food) if d.status == ACCEPTED else d.reason}
+             for d in all_decisions(outcome)]
+    counts = outcome.counts()
+    return {"recipeId": recipe["id"], "slug": recipe["slug"], "name": outcome.recipe_name,
+            "updatedAt": recipe["updatedAt"], "at": iso(now), "lines": lines, "linked": counts[ACCEPTED],
+            "asText": counts[REJECTED], "of": len(outcome.decisions), "foods": outcome.created_foods,
+            "review": review_reason(outcome) if outcome.review else ""}
+
+
+def mark(entry: dict) -> str:
+    """Stands for what the person saw."""
+    seen = {k: v for k, v in entry.items() if k != "at"}
+    return hashlib.sha256(json.dumps(seen, sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
+class PreviewStore:
+    def __init__(self, data_dir: Path):
+        self.path = Path(data_dir) / PREVIEW_FILE
+
+    def all(self) -> list[dict]:
+        """Newest first."""
+        return sorted(self._read().values(), key=lambda e: e.get("at") or "", reverse=True)
+
+    def get(self, recipe_id: str) -> dict | None:
+        return self._read().get(recipe_id)
+
+    def _read(self) -> dict[str, dict]:
+        if not self.path.exists():
+            return {}
+        data = read_json(self.path)
+        recipes = data.get("recipes") if isinstance(data, dict) else None
+        if not isinstance(recipes, dict):
+            raise ValueError(f"{PREVIEW_FILE} has the wrong shape")
+        return recipes
+
+    def _change(self, change: Callable[[dict[str, dict]], dict[str, dict]]) -> None:
+        with file_lock(self.path):
+            try:
+                before = self._read()
+            except ValueError:  # damaged: the next checks of the dry run fill it again
+                before = {}
+            after = change(dict(before))
+            if after != before or not self.path.exists():
+                write_json(self.path, {"recipes": after})
+
+    def save(self, entry: dict) -> None:
+        def add(recipes: dict) -> dict:
+            recipes[entry["recipeId"]] = entry
+            newest = sorted(recipes, key=lambda rid: recipes[rid].get("at") or "", reverse=True)[:MAX_RECIPES]
+            return {rid: recipes[rid] for rid in newest}
+        self._change(add)
+
+    def remove(self, recipe_id: str) -> None:
+        if self.path.exists():
+            self._change(lambda recipes: {rid: e for rid, e in recipes.items() if rid != recipe_id})
+
+    def foods_made(self, names: list[str]) -> None:
+        """These foods are in Mealie now: they are not new for the other recipes any more."""
+        def known(entry: dict) -> dict:
+            lines = entry.get("lines") or []
+            for name in names:
+                lines = [{**x, "result": x["result"].replace(f"{name} (new food)", name)} for x in lines]
+            return {**entry, "lines": lines, "foods": [f for f in entry.get("foods") or [] if f not in names]}
+        if names and self.path.exists():
+            self._change(lambda recipes: {rid: known(e) for rid, e in recipes.items()})
+
+    def keep(self, versions: dict[str, str]) -> None:
+        """``versions``: id -> updatedAt of the recipes there are now. The others and the edited ones go."""
+        if self.path.exists():
+            self._change(lambda recipes: {rid: e for rid, e in recipes.items()
+                                          if versions.get(rid) == e.get("updatedAt")})
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)
+
+
+def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str, catalog, settings: ParseSettings,
+                *, now: Callable[[], datetime] = utc_now) -> ParseOutcome:
+    """Write one previewed recipe. The caller holds the write lock and has checked that writing is not
+    stopped. Raises Changed, VerifyError, LeftAlone, EditedMeanwhile or HttpError."""
+    previews, store = PreviewStore(data_dir), SnapshotStore(data_dir)
+    entry = previews.get(recipe_id)
+    if entry is None:
+        raise Changed("it is not on this list any more")
+    if mark(entry) != seen:
+        raise Changed("it is different now from what you saw. Please look at it again")
+    recipe = client.get_recipe(recipe_id)
+    if recipe["updatedAt"] != entry["updatedAt"] or is_marked(recipe):
+        previews.remove(recipe_id)
+        raise Changed("the recipe was edited in Mealie in the meantime. Companion looks at it again by itself")
+    dry = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=True)
+    again = process_recipe(client, store, recipe, catalog, dry, now=now)
+    if again.outcome != DONE:
+        previews.remove(recipe_id)
+        raise Changed("there is nothing to do for it any more")
+    fresh = entry_of(recipe, again, now())
+    if mark(fresh) != seen:
+        previews.save(fresh)
+        raise Changed("the result would be different now. Please look at it again")
+    real = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=False)
+    outcome = process_recipe(client, store, recipe, catalog, real, now=now)
+    after_real(data_dir, recipe, outcome)
+    return outcome
+
+
+def after_real(data_dir: Path, recipe: dict, outcome: ParseOutcome) -> None:
+    """The recipe was written outside the loop: what was saved about it before has to fit."""
+    if outcome.write and not outcome.write.dry_run:
+        suggestions_after_parse(data_dir, recipe, outcome.write.recipe)
+        try:
+            previews = PreviewStore(data_dir)
+            previews.remove(recipe["id"])
+            previews.foods_made(outcome.created_foods)
+        except (OSError, KeyError, TypeError, ValueError, Busy) as exc:  # never a reason to call the write a failure
+            log.warning("Could not bring the dry run list up to date after %r (%s)", outcome.recipe_name, exc)

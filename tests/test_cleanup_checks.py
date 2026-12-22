@@ -229,9 +229,6 @@ class LevelTest(unittest.TestCase):
             self.assertIn("Never invent an amount", TASKS[level])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TextIngredientTests(unittest.TestCase):
     """Recipes whose ingredient lines are still plain text (not parsed yet)."""
@@ -352,3 +349,55 @@ class AddedAmountTextLineTests(unittest.TestCase):
         r = check_suggestion([step("Combine the berries and water.")], ings, reply)
         self.assertEqual(r.problems, [])
         self.assertTrue(r.warnings[0].startswith("step 1: amount added to the step text: 1/2 cup water"), r.warnings)
+
+
+class SameMeaningTests(unittest.TestCase):
+    """Words and numbers can all be there and still say something else."""
+
+    def check(self, old, new, ings=()):
+        olds, news = ([x] if isinstance(x, str) else x for x in (old, new))
+        reply = {"steps": [{"text": t, "from": [i]} for i, t in enumerate(news, 1)], "additions": []}
+        return check_suggestion([step(t) for t in olds], [ing(f) for f in ings], reply)
+
+    def test_a_dropped_not_is_caught(self):
+        for old, new in (("Do not stir the caramel.", "Stir the caramel."), ("Never open the oven.", "Open the oven."),
+                         ("Don\u2019t overmix.", "Overmix."), ("Cook without stirring.", "Cook, stirring."),
+                         ("Beat eggs. Do not add salt. Do not boil.", "Beat eggs. Do not add salt. Boil.")):
+            with self.subTest(old=old):
+                self.assertTrue(any('"not" was dropped' in p for p in self.check(old, new).problems))
+
+    def test_other_words_for_not_are_fine(self):
+        for old, new in (("Do not overmix.", "Avoid overmixing."), ("Don't stir.", "Do not stir."),
+                         ("Cook it without stirring.", "Cook it. Do not stir.")):
+            r = self.check(old, new)
+            self.assertEqual((r.problems, r.warnings), ([], []))
+
+    def test_an_added_not_is_a_warning(self):
+        r = self.check("Stir the caramel.", "Do not stir the caramel.")
+        self.assertEqual(r.problems, [])
+        self.assertIn("was added", r.warnings[0])
+
+    def test_swapped_times_and_temperatures(self):
+        old = "Bake at 350F for 10 minutes, then at 425F for 20 minutes."
+        for new in ("Bake at 425F for 10 minutes, then at 350F for 20 minutes.",
+                    "Bake at 350F for 20 minutes, then at 425F for 10 minutes."):
+            self.assertTrue(any("changed places" in p for p in self.check(old, new).problems), new)
+        for new in ("Bake for 10 minutes at 350F. Then bake for 20 minutes at 425F.", old):
+            self.assertEqual(self.check(old, new).problems, [])
+
+    def test_time_from_another_step_is_a_warning(self):
+        r = self.check(["Boil for 5 minutes.", "Rest for 20 minutes."], ["Boil for 20 minutes.", "Rest for 5 minutes."])
+        self.assertEqual(len(r.warnings), 2)
+        self.assertIn("comes from another step", r.warnings[0])
+
+    def test_swapped_foods_are_a_warning(self):
+        old, new = "Add the salt to the water. Add the sugar to the eggs.", "Add the sugar to the water. Add the salt to the eggs."
+        self.assertTrue(self.check(old, new, ["salt", "water", "sugar", "eggs"]).warnings)
+        self.assertEqual(self.check(old, old, ["salt", "water", "sugar", "eggs"]).warnings, [])
+        lines = [{"note": n} for n in ("1 tsp salt", "2 cups water", "1 cup sugar", "2 eggs, beaten")]
+        reply = {"steps": [{"text": new, "from": [1]}], "additions": []}
+        self.assertTrue(check_suggestion([step(old)], lines, reply).warnings)  # not parsed yet
+
+
+if __name__ == "__main__":
+    unittest.main()

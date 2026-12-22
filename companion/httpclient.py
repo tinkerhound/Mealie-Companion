@@ -108,11 +108,13 @@ class JsonClient:
 
     def request(self, method: str, path: str, *, params: Mapping[str, Any] | None = None,
                 body: Any = None, form: Mapping[str, str] | None = None, retry: bool | None = None,
-                timeout: float | None = None) -> Any:
+                timeout: float | None = None, before_retry: Callable[[], Any] | None = None) -> Any:
         """Send one request and return the decoded JSON (None for an empty body).
 
         ``retry`` defaults to True for GET only. Pass True for requests that change nothing
         or are safe to repeat (the same PATCH twice gives the same result).
+        ``before_retry`` is called right before each new try. It may raise to give up, or return
+        an answer (not None) to use instead of trying again.
         ``form`` is sent as a web form instead of JSON (Mealie's sign-in wants that).
         """
         method = method.upper()
@@ -130,6 +132,9 @@ class JsonClient:
                     delay = min(max(delay, exc.retry_after), self.max_delay)
                 log.warning("%s; retrying in %.0f s (attempt %d of %d)", exc, delay, attempt + 1, attempts)
                 self.sleep(delay)
+                answer = before_retry() if before_retry else None
+                if answer is not None:
+                    return answer
         raise AssertionError("unreachable")
 
     def _once(self, method: str, path: str, params, body, timeout: float, form=None) -> Any:

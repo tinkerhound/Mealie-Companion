@@ -27,7 +27,7 @@ class UndoDays(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.data, self.clock = Path(tmp.name), Clock()
-        self.config = Config(mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0)
+        self.config = Config(dry_run=False, mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0)
         self.client = MealieClient(self.fake.url, TOKEN, timeout=2, retries=0, sleep=lambda s: None)
         self.store = SnapshotStore(self.data)
         self.easy = self.fake.add_tag("Easy")

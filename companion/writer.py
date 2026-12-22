@@ -23,7 +23,7 @@ from . import __version__, actor
 from .httpclient import FORBIDDEN, HttpError
 from .log import get_logger
 from .mealie import MealieClient
-from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, utc_now, trimmed
+from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, read_json, utc_now, trimmed
 
 log = get_logger("writer")
 
@@ -79,6 +79,7 @@ class WriteResult:
     body: dict  # what was (or would be) sent
     snapshot: Path | None
     dry_run: bool = False
+    foods_left: tuple[str, ...] = ()  # undo: foods made for the change that stay in Mealie
 
 
 def marker_value(summary: str, now: datetime | None = None) -> str:
@@ -116,8 +117,11 @@ def _ids(items) -> list:
     return [(x or {}).get("id") for x in items or []]
 
 
+QTY_ROUNDING = 0.00051  # Mealie keeps 3 decimals: 1/3 becomes 0.333
+
+
 def _same_qty(a, b) -> bool:
-    return abs(float(a or 0) - float(b or 0)) < 1e-6
+    return abs(float(a or 0) - float(b or 0)) <= QTY_ROUNDING
 
 
 def _compare_ingredients(sent: list, got: list) -> list[str]:
@@ -226,15 +230,30 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         **(note or {}),
     }
     path = store.save(snapshot, now())
+    landed = False  # our save reached Mealie, although its answer did not reach us
+
+    def before_retry() -> dict | None:
+        """A failed save is only sent again if nobody touched the recipe in the meantime."""
+        nonlocal landed
+        current = client.get_recipe(base["id"])
+        if current["updatedAt"] == fresh["updatedAt"]:
+            check_tag(current)
+            return None
+        if not verify_answer(body, fresh, current):
+            return current  # the save did arrive
+        marker = snapshot["markerValue"]
+        landed = marker is not None and marker in (current.get("extras") or {}).values()
+        raise EditedMeanwhile(f"{base['name']!r} was edited while it was being saved; the edit was left alone")
 
     try:
         fresh = client.get_recipe(base["id"])
         if fresh["updatedAt"] != base["updatedAt"]:
             raise EditedMeanwhile(f"{base['name']!r} changed while it was being processed; will retry")
         check_tag(fresh)
-        after = client.patch_recipe(fresh["slug"], body)
+        after = client.patch_recipe(fresh["slug"], body, before_retry=before_retry)
     except EditedMeanwhile:
-        store.update(path, status=FAILED, failure="edited meanwhile")
+        if not landed:  # else it stays pending, so that undo can still find it
+            store.update(path, status=FAILED, failure="edited meanwhile")
         raise
     except HttpError as exc:
         # A timeout or dropped connection might have reached Mealie: keep the snapshot
@@ -316,12 +335,52 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
         extras = changes.get("extras", recipe.get("extras") or {})
         changes["extras"] = {**(extras or {}), feature_key: marker_value("undone", now())}
 
+    forced = snap["status"] == WRITTEN and recipe["updatedAt"] != last
     result = apply_change(client, store, recipe, changes, feature="undo",
-                          note={"undoes": path.name}, now=now)
+                          note={"undoes": path.name, **({"forced": True} if forced else {})}, now=now)
     store.update(path, status=UNDONE, undoneAt=now().isoformat())
     created = snap.get("createdFoods") or []
     if created:
         log.info("Undo of %r does not remove foods Companion created: %s", recipe["name"], ", ".join(created))
+        result.foods_left = tuple(created)
+    return result
+
+
+def undo_to_take_back(history: list[tuple[Path, dict]]) -> tuple[Path, dict] | None:
+    """The undo that can be taken back: only the very last thing Companion did to the recipe."""
+    for path, snap in reversed(history):
+        if snap.get("status") == FAILED:
+            continue
+        again = str(snap.get("undoes") or "").endswith("-undo.json")  # taken back before: undo the change itself
+        ok = snap.get("feature") == "undo" and snap.get("status") == WRITTEN and not again and not trimmed(snap)
+        return (path, snap) if ok else None
+    return None
+
+
+def take_back_undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, only: str | None = None,
+                   now: Callable[[], datetime] = utc_now) -> WriteResult:
+    """Put back what the last undo changed, edits that a forced undo overwrote included."""
+    recipe = client.get_recipe(slug_or_id)
+    found = undo_to_take_back(store.history(recipe["id"]))
+    if only and (found is None or found[0].name != only):
+        raise NotTheLatest(f"That undo is not the last thing Companion did to {recipe['name']!r}")
+    if not found:
+        raise UndoRefused(f"The last thing Companion did to {recipe['name']!r} is not an undo that can be taken back")
+    path, snap = found
+    if recipe["updatedAt"] != snap.get("updatedAtAfter"):
+        raise UndoRefused(f"{recipe['name']!r} was edited after the undo, and taking it back would lose that edit")
+    changes = copy.deepcopy(snap["old"])
+    missing = _missing_ids(client, changes)
+    if missing:
+        raise UndoRefused(f"Cannot take back the undo of {recipe['name']!r}: it would refer to {', '.join(missing)} "
+                          "that no longer exist (Mealie would create new ones)")
+    result = apply_change(client, store, recipe, changes, feature="undo", note={"undoes": path.name}, now=now)
+    store.update(path, status=UNDONE, undoneAt=now().isoformat())
+    original = path.with_name(str(snap.get("undoes")))
+    if original.exists() and read_json(original).get("status") == UNDONE:
+        store.update(original, status=WRITTEN)  # it is on the recipe again, so it can be undone again
+    if snap.get("forced"):  # the person's edits are back too: an undo has to ask about them again
+        store.update(result.snapshot, updatedAtAfter=None)
     return result
 
 

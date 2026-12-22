@@ -43,7 +43,7 @@ class ConfigTests(unittest.TestCase):
         self.assertFalse(c.create_foods)
         self.assertEqual(c.review_tag, "Needs review")
         self.assertFalse(c.backfill)
-        self.assertFalse(c.dry_run)
+        self.assertTrue(c.dry_run)  # only a clear DRY_RUN=false lets Companion write
         self.assertEqual(c.notify_url, "")
         self.assertEqual(c.data_dir, Path("/data"))
 
@@ -64,6 +64,10 @@ class ConfigTests(unittest.TestCase):
     def test_booleans(self):
         for raw, want in (("TRUE", True), ("yes", True), ("1", True), ("off", False), ("0", False)):
             self.assertEqual(load_config({**BASE, "DRY_RUN": raw}).dry_run, want)
+
+    def test_no_answer_about_the_dry_run_means_dry_run(self):
+        for more in ({}, {"DRY_RUN": ""}, {"DRY_RUN": "  "}):
+            self.assertTrue(load_config({**BASE, **more}).dry_run)
 
     def test_ai_tag_default_rename_and_off(self):
         self.assertEqual(load_config(BASE).ai_tag, "AI enhanced")

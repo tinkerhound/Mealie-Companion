@@ -28,7 +28,7 @@ class Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.data = Path(tmp.name)
         # Nothing listens on this address: both commands must work while Mealie is down.
-        self.env = {"MEALIE_URL": "http://127.0.0.1:9", "MEALIE_TOKEN": TOKEN, "DATA_DIR": str(self.data),
+        self.env = {"MEALIE_URL": "http://127.0.0.1:9", "MEALIE_TOKEN": TOKEN, "DRY_RUN": "false", "DATA_DIR": str(self.data),
                     "LOG_LEVEL": "WARNING"}
         patcher = mock.patch.dict(os.environ, {"TZ": "America/Chicago"})
         patcher.start()

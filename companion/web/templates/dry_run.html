@@ -1,0 +1,40 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block above %}<p class="above"><a href="{{ url_for('home_page') }}">Home</a></p>{% endblock %}
+{% block content %}
+<p class="soft">What Companion would write in Mealie if the dry run was off. Nothing here has been changed.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if not dry_run %}
+<div class="card">The dry run is off: Companion really changes new recipes. What it did is under <a href="{{ url_for('history') }}">History</a>.</div>
+{% elif ask %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+<h2>Do {{ ask.name }} for real?</h2>
+<p>Companion then changes this one recipe in Mealie, exactly as you see it here. The dry run stays on for all others.</p>
+<p>You can undo it on the History page.{% if ask.foods %} Only the new foods stay in Mealie then: {{ ask.foods }}.{% endif %}</p>
+<div class="ba">{{ parts.steps('Now', ask.old) }}{{ parts.steps('In Mealie after this (amount | unit | food)', ask.new) }}</div>
+<input type="hidden" name="id" value="{{ ask.id }}"><input type="hidden" name="seen" value="{{ ask.seen }}">
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a><button class="b p" name="do" value="real">Yes, change this one</button></div>
+</form>
+{% elif view is none %}
+<div class="card">The list can't be read. The log says more.</div>
+{% elif not view.rows %}
+<div class="card soft">Nothing yet. New recipes show up here after Companion's next check.</div>
+{% else %}
+<div class="card"><p><span class="strong">{{ view.text }} would change.</span>{% if view.review %} {{ view.review }} of them would get the review tag.{% endif %}</p>
+{% if view.foods %}<p>New foods for Mealie: {{ view.foods }}.</p>{% endif %}</div>
+<div class="card list">
+{% for r in view.rows %}
+<div class="row"><div class="grow"><div class="strong">{% if r.link %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</div>
+<div class="sm">{{ r.about }}</div>
+{% if r.review %}<div class="sm"><span class="pill">Needs a look</span> {{ r.review }}</div>{% endif %}
+{% if r.foods %}<div class="sm">New foods: {{ r.foods }}</div>{% endif %}
+<div class="soft sm">{{ r.at }}</div></div>
+{% if "settings" in can %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="seen" value="{{ r.seen }}"><button class="b" name="do" value="ask" aria-label="Do {{ r.name }} for real">Do this one for real</button></form>{% endif %}
+<details class="more"><summary class="sm">Every line</summary>
+<div class="ba">{{ parts.steps('Now', r.old) }}{{ parts.steps('Would become (amount | unit | food)', r.new) }}</div></details>
+</div>
+{% endfor %}
+</div>
+{% if view.left %}<p class="mid"><a class="b" href="{{ url_for('dry_run_page', show=more) }}">Show more</a></p>{% endif %}
+{% endif %}
+{% endblock %}

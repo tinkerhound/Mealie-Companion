@@ -62,7 +62,7 @@ class LoopTest(unittest.TestCase):
         self.fake.add_unit("cup", "cups", standard=(1, "cup"))
         self.fake.add_food("flour")
         self.fake.add_food("sugar")
-        self.config = Config(mealie_url=self.fake.url, token=GOOD_TOKEN, data_dir=self.data, settle_seconds=60,
+        self.config = Config(dry_run=False, mealie_url=self.fake.url, token=GOOD_TOKEN, data_dir=self.data, settle_seconds=60,
                              stale_seconds=1800, poll_seconds=120)
 
     # --- helpers ----------------------------------------------------------------------
@@ -261,6 +261,73 @@ class LoopTest(unittest.TestCase):
         self.assertFalse(self.marked(slug))
         self.assertEqual(len(comp.state.skip_list), 1)
         self.assertTrue(self.status()["healthy"])
+
+    def test_refused_save_sends_a_message(self):
+        comp = self.companion()
+        comp.cycle()
+        self.recipe("Refused")
+        self.fake.fail_next("PATCH", "/api/recipes/", 403)
+        self.settle(comp)
+        [(title, text)] = [x[:2] for x in self.notes.sent]
+        self.assertIn("Skipped Refused: Mealie refused the edit", text)
+
+    def test_a_deleted_recipe_leaves_the_skip_list(self):
+        comp = self.companion()
+        comp.cycle()
+        slug = self.recipe("Locked", owner="someone-else", locked=True)
+        self.settle(comp)
+        self.assertEqual(len(comp.state.skip_list), 1)
+        del self.fake.recipes[slug]
+        comp.cycle()
+        self.assertEqual(comp.state.skip_list, {})
+
+    # --- new foods --------------------------------------------------------------------
+
+    def problems(self):
+        return {p["code"]: p["message"] for p in self.status()["problems"]}
+
+    def test_missing_right_to_add_foods_is_said_even_in_a_dry_run(self):
+        self.fake.user["canOrganize"] = False
+        comp = self.companion(create_foods=True, dry_run=True)
+        comp.cycle()
+        self.assertIn("may not add foods", self.problems()["mealie_rights"])
+        self.assertTrue(self.status()["healthy"])  # everything else works
+        self.fake.user["canOrganize"] = True
+        comp.cycle()
+        self.assertEqual(self.problems(), {})
+        self.fake.user["canOrganize"] = False
+        self.companion().cycle()  # CREATE_FOODS off: nothing to say
+        self.assertEqual(self.problems(), {})
+
+    def test_refused_food_is_said_and_the_recipe_needs_a_look(self):
+        comp = self.companion(create_foods=True)
+        comp.cycle()
+        slug = self.recipe("Berries", ["2 cups blackberries"])
+        self.fake.fail_next("POST", "/api/foods", 403)
+        self.settle(comp)
+        recipe = self.fake.recipes[slug]
+        self.assertEqual(recipe["recipeIngredient"][0]["note"], "blackberries")
+        self.assertEqual([t["name"] for t in recipe["tags"]], ["Needs review"])
+        self.assertIn("mealie_rights", self.problems())
+
+    def test_refused_review_tag_leaves_no_foods_behind(self):
+        comp = self.companion(create_foods=True)
+        comp.cycle()
+        self.recipe("Mixed", ["2 cups blackberries", "2-3 cups flour"])
+        self.fake.fail_next("POST", "/api/organizers/tags", 403)
+        foods = len(self.fake.foods)
+        self.settle(comp)
+        self.assertEqual(len(self.fake.foods), foods)
+        self.assertEqual(len(comp.state.skip_list), 1)
+
+    def test_foods_of_a_recipe_that_was_never_saved_are_named(self):
+        comp = self.companion(create_foods=True)
+        comp.cycle()
+        self.recipe("Stew", ["2 cups turnips"])
+        self.fake.fail_next("PATCH", "/api/recipes/", 422, times=3)
+        self.settle(comp, cycles=3)
+        [entry] = comp.state.skip_list.values()
+        self.assertIn("new foods made for it stay in Mealie: turnips", entry["reason"])
 
     def test_repeated_failure_skips_after_three_attempts_and_alerts_once(self):
         comp = self.companion()
@@ -573,7 +640,7 @@ class CheckNowTest(unittest.TestCase):
     def running(self, poll=3600):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        config = Config(mealie_url="http://127.0.0.1:9", token="t", data_dir=Path(tmp.name), poll_seconds=poll)
+        config = Config(dry_run=False, mealie_url="http://127.0.0.1:9", token="t", data_dir=Path(tmp.name), poll_seconds=poll)
         comp = Companion(config, MealieClient(config.mealie_url, config.token))
         cycles = threading.Semaphore(0)
         comp.cycle = lambda: cycles.release()

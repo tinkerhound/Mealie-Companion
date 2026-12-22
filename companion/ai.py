@@ -6,7 +6,8 @@ Used only when the AI is on (``AI_BASE_URL`` and ``AI_MODEL`` set). Rules:
   value inside the user message, never mixed into the instructions.
 - **Strict JSON replies.** Every request names a JSON schema; the reply is checked against
   it here too, because not every server enforces it.
-- **A cut-off reply is thrown away** (``finish_reason`` is ``length``), never repaired.
+- **A cut-off reply is thrown away** (``finish_reason`` is ``length``), never repaired. It is asked
+  once more, with twice the room and without "thinking" (which counts towards the limit).
 - **One request at a time**, across the whole process.
 - **No retries here.** An asleep or unreachable AI raises ``AiUnavailable``: the caller
   leaves the recipe waiting and tries again next cycle. It never makes the container
@@ -74,6 +75,10 @@ class AiBadReply(AiError):
     """The AI answered, but the answer cannot be used (cut off, not JSON, wrong shape)."""
 
 
+class AiCutOff(AiBadReply):
+    """The answer did not fit in the limit."""
+
+
 @dataclass
 class AiReply:
     data: Any  # the decoded JSON object, already checked against the schema
@@ -88,6 +93,7 @@ class AiClient:
         self.model = model
         self.timeout = timeout
         self.http = http or JsonClient(base_url, headers, timeout=timeout, retries=0)
+        self._roomy = False  # answers were cut off before, and more room without thinking helped
 
     @classmethod
     def from_config(cls, config) -> "AiClient | None":
@@ -130,12 +136,28 @@ class AiClient:
             "response_format": {"type": "json_schema",
                                 "json_schema": {"name": schema_name, "strict": True, "schema": schema}},
         }
+        roomy = {**body, "max_tokens": max_tokens * 2, "reasoning_effort": "none"}
+        if self._roomy:
+            return self._read(self._post(roomy), schema)
+        try:
+            return self._read(self._post(body), schema)
+        except AiCutOff as exc:
+            log.info("%s; asking once more with more room and without thinking", exc)
+            try:
+                reply = self._read(self._post(roomy), schema)
+            except AiUnavailable as again:
+                if again.status in (400, 422):  # this server does not know the setting
+                    raise exc from None
+                raise
+        self._roomy = True
+        return reply
+
+    def _post(self, body: dict) -> Any:
         try:
             with _ONE_AT_A_TIME:
-                answer = self.http.request("POST", "/chat/completions", body=body, retry=False)
+                return self.http.request("POST", "/chat/completions", body=body, retry=False)
         except HttpError as exc:
             raise _unavailable(exc) from None
-        return self._read(answer, schema)
 
     def _read(self, answer: Any, schema: dict) -> AiReply:
         try:
@@ -144,7 +166,7 @@ class AiClient:
         except (TypeError, KeyError, IndexError):
             raise AiBadReply("the AI answer has no message in it") from None
         if choice.get("finish_reason") == "length":
-            raise AiBadReply("the AI reply was cut off (too long); thrown away")
+            raise AiCutOff("the AI reply was cut off (too long); thrown away")
         if not isinstance(text, str) or not text.strip():
             raise AiBadReply("the AI reply is empty")
         try:

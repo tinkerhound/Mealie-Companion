@@ -42,19 +42,20 @@ from . import TESTED_MEALIE_VERSIONS, __version__
 from .catalog import Catalog, normalize
 from . import settings as settings_files
 from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
-from .health import (ADDRESS, CYCLE_ERROR, HARD, SELF_TEST, SETTINGS, SOFT, STATE, TOKEN, UNREACHABLE, VERSION, WARNING,
-                     WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
+from .health import (ADDRESS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TOKEN, UNREACHABLE, VERSION,
+                     WARNING, WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
 from .ai import AiBadReply, AiClient, AiUnavailable
-from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, is_cleaned,
-                              nothing_to_check, suggest)
+from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, follow_recipe,
+                              is_cleaned, nothing_to_check, suggest, suggestions_after_parse)
 from .lines import Rules
 from .report import review_reason
 from .log import add_secrets, get_logger
 from .mealie import MealieClient
 from .my_notify import (AI as AI_EVENT, FOODS, PROCESSED, REVIEW, SKIPPED, SUGGESTION, TAGS as TAGS_WAIT, UNUSED, Courier)
 from .notify import notify_policy
-from .parse_feature import DONE, ParseSettings, is_marked, process_recipe
+from .preview import PreviewStore, entry_of
+from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, VerifyError, is_left_alone
@@ -150,6 +151,8 @@ class Companion:
         self._next_forget: datetime | None = None
         self._observed: dict[str, tuple[str, datetime]] = {}  # id -> (updatedAt, first seen)
         self._failures: dict[str, tuple[str, int]] = {}  # id -> (updatedAt, attempts)
+        self._foods_left: dict[str, set[str]] = {}  # id -> foods made for a recipe that was not saved yet
+        self._foods_refused = False
         self._dry_seen: set[tuple[str, str]] = set()  # dry run: reported once, never saved
         self.user: dict | None = None
         self.mealie_version: str | None = None
@@ -159,6 +162,7 @@ class Companion:
         self.suggestions = SuggestionStore(self.data_dir)
         self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
         self.tag_queue = TagQueue(self.data_dir)
+        self.previews = PreviewStore(self.data_dir)
         self._tags_file_problem = ""
         self._next_tidy: datetime | None = None  # None: at the next cycle
         self._tidy_left_alone: set[tuple[str, str]] = set()  # (id, updatedAt): undone, locked or refused
@@ -396,6 +400,7 @@ class Companion:
     def _ai_one(self, rid: str, entry: dict, now: datetime) -> bool:
         """One recipe's AI pass. False if the AI did not answer (the recipe keeps waiting)."""
         name = entry.get("name") or rid
+        self.state.ai_worked(rid)  # until this pass says otherwise
         try:
             recipe = self.client.get_recipe(rid)
         except HttpError as exc:
@@ -421,7 +426,7 @@ class Companion:
             self._ai_answered(now)
             self.state.ai_finish(rid, upd)
             return True
-        if (is_cleaned(recipe) or self.suggestions.get(rid)
+        if (is_cleaned(recipe) or follow_recipe(self.suggestions, recipe, now=self.now)
                 or self.suggestions.was_rejected(rid, upd)):
             self.state.ai_finish(rid, upd)
             return True
@@ -433,6 +438,8 @@ class Companion:
         except (CleanupRefused, SuggestionRejected, AiBadReply) as exc:
             # NoChange is a CleanupRefused. Logged by suggest; no retry for this version.
             log.info("AI pass for %r: %s", name, exc)
+            if isinstance(exc, AiBadReply):
+                self._ai_unusable(recipe, "clearer steps", exc)
         except Exception as exc:  # a bug: never stop the loop for one recipe
             log.exception("AI pass for %r failed", name)
             self._ai_answered(now)
@@ -681,6 +688,7 @@ class Companion:
             return None
         except AiBadReply as exc:
             log.info("AI tags for %r: %s", name, exc)
+            self._ai_unusable(recipe, "tags", exc)
             return recipe
         tagging.queue_new_names(self.tag_queue, recipe, picks, now=now)
         for n in picks.new_names:
@@ -744,6 +752,10 @@ class Companion:
         log.info("%s for %r needs your OK: see it with `tags show %s`", tags, name, recipe["slug"])
         self._note("tags", name, f"{tags} for {name}: only with your OK (see it with: tags show {recipe['slug']})")
         self._tell(TAGS_WAIT, recipe, f"Tags for {name} wait for your OK: {tags}.")
+
+    def _ai_unusable(self, recipe: dict, what: str, exc: AiBadReply) -> None:
+        self.state.ai_failed(recipe["id"], name=recipe.get("name") or recipe["slug"], slug=recipe["slug"],
+                             updated_at=recipe["updatedAt"], reason=f"{what}: {exc}", now=self.now())
 
     def _ai_failed(self, error: str, now: datetime) -> None:
         if self.ai_down_since is None:
@@ -830,6 +842,7 @@ class Companion:
         self.user = self._call(self.client.current_user)
         self._clear(TOKEN)
         self._clear(UNREACHABLE)
+        self._check_rights()
 
     def _check_requests(self, now: datetime) -> None:
         """Commands leave request files; only this process changes state.json while it runs."""
@@ -874,19 +887,43 @@ class Companion:
             self._clear(SELF_TEST)
             self._next_self_test = now + SELF_TEST_EVERY
 
+    def _check_rights(self) -> None:
+        """CREATE_FOODS needs a right in Mealie that a normal user does not have. Say so before it matters."""
+        user = self.user or {}
+        may = True if user.get("admin") else user.get("canOrganize")
+        if may:
+            self._foods_refused = False
+        if self.config.create_foods and (may is False or self._foods_refused):
+            self._raise(RIGHTS, WARNING, "Companion's Mealie user may not add foods, so new food names stay in the note. "
+                                         "In Mealie, turn on “User can manage group data” for that user, or turn "
+                                         "CREATE_FOODS off.")
+        else:
+            self._clear(RIGHTS)
+
     # --- finding recipes --------------------------------------------------------------
 
     def _list_candidates(self) -> list[dict]:
         created_after = None if self.config.backfill else self.state.cutoff
-        out = []
+        out, listed = [], {}
         for s in self._call(lambda: list(self.client.iter_recipes(created_after=created_after))):
             rid, upd = s["id"], s["updatedAt"]
+            listed[rid] = upd
             if self.state.seen_at(rid) == upd or self.state.skipped(rid, upd) or (rid, upd) in self._dry_seen:
                 continue
             out.append(s)
+        self.state.keep_skips(set(listed))
+        self.state.keep_ai_failed(listed)
+        self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
         current = {s["id"] for s in out}
         self._observed = {k: v for k, v in self._observed.items() if k in current}
         return out
+
+    def _save_preview(self, change) -> None:
+        """What a dry run would do, for the web page. Never a reason to stop."""
+        try:
+            change(self.previews)
+        except (OSError, ValueError, Busy) as exc:
+            log.warning("Could not save what the dry run found: %s", exc)
 
     def _settled(self, summary: dict, now: datetime) -> bool:
         rid, upd = summary["id"], summary["updatedAt"]
@@ -925,8 +962,10 @@ class Companion:
             self.state.stop_writes(str(exc), self.now())
             self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
         except HttpError as exc:
+            if isinstance(exc, SaveFailed):
+                self._foods_left.setdefault(rid, set()).update(exc.foods)
             if exc.kind == FORBIDDEN:
-                self._skip(rid, name, upd, f"Mealie refused the edit ({exc})")
+                self._skip(rid, name, upd, f"Mealie refused the edit ({exc})", summary)
             elif exc.kind == NOT_FOUND:
                 self._observed.pop(rid, None)  # deleted meanwhile
             elif exc.kind in (NETWORK, TIMEOUT, AUTH):
@@ -942,7 +981,11 @@ class Companion:
             self._failed(summary, name, f"{type(exc).__name__}: {exc}")
         else:
             self._failures.pop(rid, None)
+            self._foods_left.pop(rid, None)
             self.state.remove_skip(rid)
+            if outcome.food_error and outcome.food_error.kind == FORBIDDEN:
+                self._foods_refused = True
+                self._check_rights()
             if outcome.outcome == DONE:
                 self._note_parse(outcome, recipe)
             if outcome.outcome == DONE and outcome.write and not outcome.write.dry_run:
@@ -950,10 +993,12 @@ class Companion:
                 self.totals["updated"] += 1
                 self.totals["reviewTagged"] += int(outcome.review and bool(self.config.review_tag))
                 self._done(rid, outcome.write.recipe["updatedAt"])
+                suggestions_after_parse(self.data_dir, recipe, outcome.write.recipe, now=self.now)
                 self._queue_for_ai(rid, name, outcome.write.recipe["updatedAt"])
             elif outcome.outcome == DONE:  # dry run: report once, remember only in memory
                 report["processed"] += 1
                 self._dry_seen.add((rid, upd))
+                self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now())))
                 self._observed.pop(rid, None)
                 self._queue_for_ai(rid, name, upd)  # a suggestion changes nothing in Mealie
             else:
@@ -970,7 +1015,16 @@ class Companion:
         self.state.mark_seen(rid, updated_at)
         self._observed.pop(rid, None)
 
-    def _skip(self, rid: str, name: str, upd: str, reason: str) -> None:
+    def _skip(self, rid: str, name: str, upd: str, reason: str, summary: dict | None = None) -> None:
+        """Home shows it. ``summary``: also send a message (not for a locked recipe: its owner wanted that)."""
+        foods = self._foods_left.pop(rid, None)
+        if foods:
+            reason += f"; new foods made for it stay in Mealie: {', '.join(sorted(foods))}"
+        if summary is not None:
+            self._note("skipped", name, f"Skipped {name}: {reason}")
+            self.people.note(SKIPPED, f"{name} was skipped. Companion tries again when someone edits the recipe.",
+                             title="recipe skipped", recipe=name, owner=summary.get("userId") or "",
+                             level=WARNING, details=f"({reason})")
         log.warning("Skipping %r: %s. It is tried again if the recipe is edited.", name, reason)
         self.state.add_skip(rid, name=name, updated_at=upd, reason=reason, now=self.now())
         self.state.count("skipped")
@@ -1017,12 +1071,12 @@ class Companion:
             self._note("review", name, f"{'Would tag' if dry else 'Tagged'} {name} {self.config.review_tag!r}: "
                                        f"{review_reason(outcome)}")
         if outcome.created_foods:
-            self._note("foods", name, f"New foods from {name}: {', '.join(outcome.created_foods)}")
+            self._note("foods", name, f"New foods {'that would come ' if dry else ''}from {name}: {', '.join(outcome.created_foods)}")
         self._tell(PROCESSED, recipe, f"{name}: {accepted} of {total} ingredient lines {'would be ' if dry else ''}linked.")
         if outcome.review and self.config.review_tag:
             self._tell(REVIEW, recipe, f"{name} needs a look: {review_reason(outcome)}.")
         if outcome.created_foods:
-            self._tell(FOODS, recipe, f"New foods from {name}: {', '.join(outcome.created_foods)}.")
+            self._tell(FOODS, recipe, f"New foods {'that would come ' if dry else ''}from {name}: {', '.join(outcome.created_foods)}.")
         if not dry:
             self.state.count("parsed")
             self.state.count("review", int(outcome.review and bool(self.config.review_tag)))
@@ -1038,6 +1092,8 @@ class Companion:
             groups.setdefault(recipe, []).append((event, line))
 
         def level(items) -> str:
+            if any(e == "skipped" for e, _ in items):
+                return WARNING
             return "review" if any(e in ("review", "suggestion", "tags") for e, _ in items) else "activity"
 
         if self.config.notify_grouping == "per-recipe":
@@ -1100,7 +1156,7 @@ class Companion:
     @staticmethod
     def _stopped_message(reason: str) -> str:
         return (f"Writing stopped: {reason}. Check that recipe in Mealie (undo can restore it), "
-                "then run the resume command.")
+                "then run “companion resume” in the container (docker exec <its name> companion resume).")
 
     def _raise(self, code: str, level: str, message: str) -> None:
         old = self.problems.get(code)

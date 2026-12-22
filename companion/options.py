@@ -132,7 +132,7 @@ OPTIONS: tuple[Option, ...] = (
     Option("MIN_CONFIDENCE", PARSING, "float", 0.85, "Lowest confidence",
            "Ingredients the parser is less sure about than this (0 to 1) get the recipe the review tag."),
     Option("REVIEW_TAG", PARSING, "text", "Needs review", "Review tag",
-           "Put on recipes that need a look. The tag must exist in Mealie. Empty = no tag.", empty_is_off=True),
+           "Put on recipes that need a look. Make the tag in Mealie first, unless Companion's user may manage group data: then Companion makes it. Empty = no tag.", empty_is_off=True),
     Option("CREATE_FOODS", PARSING, "bool", False, "Create missing foods",
            "Add foods Mealie does not know yet. The Mealie user needs the right to manage group data."),
     Option("BACKFILL", PARSING, "bool", False, "Include older recipes",
@@ -212,7 +212,7 @@ OPTIONS: tuple[Option, ...] = (
            "everything = also approve all step suggestions, tag suggestions or new names at once. It asks if you are "
            "sure first.", choices=APPROVE_ALL_MODES),
 
-    Option("DRY_RUN", ADVANCED, "bool", False, "Dry run", "Show what would change, but change nothing in Mealie. Only Undo still works for real."),
+    Option("DRY_RUN", ADVANCED, "bool", True, "Dry run", "Show what would change, but change nothing in Mealie. Only Undo still works for real."),
     Option("LEAVE_ALONE_TAG", ADVANCED, "text", "", "Leave recipes alone",
            "The name of a tag, for example Hands off. Companion never changes a recipe that has this tag in Mealie: no "
            "parsing, no tags, no clearer steps. Only Undo still works. Empty = no such tag.", empty_is_off=True),

@@ -2,6 +2,7 @@ import copy
 import json
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 from companion import httpclient as h
@@ -181,6 +182,79 @@ class EndToEnd(unittest.TestCase):
             self.run_parse(slug)
         [(_, snap)] = self.store.history(self.fake.recipes[slug]["id"])
         self.assertEqual(snap["status"], PENDING)
+
+    def while_waiting(self, do):
+        """A client whose first wait between two tries runs ``do``."""
+        todo = [do]
+        self.client = MealieClient(self.fake.url, TOKEN, timeout=2, retries=2,
+                                   sleep=lambda s: todo and todo.pop()())
+
+    def test_retry_never_overwrites_an_edit(self):
+        slug = self.add("Edited", ["2 cups flour"])
+        other = MealieClient(self.fake.url, TOKEN)
+
+        def edit():
+            lines = other.get_recipe(slug)["recipeIngredient"]
+            other.patch_recipe(slug, {"recipeIngredient": lines + [{**lines[0], "note": "1 egg", "referenceId": str(uuid.uuid4())}]})
+
+        self.while_waiting(edit)
+        self.fake.fail_next("PATCH", "/api/recipes/", 500)
+        with self.assertRaises(EditedMeanwhile):
+            self.run_parse(slug)
+        self.assertEqual([l["note"] for l in self.fake.recipes[slug]["recipeIngredient"]], ["2 cups flour", "1 egg"])
+        [(_, snap)] = self.store.history(self.fake.recipes[slug]["id"])
+        self.assertEqual(snap["status"], FAILED)
+        self.assertEqual(self.run_parse(slug).outcome, "done")  # the next check does the edited recipe
+
+    def test_retry_goes_on_when_nobody_edited(self):
+        slug = self.add("Quiet", ["2 cups flour"])
+        self.fake.fail_next("PATCH", "/api/recipes/", 500)
+        self.assertEqual(self.run_parse(slug).outcome, "done")
+        [(_, snap)] = self.store.history(self.fake.recipes[slug]["id"])
+        self.assertEqual((snap["status"], self.fake.count("PATCH")), (WRITTEN, 2))
+
+    def test_save_that_arrived_without_an_answer_is_not_sent_twice(self):
+        slug = self.add("Lost answer", ["2 cups flour"])
+        send = self.client.http._once
+
+        def once(method, path, *args):
+            out = send(method, path, *args)
+            if method == "PATCH":
+                raise h.HttpError(h.TIMEOUT, "no answer")
+            return out
+
+        self.client.http._once = once
+        self.assertEqual(self.run_parse(slug).outcome, "done")
+        [(_, snap)] = self.store.history(self.fake.recipes[slug]["id"])
+        self.assertEqual((snap["status"], self.fake.count("PATCH")), (WRITTEN, 1))
+
+        # and when someone edits it right after: the edit stays, and undo still knows the change
+        slug = self.add("Lost and edited", ["2 cups flour"])
+        other = MealieClient(self.fake.url, TOKEN)
+        self.while_waiting(lambda: other.patch_recipe(slug, {"name": "Mine"}))
+        send = self.client.http._once
+        self.client.http._once = once
+        with self.assertRaises(EditedMeanwhile):
+            self.run_parse(slug)
+        recipe = next(r for r in self.fake.recipes.values() if r["name"] == "Mine")
+        [(_, snap)] = self.store.history(recipe["id"])
+        self.assertEqual(snap["status"], PENDING)
+
+    def test_thirds_are_what_mealie_keeps(self):
+
+        def keep_three_decimals(recipe):
+            for line in recipe["recipeIngredient"]:
+                line["quantity"] = round(line["quantity"], 3)
+
+        self.fake.patch_mutator = keep_three_decimals
+        cup, flour = (next(x for x in xs if x["name"] == n) for xs, n in ((self.fake.units, "cup"), (self.fake.foods, "flour")))
+        for mode, want in (("low", 0.333), ("high", 0.667), ("middle", 0.5), ("middle-exact", 0.5)):
+            slug = self.add(f"Thirds {mode}", ["1/3-2/3 cup flour"])
+            self.fake.parse_results["1/3-2/3 cup flour"] = {
+                "input": "", "confidence": {"average": 0.97, "food": 0.97},
+                "ingredient": {"quantity": 0.333, "unit": cup, "food": flour, "note": "", "substitutions": []}}
+            out = self.run_parse(slug, rules=Rules(ranges=mode))
+            self.assertEqual(out.write.recipe["recipeIngredient"][0]["quantity"], want)
 
     def test_wrong_answer_is_caught(self):
         slug = self.add("Wrong", ["2 cups flour"])

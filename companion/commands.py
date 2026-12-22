@@ -25,7 +25,7 @@ from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes
                     write_lock, writes_stopped)
 from .store import SnapshotStore, utc_now, write_json
 from .tag_cleanup import deleted_names
-from .writer import LeftAlone, UndoRefused, VerifyError, undo
+from .writer import LeftAlone, UndoRefused, VerifyError, take_back_undo, undo
 
 log = get_logger("cmd")
 
@@ -65,17 +65,20 @@ def dry_run(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     return OK
 
 
-def process(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+def process(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, *,
+            for_real: bool = False) -> int:
+    """``for_real``: write this one recipe, also while DRY_RUN is on."""
     client = client or client_for(config)
     stopped = writes_stopped(config.data_dir)
-    if stopped and not config.dry_run:
+    dry = config.dry_run and not for_real
+    if stopped and not dry:
         print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
         return REFUSED
     try:
         with write_lock(config.data_dir, timeout=LOCK_WAIT):
             recipe = client.get_recipe(slug)
             outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, _catalog(client),
-                                     settings_for(config), force=True)
+                                     settings_for(config, dry_run=dry), force=True)
     except Busy as exc:
         print(f"Refused: {exc}. Try again in a minute.", file=out)
         return REFUSED
@@ -83,10 +86,13 @@ def process(config: Config, slug: str, out: TextIO, client: MealieClient | None 
         stop_writes(config.data_dir, str(exc), utc_now())
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
         return ERROR
+    from .preview import after_real
+    after_real(config.data_dir, recipe, outcome)
     _header(recipe, out)
-    if config.dry_run:
-        print("DRY_RUN is on: nothing is changed in Mealie.", file=out)
-    _print_outcome(outcome, out, dry_run=config.dry_run)
+    if dry:
+        print("DRY_RUN is on: nothing is changed in Mealie. To write only this recipe: "
+              f"process {recipe['slug']} --for-real", file=out)
+    _print_outcome(outcome, out, dry_run=dry)
     if outcome.write and outcome.write.snapshot:
         print(f"Saved. Undo with: undo {recipe['slug']}", file=out)
     return OK
@@ -105,11 +111,13 @@ def _print_outcome(outcome, out: TextIO, *, dry_run: bool) -> None:
 # --- undo -----------------------------------------------------------------------------
 
 
-def undo_cmd(config: Config, slug: str, force: bool, out: TextIO, client: MealieClient | None = None) -> int:
+def undo_cmd(config: Config, slug: str, force: bool, out: TextIO, client: MealieClient | None = None, *,
+             back: bool = False) -> int:
+    """``back``: take back the last undo instead."""
     client = client or client_for(config)
     try:
         with write_lock(config.data_dir, timeout=LOCK_WAIT):
-            result = undo(client, SnapshotStore(config.data_dir), slug, force=force,
+            result = take_back_undo(client, SnapshotStore(config.data_dir), slug) if back else undo(client, SnapshotStore(config.data_dir), slug, force=force,
                           deleted=deleted_names(config.data_dir))
     except Busy as exc:
         print(f"Refused: {exc}. Try again in a minute.", file=out)
@@ -121,8 +129,14 @@ def undo_cmd(config: Config, slug: str, force: bool, out: TextIO, client: Mealie
         stop_writes(config.data_dir, str(exc), utc_now())
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe in Mealie.", file=out)
         return ERROR
+    if back:
+        print(f"Put back: {result.recipe['name']} is as it was before the undo.", file=out)
+        return OK
     print(f"Undone: {result.recipe['name']} ({', '.join(sorted(result.body))} restored). "
           "Run undo again to go back one more change.", file=out)
+    if result.foods_left:
+        print(f"New foods stay in Mealie: {', '.join(result.foods_left)}. Delete them there if you don't want them.",
+              file=out)
     return OK
 
 

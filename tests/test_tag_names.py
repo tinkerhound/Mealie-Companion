@@ -137,7 +137,7 @@ class NameCommands(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.data = Path(tmp.name)
-        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DATA_DIR": str(self.data),
+        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DRY_RUN": "false", "DATA_DIR": str(self.data),
                     "LOG_LEVEL": "WARNING"}
         self.r = self.fake.add_recipe("Gin Fizz", ["2 oz gin"], steps=["Shake."])
         TagQueue(self.data).want_name("Brunch Drinks", kind="tag", recipe_id=self.r["id"], recipe_name="Gin Fizz")

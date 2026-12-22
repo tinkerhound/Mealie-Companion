@@ -1,0 +1,180 @@
+"""What a dry run found: the file, the Dry run page, and one recipe for real."""
+
+import html
+import json
+import re
+from unittest import mock
+
+from companion.config import save_changes
+from companion.health import HARD
+from companion.httpclient import HttpError
+from companion.loop import Companion
+from companion.preview import MAX_RECIPES, PreviewStore
+from companion.state import stop_writes, writes_stopped
+from companion.store import write_json
+from companion.writer import MARKERS
+from tests.test_loop import Recorder
+from tests.test_web import NOW, WebTest, load_saved
+
+MARK = MARKERS["parse"]
+
+
+class DryRunPageTests(WebTest):
+    def start(self, **env):
+        self.connected(**{"DRY_RUN": "true", "SETTLE_SECONDS": "0", "BACKFILL": "true", **env})
+        self.fake.add_unit("cup", "cups", standard=(1, "cup"))
+        self.fake.add_food("flour")
+        config = load_saved(self.data)
+        self.loop = Companion(config, self.page._client(self.fake.url, config.token), notifier=Recorder(), now=lambda: NOW)
+        return self.signed_in()
+
+    def recipe(self, name="Oat Muffins", lines=("2 cups flour",)):
+        return self.fake.add_recipe(name, list(lines), steps=["Mix."])["slug"]
+
+    def marked(self, slug):
+        return MARK in (self.fake.recipes[slug].get("extras") or {})
+
+    def button(self, page):
+        found = re.search(r'name="id" value="([^"]+)"><input type="hidden" name="seen" value="([^"]+)"', page)
+        return {"id": found[1], "seen": found[2]}
+
+    def press(self, b, **data):
+        r = b.post("/dry-run", data)
+        return html.unescape(b.get("/dry-run").text) if r.status_code == 303 else html.unescape(r.text)
+
+    def test_nothing_yet(self):
+        b = self.start()
+        self.assertIn("Nothing yet", b.get("/dry-run").text)
+        self.assertNotIn("So far", b.get("/").text)
+
+    def test_shows_every_line_and_changes_nothing(self):
+        b = self.start(CREATE_FOODS="true")
+        slug = self.recipe("Pot <b>Roast</b>", ["2 cups flour", "1 cup zorbles", "a bit of love"])
+        self.loop.cycle()
+        self.assertFalse(self.marked(slug))
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        self.assertIn("So far it would change 1 recipe.", b.get("/").text)
+        page = b.get("/dry-run").text
+        self.assertNotIn("<b>Roast", page)
+        for words in ("1 recipe would change.", "2 | cup | flour", "a bit of love", "Stays as it is", "Do this one for real"):
+            self.assertIn(words, page)
+
+    def test_turning_it_off_names_what_comes(self):
+        b = self.start(CREATE_FOODS="true")
+        self.recipe()
+        self.loop.cycle()
+        [entry] = self.loop.previews.all()
+        self.loop.previews.save({**entry, "foods": ["turnips"]})
+        page = b.get("/settings/running").text
+        seen = re.search(r'name="seen" value="([^"]+)"', page)[1]
+        r = b.post("/settings/running", {"seen": seen, "POLL_SECONDS": "120"}, page="/settings/running")
+        for words in ("Turn the dry run off?", "1 recipe: Oat Muffins.", "New foods for Mealie: turnips.",
+                      "new foods stay in Mealie", 'href="/dry-run"'):
+            self.assertIn(words, r.text)
+
+    def test_one_for_real_after_a_question(self):
+        b = self.start()
+        first, second = self.recipe(), self.recipe("Bran Loaf")
+        self.loop.cycle()
+        entry = next(e for e in self.loop.previews.all() if e["slug"] == first)
+        page = b.get("/dry-run").text
+        which = next({"id": i, "seen": s} for i, s in re.findall(
+            r'name="id" value="([^"]+)"><input type="hidden" name="seen" value="([^"]+)"', page) if i == entry["recipeId"])
+        question = self.press(b, do="ask", **which)
+        self.assertIn("Do Oat Muffins for real?", question)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        self.assertIn("Oat Muffins is changed in Mealie now.", self.press(b, do="real", **which))
+        self.assertEqual((self.marked(first), self.marked(second)), (True, False))
+        self.assertTrue(load_saved(self.data).dry_run)
+        self.assertEqual([e["slug"] for e in self.loop.previews.all()], [second])
+        self.loop.cycle()
+        self.assertEqual([e["slug"] for e in self.loop.previews.all()], [second])  # it does not come back
+        self.assertIn("Ingredients parsed", b.get("/history").text)
+        self.assertIn("not on this list any more", self.press(b, do="real", **which))  # pressed twice
+
+    def test_two_recipes_with_the_same_new_food(self):
+        b = self.start(CREATE_FOODS="true")
+        slugs = [self.recipe("Turnip Pie", ["1 cup turnips"]), self.recipe("Turnip Soup", ["2 cups turnips"])]
+        self.loop.cycle()
+        self.assertEqual([e["foods"] for e in self.loop.previews.all()], [["turnips"], ["turnips"]])
+        self.press(b, do="real", **self.button(b.get("/dry-run").text))
+        [left] = self.loop.previews.all()
+        self.assertEqual((left["foods"], "new food" in json.dumps(left)), ([], False))
+        self.assertIn("is changed in Mealie now", self.press(b, do="real", **self.button(b.get("/dry-run").text)))
+        self.assertEqual([self.marked(s) for s in slugs], [True, True])
+        self.assertEqual(sum(f["name"] == "turnips" for f in self.loop.client.list_foods()), 1)
+
+    def test_edited_or_different_is_not_written(self):
+        b = self.start()
+        slug = self.recipe()
+        self.loop.cycle()
+        which = self.button(b.get("/dry-run").text)
+        self.assertIn("different now from what you saw", self.press(b, do="real", id=which["id"], seen="x"))
+        with mock.patch("companion.preview.describe_line", return_value="3 | cup | flour"):
+            self.assertIn("result would be different now", self.press(b, do="real", **which))
+        self.loop.cycle()
+        which = self.button(b.get("/dry-run").text)
+        self.loop.client.patch_recipe(slug, {"description": "edited"})
+        self.assertIn("edited in Mealie in the meantime", self.press(b, do="real", **which))
+        self.assertFalse(self.marked(slug))
+
+    def test_not_while_something_is_wrong(self):
+        b = self.start()
+        slug = self.recipe()
+        self.loop.cycle()
+        which = self.button(b.get("/dry-run").text)
+        status = json.loads((self.data / "status.json").read_text())
+        write_json(self.data / "status.json", {**status, "problems": [
+            {"code": "self_test", "level": HARD, "message": "Self-test failed"}]})
+        self.assertIn("Self-test failed", self.press(b, do="real", **which))
+        write_json(self.data / "status.json", {**status, "problems": []})
+        stop_writes(self.data, "a test", NOW)
+        self.assertIn("stopped changing recipes: a test", self.press(b, do="real", **which))
+        self.assertFalse(self.marked(slug))
+
+    def test_wrong_result_stops_writing(self):
+        b = self.start()
+        self.recipe()
+        self.loop.cycle()
+        which = self.button(b.get("/dry-run").text)
+        from companion.writer import VerifyError
+        with mock.patch("companion.preview.after_real", side_effect=VerifyError("not what was sent")):
+            self.assertIn("Something went wrong", self.press(b, do="real", **which))
+        self.assertTrue(writes_stopped(self.data))
+
+    def test_mealie_away(self):
+        b = self.start()
+        self.recipe()
+        self.loop.cycle()
+        which = self.button(b.get("/dry-run").text)
+        with mock.patch("companion.mealie.MealieClient.get_recipe", side_effect=HttpError("network", "gone")):
+            self.press(b, do="real", **which)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+
+    def test_dry_run_off_clears_the_list(self):
+        b = self.start()
+        slug = self.recipe()
+        self.loop.cycle()
+        save_changes(self.data, {"DRY_RUN": "false"})
+        self.loop.cycle()
+        self.assertTrue(self.marked(slug))
+        self.assertEqual(PreviewStore(self.data).all(), [])
+        self.assertEqual(b.get("/dry-run").status_code, 200)
+
+    def test_damaged_file(self):
+        b = self.start()
+        self.recipe()
+        (self.data / "dry-run.json").write_text("{ broken")
+        self.assertIn("can't be read", b.get("/dry-run").text.replace("&#39;", "'"))
+        self.assertEqual(b.get("/").status_code, 200)
+        self.loop.cycle()
+        self.assertIn("Oat Muffins", b.get("/dry-run").text)
+
+    def test_only_the_newest_are_kept(self):
+        self.start()
+        store = PreviewStore(self.data)
+        with mock.patch("companion.preview.MAX_RECIPES", 3):
+            for n in range(5):
+                store.save({"recipeId": f"r{n}", "at": f"2026-12-0{n + 1}"})
+        self.assertEqual([e["recipeId"] for e in store.all()], ["r4", "r3", "r2"])
+        self.assertGreater(MAX_RECIPES, 100)

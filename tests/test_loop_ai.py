@@ -51,7 +51,7 @@ class AiStageTest(unittest.TestCase):
         self.fake.add_unit("cup", "cups", standard=(1, "cup"))
         for food in ("flour", "sugar", "butter"):
             self.fake.add_food(food)
-        self.config = Config(mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0,
+        self.config = Config(dry_run=False, mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0,
                              stale_seconds=1800, poll_seconds=120, cleanup=True, ai_base_url=self.ai.url,
                              ai_model="fake-model")
 
@@ -145,6 +145,55 @@ class AiStageTest(unittest.TestCase):
         self.assertEqual(self.chats(), 1)
         self.assertEqual(self.suggestion_files(), [])
         self.assertEqual(self.state()["aiWaiting"], {})
+        [entry] = self.state()["aiFailed"].values()  # Home shows it
+        self.assertIn("clearer steps: the AI reply is not JSON", entry["reason"])
+
+    def test_unusable_answer_is_forgotten_when_the_recipe_is_edited(self):
+        comp = self.companion()
+        recipe = self.new_recipe(comp)
+        self.ai.replies.append("not json")
+        comp.cycle()
+        self.ai.replies.append(json.dumps(GOOD))
+        comp.client.patch_recipe(recipe["slug"], {"description": "edited"})
+        comp.cycle()
+        comp.cycle()
+        self.assertEqual(self.state()["aiFailed"], {})
+        self.assertEqual(len(self.suggestion_files()), 1)
+
+    # --- from the dry run to real writing ---------------------------------------------------
+
+    def saved(self):
+        [path] = self.suggestion_files()
+        return json.loads(path.read_text())
+
+    def test_suggestion_of_the_dry_run_still_counts_after_the_real_parse(self):
+        dry = self.companion(dry_run=True)
+        recipe = self.new_recipe(dry)
+        self.ai.replies.append(json.dumps(GOOD))
+        dry.cycle()
+        before = self.saved()
+        live = self.companion()
+        live.cycle()
+        self.assertIn("mealieCompanionParse", self.fake.recipes[recipe["slug"]]["extras"])
+        after = self.saved()
+        self.assertNotEqual(after["basedOnUpdatedAt"], before["basedOnUpdatedAt"])
+        self.assertEqual(after["basedOnUpdatedAt"], self.fake.recipes[recipe["slug"]]["updatedAt"])
+        self.assertEqual(after["createdAt"], before["createdAt"])
+        self.assertEqual(self.chats(), 1)  # the AI did not have to do it again
+        result = apply_suggestion(live.client, live.store, live.suggestions, live.client.get_recipe(recipe["slug"]))
+        self.assertEqual(len(result.recipe["recipeInstructions"]), len(GOOD["steps"]))
+
+    def test_suggestion_goes_when_someone_edited_the_steps(self):
+        comp = self.companion()
+        recipe = self.new_recipe(comp)
+        self.ai.replies.append(json.dumps(GOOD))
+        comp.cycle()
+        steps = self.fake.recipes[recipe["slug"]]["recipeInstructions"]
+        comp.client.patch_recipe(recipe["slug"], {"recipeInstructions": [{**s, "text": s["text"] + " Slowly."} for s in steps]})
+        self.ai.replies.append("not json")
+        comp.cycle()
+        comp.cycle()
+        self.assertEqual((self.suggestion_files(), self.chats()), ([], 2))  # the AI looked again
 
     # --- AI down (#4) -----------------------------------------------------------------------
 

@@ -216,7 +216,7 @@ class Commands(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.data = Path(tmp.name)
-        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DATA_DIR": str(self.data),
+        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DRY_RUN": "false", "DATA_DIR": str(self.data),
                     "LOG_LEVEL": "WARNING", "AI_BASE_URL": self.ai.url, "AI_MODEL": "fake-model"}
         self.slug = self.fake.add_recipe("Gin Fizz", ["2 oz gin"], steps=["Shake."])["slug"]
 
@@ -349,7 +349,7 @@ class LoopTagging(unittest.TestCase):
         self.clock = Clock()
         self.fake.add_unit("cup", "cups", standard=(1, "cup"))
         self.fake.add_food("flour")
-        self.config = Config(mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0,
+        self.config = Config(dry_run=False, mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0,
                              stale_seconds=1800, poll_seconds=120, ai_tags=True, ai_base_url=self.ai.url,
                              ai_model="fake-model")
 

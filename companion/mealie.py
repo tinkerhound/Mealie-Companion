@@ -123,14 +123,16 @@ class MealieClient:
         data = self.http.request("GET", f"/api/recipes/{path_part(slug_or_id)}")
         return check_recipe(data)
 
-    def patch_recipe(self, slug: str, changes: dict) -> dict:
+    def patch_recipe(self, slug: str, changes: dict, *, before_retry: Callable[[], dict | None] | None = None) -> dict:
         """PATCH top-level fields. Each field sent replaces the stored one whole.
 
-        Safe to retry: sending the same full fields twice gives the same recipe.
+        Tried again only with ``before_retry``, which must read the recipe first: someone may have
+        edited it since, and sending the same fields again would wipe that edit.
         """
         if not changes:
             raise ValueError("nothing to patch")
-        data = self.http.request("PATCH", f"/api/recipes/{path_part(slug)}", body=changes, retry=True)
+        data = self.http.request("PATCH", f"/api/recipes/{path_part(slug)}", body=changes,
+                                 retry=before_retry is not None, before_retry=before_retry)
         return check_recipe(data, "patched recipe")
 
     # --- parser ---------------------------------------------------------------------

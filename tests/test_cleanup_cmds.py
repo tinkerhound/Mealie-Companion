@@ -36,7 +36,7 @@ class CleanupCommandTests(unittest.TestCase):
         rec = self.fake.recipes[self.slug]
         rec["recipeInstructions"][1]["title"] = "Bake"
         rec["recipeInstructions"][1]["ingredientReferences"] = [{"referenceId": rec["recipeIngredient"][2]["referenceId"]}]
-        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DATA_DIR": str(self.data),
+        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DRY_RUN": "false", "DATA_DIR": str(self.data),
                     "LOG_LEVEL": "WARNING", "AI_BASE_URL": self.ai.url, "AI_MODEL": "fake-model"}
 
     def cli(self, *argv, **env):
@@ -148,7 +148,7 @@ class CleanupCommandTests(unittest.TestCase):
         self.assertEqual(self.cli("show")[1].strip(), "No suggestions waiting.")
 
     def test_cut_off_reply(self):
-        self.ai.replies.append(chat('{"steps": [', finish="length"))
+        self.ai.replies += [chat('{"steps": [', finish="length")] * 2  # it is asked once more
         code, out = self.cli("suggest", self.slug)
         self.assertEqual(code, 3)
         self.assertIn("cut off", out)

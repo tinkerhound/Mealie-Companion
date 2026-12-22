@@ -33,7 +33,7 @@ class LeaveAlone(unittest.TestCase):
         self.data, self.clock = Path(tmp.name), Clock()
         self.fake.add_unit("cup", "cups", standard=(1, "cup")), self.fake.add_food("flour")
         self.tag = self.fake.add_tag(TAG)
-        self.config = Config(mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0, leave_alone_tag="hands OFF")
+        self.config = Config(dry_run=False, mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0, leave_alone_tag="hands OFF")
         self.client = self.make(self.config)
 
     def make(self, config):
@@ -97,7 +97,7 @@ class LeaveAlone(unittest.TestCase):
 
     def test_the_command_says_why(self):
         r, out = self.recipe(tags=[self.tag]), io.StringIO()
-        env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DATA_DIR": str(self.data), "LEAVE_ALONE_TAG": TAG}
+        env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DRY_RUN": "false", "DATA_DIR": str(self.data), "LEAVE_ALONE_TAG": TAG}
         before = self.live(r)
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = main(["process", r["slug"]], env)

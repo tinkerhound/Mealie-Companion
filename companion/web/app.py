@@ -18,10 +18,11 @@ from ..log import get_logger
 from ..options import TAGS
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
                       PeopleError)
+from ..state import State
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
-from . import api, history_page, home, my_page, people_page, settings_page, tags_page, waiting_page
+from . import api, history_page, home, my_page, people_page, preview_page, settings_page, tags_page, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -35,7 +36,7 @@ YEAR = 365 * 24 * 3600
 SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
-NEEDS = {"home_page": (SEE,), "history": (SEE,), "view": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
+NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -226,7 +227,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
+        pages = {url_for("connect"), url_for("dry_run_page"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
@@ -246,6 +247,34 @@ def create_app(site: Site) -> Flask:
                           kinds=waiting_page.kinds_for(g.can), may_undo=UNDO in g.can, sees=may_read_event)
         return render_template("home.html", title="Home", connected="connected" in request.args,
                                may_decide=bool(waiting_page.kinds_for(g.can)), **view)
+
+    @app.route("/dry-run", methods=["GET", "POST"])
+    def dry_run_page():
+        config, ask = g.config, None
+        mealie, group, now = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", site.now()
+        words = {"at": lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
+                 "link": lambda slug: home.recipe_link(mealie, group, slug)}
+        if request.method == "POST":
+            need(SETTINGS in g.can)
+            do, item, seen = (request.form.get(k, "") for k in ("do", "id", "seen"))
+            try:
+                if do == "ask":
+                    ask = preview_page.card(preview_page.find(site.data_dir, item, seen), **words)
+                elif do == "real":
+                    g.person.note = site.do_for_real(config, item, seen)
+            except waiting_page.CantDo as exc:
+                g.person.note = {"text": str(exc), "lines": [], "bad": True}
+            if ask is None:
+                return redirect(url_for("dry_run_page"), 303)
+        note, g.person.note = g.person.note, None
+        _, shown = kind_and_shown(())
+        try:
+            view = None if ask else preview_page.build(site.data_dir, shown=shown, **words)
+        except Exception as exc:  # any shape of damage in the file
+            log.error("The dry run list can't be shown", exc_info=exc)
+            view = None
+        return render_template("dry_run.html", title="Dry run", view=view, ask=ask, note=note, dry_run=config.dry_run,
+                               more=shown + waiting_page.SHOWN)
 
     @app.route("/connect", methods=["GET", "POST"])
     def connect():
@@ -304,7 +333,7 @@ def create_app(site: Site) -> Flask:
         now, again = site.now(), site.jobs.of("again")
         try:
             view = waiting_page.build(
-                site.data_dir, config, kind=kind, shown=shown, outdated=site.outdated, kinds=kinds, first=again.about["id"] if again else "",
+                site.data_dir, config, kind=kind, shown=shown, outdated=site.outdated, versions=State.load(site.data_dir).data["seen"], kinds=kinds, first=again.about["id"] if again else "",
                 at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                 link=lambda slug: home.recipe_link(mealie, group, slug))
         except Exception as exc:  # any shape of damage in a file
@@ -444,7 +473,7 @@ def create_app(site: Site) -> Flask:
             "settings.html", title=group, slug=slug, about=settings_page.ABOUT[group],
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), problems=problems, seen=g.seen,
-            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm,
+            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(site.data_dir) if confirm else None,
             saved="saved" in request.args and request.method == "GET"), status
 
     # --- access keys (admins only: not in NEEDS) ------------------------------------------------------

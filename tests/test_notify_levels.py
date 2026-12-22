@@ -118,7 +118,7 @@ class LoopNotifyTest(unittest.TestCase):
         self.fake.add_unit("cup", "cups", standard=(1, "cup"))
         self.fake.add_food("flour")
         self.fake.add_food("sugar")
-        self.config = Config(mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0,
+        self.config = Config(dry_run=False, mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0,
                              stale_seconds=1800, poll_seconds=120)
 
     def companion(self, **changes):

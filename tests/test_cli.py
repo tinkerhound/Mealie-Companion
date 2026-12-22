@@ -28,7 +28,7 @@ class CliTest(unittest.TestCase):
         self.data = Path(tmp.name)
         self.fake.add_unit("cup", "cups")
         self.fake.add_food("flour")
-        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DATA_DIR": str(self.data),
+        self.env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DRY_RUN": "false", "DATA_DIR": str(self.data),
                     "LOG_LEVEL": "WARNING"}
         self.slug = self.fake.add_recipe("Cake", ["2 cups flour", "2-3 eggs", "salt to taste"])["slug"]
         # Short lock waits so "busy" tests are quick.
@@ -74,6 +74,29 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("DRY_RUN is on", out)
         self.assertEqual(self.fake.count("PATCH"), 0)
+
+    def test_undo_back(self):
+        self.cli("process", self.slug)
+        after = json.dumps(self.lines(), sort_keys=True)
+        self.assertEqual(self.cli("undo", self.slug, "--back")[0], 3)  # nothing was undone yet
+        self.cli("undo", self.slug)
+        code, out = self.cli("undo", self.slug, "--back")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.dumps(self.lines(), sort_keys=True), after)
+        self.assertEqual(self.cli("undo", self.slug, "--back")[0], 3)
+        self.assertEqual(self.cli("undo", self.slug)[0], 0)  # and the change can be undone again
+
+    def test_process_one_for_real_in_a_dry_run(self):
+        code, out = self.cli("process", self.slug, "--for-real", DRY_RUN="true")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("DRY_RUN is on", out)
+        self.assertIn("Undo with", out)
+        self.assertIn(MARK, self.fake.recipes[self.slug]["extras"])
+
+    def test_for_real_is_refused_while_writing_stopped(self):
+        stop_writes(self.data, "test", utc_now())
+        code, out = self.cli("process", self.slug, "--for-real", DRY_RUN="true")
+        self.assertEqual((code, self.fake.count("PATCH")), (3, 0), out)
 
     def test_process_refused_while_writing_stopped(self):
         stop_writes(self.data, "test", utc_now())

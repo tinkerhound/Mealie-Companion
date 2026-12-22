@@ -26,7 +26,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import history_page, tags_page, waiting_page
+from . import history_page, preview_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 
@@ -308,6 +308,18 @@ class Site:
 
         if not self.jobs.start("all", work, what=kind):
             raise Refused(STILL_BUSY, 409)
+
+    def do_for_real(self, config: Config, recipe_id: str, seen: str) -> dict:
+        """One recipe of the dry run list, really. Returns what to tell the person."""
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        try:
+            note = preview_page.for_real(config, client, recipe_id, seen)
+        except waiting_page.CantDo as exc:
+            return {"text": str(exc), "lines": [], "bad": True}
+        except HttpError as exc:
+            return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
+        log.info("On the web page%s, during the dry run: %s", self._by(), note["text"])
+        return note
 
     # --- undo ---------------------------------------------------------------------------------
 

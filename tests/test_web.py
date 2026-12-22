@@ -21,7 +21,7 @@ from companion.config import NotSetUp, copy_docker_values, load_config, load_sav
 from companion.history import TAG_DELETED, ActivityLog
 from companion.log import get_logger
 from companion.options import BY_KEY, OPTIONS
-from companion.state import acquire_lock, iso
+from companion.state import State, acquire_lock, iso
 from companion.store import WRITTEN, SnapshotStore, write_json
 from companion.waiting import TagQueue
 from companion.web import start_web, web_port
@@ -66,7 +66,7 @@ class WebTest(unittest.TestCase):
 
     def connected(self, **env):
         copy_docker_values(load_config({"DATA_DIR": str(self.data), "MEALIE_URL": self.fake.url,
-                                        "MEALIE_TOKEN": TOKEN, **env}))
+                                        "MEALIE_TOKEN": TOKEN, "DRY_RUN": "false", **env}))
         return self.site()
 
     def browser(self, address="10.0.0.50", base=HOME):
@@ -569,6 +569,16 @@ class HomeTests(WebTest):
                       "Dry run is on"):
             self.assertIn(words, page)
         self.assertNotIn("changed today", page)
+
+    def test_skipped_recipes_are_shown(self):
+        self.status()
+        state = State.load(self.data)
+        state.set_cutoff(None, reason="test")
+        state.add_skip("r1", name="Pot <b>Roast</b>", updated_at="x", reason="locked by its owner", now=NOW)
+        state.save()
+        page = self.home()
+        for words in ("Needs a look", "1 recipe was skipped.", "Pot &lt;b&gt;Roast", "locked by its owner"):
+            self.assertIn(words, page)
 
     def test_stuck_service_is_not_all_good(self):
         self.status(lastGoodCycle=iso(NOW - timedelta(hours=2)), lastCycle={"at": iso(NOW - timedelta(hours=2))})

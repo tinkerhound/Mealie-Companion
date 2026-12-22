@@ -107,13 +107,28 @@ class AiClientTests(unittest.TestCase):
         self.assertTrue(body["response_format"]["json_schema"]["strict"])
 
     def test_cut_off_reply_thrown_away(self):
-        self.fake.replies.append(chat('{"tags": ["dri', finish="length"))
+        self.fake.replies += [chat('{"tags": ["dri', finish="length")] * 2
         with self.assertRaisesRegex(AiBadReply, "cut off"):
             self.ai.ask("t", {}, SCHEMA)
 
     def test_cut_off_even_if_json_looks_complete(self):
-        self.fake.replies.append(chat('{"tags": []}', finish="length"))
+        self.fake.replies += [chat('{"tags": []}', finish="length")] * 2
         with self.assertRaises(AiBadReply):
+            self.ai.ask("t", {}, SCHEMA)
+
+    def test_cut_off_is_asked_once_more_with_room_and_without_thinking(self):
+        self.fake.replies += [chat("", finish="length"), '{"tags": ["drink"]}', '{"tags": []}']
+        self.assertEqual(self.ai.ask("t", {}, SCHEMA, max_tokens=600).data, {"tags": ["drink"]})
+        first, second = (r["body"] for r in self.fake.requests)
+        self.assertEqual((first["max_tokens"], second["max_tokens"]), (600, 1200))
+        self.assertNotIn("reasoning_effort", first)
+        self.assertEqual(second["reasoning_effort"], "none")
+        self.ai.ask("t", {}, SCHEMA, max_tokens=600)  # it helped: the next question starts that way
+        self.assertEqual((len(self.fake.requests), self.fake.requests[2]["body"]["max_tokens"]), (3, 1200))
+
+    def test_server_that_does_not_know_the_thinking_setting(self):
+        self.fake.replies += [chat("", finish="length"), (400, {"error": {"message": "unknown field"}})]
+        with self.assertRaisesRegex(AiBadReply, "cut off"):
             self.ai.ask("t", {}, SCHEMA)
 
     def test_not_json(self):

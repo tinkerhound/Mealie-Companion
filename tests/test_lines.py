@@ -3,6 +3,7 @@ import unittest
 import uuid
 
 from companion.catalog import Catalog, normalize, phrase_in_text
+from companion.line_check import numbers
 from companion.lines import (ACCEPTED, REJECTED, SKIPPED, UNCHANGED, BuildError, Decision, Pick, Rules,
                              build_ingredients, choose_range_amount, decide_line, decide_lines, is_range,
                              needs_parsing, parsed_line_text, range_amounts,
@@ -52,6 +53,13 @@ def result(qty=0, u=None, f=None, note="", avg=0.95, food_conf=0.95, subs=()):
             "ingredient": {"quantity": qty, "unit": copy.deepcopy(u), "food": copy.deepcopy(f), "note": note,
                            "display": "", "title": None, "originalText": None, "substitutions": list(subs),
                            "referenceId": uid(), "referencedRecipe": None}}
+
+
+def amount_of(text):
+    """(amount, unit) as a parser would read them from the start of the line."""
+    first = numbers(text)[0]
+    units = Catalog([], [CUP, TBSP, TSP, GRAM, CAN]).units_at_start(text[first.end:])
+    return first.value, units[0] if units else None
 
 
 def decide(text, res, rules=Rules(), line=None):
@@ -175,12 +183,18 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(choose_range_amount(2, 3, "middle", False), 3)  # whole items, half rounds up
         self.assertEqual(choose_range_amount(2, 3, "middle-exact", False), 2.5)
         self.assertEqual(choose_range_amount(946, 1183, "middle", True), 1065)  # 1064.5 rounds up
-        # too small to round to 1/4: falls back to the low amount, never 0
-        self.assertEqual(choose_range_amount(0.0625, 0.125, "middle", True), 0.0625)
+        # too small for steps of 1/4: stays in the range, never 0
+        self.assertEqual(choose_range_amount(0.125, 0.2, "middle", True), 0.2)
+
+    def test_range_amounts_have_no_more_decimals_than_mealie_keeps(self):
+        self.assertEqual(choose_range_amount(1 / 3, 2 / 3, "low", True), 0.333)
+        self.assertEqual(choose_range_amount(1 / 3, 2 / 3, "high", True), 0.667)
+        self.assertEqual(choose_range_amount(1 / 3, 1 / 2, "middle-exact", True), 0.417)
+        self.assertEqual(choose_range_amount(1 / 16, 1 / 8, "middle", True), 0.062)
 
     def test_range_modes_in_decisions(self):
         text = "4-5 cups (946-1183 ml) water"
-        res = result(4, CUP, None, note="(946-1183 ml)")
+        res = result(4, CUP, None, note="(946-1183 ml), water")
         self.assertEqual(decide(text, res).status, REJECTED)  # default: text
         for mode, qty in (("low", 4), ("middle", 4.5), ("middle-exact", 4.5), ("high", 5)):
             with self.subTest(mode=mode):
@@ -262,7 +276,7 @@ class DecideTests(unittest.TestCase):
                 ("fresh basil leaves", "4 fresh basil leaves", BASIL, "fresh leaves")):
             for create in (False, True):
                 with self.subTest(name=name, create=create):
-                    d = decide_line(Pick(0, text), text_line(text), result(1, None, {"name": name}), catalog,
+                    d = decide_line(Pick(0, text), text_line(text), result(*amount_of(text), {"name": name}), catalog,
                                     Rules(create_foods=create))
                     self.assertEqual(d.status, ACCEPTED)
                     self.assertEqual(d.line["food"], linked)
@@ -305,13 +319,15 @@ class DecideTests(unittest.TestCase):
                                       ("fresh Jalapeño", "1 fresh Jalapeño", "Jalapeño", "fresh"),
                                       ("chopped onion", "1 chopped onion", "onion", "chopped")):
             with self.subTest(name=name):
-                d = decide(text, result(1, None, {"name": name}, note="to taste"), rules)
+                text += ", to taste"
+                d = decide(text, result(*amount_of(text), {"name": name}, note="to taste"), rules)
                 self.assertEqual((d.status, d.create_food), (ACCEPTED, new))
                 self.assertEqual(d.line["note"], f"{note}, to taste")
                 self.assertEqual(d.fallback_line["note"], f"{name}, to taste")
                 self.assertIsNone(d.fallback_line["food"])
+                text = text.removesuffix(", to taste")
                 old = text_line(text)
-                d = decide(text, result(1, None, {"name": name}), rules, old)
+                d = decide(text, result(*amount_of(text), {"name": name}), rules, old)
                 made = food(new)
                 self.assertEqual(build_ingredients([old], [d], CATALOG, {new: made})[0]["food"], made)
                 kept = build_ingredients([old], [d], CATALOG, {new: None})[0]
@@ -333,7 +349,7 @@ class DecideTests(unittest.TestCase):
         for name, text in (("lavender buds", "1 tbsp lavender buds"), ("thyme sprigs", "3 thyme sprigs"),
                            ("celery stalks", "2 celery stalks")):
             with self.subTest(name=name):
-                d = decide(text, result(1, None, {"name": name}), rules)
+                d = decide(text, result(*amount_of(text), {"name": name}), rules)
                 self.assertIsNone(d.create_food)
                 self.assertIsNone(d.line["food"])
                 self.assertIn(name, d.line["note"])
@@ -358,11 +374,11 @@ class DecideTests(unittest.TestCase):
         subs = [{"substituteFoodId": BROTH["id"], "note": None},
                 {"substituteFoodId": uid(), "note": None},  # unknown id: dropped
                 {"substituteFoodId": None, "note": "2 cups water"}]
-        d = decide("1 cup stock or chicken broth", result(1, CUP, None, subs=subs))
+        d = decide("1 cup stock or chicken broth", result(1, CUP, None, note="stock", subs=subs))
         self.assertEqual(d.line["substitutions"], [{"substituteFoodId": BROTH["id"], "note": None},
                                                    {"substituteFoodId": None, "note": "2 cups water"}])
         old = text_line("1 cup stock", substitutions=[{"substituteFoodId": None, "note": "mine"}])
-        d = decide("1 cup stock", result(1, CUP, None, subs=subs), line=old)
+        d = decide("1 cup stock", result(1, CUP, None, note="stock", subs=subs), line=old)
         self.assertEqual(d.line["substitutions"], [{"substituteFoodId": None, "note": "mine"}])
 
     def test_count_mismatch(self):

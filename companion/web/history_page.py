@@ -20,7 +20,7 @@ from ..report import describe_line
 from ..state import stop_writes, write_lock, writes_stopped
 from ..store import FAILED, PENDING, UNDONE, Busy, SnapshotStore, trimmed, utc_now
 from ..tag_cleanup import deleted_names
-from ..writer import EditedMeanwhile, EditedSince, NotTheLatest, UndoRefused, VerifyError, undo
+from ..writer import EditedMeanwhile, EditedSince, NotTheLatest, UndoRefused, VerifyError, take_back_undo, undo
 from .waiting_page import LOCK_WAIT, SHOWN, CantDo
 
 OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and people
@@ -29,6 +29,7 @@ FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup",)),
     "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Companion", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
+SHOWN_LINES = 5
 # what an undo puts back, in this order
 PARTS = {"recipeIngredient": "ingredients", "recipeInstructions": "steps", "recipeCategory": "categories", "tags": "tags"}
 
@@ -48,7 +49,7 @@ def what(c: Change) -> str:
     """"Steps made clearer", or "Undone: steps made clearer"."""
     words = FEATURE_WORDS.get(c.feature, c.feature)
     if c.feature == "undo":
-        words = f"undone: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undone"
+        words = "undo taken back" if c.undoes == "undo" else f"undone: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undone"
     return _first_big(words)
 
 
@@ -57,7 +58,15 @@ def change_row(c: Change, link: Callable[[str], str], undo_ids: set[str]) -> dic
     return {"id": c.id, "title": c.name or c.slug or "?", "what": what(c), "added": c.added if done else (),
             "removed": c.removed if done else (), "link": link(c.slug),
             "state": _first_big(STATUS_WORDS.get(c.status, "")), "undo": c.id in undo_ids,
-            "by": by_words(c.by, c.who)}
+            "back": c.feature == "undo", "lines": _look(c), "by": by_words(c.by, c.who)}
+
+
+def _look(c: Change) -> list[str]:
+    """Which lines need a look, so nobody has to search for them."""
+    if not c.look or c.status in (FAILED, UNDONE):
+        return []
+    more = len(c.look) - SHOWN_LINES
+    return [f"Needs a look: {text}" for text in c.look[:SHOWN_LINES]] + ([f"And {more} more."] if more > 0 else [])
 
 
 def event_row(e: dict) -> dict[str, Any]:
@@ -132,7 +141,7 @@ def _look_up(data_dir: Path, change_id: str) -> tuple[Change, dict]:
         raise CantDo("Companion can't find that change any more.") from None
     if change.status == UNDONE:
         raise CantDo("That one was undone already.")
-    if change.status == FAILED or change.feature == "undo":
+    if change.status == FAILED or (change.feature == "undo" and change_id not in undoable(data_dir, change.recipe_id)):
         raise CantDo("There is nothing to undo there.")
     if trimmed(snap):
         raise CantDo("That is too long ago: what is needed to undo it was thrown away. How long it is kept is under "
@@ -149,7 +158,9 @@ def question(data_dir: Path, change_id: str, *, edited: bool = False) -> dict[st
     change, snap = _look_up(data_dir, change_id)
     parts = [word for key, word in PARTS.items() if key in (snap.get("old") or {})]
     return {"id": change_id, "name": change.name or change.slug or "?", "what": what(change), "edited": edited,
-            "parts": _in_words(parts) if parts else "", "added": change.added, "removed": change.removed}
+            "back": change.feature == "undo",
+            "parts": _in_words(parts) if parts else "", "added": change.added, "removed": change.removed,
+            "foods": [str(f) for f in snap.get("createdFoods") or []]}
 
 
 def undo_change(config: Config, client: MealieClient, change_id: str, *, force: bool = False) -> dict[str, Any]:
@@ -161,7 +172,9 @@ def undo_change(config: Config, client: MealieClient, change_id: str, *, force: 
             change, _ = _look_up(data_dir, change_id)
             name = change.name or change.slug or "The recipe"
             recipe_id, _, file_name = change_id.partition("/")
-            undo(client, SnapshotStore(data_dir), recipe_id, force=force, deleted=deleted_names(data_dir), only=file_name)
+            back, store = change.feature == "undo", SnapshotStore(data_dir)
+            result = (take_back_undo(client, store, recipe_id, only=file_name) if back else
+                      undo(client, store, recipe_id, force=force, deleted=deleted_names(data_dir), only=file_name))
     except Busy:
         raise CantDo("Companion is busy with another recipe. Try again in a minute.") from None
     except EditedSince:
@@ -183,7 +196,11 @@ def undo_change(config: Config, client: MealieClient, change_id: str, *, force: 
             raise CantDo("The recipe is not in Mealie any more, so there is nothing to undo.") from None
         raise
     lines = []
+    if result.foods_left:
+        lines.append(f"These new foods stay in Mealie: {', '.join(result.foods_left)}.")
     if writes_stopped(data_dir):
         lines.append("Companion still does not change recipes by itself. When all is well, run “companion resume” in "
                      "the container.")
+    if back:
+        return {"text": f"Put back for {name}: it is as it was before the undo.", "lines": lines, "bad": False}
     return {"text": f"Undone for {name}: {what(change)[:1].lower()}{what(change)[1:]}.", "lines": lines, "bad": False}

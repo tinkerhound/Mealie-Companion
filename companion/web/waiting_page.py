@@ -80,9 +80,9 @@ def mark_all(data_dir: Path, items: Iterable[Item]) -> str:
 
 
 def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: set, at: Callable[[str], str],
-          link: Callable[[str], str], first: str = "", kinds: tuple[str, ...] = tuple(KINDS)) -> dict[str, Any]:
+          link: Callable[[str], str], first: str = "", versions: dict[str, str] | None = None, kinds: tuple[str, ...] = tuple(KINDS)) -> dict[str, Any]:
     """Everything the template needs. ``kind``: "" for all; ``first``: the item to put on top;
-    ``kinds``: what this person may see."""
+    ``kinds``: what this person may see; ``versions``: recipe id -> updatedAt at the last check."""
     items = [i for i in list_waiting(data_dir) if i.kind in kinds]
     counts = {k: sum(i.kind == k for i in items) for k in kinds}
     wanted = sorted((i for i in items if not kind or i.kind == kind), key=lambda i: i.id != first)
@@ -91,12 +91,18 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
         saved = saved_item(data_dir, item.id)
         if saved is not None:  # else: just handled somewhere else
             cards.append({**_card(item, saved, link), "at": at(item.since), "seen": mark(saved),
-                          "outdated": (item.id, mark(saved)) in outdated})
+                          "outdated": (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions or {})})
     bulk = [k for k in kinds if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
     return {"filters": [{"kind": "", "word": "All", "count": len(items)},
                         *({"kind": k, "word": KINDS[k][0], "count": counts[k]} for k in kinds)],
             "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
             "bulk": [{"kind": k, "text": _all_text(k, counts[k])} for k in bulk]}
+
+
+def _edited_since(item: Item, saved: dict, versions: dict[str, str]) -> bool:
+    """Steps can only be approved for the version the AI saw. (Both are Mealie's own times.)"""
+    seen, based = versions.get(saved.get("recipeId") or ""), saved.get("basedOnUpdatedAt")
+    return bool(item.kind == STEPS and seen and based and seen > based)
 
 
 def all_at_once(config: Config) -> tuple[str, ...]:

@@ -22,7 +22,9 @@
 </details>
 {% endif %}
 {% if confirm %}
-<div class="ask" role="alert"><p><span class="strong">Turn the dry run off?</span> Companion then really changes recipes in Mealie. Each change can be undone.</p>
+<div class="ask" role="alert"><p><span class="strong">Turn the dry run off?</span> Companion then really changes recipes in Mealie. Each change can be undone{% if preview and preview.foods %}, but new foods stay in Mealie{% endif %}.</p>
+{% if preview and preview.count %}<p>At its next check it starts with {{ preview.text }}: {{ preview.names }}.{% if preview.foods %} New foods for Mealie: {{ preview.foods }}.{% endif %} <a href="{{ url_for('dry_run_page') }}">See every line, or try one recipe first</a></p>
+{% else %}<p>The dry run has not found any recipe to change yet, so you have not seen an example. Better wait until it has.</p>{% endif %}
 <div class="row"><button class="b p" name="confirm" value="yes">Turn it off and save</button><a class="b" href="{{ here }}">Keep it on</a></div></div>
 {% else %}
 <div class="save"><span class="soft sm" data-unsaved role="status"></span><button class="b p">Save</button></div>
