@@ -119,6 +119,31 @@ class PermissionTests(PeopleWeb):
             self.assertNotIn(f"/settings/{slug}", page + self.robin.get("/settings").text)
             self.assertIn(f"/settings/{slug}", b.get("/settings").text)
 
+    def test_approve_all_stays_with_admins(self):
+        """It is on the General page, which others may open too."""
+        b = self.start()
+        self.assertIn('name="APPROVE_ALL"', b.get("/settings/running").text)
+        self.allow(SETTINGS)
+        page = self.robin.get("/settings/running").text
+        self.assertIn('name="DRY_RUN"', page)
+        self.assertNotIn("APPROVE_ALL", page)
+        r = self.robin.post("/settings/running", {"DRY_RUN": "true", "APPROVE_ALL": "everything", "UNDO_DAYS": "31",
+                                                  "seen": self.form(page, "UNDO_DAYS")["seen"][0]})
+        self.assertEqual(r.status_code, 303, r.text)
+        saved = load_saved(self.data)
+        self.assertEqual((saved.undo_days, saved.approve_all), (31, "unused-tags"))
+
+    def test_settings_come_in_parts(self):
+        b = self.start()
+        page = b.get("/settings").text
+        parts = ("<h2>Recipes</h2>", ">General<", ">Clearer steps<", "<h2>Connections</h2>", ">Notifications<",
+                 "<h2>Access and safety</h2>", ">Sign-in<", ">Backup<")
+        self.assertEqual([page.count(p) for p in (parts[0], parts[3], parts[5])], [1, 1, 1])
+        order = [page.index(p, page.index("<h1>")) for p in parts]
+        self.assertEqual(order, sorted(order))
+        self.allow(SETTINGS)
+        self.assertNotIn("Access and safety", self.robin.get("/settings").text)
+
     def test_a_change_counts_at_once(self):
         b = self.start()
         self.assertEqual(self.robin.get("/").status_code, 403)
@@ -301,11 +326,11 @@ class PeoplePageTests(PeopleWeb):
         b = self.start()
         page = b.get("/people/groups").text
         side = re.search(r'<nav aria-label="Menu">.*?</nav>', page, re.S).group(0)
-        order = [side.index(f">{w}<") for w in ("Home", "Waiting", "Recipes", "History", "Mealie", "Set up", "Tags",
-                                                "Settings", "People", "Everyone", "Groups")]
+        order = [side.index(f">{w}<") for w in ("Home", "Waiting", "History", "Set up", "Tags", "Settings", "People",
+                                                "Everyone", "Groups", "Your recipes", "Open Mealie")]
         self.assertEqual(order, sorted(order))
         more = re.search(r'<div id="me" popover>.*?Sign out', page, re.S).group(0)
-        order = [more.index(w) for w in ("Recipes", "History", "Mealie", "Set up", "Tags", "Settings", "People", "You", "Alex")]
+        order = [more.index(w) for w in ("History", "Set up", "Tags", "Settings", "People", "Your recipes", "Open Mealie", ">You<", "Alex")]
         self.assertEqual(order, sorted(order))
         self.assertIn('<span class="lb">More</span>', page)
         self.allow(SEE)  # nothing to decide: History takes the place of Waiting in the phone's bar

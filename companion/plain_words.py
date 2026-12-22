@@ -1,0 +1,123 @@
+"""Plain words for the settings pages.
+
+The files, Docker and the commands keep the short values (``nlp``, ``wait-then-continue``). On the web page
+each choice gets a name and one line that says what it does, so nobody has to know those values.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .options import _EVENT_KEYS, _EVENT_TEXT
+
+# key -> value -> (name on the button, what it does)
+CHOICES: dict[str, dict[str, tuple[str, str]]] = {
+    "MEALIE_LINK_USE": {
+        "public": ("Public address", "Works at home and away."),
+        "home": ("Home address", "Only works at home."),
+        "auto": ("Automatic", "The home address while you are at home, otherwise the public one.")},
+    "PARSER": {
+        "nlp": ("Standard", "Mealie's normal parser (nlp). Best for most people."),
+        "brute": ("Simple", "Mealie's basic parser (brute). Understands less."),
+        "openai": ("Mealie's AI", "Only works if you set up AI in Mealie itself.")},
+    "RANGES": {
+        "text": ("Leave as written", "The line stays as text."),
+        "low": ("Lowest", "“4-5 cups” becomes 4 cups."),
+        "middle": ("Middle, rounded", "The middle, rounded to an amount you can measure."),
+        "middle-exact": ("Exact middle", "“4-5 cups” becomes 4.5 cups."),
+        "high": ("Highest", "“4-5 cups” becomes 5 cups.")},
+    "CLEANUP_LEVEL": {
+        "light": ("Only the wording", "Every step stays where it is."),
+        "normal": ("Wording and order", "Steps may also move, be joined or be split where that clearly helps."),
+        "thorough": ("Rewrite freely", "Splits long steps and joins short ones wherever it reads better.")},
+    "TAG_CLEANUP": {
+        "off": ("Off", "Tags already in Mealie are left alone."),
+        "recipes": ("Tidy recipes only", "Takes junk and double tags off recipes. Never deletes a tag."),
+        "approve": ("Ask before deleting", "Also asks you if tags that nothing uses may go."),
+        "auto": ("Do it all", "Also deletes tags that nothing uses, without asking.")},
+    "AI_UNAVAILABLE": {
+        "wait-then-continue": ("Wait a while", "Recipes wait for the AI for some hours, then go on without it."),
+        "wait": ("Wait until it is back", "However long that takes."),
+        "continue": ("Don't wait", "Recipes go on without the AI.")},
+    "NOTIFY_LEVEL": {
+        "problems": ("Only problems", "When something is broken."),
+        "warnings": ("Problems and warnings", "Also when something needs attention soon."),
+        "review": ("Also when I'm needed", "Also when something waits for your OK."),
+        "activity": ("Everything", "Also every recipe Companion worked on.")},
+    "NOTIFY_GROUPING": {
+        "per-check": ("Together", "One message for all recipes of one check."),
+        "per-recipe": ("One for each recipe", "")},
+    "APPROVE_ALL": {
+        "off": ("Never", "Always one by one."),
+        "unused-tags": ("Only unused tags", "One button to delete all tags that nothing uses."),
+        "everything": ("Everything", "Also one button for all steps, all tags or all new names.")},
+    "LOG_LEVEL": {
+        "DEBUG": ("Everything", ""), "INFO": ("Normal", ""), "WARNING": ("Warnings", ""), "ERROR": ("Only errors", "")},
+    # tags.yml
+    "new_names": {
+        "approve": ("Ask me first", "The AI suggests a new tag and waits for your OK."),
+        "auto": ("Make it", "New tags are made without asking, up to a number per day."),
+        "never": ("Never", "The AI only uses tags from your list.")},
+    "write": {
+        "direct": ("Add them right away", "You can undo it in History."),
+        "suggest": ("Ask me first", "They wait for your OK on the Waiting page."),
+        "follow-cleanup": ("Same as the steps", "Right away while “Suggest clearer steps” is on, otherwise they wait for your OK.")},
+    "existing_recipes": {
+        "command": ("Only when I start it", "With the command “tags tidy”, which shows everything first."),
+        "auto": ("Little by little", "Companion does a few at each check."),
+        "never": ("Never", "Older recipes stay as they are.")},
+}
+_SWITCH = {"auto": ("Automatic", ""), "on": ("Always", ""), "off": ("Never", "")}
+
+# Help that differs from the text for Docker and the files: there it has to explain the values.
+HELP = {
+    "MEALIE_LINK_USE": "Where the Mealie button and the recipe links take you.",
+    "PARSER": "What reads the ingredient lines.",
+    "RANGES": "The range itself is kept in the note.",
+    "MIN_CONFIDENCE": "From 0 to 1. A line Mealie is less sure about than this stays as text, and the recipe gets the review tag.",
+    "REVIEW_TAG": "Put on recipes with a line you should look at. Make this tag in Mealie first, unless Companion's user "
+                  "may manage group data. Empty = no tag.",
+    "CREATE_FOODS": "Add a food to Mealie when a recipe has one that Mealie does not know. Companion's Mealie user needs "
+                    "the right “manage group data”.",
+    "CLEANUP_LEVEL": "",
+    "TAG_CLEANUP": "Starts after you checked the list on the page Tidy old tags.",
+    "AI_BASE_URL": "Of your own AI server, such as Ollama: http://192.168.1.20:11434/v1. An online service that works "
+                   "like OpenAI is fine too. Empty = no AI.",
+    "AI_UNAVAILABLE": "Ingredients are always done, with or without the AI.",
+    "AI_WAIT_HOURS": "Only with “Wait a while”.",
+    "AI_TIMEOUT_SECONDS": "How long one answer may take. The first one after a pause is slower.",
+    "AI_DURING_DRY_RUN": "Also make AI suggestions while the dry run is on. They change nothing in Mealie.",
+    "NOTIFY_LEVEL": "",
+    "NOTIFY_SUMMARY_TIME": "24-hour time, for example 08:00.",
+    "max_tags": "The most tags the AI adds. Tags already on the recipe don't count.",
+    "NOTIFY_GROUPING": "",
+    "APPROVE_ALL": "Buttons on the Waiting page to approve many things at once. You are always asked if you are sure.",
+    "DRY_RUN": "On = Companion only shows what it would do. Nothing in Mealie changes, except when you press Undo or do "
+               "one recipe for real.",
+    "LEAVE_ALONE_TAG": "The name of a tag, for example Hands off. Companion never touches a recipe that has it.",
+    "UNDO_DAYS": "After that a change can't be undone any more, but it stays in the history. 0 = forever.",
+    "POLL_SECONDS": "How often Companion looks for new recipes.",
+    "SETTLE_SECONDS": "So that you can finish typing: Companion waits until nobody edited the recipe for this long.",
+    "STALE_SECONDS": "When Mealie can't be reached for this long, Companion reports a problem.",
+    "new_names": "When no tag on your list fits.",
+    "write": "",
+    "existing_recipes": "New recipes are tidied by themselves.",
+    "new_names_per_day": "Only with “Make it”.",
+}
+# "Automatic" is explained once, above these switches.
+HELP.update({key: _EVENT_TEXT[event][1] for key, event in _EVENT_KEYS.items()})
+_MINUTES = ("quick_minutes", "quick_prep_minutes", "easy_minutes", "weeknight_minutes")
+
+
+def plain(key: str, choices: tuple[str, ...], unit: str = "") -> dict[str, Any]:
+    """What a field needs besides its value: names for the choices, and what each one does."""
+    known = CHOICES.get(key) or (_SWITCH if choices == ("auto", "on", "off") else {})
+    return {"words": {c: known[c][0] if c in known else c for c in choices},
+            "why": {c: known[c][1] for c in choices if c in known and known[c][1]},
+            "unit": "minutes" if key in _MINUTES else unit}
+
+
+def shown(key: str, value: str) -> str:
+    """A value as the pages name it, for History."""
+    known = CHOICES.get(key) or (_SWITCH if key.startswith("NOTIFY_") else {})
+    return known[value][0] if value in known else value

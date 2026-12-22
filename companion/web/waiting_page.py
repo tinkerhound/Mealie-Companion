@@ -243,7 +243,7 @@ def _delete(config: Config, client: MealieClient, ids: list[str]) -> dict:
         raise CantDo("Nothing was deleted: “Tidy tags” is set so that Companion never deletes tags. You can change it "
                      "under Tags, Options.", stop=True)
     if not settings.cleanup_allowed:
-        raise CantDo("Nothing was deleted: first check how the AI sorted your tags, under Tags, Existing tags.", stop=True)
+        raise CantDo("Nothing was deleted: first check how the AI sorted your tags, under Tags, Tidy old tags.", stop=True)
     r = approve_deletes(client, config.data_dir, settings, ids, own_tags=config.own_tags,
                         dry_run=config.dry_run, by="web")
     names = ", ".join(r.deleted)

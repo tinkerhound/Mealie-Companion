@@ -11,23 +11,25 @@ from dataclasses import replace
 from typing import Any, Iterable, Mapping
 
 from ..tagsettings import (DEFAULT_CATEGORIES, OPTIONS, OWN_GROUP, TagSettings, claims_diet, name_key, parse)
+from ..plain_words import HELP, plain
 from .settings_page import in_words as settings_in_words
 
 MENU = [
-    {"slug": "options", "page": "tags_options", "name": "Options", "about": "What the AI does with tags and categories."},
+    {"slug": "options", "page": "tags_options", "name": "Options", "about": "What the AI may do with tags and categories."},
     {"slug": "list", "page": "tags_list", "name": "Tag list", "about": "The tags the AI may choose from."},
-    {"slug": "custom", "page": "tags_own", "name": "Custom tags", "about": "Tags you made up yourself, explained to the AI."},
-    {"slug": "existing", "page": "tags_existing", "name": "Existing tags",
-     "about": "How the AI sorted the tags that were already in Mealie."},
+    {"slug": "custom", "page": "tags_own", "name": "Your own tags", "about": "Make up a tag, and tell the AI when it fits."},
+    {"slug": "existing", "page": "tags_existing", "name": "Tidy old tags",
+     "about": "Keep, merge or remove the tags that were already in Mealie."},
 ]
 ABOUT = {m["page"]: m["about"] for m in MENU}
 
 # --- options --------------------------------------------------------------------------------------
 
-SHOWN = [o for o in OPTIONS if o.key != "sorting"]  # that one is the button on "Existing tags"
+SHOWN = [o for o in OPTIONS if o.key != "sorting"]  # that one is the button on "Tidy old tags"
 MORE = {"holidays_as_categories", "cuisine_as_categories", "quick_minutes", "quick_prep_minutes", "easy_minutes",
         "easy_ingredients", "weeknight_minutes", "new_names_per_day"}
-ORDER = ("new_names", "write", "existing_recipes", "max_tags", "max_categories")
+ORDER = ("write", "new_names", "max_tags", "max_categories", "existing_recipes")
+TIDYING = ("TAG_CLEANUP", "existing_recipes")  # the second part of the page; the rest is about new recipes
 _BY_KEY = {o.key: o for o in OPTIONS}
 _KEYS = re.compile(r"\b(" + "|".join(sorted((k for k in _BY_KEY if "_" in k), key=len, reverse=True)) + r")\b")
 
@@ -42,7 +44,7 @@ def option_fields(settings: TagSettings, *, typed: Mapping[str, Any] | None = No
     out = []
     for o in sorted(SHOWN, key=lambda o: ORDER.index(o.key) if o.key in ORDER else len(ORDER)):
         value = (typed or {}).get(o.key, getattr(settings, o.key))
-        out.append({"key": o.key, "label": o.label, "help": in_words(o.help), "choices": o.choices,
+        out.append({"key": o.key, "label": o.label, "help": in_words(HELP.get(o.key, o.help)), "choices": o.choices, **plain(o.key, o.choices),
                     "value": str(value).lower() if o.kind == "bool" else str(value),
                     "kind": o.kind if o.kind in ("bool", "choice") else "text", "mode": "numeric", "saved": False,
                     "more": o.key in MORE, "error": (errors or {}).get(o.key, "")})

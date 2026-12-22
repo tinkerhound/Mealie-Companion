@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 from . import settings as files
 from .history import ADMIN, SETTINGS_CHANGED, ActivityLog, note_change
+from .plain_words import shown
 from .options import (ADMIN_GROUPS, ADMIN_KEYS, AI_UNAVAILABLE_MODES, BY_KEY, FILE_KEYS, LOG_LEVELS, NOTIFY_EVENTS, NOTIFY_GROUPINGS,  # noqa: F401
                       NOTIFY_LEVELS, NOTIFY_SWITCHES, OPTIONS, PARSERS, SECRET_KEYS, TAG_CLEANUP_MODES,
                       ConfigError, Option, as_text, check, default)
@@ -400,7 +401,7 @@ def in_words(o: Option, old: Any, new: Any) -> str:
     """One changed option as the web page calls it. A secret only as "changed"."""
     if o.secret:
         return f"{o.label}: {'changed' if old and new else 'added' if new else 'removed'}"
-    a, b = ({"true": "on", "false": "off"}.get(t, t) if o.kind == "bool" else t or "empty" for t in (as_text(old), as_text(new)))
+    a, b = ({"true": "on", "false": "off"}.get(t, t) if o.kind == "bool" else shown(o.key, t) or "empty" for t in (as_text(old), as_text(new)))
     return f"{o.label}: {a} → {b}"
 
 

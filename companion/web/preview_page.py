@@ -57,7 +57,7 @@ def build(data_dir: Path, *, shown: int, at: Callable[[str], str], link: Callabl
 def card(e: dict, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
     lines = e.get("lines") or []
     return {"id": e["recipeId"], "seen": mark(e), "name": e["name"], "link": link(e["slug"]), "at": at(e["at"]),
-            "about": f"{e['linked']} of {e['of']} ingredient lines would be linked", "review": e.get("review") or "",
+            "about": f"Companion understood {e['linked']} of {e['of']} ingredient lines", "review": e.get("review") or "",
             "foods": ", ".join(e.get("foods") or []),
             "old": [{"text": x["text"] or "(empty or a title)"} for x in lines],
             "new": [{"text": x["result"] if x["status"] == ACCEPTED else f"Stays as it is: {x['result']}"} for x in lines]}

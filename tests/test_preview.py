@@ -45,7 +45,7 @@ class DryRunPageTests(WebTest):
     def test_nothing_yet(self):
         b = self.start()
         self.assertIn("Nothing yet", b.get("/dry-run").text)
-        self.assertNotIn("So far", b.get("/").text)
+        self.assertNotIn("have a look first", b.get("/").text)
 
     def test_shows_every_line_and_changes_nothing(self):
         b = self.start(CREATE_FOODS="true")
@@ -53,7 +53,7 @@ class DryRunPageTests(WebTest):
         self.loop.cycle()
         self.assertFalse(self.marked(slug))
         self.assertEqual(self.fake.count("PATCH"), 0)
-        self.assertIn("So far it would change 1 recipe.", b.get("/").text)
+        self.assertIn("Companion would change 1 recipe: have a look first.", b.get("/").text)
         page = b.get("/dry-run").text
         self.assertNotIn("<b>Roast", page)
         for words in ("1 recipe would change.", "2 | cup | flour", "a bit of love", "Stays as it is", "Do this one for real"):

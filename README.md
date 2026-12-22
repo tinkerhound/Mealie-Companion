@@ -35,7 +35,7 @@ by hand. Recipes it isn't sure about get a **Needs review** tag instead of a gue
 4. Fill in Mealie's address and sign in with the Companion user. Companion makes its own API
    token and forgets the password. Then sign in with your own Mealie admin account.
 
-Companion starts in a dry run: nothing is written to Mealie until you turn it off (Settings, Running, or
+Companion starts in a dry run: nothing is written to Mealie until you turn it off (Settings, General, or
 `DRY_RUN: false` in `settings.yml`). Without a `DRY_RUN` setting it counts as on. See [Dry run](#dry-run-look-first).
 To set it up without the page, fill in `MEALIE_URL` and `MEALIE_TOKEN` in `.env`.
 
@@ -83,7 +83,7 @@ While the dry run is on, Companion does all its work on new recipes but writes n
 | `BACKFILL` | `false` | Also work on recipes that were in Mealie before Companion. That can be your whole library: look at the dry run first |
 
 ### Leave a recipe alone
-Set `LEAVE_ALONE_TAG` (Settings, Running) to the name of a tag, for example `Hands off`, and put that tag on a recipe
+Set `LEAVE_ALONE_TAG` (Settings, General) to the name of a tag, for example `Hands off`, and put that tag on a recipe
 in Mealie. Companion then never changes it: no parsing, no tags, no clearer steps, also not when someone presses
 Approve or runs a command. Only Undo still works. Take the tag off and the recipe counts as any other again. Empty
 (the default) = no such tag.
@@ -136,7 +136,7 @@ pages. On a phone, most of them are behind the **More** button.
 | Undo changes | The Undo buttons |
 | Change the tags | All Tags pages, so also whether the AI asks before it adds tags |
 | Delete unused tags | Those under Waiting, and the option "Tidy tags" (with Change the tags) |
-| Change settings | Settings, the dry run included. Not the connection to Mealie, Notifications, Web page and People: those stay with admins |
+| Change settings | Settings, the dry run included. Not the connection to Mealie, Notifications, Sign-in and People: those stay with admins |
 
 These are Companion's own groups; they have nothing to do with the groups and households in Mealie. Companion makes
 every change in Mealie with its own account and remembers who pressed the button. It is all in `users.json` in the
@@ -355,12 +355,12 @@ time; every option has a comment above it.
 **On the web page**, all of this is under **Tags**:
 - **Options:** AI tags on or off, tidying, new names and the limits.
 - **Tag list:** switch tags off that you never want. Recipes that have them keep them.
-- **Custom tags:** a name, plus "When does it fit?" in your own words for the AI. Choose for each tag: the AI
+- **Your own tags:** a name, plus "When does it fit?" in your own words for the AI. Choose for each tag: the AI
   adds it, the AI asks first (a suggestion waits for your OK), or only by hand (Companion never adds,
   merges or removes it). You can also say what it is not for: with "Not desserts" it never goes on a dessert.
   "Try it on my recipes" is only a test: it shows which of your 10 newest recipes would get it, and changes
   nothing.
-- **Existing tags:** let the AI sort the tags already in Mealie, and check its list.
+- **Tidy old tags:** let the AI sort the tags already in Mealie, and check its list.
 
 **Diet and allergy tags of your own** ("Nut Free", "Keto"): Companion can only check Vegetarian, Vegan, Gluten
 Free, Dairy Free and Alcohol Free against the ingredients. Any other name like that is never added without
@@ -440,7 +440,7 @@ word list are merged without asking the AI. A tag the AI is unsure about, or ans
 in a way that breaks the rules, is left alone and listed. The result goes into `tags.yml`
 as a proposal (`sorting: proposed`); **nothing in Mealie changes**. Read `keep`, `merge`,
 `remove` and the `category_` lines, fix anything, then change it to `sorting: reviewed` (or do all of it on
-the page Tags, Existing tags). To sort again after
+the page Tags, Tidy old tags). To sort again after
 that, run `tags sort --again`. Then the setting `TAG_CLEANUP` decides how far
 tidying goes:
 
@@ -484,7 +484,7 @@ does not look at those.
 - **Unused tags:** delete them from Mealie, or keep them.
 - **Suggest again** lets the AI look at the recipe once more; the new suggestion replaces the old one. Use it when you
   edited the recipe in Mealie after the AI looked: Companion then refuses the old suggestion, so your edit is safe.
-- **Many at once:** by default only for deleting unused tags. `APPROVE_ALL` (Settings, Web page) can be `off`,
+- **Many at once:** by default only for deleting unused tags. `APPROVE_ALL` (Settings, General; only Mealie admins) can be `off`,
   `unused-tags` or `everything`. It always asks if you are sure.
 
 In a dry run, Approve only shows what would happen.
@@ -496,7 +496,7 @@ command (changes from before this was stored say nothing). Filter by kind, or fi
 - **Put back** takes back the last undo, as long as nobody changed the recipe after it.
 - If someone edited the recipe in Mealie since, it asks once more and says what would be lost.
 - Undo is real, also in a dry run and while Companion has stopped changing recipes: it is the way back.
-- **Undo is possible for 30 days** (`UNDO_DAYS`, Settings, Running; 0 = forever). After that the old version of the
+- **Undo is possible for 30 days** (`UNDO_DAYS`, Settings, General; 0 = forever). After that the old version of the
   recipe is thrown away, but the change stays in the history. Count on 25 to 75 MB for 1000 recipes; the page says how
   much it is now and warns above 180 days. While writing is stopped, nothing is thrown away.
 - **Companion** in the filters shows changes to the settings, the tag list and people, with who made them. People only

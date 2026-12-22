@@ -281,7 +281,7 @@ class Site:
     def waiting_of(self, config: Config, kind: str) -> tuple[list, str]:
         """(the items of a kind that may be approved all at once, what stands for this list)."""
         if kind not in waiting_page.all_at_once(config):
-            raise Refused("Approving all of these at once is switched off. You can change that under Settings, Web page.", 409)
+            raise Refused("Approving all of these at once is switched off. You can change that under Settings, General.", 409)
         items = [i for i in list_waiting(self.data_dir) if i.kind == kind]
         return items, waiting_page.mark_all(self.data_dir, items)
 

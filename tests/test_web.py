@@ -663,7 +663,7 @@ class SettingsTests(WebTest):
         shown = []
         for slug in SLUGS:
             text = b.get(f"/settings/{slug}").text
-            shown += re.findall(r'<div class="f" id="(\w+)"', text)
+            shown += re.findall(r'<div class="f(?: wide)?" id="(\w+)"', text)
             self.assertIn('aria-current="page"', text)
             self.assertEqual(b.raw_post(f"/settings/{slug}", self.form(b, slug)).headers["Location"], f"/settings/{slug}")
             self.assertIn(f'href="/settings/{slug}"', b.get("/settings").text)
@@ -671,6 +671,21 @@ class SettingsTests(WebTest):
                                                                               "TAG_CLEANUP")])  # on /tags/options
         self.assertEqual(b.get("/settings/nothing").status_code, 404)
         self.assertLessEqual(MORE, set(BY_KEY))
+
+    def test_every_choice_has_plain_words(self):
+        from companion import plain_words, tagsettings
+        known = {o.key: o for o in (*OPTIONS, *tagsettings.OPTIONS)}
+        for o in known.values():
+            if o.kind == "choice" and o.key != "sorting":  # that one is a button
+                words = plain_words.plain(o.key, o.choices)["words"]
+                self.assertEqual([c for c in o.choices if words[c] == c], [], o.key)
+        for key, names in plain_words.CHOICES.items():
+            self.assertEqual(set(names), set(known[key].choices), key)
+        self.assertLessEqual(set(plain_words.HELP), set(known))
+        self.connected()
+        page = self.signed_in().get("/settings/parsing").text
+        self.assertIn('value="middle-exact"', page)
+        self.assertIn("“4-5 cups” becomes 4.5 cups.", page)
 
     def test_only_admins(self):
         self.connected()

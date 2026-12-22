@@ -2,7 +2,7 @@
 {% import "_parts.html" as parts with context %}
 {% block above %}<p class="above"><a href="{{ url_for('home_page') }}">Home</a></p>{% endblock %}
 {% block content %}
-<p class="soft">What Companion would write in Mealie if the dry run was off. Nothing here has been changed.</p>
+<p class="soft">What Companion would do with your new recipes. Nothing has been changed in Mealie.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if not dry_run %}
 <div class="card">The dry run is off: Companion really changes new recipes. What it did is under <a href="{{ url_for('history') }}">History</a>.</div>
@@ -18,10 +18,11 @@
 {% elif view is none %}
 <div class="card">The list can't be read. The log says more.</div>
 {% elif not view.rows %}
-<div class="card soft">Nothing yet. New recipes show up here after Companion's next check.</div>
+<div class="card soft">Nothing yet. A new recipe shows up here a few minutes after you add it to Mealie.</div>
 {% else %}
-<div class="card"><p><span class="strong">{{ view.text }} would change.</span>{% if view.review %} {{ view.review }} of them would get the review tag.{% endif %}</p>
-{% if view.foods %}<p>New foods for Mealie: {{ view.foods }}.</p>{% endif %}</div>
+<div class="card"><p><span class="strong">{{ view.text }} would change.</span>{% if view.review %} {{ view.review }} of them {{ 'has' if view.review == 1 else 'have' }} something for you to check.{% endif %}</p>
+{% if view.foods %}<p>New foods for Mealie: {{ view.foods }}.</p>{% endif %}
+<ol class="next"><li>Open “Show every line” and see if it looks right.</li><li>Do one recipe for real, and look at it in Mealie. You can undo it.</li><li>Happy? Then turn the dry run off{% if "settings" in can %} in <a href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Settings, General</a>{% endif %}.</li></ol></div>
 <div class="card list">
 {% for r in view.rows %}
 <div class="row"><div class="grow"><div class="strong">{% if r.link %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</div>
@@ -30,7 +31,7 @@
 {% if r.foods %}<div class="sm">New foods: {{ r.foods }}</div>{% endif %}
 <div class="soft sm">{{ r.at }}</div></div>
 {% if "settings" in can %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="seen" value="{{ r.seen }}"><button class="b" name="do" value="ask" aria-label="Do {{ r.name }} for real">Do this one for real</button></form>{% endif %}
-<details class="more"><summary class="sm">Every line</summary>
+<details class="more"><summary class="sm">Show every line</summary>
 <div class="ba">{{ parts.steps('Now', r.old) }}{{ parts.steps('Would become (amount | unit | food)', r.new) }}</div></details>
 </div>
 {% endfor %}

@@ -15,7 +15,7 @@
 {% endmacro %}
 {% block content %}
 {{ parts.people_tabs() }}
-<p class="soft">Each person is in one group, and the group says what they can do. These are Companion's own groups; they have nothing to do with the groups and households in Mealie.</p>
+<p class="soft">A group says what its people can do. Everyone is in one group. (Not the same as the groups in Mealie.)</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {{ parts.problem(problem) }}
 {% for g in groups %}
@@ -35,5 +35,5 @@
 </details>
 {% endif %}
 {% endfor %}
-<div class="card"><h2>Add a group</h2>{{ form(new, 'new') }}</div>
+<details class="adv own"{% if new.open %} open{% endif %}><summary><span class="strong">Add a group</span></summary><div class="in">{{ form(new, 'new') }}</div></details>
 {% endblock %}

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from .plain_words import shown as named
 from .store import file_lock, write_text
 
 TAGS_FILE = "tags.yml"
@@ -606,7 +607,7 @@ def describe_changes(old: TagSettings, new: TagSettings) -> list[str]:
             continue
         label = labels.get(key, key)
         if not isinstance(a[key], (list, dict)):
-            out.append(f"{label}: {shown(a[key])} → {shown(b[key])}")
+            out.append(f"{label}: {named(key, shown(a[key]))} → {named(key, shown(b[key]))}")
             continue
         was, now = ((items([n for names in side[key].values() for n in names]) if key == "tags" else items(side[key]))
                     for side in (a, b))

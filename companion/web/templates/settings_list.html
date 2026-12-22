@@ -1,7 +1,8 @@
 {% extends "_app.html" %}
 {% block content %}
-<div class="card list">
-{% for m in items %}<a class="go" href="{{ m.url }}"><span class="strong">{{ m.name }}</span><span class="soft sm">{{ m.about }}</span></a>
+{% for m in items %}
+{% if loop.changed(m.part) %}{% if not loop.first %}</div>{% endif %}{% if m.part %}<h2>{{ m.part }}</h2>{% endif %}<div class="card list">{% endif %}
+<a class="go" href="{{ m.url }}"><span class="strong">{{ m.name }}</span><span class="soft sm">{{ m.about }}</span></a>
+{% if loop.last %}</div>{% endif %}
 {% endfor %}
-</div>
 {% endblock %}

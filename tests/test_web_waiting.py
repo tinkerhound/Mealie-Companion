@@ -109,8 +109,8 @@ class WaitingTests(WebTest):
         TagQueue(self.data).want_name("Picnic <b>", kind="tag", recipe_id="r9", recipe_name="Sandwich", now=NOW)
         self.unused_wait("Coal")
         page = b.get("/waiting").text
-        for text in ("Clearer steps for", STEPS[0], "Grease the pan.", "(from 3)", "nothing &lt;new&gt;", "Tags for",
-                     "Left out by Companion", "Vegan: butter", "New tag: Picnic &lt;b&gt;", "Sandwich", "Delete the tag Coal",
+        for text in ("Clearer steps for", STEPS[0], "Grease the pan.", "(was step 3)", "nothing &lt;new&gt;", "Tags for",
+                     "Why some tags were left out", "Vegan: butter", "New tag: Picnic &lt;b&gt;", "Sandwich", "Delete the tag Coal",
                      f'href="{self.fake.url}/g/home/r/pot-roast"'):
             self.assertIn(text, page)
         self.assertIn('<span class="num">4<', page)

@@ -27,7 +27,7 @@ OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and 
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup",)),
-    "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Companion", ()), OTHER: ("Other", ())}
+    "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
 SHOWN_LINES = 5
 # what an undo puts back, in this order
@@ -145,7 +145,7 @@ def _look_up(data_dir: Path, change_id: str) -> tuple[Change, dict]:
         raise CantDo("There is nothing to undo there.")
     if trimmed(snap):
         raise CantDo("That is too long ago: what is needed to undo it was thrown away. How long it is kept is under "
-                     "Settings, Running.")
+                     "Settings, General.")
     return change, snap
 
 

@@ -63,7 +63,7 @@ class TagsTests(WebTest):
 
     def test_options_from_both_files(self):
         b = self.with_ai()
-        shown = re.findall(r'<div class="f" id="(\w+)"', b.get("/tags/options").text)
+        shown = re.findall(r'<div class="f(?: wide)?" id="(\w+)"', b.get("/tags/options").text)
         self.assertCountEqual(shown, ["AI_TAGS", "TAG_CLEANUP", *(o.key for o in SHOWN)])
         r = self.save(b, "/tags/options", AI_TAGS="true", max_tags="4", cuisine_as_categories="true", new_names="never")
         self.assertEqual((r.status_code, r.headers["Location"]), (303, "/tags/options?saved=1"))

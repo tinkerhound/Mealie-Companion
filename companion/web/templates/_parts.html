@@ -4,6 +4,7 @@
   'mealie': 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   'waiting': 'M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 3',
   'history': 'M9 6h11M9 12h11M9 18h11M4.5 6v.01M4.5 12v.01M4.5 18v.01',
+  'look': 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12M12 9.2a2.8 2.8 0 100 5.6 2.8 2.8 0 000-5.6',
   'more': 'M5 10.5a1.5 1.5 0 100 3 1.5 1.5 0 000-3M12 10.5a1.5 1.5 0 100 3 1.5 1.5 0 000-3M19 10.5a1.5 1.5 0 100 3 1.5 1.5 0 000-3',
   'people': 'M9 4a3.5 3.5 0 100 7 3.5 3.5 0 000-7M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.3a3.5 3.5 0 010 6.4M18 14.4c2.1.9 3.5 2.9 3.5 5.6',
   'tags': 'M3 12V4h8l10 10-8 8L3 12zM7.5 8.5v.01',
@@ -31,7 +32,7 @@
 
 {# Two lists beside each other: before and after. #}
 {% macro steps(title, list) %}<div><span class="strong">{{ title }}</span><ol>
-{% for s in list %}<li>{% if s.title %}<span class="strong">{{ s.title }}</span><br>{% endif %}{{ s.text }}{% if s.from %} <span class="soft sm">(from {{ s.from }})</span>{% endif %}</li>
+{% for s in list %}<li>{% if s.title %}<span class="strong">{{ s.title }}</span><br>{% endif %}{{ s.text }}{% if s.from %} <span class="soft sm">(was step {{ s.from }})</span>{% endif %}</li>
 {% endfor %}
 </ol></div>{% endmacro %}
 
@@ -69,11 +70,11 @@
 
 {# One setting: the name and its help, beside the control. #}
 {% macro field(f) %}
-<div class="f" id="{{ f.key }}">
+<div class="f{{ ' wide' if f.why }}" id="{{ f.key }}">
 <div class="t">
 {% if f.kind == 'choice' %}<span class="strong" id="l-{{ f.key }}">{{ f.label }}</span>
 {% else %}<label for="i-{{ f.key }}">{{ f.label }}</label>{% endif %}
-<p class="soft sm" id="h-{{ f.key }}">{{ f.help }}</p>
+<p class="soft sm" id="h-{{ f.key }}"{% if not f.help %} hidden{% endif %}>{{ f.help }}</p>
 {% if f.note %}<p class="sm{{ '' if f.note[1] else ' soft' }}">{% if f.note[1] %}<span class="pill bad">Check</span> {% endif %}{{ f.note[0] }}</p>{% endif %}
 {% if f.error %}<p class="error sm" id="e-{{ f.key }}" role="alert">{{ f.error }}</p>{% endif %}
 </div>
@@ -81,6 +82,11 @@
 <div class="c">
 {% if f.kind == 'bool' %}
 <input class="sw" type="checkbox" role="switch" id="i-{{ f.key }}" name="{{ f.key }}" value="true" aria-describedby="{{ about }}"{% if f.value == 'true' %} checked{% endif %}>
+{% elif f.kind == 'choice' and f.why %}
+<div class="opts" role="radiogroup" aria-labelledby="l-{{ f.key }}" aria-describedby="{{ about }}">
+{% for c in f.choices %}<label><input type="radio" name="{{ f.key }}" value="{{ c }}"{% if f.value == c %} checked{% endif %}><span><span class="strong">{{ f.words[c] }}</span>{% if f.why[c] %}<span class="soft sm">{{ f.why[c] }}</span>{% endif %}</span></label>
+{% endfor %}
+</div>
 {% elif f.kind == 'choice' %}
 <div class="pick" role="radiogroup" aria-labelledby="l-{{ f.key }}" aria-describedby="{{ about }}">
 {% for c in f.choices %}<label><input type="radio" name="{{ f.key }}" value="{{ c }}"{% if f.value == c %} checked{% endif %}><span>{{ f.words[c] if f.words else c }}</span></label>
@@ -90,7 +96,8 @@
 <input id="i-{{ f.key }}" name="{{ f.key }}" type="password" autocomplete="new-password" aria-describedby="{{ about }}" placeholder="{{ 'Saved. Type a new one to replace it' if f.saved else 'Not set' }}">
 {% if f.saved %}<label class="check"><input type="checkbox" name="remove_{{ f.key }}"> Remove the saved one</label>{% endif %}
 {% else %}
-<input id="i-{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" inputmode="{{ f.mode }}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{{ about }}"{% if f.error %} aria-invalid="true"{% endif %}>
+<input id="i-{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}" inputmode="{{ f.mode }}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{{ about }}"{% if f.error %} aria-invalid="true"{% endif %}{% if f.unit %} class="amount"{% endif %}>{% if f.unit %}<span class="soft">{{ f.unit }}</span>{% endif %}
+
 {% endif %}
 </div>
 </div>

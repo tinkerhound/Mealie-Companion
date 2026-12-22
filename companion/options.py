@@ -58,7 +58,7 @@ MEALIE, PARSING, CLEANUP, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GROUPS = (
 # Only Mealie's admins may see and change these on the web page: who gets in, where messages go, and what
 # lets the AI change recipes without anyone's OK.
 ADMIN_GROUPS = (NOTIFICATIONS, WEB)
-ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO")
+ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO", "APPROVE_ALL")
 
 
 class ConfigError(Exception):
@@ -207,10 +207,6 @@ OPTIONS: tuple[Option, ...] = (
     Option("SIGNIN_WAIT_MINUTES", WEB, "int", 15, "Wait after wrong passwords",
            "Minutes to wait then. After 4 wrong tries in a day for one name the wait is a day, "
            "so that Mealie does not lock the account.", minimum=1, unit="minutes"),
-    Option("APPROVE_ALL", WEB, "choice", "unused-tags", "Approve many at once",
-           "Buttons on the Waiting page: off = always one by one; unused-tags = also delete all unused tags at once; "
-           "everything = also approve all step suggestions, tag suggestions or new names at once. It asks if you are "
-           "sure first.", choices=APPROVE_ALL_MODES),
 
     Option("DRY_RUN", ADVANCED, "bool", True, "Dry run", "Show what would change, but change nothing in Mealie. Only Undo still works for real."),
     Option("LEAVE_ALONE_TAG", ADVANCED, "text", "", "Leave recipes alone",
@@ -219,7 +215,11 @@ OPTIONS: tuple[Option, ...] = (
     Option("UNDO_DAYS", ADVANCED, "int", 30, "Undo is possible for",
            "Days. After that the old version of the recipe is thrown away: the change stays in the history, but can't "
            "be undone any more. 0 = keep it forever. More than 180 is a lot of old recipes to keep.", minimum=0,
-           maximum=3650),
+           maximum=3650, unit="days"),
+    Option("APPROVE_ALL", ADVANCED, "choice", "unused-tags", "Approve many at once",
+           "Buttons on the Waiting page: off = always one by one; unused-tags = also delete all unused tags at once; "
+           "everything = also approve all step suggestions, tag suggestions or new names at once. It asks if you are "
+           "sure first.", choices=APPROVE_ALL_MODES),
     Option("POLL_SECONDS", ADVANCED, "int", 120, "Check every", "Seconds between two checks for new recipes.",
            minimum=10),
     Option("SETTLE_SECONDS", ADVANCED, "int", 60, "Leave new recipes alone for",

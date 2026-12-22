@@ -13,11 +13,13 @@
 <div class="f"><div class="t"><span class="strong">Mealie address</span><p class="soft sm">Where Companion reaches Mealie. Another address means signing in there again.</p></div>
 <div class="c"><span>{{ mealie_url }}</span>{% if person.admin %}<a class="b" href="{{ url_for('connect') }}">Change or connect again</a>{% endif %}</div></div>
 {% endif %}
-{% for f in fields if not f.more %}{{ parts.field(f) }}{% endfor %}
+{% set ns = namespace(part='') %}
+{% for f in fields if not f.more %}{% if f.part and f.part != ns.part %}<h2 class="part-of">{{ f.part }}</h2>{% set ns.part = f.part %}{% endif %}{{ parts.field(f) }}{% endfor %}
 {% set more = fields | selectattr('more') | list %}
 {% if more %}
 <details class="adv"{% if more | selectattr('error') | list %} open{% endif %}>
 <summary><span class="strong">Advanced options</span><span class="pill">{{ more | length }}</span></summary>
+{% if more | selectattr('key', 'equalto', 'NOTIFY_REVIEW') | list %}<p class="soft sm in-adv">For each kind of message: always, never, or automatic. Automatic follows “What to send” above.</p>{% endif %}
 {% for f in more %}{{ parts.field(f) }}{% endfor %}
 </details>
 {% endif %}

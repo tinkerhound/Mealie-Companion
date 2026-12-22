@@ -163,7 +163,7 @@ def create_app(site: Site) -> Flask:
                 "new_people": new_people(), "people_menu": people_page.MENU,
                 "settings_menu": settings_page.menu_for(bool(g.get("person")) and g.person.admin),
                 "tags_menu": tags_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"),
-                "page": request.endpoint, "my_messages": bool(config and config.notify_people),
+                "dry_run_on": bool(config and config.dry_run), "page": request.endpoint, "my_messages": bool(config and config.notify_people),
                 "mealie_link": site.mealie_link(config, g.near) if config and g.get("person") else "",
                 "asset": lambda name: url_for("static", filename=name, v=marks[name])}
 
@@ -434,9 +434,10 @@ def create_app(site: Site) -> Flask:
     def settings():
         return render_template("settings_list.html", title="Settings", items=[
             {**m, "url": url_for("settings_group", slug=m["slug"])} for m in settings_page.menu_for(g.person.admin)]
-            + ([{"name": "Access keys", "about": "Let a home dashboard, Home Assistant or a script read Companion.",
+            + ([{"name": "Access keys", "part": settings_page.ACCESS,
+                 "about": "Let a home dashboard, Home Assistant or a script read Companion.",
                  "url": url_for("access_keys")},
-                {"name": "Backup", "about": "Keep a copy of how Companion is set up, or put one back.",
+                {"name": "Backup", "part": settings_page.ACCESS, "about": "Keep a copy of how Companion is set up, or put one back.",
                  "url": url_for("backup_page")}] if g.person.admin else []))
 
     @app.route("/settings/<slug>", methods=["GET", "POST"])
@@ -470,7 +471,7 @@ def create_app(site: Site) -> Flask:
                 except Refused as exc:
                     problems, status = [str(exc)], exc.status
         return render_template(
-            "settings.html", title=group, slug=slug, about=settings_page.ABOUT[group],
+            "settings.html", title=settings_page.NAMES.get(group, group), slug=slug, about=settings_page.ABOUT[group],
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), problems=problems, seen=g.seen,
             mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(site.data_dir) if confirm else None,
@@ -613,6 +614,9 @@ def create_app(site: Site) -> Flask:
         fields = ([f for f in settings_page.fields(TAGS, config, typed=typed, errors=errors)
                    if f["key"] != "TAG_CLEANUP" or DELETE_TAGS in g.can]
                   + tags_page.option_fields(tags, typed=tag_typed, errors=tag_errors))
+        for f in fields:
+            f["part"] = "Tags already in Mealie" if f["key"] in tags_page.TIDYING else "New recipes"
+        fields.sort(key=lambda f: f["key"] in tags_page.TIDYING)
         return tags_view("settings.html", "tags_options", status, fields=fields, problems=problems, seen=g.seen,
                          seen_tags=seen, saved=just("saved"))
 
@@ -793,7 +797,7 @@ def create_app(site: Site) -> Flask:
             except PeopleChanged as exc:
                 problem, status = str(exc), 409
             except PeopleError as exc:  # keep what was typed
-                problem, status, draft = str(exc), 400, {"id": gid, "name": name, "can": can}
+                problem, status, draft = str(exc), 400, {"id": gid, "name": name, "can": can, "open": True}
         data = site.people.load()
         rows = people_page.groups(data)
         for row in rows:

@@ -11,6 +11,19 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - The history says which lines need a look, and why.
 - Home shows recipes that were skipped, and recipes the AI gave no usable answer for, each with the reason.
 - A warning when `CREATE_FOODS` is on but Companion's user may not add foods in Mealie.
+### Changed (easier to use)
+- **Settings in plain words:** every choice has a clear name and a line that says what it does, instead of values such as
+  `nlp` or `wait-then-continue`. Those stay the same in Docker and the files. Numbers show their unit.
+- The settings start with **General** (was Running), where the dry run is. Parsing is now called Ingredients, and Clean-up
+  is called Clearer steps. Settings few people need moved to "Advanced options".
+- The Dry run page says what to do, step by step, and is in the menu while the dry run is on.
+- The settings are in three parts: Recipes, Connections, and Access and safety. Web page is now called Sign-in, and
+  "Approve many at once" moved from there to General (still only for Mealie admins).
+- Tags: Options has a part for new recipes and one for tags already in Mealie. Custom tags is now called Your own tags,
+  and Existing tags is called Tidy old tags.
+- Less text on Waiting, History and People.
+- A calmer look, closer to Mealie: a nearly white background, white cards and flat orange. The sign-in box is in the
+  middle of the window on a computer.
 ### Changed (safer first use)
 - **`DRY_RUN` is now on when it is missing or empty.** Set `DRY_RUN=false` to let Companion write.
 - A line is only linked when every number and word of it is kept. "2 cups + 2 tablespoons sugar", or a line that would

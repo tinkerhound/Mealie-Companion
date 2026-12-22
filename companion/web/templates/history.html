@@ -2,7 +2,7 @@
 {% import "_parts.html" as parts with context %}
 {% set fields %}{% for name, value in place.items() if value %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}{% endset %}
 {% block content %}
-<p class="soft">Everything Companion changed, newest first, and who did it.{% if 'undo' in can %} Undo takes back the newest change to a recipe; after that you can undo the one before it.{% endif %}</p>
+<p class="soft">What Companion changed, newest first.{% if 'undo' in can %} Undo puts a recipe back as it was, one change at a time.{% endif %}</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if ask %}
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}{{ fields }}

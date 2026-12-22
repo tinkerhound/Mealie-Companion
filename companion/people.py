@@ -34,7 +34,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     UNDO: ("Undo changes", "Take back what Companion changed in a recipe."),
     TAGS: ("Change the tags", "All of the Tags pages. That includes whether the AI asks before it adds tags."),
     DELETE_TAGS: ("Delete unused tags", "Say yes or no to deleting them from Mealie. Also needed to change “Tidy tags”."),
-    SETTINGS: ("Change settings", "Settings, the dry run included. Not the Mealie connection, Notifications, Web page and "
+    SETTINGS: ("Change settings", "Settings, the dry run included. Not the Mealie connection, Notifications, Sign-in and "
                "People: those stay with admins."),
 }
 ALL = frozenset(PERMISSIONS)

@@ -12,24 +12,32 @@ from typing import Any, Mapping
 from ..config import Config
 from ..options import (ADMIN_GROUPS, ADMIN_KEYS, ADVANCED, AI, BY_KEY, CLEANUP, GROUPS, MEALIE, NOTIFICATIONS, NOTIFY_EVENTS, OPTIONS, PARSING,
                        TAGS, WEB, Option, as_text)
+from ..plain_words import HELP, plain
 
 ABOUT = {
-    MEALIE: "Where your recipes live, and where links to them go.",
-    PARSING: "How ingredient lines are read.",
-    CLEANUP: "Clearer steps for your recipes.",
-    AI: "The AI server Companion asks. Without one, everything else keeps working.",
+    MEALIE: "The connection to Mealie, and where links to recipes go.",
+    PARSING: "How Companion turns ingredient lines into amounts, units and foods.",
+    CLEANUP: "Let the AI suggest steps that are easier to follow.",
+    AI: "The AI that suggests tags and clearer steps. Ingredients work without it.",
     NOTIFICATIONS: "Messages to your phone or another service.",
-    WEB: "Opening this page, and signing in to it.",
-    ADVANCED: "Whether Companion changes anything, and how often it looks.",
+    WEB: "Wrong passwords, and opening Companion through your own web address.",
+    ADVANCED: "The dry run, undo and other basics.",
 }
 SLUGS = {g.lower().replace(" ", "-"): g for g in GROUPS if g != TAGS}  # those are on the Tags pages
-MENU = [{"slug": slug, "name": g, "about": ABOUT[g]} for slug, g in SLUGS.items()]
+# What the pages call a group, where that is plainer than its name in the files. The addresses stay the same.
+NAMES = {ADVANCED: "General", PARSING: "Ingredients", CLEANUP: "Clearer steps", WEB: "Sign-in"}
+# The menu, in parts: what happens to recipes, what Companion talks to, who gets in.
+RECIPES, CONNECTIONS, ACCESS = "Recipes", "Connections", "Access and safety"
+ORDER = {ADVANCED: RECIPES, PARSING: RECIPES, CLEANUP: RECIPES, MEALIE: CONNECTIONS, AI: CONNECTIONS,
+         NOTIFICATIONS: CONNECTIONS, WEB: ACCESS}
+_SLUG_OF = {g: slug for slug, g in SLUGS.items()}
+MENU = [{"slug": _SLUG_OF[g], "group": g, "part": part, "name": NAMES.get(g, g), "about": ABOUT[g]} for g, part in ORDER.items()]
 
 # Set by connecting (the Connect page), never typed into a settings form.
 CONNECTION = ("MEALIE_URL", "MEALIE_TOKEN")
 # What most people never touch: in the closed "Advanced options" box. Everything else is always in view.
-MORE = {"MEALIE_LINK_HOME", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_UNAVAILABLE", "AI_WAIT_HOURS", "AI_CATCH_UP",
-        "AI_DURING_DRY_RUN", "SIGNIN_TRIES", "SIGNIN_WAIT_MINUTES", "STALE_SECONDS", "LOG_LEVEL",
+MORE = {"MEALIE_LINK_HOME", "PARSER", "POLL_SECONDS", "SETTLE_SECONDS", "NOTIFY_SERVERS", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_UNAVAILABLE", "AI_WAIT_HOURS",
+        "AI_CATCH_UP", "AI_DURING_DRY_RUN", "STALE_SECONDS", "LOG_LEVEL",
         *(f"NOTIFY_{e.upper()}" for e in NOTIFY_EVENTS)}
 
 MANY_DAYS = 180  # UNDO_DAYS above this gets a warning
@@ -44,7 +52,7 @@ def in_words(text: str) -> str:
 
 def menu_for(admin: bool) -> list[dict[str, str]]:
     """The groups this person may open."""
-    return [m for m in MENU if admin or m["name"] not in ADMIN_GROUPS]
+    return [m for m in MENU if admin or m["group"] not in ADMIN_GROUPS]
 
 
 def options_of(group: str, admin: bool = True) -> list[Option]:
@@ -60,7 +68,8 @@ def fields(group: str, config: Config, *, typed: Mapping[str, str] | None = None
         saved = config.value(o.key)
         value = "" if o.secret else (typed or {}).get(o.key, as_text(saved))
         out.append({
-            "key": o.key, "label": o.label, "help": in_words(o.help), "value": value, "choices": o.choices,
+            "key": o.key, "label": o.label, "help": in_words(HELP.get(o.key, o.help)), "value": value, "choices": o.choices,
+            **plain(o.key, o.choices, o.unit if o.kind == "int" else ""),
             "kind": "secret" if o.secret else o.kind if o.kind in ("bool", "choice") else "text",
             "mode": {"int": "numeric", "float": "decimal", "url": "url"}.get(o.kind, "text"),
             "saved": bool(saved) if o.secret else False, "more": o.key in MORE,

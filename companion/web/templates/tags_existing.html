@@ -24,7 +24,7 @@
 {% if state == 'proposed' %}<h2>Please check this list</h2>
 <p>This is the AI's proposal. Nothing happens until you press <span class="strong">This is right, use it</span> at the bottom.</p>
 {% else %}<h2>You checked this list</h2>
-<p>{% if not ai_tags %}Nothing happens yet: “AI tags” is off.{% elif cleanup == 'off' %}Nothing happens: “Tidy tags” is off.{% elif dry_run %}Nothing changes yet: the dry run is on.{% else %}Companion tidies each new recipe with it.{% endif %} <a href="{{ url_for('tags_options') }}">Open the options</a></p>{% endif %}
+<p>{% if not ai_tags %}Nothing happens yet: “AI tags” is off.{% elif cleanup == 'off' %}Nothing happens: “Tidy tags” is off.{% elif dry_run %}Nothing changes yet: the dry run is on.{% else %}Companion tidies each new recipe with it.{% endif %} <a href="{{ url_for('tags_options') }}">Open Options</a></p>{% endif %}
 </div>
 {% endif %}
 {% if sections %}

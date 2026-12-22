@@ -14,7 +14,7 @@
 </div>
 {% endmacro %}
 {% block content %}
-<p class="soft">Nothing here changes in Mealie until you approve it.</p>
+<p class="soft">Ideas from the AI. Nothing changes in Mealie until you approve it. For tags, first switch off the ones you don't want.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if all and all.running %}
 {{ parts.progress(all, 'Approving all of them', 'of them' if not all.total else 'items') }}
@@ -50,16 +50,16 @@
 {% if w.kind == 'steps' %}
 <div class="ba">{{ parts.steps('Now', w.old) }}{{ parts.steps('Suggested', w.new) }}</div>
 {% for text in w.warnings %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
-<p class="soft sm">Added by the AI: {{ w.additions | join('; ') or 'nothing listed' }}.</p>
+<p class="soft sm">The AI says it added: {{ w.additions | join('; ') or 'nothing' }}.</p>
 {% if w.words %}<details><summary>Show {{ w.words | length }} word{{ 's' if w.words | length != 1 }} that {{ 'were' if w.words | length != 1 else 'was' }} not in the recipe</summary><p class="sm">{{ w.words | join(', ') }}</p></details>{% endif %}
 {% elif w.kind == 'tags' %}
 {{ choices(w, 'Tags to add to ' ~ w.name) }}
-<p class="soft sm">Switch off what you don't want. Approve adds the rest.{% if w.time %} Time, by the AI: {{ w.time }}.{% endif %}</p>
-{% if w.dropped %}<details><summary>Left out by Companion's checks</summary><ul class="sm">{% for d in w.dropped %}<li>{{ d }}</li>{% endfor %}</ul></details>{% endif %}
+{% if w.time %}<p class="soft sm">The AI thinks this recipe takes {{ w.time }}.</p>{% endif %}
+{% if w.dropped %}<details><summary>Why some tags were left out</summary><ul class="sm">{% for d in w.dropped %}<li>{{ d }}</li>{% endfor %}</ul></details>{% endif %}
 {% elif w.kind == 'new-tag' %}
 <p>The AI wants this {{ w.what }}, but it is not on your list. These recipes would get it:</p>
 {{ choices(w, 'Recipes that get ' ~ w.name) }}
-<p class="soft sm">Approve puts it on your list and on the recipes that are on here. With all of them off, it only goes on your list.</p>
+<p class="soft sm">Approve adds it to your tag list and to the recipes you leave on.</p>
 {% else %}
 <p>It is on no recipe any more{% if w.reason %} ({{ w.reason }}){% endif %}.</p>
 {% endif %}
