@@ -216,9 +216,14 @@ OPTIONS: tuple[Option, ...] = (
            "(23x33 cm), 1 cup (240 ml). Companion does the math, not the AI. While a suggestion for clearer steps waits for "
            "your OK, this waits too."),
     Option("MEASURE_LINES", MEASURES, "choice", "off", "In the ingredient lines",
-           "In each ingredient's note, which Mealie shows small under the ingredient. off = nothing; amount = what it comes to, "
+           "In each ingredient's note, which Mealie shows small under the ingredient. Only where Mealie can't convert the line "
+           "itself, see the next one. off = nothing; amount = what it comes to, "
            "(905 g) under 2 pounds beef, but Mealie does not change that when you change the servings, and it goes along to the "
            "shopping list; rule = (1 lb = 454 g), which is always right.", choices=MEASURE_LINES_MODES),
+    Option("MEASURE_LINES_ALWAYS", MEASURES, "bool", False, "Also where Mealie can convert",
+           "Mealie can show an ingredient in the other system by itself (its unit switch), when the unit has a standard value there. "
+           "Cups, grams, pounds and nearly all other common units have one. false = those lines get no bracket, because Mealie does not convert the "
+           "bracket and the same size would be there twice; true = they get one too. Steps and the note under the recipe always get them."),
     Option("MEASURE_NOTE", MEASURES, "bool", False, "In a note under the recipe",
            "One note with the ingredients in the other measurement, for the servings the recipe has."),
     Option("MEASURE_OTHER", MEASURES, "bool", True, "The other system",

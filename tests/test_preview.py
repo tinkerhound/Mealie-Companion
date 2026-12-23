@@ -71,7 +71,7 @@ class DryRunPageTests(WebTest):
         self.assertIn("1 1/4 | cup | flour", b.get("/history").text)
 
     def test_the_other_measurements_are_in_the_list_and_in_the_question(self):
-        b = self.start(MEASURE_LINES="amount")
+        b = self.start(MEASURE_LINES="amount", MEASURE_LINES_ALWAYS="true")
         slug = self.recipe()
         self.loop.cycle()
         page = b.get("/dry-run").text
@@ -82,7 +82,7 @@ class DryRunPageTests(WebTest):
         self.assertIn("2 cups flour (480 ml)", b.get("/history?kind=measurements").text)
 
     def test_the_question_says_that_measurements_wait_for_new_steps(self):
-        b = self.start(MEASURE_LINES="amount")
+        b = self.start(MEASURE_LINES="amount", MEASURE_LINES_ALWAYS="true")
         slug = self.recipe()
         self.loop.cycle()
         page = b.get("/dry-run").text
@@ -97,7 +97,7 @@ class DryRunPageTests(WebTest):
         self.assertNotIn("480", self.fake.recipes[slug]["recipeIngredient"][0].get("note") or "")
 
     def test_nothing_to_do_yet_is_not_called_changed(self):
-        b = self.start(MEASURE_LINES="amount")
+        b = self.start(MEASURE_LINES="amount", MEASURE_LINES_ALWAYS="true")
         self.recipe()
         self.loop.cycle()
         [entry] = self.loop.previews.all()

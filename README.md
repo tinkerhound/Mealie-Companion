@@ -333,6 +333,7 @@ front. Companion does the math itself; no AI is needed. It is off until you say 
 | `MEASURE_STEPS=true` | In the steps: `Bake at 350°F (175°C) in a 9x13-inch (23x33 cm) pan` |
 | `MEASURE_LINES=amount` | Under an ingredient, what it comes to: `(905 g)` under `2 pounds ground beef`, `(1.1 lb)` under `500 g flour` |
 | `MEASURE_LINES=rule` | Under an ingredient, how to work it out: `(1 lb = 454 g)` |
+| `MEASURE_LINES_ALWAYS=true` | Also under an ingredient that Mealie can convert itself (default `false`, see below) |
 | `MEASURE_NOTE=true` | One note under the recipe with all ingredients: `2 pounds (905 g) ground beef` |
 
 **What to add.** Each switch works on its own, for metric and US, and everything goes in one bracket:
@@ -348,6 +349,10 @@ front. Companion does the math itself; no AI is needed. It is off until you say 
 
 - **Why under the ingredient, and not right behind the amount?** Mealie always shows amount, unit and food together, and the
   ingredient's note in small letters under it. Putting it in between would mean giving up the link to the food.
+- **Most ingredients get no bracket, because Mealie can convert them.** Mealie has its own unit switch, for each browser. It works
+  for a line with an amount and a unit that has a standard value in Mealie, as nearly all common units have. It leaves the note
+  alone, so a bracket would say the same size twice. Then only units without a standard value get one. `MEASURE_LINES_ALWAYS=true`
+  puts it under every ingredient. The steps and the note under the recipe always get theirs, and brackets that are there stay.
 - **With `amount`, watch the servings.** It is in the ingredient's note, and Mealie does not recalculate notes: with twice the
   servings the line says 4 pounds, but still 905 g. Notes also go along to the shopping list. `rule` is always right.
 - **Bigger and smaller only where people say it like that:** not `200 g (0.2 kg)` or `17 oz (1.1 lb)`, and no cups in spoons.

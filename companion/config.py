@@ -101,6 +101,7 @@ class Config:
     update_check: bool = default("UPDATE_CHECK")
     measure_steps: bool = default("MEASURE_STEPS")
     measure_lines: str = default("MEASURE_LINES")
+    measure_lines_always: bool = default("MEASURE_LINES_ALWAYS")
     measure_note: bool = default("MEASURE_NOTE")
     measure_other: bool = default("MEASURE_OTHER")
     measure_add: str = default("MEASURE_ADD")
@@ -230,6 +231,7 @@ class Config:
             "UPDATE_CHECK": str(self.update_check).lower(),
             "MEASURE_STEPS": str(self.measure_steps).lower(),
             "MEASURE_LINES": self.measure_lines,
+            "MEASURE_LINES_ALWAYS": str(self.measure_lines_always).lower(),
             "MEASURE_NOTE": str(self.measure_note).lower(),
             "MEASURE_OTHER": str(self.measure_other).lower(),
             "MEASURE_ADD": self.measure_add,

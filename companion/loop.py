@@ -1730,7 +1730,7 @@ class Companion:
             elif outcome.outcome == DONE:  # dry run: report once, remember only in memory
                 report["processed"] += 1
                 self._dry_seen.add((rid, upd))
-                self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures_of(recipe, outcome, self.measure))))
+                self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures_of(recipe, outcome, self.measure, catalog.units))))
                 self._observed.pop(rid, None)
                 self._queue_for_ai(rid, name, upd)  # a suggestion changes nothing in Mealie
                 self._queue_for_titles(recipe)
@@ -1740,7 +1740,7 @@ class Companion:
                 self._queue_for_ai(rid, name, upd)
                 self._queue_for_measures(recipe)
                 self._queue_for_titles(recipe)
-                measures = measures_of(recipe, outcome, self.measure) if self.config.dry_run else []
+                measures = measures_of(recipe, outcome, self.measure, catalog.units) if self.config.dry_run else []
                 if measures:  # its ingredients are fine, but this would still change it
                     self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures)))
 

@@ -132,7 +132,11 @@ HELP = {
     "STEP_NAMES": "A short name for a step, like Bake. The step text stays as it is.",
     "MEASURE_STEPS": "350°F (175°C), 9x13-inch (23x33 cm), 1 cup (240 ml). While a suggestion for clearer steps waits for your "
                      "OK, this waits too.",
-    "MEASURE_LINES": "In brackets, small under each ingredient: that is where Mealie shows an ingredient's note.",
+    "MEASURE_LINES": "In brackets, small under each ingredient: that is where Mealie shows an ingredient's note. Only where Mealie "
+                     "can't convert the ingredient itself, so most lines get nothing. To change that: Advanced options.",
+    "MEASURE_LINES_ALWAYS": "Mealie has its own unit switch. It works for units with a standard value, such as cups, grams and pounds, but "
+                            "it leaves the bracket as it is: the line can then say the same size twice. Off = ingredients that Mealie can "
+                            "convert get no bracket. On = they get one too. The steps and the note under the recipe always get them.",
     "MEASURE_NOTE": "All ingredients like “2 pounds (905 g) beef”, for the servings the recipe has now.",
     "MEASURE_OTHER": "Metric to US and US to metric: 2 pounds (905 g), 500 g (1.1 lb), 350°F (175°C).",
     "MEASURE_ADD": "Only for “The other system”.",

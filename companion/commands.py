@@ -60,13 +60,13 @@ def _header(recipe: dict, out: TextIO) -> None:
 def dry_run(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
     client = client or client_for(config)
     recipe = client.get_recipe(slug)
-    outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, _catalog(client),
-                             settings_for(config, dry_run=True), force=True)
+    catalog = _catalog(client)
+    outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, catalog, settings_for(config, dry_run=True), force=True)
     _header(recipe, out)
     print("Dry run: nothing is changed in Mealie.", file=out)
     _print_outcome(outcome, out, dry_run=True)
     after = outcome.write.recipe if outcome.write else recipe
-    more = plan_measures(after, MeasureSettings.of(config), wrote(SnapshotStore(config.data_dir), after))
+    more = plan_measures(after, MeasureSettings.of(config), wrote(SnapshotStore(config.data_dir), after), catalog.units)
     if more.said:
         print("The other measurements that would be added:", file=out)
         for text in more.said:
@@ -138,7 +138,7 @@ def measure_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
         return ERROR
     _header(recipe, out)
     if result is None:
-        print("Nothing to add: no measurements, or the other ones are there already.", file=out)
+        print("Nothing to add: no measurements, the other ones are there already, or Mealie can convert the ingredient itself.", file=out)
         _print_doubts(todo.doubts, out)
         return OK
     for text in todo.said:

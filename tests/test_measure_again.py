@@ -87,7 +87,7 @@ class TextTests(unittest.TestCase):
 
 class AgainTest(SyncTest):
     """A new recipe that got its brackets, and then its easy copy."""
-    MEASURES = {"measure_steps": True, "measure_lines": "amount", "measure_note": True}
+    MEASURES = {"measure_steps": True, "measure_lines": "amount", "measure_lines_always": True, "measure_note": True}
     COPY_OVEN = "Bake for 12 minutes at 350°F (175°C)."
 
     def setUp(self):

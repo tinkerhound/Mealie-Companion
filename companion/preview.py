@@ -12,7 +12,7 @@ import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 
 from . import measure_feature
 from .cleanup_feature import SuggestionStore, suggestions_after_parse
@@ -34,11 +34,11 @@ class Changed(Exception):
     """It is not what the person saw any more. Nothing was written."""
 
 
-def measures_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings) -> list[str]:
-    """The other measurements this recipe would get, after its ingredients are read."""
+def measures_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings, units: Mapping[str, dict] | None = None) -> list[str]:
+    """The other measurements this recipe would get, after its ingredients are read. ``units``: see ``measure_feature.converts``."""
     if not settings.on or measure_feature.marker(recipe):
         return []
-    todo = measure_feature.plan(outcome.write.recipe if outcome.write else recipe, settings)
+    todo = measure_feature.plan(outcome.write.recipe if outcome.write else recipe, settings, units=units)
     return todo.said + todo.doubts if todo.said else []  # only doubts: there is nothing to write
 
 
@@ -136,7 +136,7 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
         raise Changed("the recipe was edited in Mealie in the meantime. Companion looks at it again by itself")
     dry = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=True)
     again = process_recipe(client, store, recipe, catalog, dry, now=now)
-    measures = measures_of(recipe, again, measure)
+    measures = measures_of(recipe, again, measure, catalog.units)
     if again.outcome != DONE and not measures:
         previews.remove(recipe_id)
         raise Changed("there is nothing to do for it any more")

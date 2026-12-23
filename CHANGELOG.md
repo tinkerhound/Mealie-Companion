@@ -57,6 +57,11 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   steps, small under each ingredient and/or in one note; each has its own switch, and all are off (`MEASURE_STEPS`,
   `MEASURE_LINES`, `MEASURE_NOTE`, `MEASURE_ADD`). It works both ways, metric to US too. Companion does the math, not the
   AI. Undo works, the dry run shows it, and `measure <slug>` does an older recipe.
+- **No bracket where Mealie converts the ingredient itself:** Mealie's own unit switch changes the amount and unit of a line, but not
+  its note, so `(480 ml)` was there twice. `MEASURE_LINES` now skips ingredients whose unit has a standard value in Mealie. Those
+  are nearly all common units, so it adds much less than before; `MEASURE_LINES_ALWAYS=true` (Advanced options) puts it
+  under every ingredient again. Steps and the note under the recipe did not change, and brackets that are there stay and still follow
+  your edits.
 - **Smaller and bigger units in the same bracket:** 1.4 kg (1400 g), 32 oz (2 lb), or with the other system
   2 lb (32 oz / 905 g). `MEASURE_OTHER` (on), `MEASURE_SMALLER` and `MEASURE_BIGGER` (off) are separate switches, for metric and
   US, and `MEASURE_WEIGHTS`, `MEASURE_VOLUMES`, `MEASURE_TEMPERATURES` and `MEASURE_LENGTHS` say which measurements it is for.

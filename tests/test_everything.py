@@ -77,7 +77,7 @@ class AllOnTest(unittest.TestCase):
     def all_on(self, **changes):
         return self.companion(**{
             "cleanup": True, "ai_tags": True, "step_names": "all", "step_sections": True, "measure_steps": True,
-            "measure_lines": "amount", "measure_note": True, "title_remove_words": "The Best", "title_apply": "auto",
+            "measure_lines": "amount", "measure_lines_always": True, "measure_note": True, "title_remove_words": "The Best", "title_apply": "auto",
             "easy": True, "easy_for": "new", "easy_sync": "auto", "easy_sync_where": "both", "mealie_backup": "daily",
             "tag_cleanup": "approve", **changes})
 

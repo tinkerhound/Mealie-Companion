@@ -773,7 +773,7 @@ class SettingsTests(WebTest):
         view, more = page.split('<details class="adv"')
         for words in ("Where to show it", "What to add", "2 pounds (905 g)", "1.4 kg (1400 g)", "1500 g (1.5 kg)", "Nothing is added now: everything under “Where to show it” is off."):
             self.assertIn(words, view)
-        self.assertEqual([k for k in BY_KEY if f'id="{k}"' in more], ["MEASURE_WEIGHTS", "MEASURE_VOLUMES", "MEASURE_TEMPERATURES", "MEASURE_LENGTHS"])
+        self.assertEqual([k for k in BY_KEY if f'id="{k}"' in more], ["MEASURE_LINES_ALWAYS", "MEASURE_WEIGHTS", "MEASURE_VOLUMES", "MEASURE_TEMPERATURES", "MEASURE_LENGTHS"])
         self.assertRegex(view, r'name="MEASURE_OTHER"[^>]* checked')
         self.assertNotRegex(view, r'name="MEASURE_(?:SMALLER|BIGGER)"[^>]* checked')
         self.save(b, "measurements", MEASURE_STEPS="true")

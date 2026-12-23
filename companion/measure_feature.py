@@ -9,6 +9,10 @@ have it there: Mealie always shows amount, unit, food and then the line's note, 
 it goes in the note, and the amount, unit and food stay what they are: Mealie needs them when the servings change and
 for the shopping list. Mealie does not recalculate a note: that is why there is the choice between the
 amount and the rule. A line that is only text (never parsed) gets nothing.
+
+Mealie has its own switch for units, for each browser. It converts the amount and unit of a line whose unit has a standard
+value, and leaves the note alone: "480 ml (480 ml)". So such a line gets nothing either, unless MEASURE_LINES_ALWAYS says so.
+What is there already stays, and what this put there itself is still made right when the amount changes.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ import copy
 import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Callable
+from typing import Callable, Mapping
 
 from .cleanup_feature import SuggestionStore, ingredient_line
 from .config import Config
@@ -51,12 +55,13 @@ class MeasureSettings:
     smaller: bool = False
     bigger: bool = False
     kinds: tuple[str, ...] = KINDS
+    always: bool = False  # also a line that Mealie can convert itself
 
     @classmethod
     def of(cls, config: Config) -> "MeasureSettings":
         kinds = zip(KINDS, (config.measure_weights, config.measure_volumes, config.measure_temperatures, config.measure_lengths))
         return cls(config.measure_steps, config.measure_lines, config.measure_note, config.measure_add, config.measure_other,
-                   config.measure_smaller, config.measure_bigger, tuple(kind for kind, on in kinds if on))
+                   config.measure_smaller, config.measure_bigger, tuple(kind for kind, on in kinds if on), config.measure_lines_always)
 
     @property
     def what(self) -> What:
@@ -180,15 +185,28 @@ def _line_doubts(line: dict, what: What) -> list[str]:
     return _doubts(line.get("note") or "" if line.get("quantity") else as_read(line), what)
 
 
-def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None) -> MeasurePlan:
-    """``known``: see ``wrote``. Without it, what looks like ours in a line is ours."""
+def converts(line: dict, units: Mapping[str, dict] | None = None) -> bool:
+    """Mealie's own unit switch changes this line. ``units``: Mealie's list by id, for a unit that comes without these fields.
+    Not in there either: it can't."""
+    unit = line.get("unit") or {}
+    if _no_standard_said(unit):
+        unit = (units or {}).get(unit.get("id")) or {}
+    return bool(is_amount(line.get("quantity")) and unit.get("standardUnit") and unit.get("standardQuantity"))
+
+
+def _no_standard_said(unit: dict) -> bool:
+    return bool(unit) and not {"standardUnit", "standardQuantity"} <= set(unit)
+
+
+def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None, units: Mapping[str, dict] | None = None) -> MeasurePlan:
+    """``known``: see ``wrote``. Without it, what looks like ours in a line is ours. ``units``: see ``converts``."""
     out, what = MeasurePlan(), settings.what
     if not settings.on:
         return out
     ours = _done_by_us(recipe)
     old_steps, old_lines, old_notes = (recipe.get(k) or [] for k in ("recipeInstructions", "recipeIngredient", "notes"))
     if settings.lines != "off":
-        lines = [_line(x, settings, ours, known) for x in old_lines]
+        lines = [_line(x, settings, ours, known, units) for x in old_lines]
         changed_lines = [new for old, new in zip(old_lines, lines) if new != old]
         if changed_lines:
             out.changes["recipeIngredient"] = lines
@@ -265,11 +283,13 @@ def _for_line(line: dict, what: What) -> What:
     return what if not what.same or _own_already(line) is None else replace(what, smaller=False, bigger=False)
 
 
-def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None = None) -> dict:
+def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None = None, units: Mapping[str, dict] | None = None) -> dict:
     if not line.get("quantity"):
         return line
     bare = _bare(line, ours, known)
     old = bare.get("note") or ""
+    if not settings.always and old == (line.get("note") or "") and converts(line, units):  # (one of ours is there: that stays right)
+        return line
     if _there_already(bare) is not None:
         return line
     what = _for_line(bare, settings.what)
@@ -315,7 +335,9 @@ def steps_wait(suggestions: SuggestionStore, recipe_id: str, settings: MeasureSe
 def write(client: MealieClient, store: SnapshotStore, suggestions: SuggestionStore, recipe: dict, settings: MeasureSettings, *,
           dry_run: bool = False, now: Callable[[], datetime] = utc_now) -> tuple[MeasurePlan, WriteResult | None]:
     """Do it for one recipe: (what it is, the write or None if there was nothing to add)."""
-    todo = plan(recipe, settings, wrote(store, recipe))
+    lacking = settings.lines != "off" and not settings.always and any(_no_standard_said(x.get("unit") or {}) for x in recipe.get("recipeIngredient") or [])
+    units = {u["id"]: u for u in client.list_units()} if lacking else None
+    todo = plan(recipe, settings, wrote(store, recipe), units)
     if todo.doubts and not dry_run:
         log.info("%r has amounts in two sizes that do not match: %s", recipe.get("name"), "; ".join(todo.doubts))
     if todo.empty:

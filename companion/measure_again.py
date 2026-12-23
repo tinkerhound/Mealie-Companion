@@ -11,7 +11,7 @@ the writer, one a person changed, an amount that is gone, a step that can't be r
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -158,7 +158,8 @@ def _line_again(was: dict, now: dict, pieces: set[str], settings: MeasureSetting
         new = _line(plain, how, False)
         return new, _put_in(_text(plain, "note"), _text(new, "note"), set())
 
-    ways = settings, MeasureSettings(lines=settings.lines)  # as set now; as usual, when that says nothing
+    # As set now; as usual, when that says nothing. Always: it is there, so it has to be right, also when Mealie converts the line.
+    ways = replace(settings, always=True), MeasureSettings(lines=settings.lines, always=True)
     then = [made(was, how)[1] for how in ways]
     # "(8 oz) (240 ml)", from before ``measures.in_own_bracket``: made again it is not there, and it can be wrong now
     beside = any(x.startswith("(") and not any(x in y for y in then) for x in mine)
@@ -167,7 +168,7 @@ def _line_again(was: dict, now: dict, pieces: set[str], settings: MeasureSetting
         return now, sorted(mine)
     if not is_amount(now.get("quantity")):  # the amount in front is gone: whose size is it now?
         return now, []
-    new, put = next((x for x in (made(now, how) for how in ways) if x[1]), (made(now, settings)[0], set()))
+    new, put = next((x for x in (made(now, how) for how in ways) if x[1]), (made(now, ways[0])[0], set()))
     if not put and not says_other(now["quantity"], now.get("unit"), *mine):
         return now, []
     return ({**copy.deepcopy(now), "note": _text(new, "note"), "display": ""} if _text(new, "note") != _text(now, "note") else now), sorted(put)

@@ -263,7 +263,8 @@ class ServiceTest(unittest.TestCase):
         for food in ("flour", "sugar", "butter"):
             self.fake.add_food(food)
         self.config = Config(dry_run=False, mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0, stale_seconds=1800,
-                             poll_seconds=120, measure_steps=True, measure_lines="amount", measure_note=True)
+                             poll_seconds=120, measure_steps=True, measure_lines="amount", measure_note=True,
+                             measure_lines_always=True)  # (MealieConvertsTests has the default)
         self.client = MealieClient(self.fake.url, TOKEN, timeout=2, retries=0, sleep=lambda s: None)
 
     def companion(self, ai=None, **changes):
@@ -612,6 +613,97 @@ class CommandTests(ServiceTest):
         code, text = self.run_it(slug, measure_steps=False, measure_lines="off", measure_note=False)
         self.assertEqual(code, commands.REFUSED)
         self.assertIn("MEASURE_STEPS", text)
+
+
+class MealieConvertsTests(ServiceTest):
+    """Mealie's own unit switch converts a line whose unit has a standard value, but not its note: no bracket there."""
+    STANDARD = {"standardQuantity": 1.0, "standardUnit": "cup"}
+
+    def setUp(self):
+        super().setUp()
+        self.config = dataclasses.replace(self.config, measure_lines_always=False)
+        self.fake.add_unit("pound", "pounds")  # no standard value: Mealie can't convert this one
+
+    @staticmethod
+    def with_standard(x, **standard):
+        return {**x, "unit": {**x["unit"], **(standard or MealieConvertsTests.STANDARD)}}
+
+    def test_only_the_lines_and_only_with_a_whole_standard_value(self):
+        cup = line(2, "cup", "milk")
+        r = recipe([self.with_standard(cup)], ["Warm 2 cups milk."])
+        self.assertEqual(sorted(plan(r, ALL).changes), ["notes", "recipeInstructions"])
+        self.assertIn("2 cups (480 ml) milk", plan(r, ALL).changes["notes"][0]["text"])
+        self.assertEqual(notes_of(r, lines="rule"), [""])
+        self.assertEqual(notes_of(r, lines="amount", always=True), ["(480 ml)"])
+        for half in ({"standardQuantity": None, "standardUnit": None}, {"standardQuantity": 1, "standardUnit": None}, {"standardQuantity": None, "standardUnit": "cup"},
+                     {"standardQuantity": 0, "standardUnit": "cup"}, {"standardQuantity": 1, "standardUnit": ""}):
+            self.assertEqual(notes_of(recipe([self.with_standard(cup, **half)]), lines="amount"), ["(480 ml)"], half)
+
+    def test_a_note_with_a_size_or_a_bracket_of_the_writer_stays(self):
+        for note in ("(8 oz)", "softened (8 oz)", "14 oz", "(480 ml)", "(500 ml)", "plus 50 g for the top"):
+            self.assertTrue(plan(recipe([self.with_standard(line(2, "cup", "butter", note))]), MeasureSettings(lines="amount")).empty, note)
+        self.assertEqual(notes_of(recipe([self.with_standard(line(0, "cup", "beans", "1 can (14 oz)"))]), lines="amount"), ["1 can (14 oz)"])
+
+    def test_a_unit_without_the_fields_is_looked_up(self):
+        r = recipe([line(2, "cup", "milk")])
+        for listed, want in (({"cup": {"id": "cup", **self.STANDARD}}, True), ({"cup": {"id": "cup"}}, False), ({}, False), (None, False)):
+            self.assertEqual(plan(r, MeasureSettings(lines="amount"), units=listed).empty, want, listed)
+
+    def test_a_new_recipe_and_its_dry_run_say_the_same(self):
+        lines = ("2 cups flour", "1 pound butter")
+        dry = self.companion(dry_run=True)
+        slug = self.add(dry, lines)
+        self.cycles(dry)
+        [entry] = PreviewStore(self.data).all()
+        self.assertEqual(entry["measures"][:2], ["1 pound butter (455 g)", "Step 1: Bake at 350°F (175°C)."])
+        self.assertIn("2 cups (480 ml) flour", entry["measures"][2])
+        self.assertEqual(len(entry["measures"]), 3)
+        comp = self.companion()
+        self.cycles(comp)
+        self.assertEqual(self.now(slug)[:2], (["", "(455 g)"], ["Bake at 350°F (175°C)."]))
+        writes = len(SnapshotStore(self.data).history(self.fake.recipes[slug]["id"]))
+        self.cycles(comp, 3)  # not unfinished, not edited
+        self.assertEqual(len(SnapshotStore(self.data).history(self.fake.recipes[slug]["id"])), writes)
+        self.assertEqual(comp.state.to_measure, {})
+
+    def test_the_command_asks_mealie_for_a_unit_without_the_fields(self):
+        slug = self.fake.add_recipe("Old", ["x"])["slug"]
+        old = self.fake.recipes[slug]
+        cup = {k: v for k, v in self.fake.units[0].items() if not k.startswith("standard")}
+        old["recipeIngredient"][0].update(quantity=2, unit=cup, food=self.fake.foods[0], note="", display="")
+        only = {"measure_steps": False, "measure_note": False, "for_real": True}
+        self.assertIn("Mealie can convert", self.run_it(slug, **only)[1])
+        for key in self.STANDARD:  # a Mealie that knows no standard values has no unit switch either
+            self.fake.units[0].pop(key)
+        self.run_it(slug, **only)
+        self.assertEqual(self.now(slug)[0], ["(480 ml)"])
+
+    def run_it(self, slug, for_real=False, **changes):
+        out = io.StringIO()
+        code = commands.measure_cmd(dataclasses.replace(self.config, **changes), slug, out, self.client, for_real=for_real)
+        return code, out.getvalue()
+
+    def test_a_bracket_that_is_there_stays_and_is_never_stale(self):
+        comp = self.companion(measure_lines_always=True)
+        slug = self.add(comp)
+        self.cycles(comp)
+        self.assertEqual(self.now(slug)[0], ["(480 ml)", "(240 ml)"])
+        before = self.now(slug)
+        comp = self.companion()
+        self.cycles(comp, 3)
+        self.assertIn("Nothing to add", self.run_it(slug, for_real=True)[1])
+        self.assertEqual(self.now(slug), before)
+        r = self.fake.recipes[slug]
+        r["recipeIngredient"][0]["quantity"] = 3
+        r["updatedAt"] = r["dateUpdated"] = self.fake.now()
+        self.cycles(comp, 3)
+        self.assertEqual(self.now(slug)[0], ["(720 ml)", "(240 ml)"])
+        r["recipeIngredient"][1]["quantity"] = 2  # and by hand, when the service did not look yet
+        self.run_it(slug, for_real=True)
+        self.assertEqual(self.now(slug)[0], ["(720 ml)", "(480 ml)"])
+        for _ in range(3):
+            undo(self.client, SnapshotStore(self.data), slug, force=True)
+        self.assertEqual(self.now(slug)[0], ["", ""])
 
 
 if __name__ == "__main__":
