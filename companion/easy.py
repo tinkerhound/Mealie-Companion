@@ -43,9 +43,10 @@ RETRIES = 2
 MAX_REPLY_TOKENS = 2000
 ONLY_ENGLISH = "Easy to follow is only for recipes in English for now"
 LONG_WAIT = 15  # minutes: the oven is not heated before a wait this long
-# The lines and section titles that the code writes. A recipe in another language gets none of them.
+# The lines and section titles that the code writes. A recipe in another language gets none of them. Copies from before
+# say "Get ready" and keep it: no code may look for a title to find these lines (see ``from`` in ``easy_sync._known``).
 TEXTS = {
-    "en": {"ready": "Get ready", "cook": "Cook", "take": "Take out: {}.", "preheat": "Preheat the oven to {}.",
+    "en": {"ready": "Prepare", "cook": "Cook", "take": "Take out: {}.", "preheat": "Preheat the oven to {}.",
            "same": "At the same time:"},
     "de": {"ready": "Vorbereiten", "cook": "Kochen", "take": "Bereitlegen: {}.", "preheat": "Den Ofen auf {} vorheizen.",
            "same": "Gleichzeitig:"},
@@ -353,7 +354,7 @@ def tidy_actions(step_text: str, actions: list[str], lang: str) -> list[str]:
             words = _content(_WARNING.sub("", text))
             about = [sum(_has_word(w, _words(a)) for w in words) for a in out]
             k = max(range(len(out)), key=lambda n: (about[n] if about[n] >= 2 else 0, n))
-            if len(out[k].split()) + len(text.split()) <= WARNING_WORDS:
+            if easy_words.count(out[k]) + easy_words.count(text) <= WARNING_WORDS:
                 out[k] = f"{out[k].rstrip()} {text}"
             else:
                 out.insert(k + 1, text)

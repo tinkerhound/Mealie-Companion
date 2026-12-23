@@ -251,6 +251,91 @@ class SyncTest(EasyTest):
         self.assertEqual(texts.count("Preheat the oven to 375°F."), 1)
         self.assertNotIn("350", " ".join(texts))
 
+    # --- the title of the first lines: "Get ready" in copies made before, "Prepare" now --------------------
+
+    def titled(self, title):
+        """A pair whose copy was made when the title was this one."""
+        self.setUp()
+        self.addCleanup(self.doCleanups)
+        with mock.patch.dict(easy.TEXTS["en"], ready=title):
+            comp = self.pair_up()
+        self.assertEqual(self.titles()[0], title)
+        return comp
+
+    def titles(self):
+        return [s["title"] for s in self.copied()["recipeInstructions"]]
+
+    def test_the_title_of_an_older_copy_is_no_change(self):
+        for title, other in (("Get ready", "Prepare"), ("Prepare", "Get ready")):
+            with self.subTest(title=title):
+                comp = self.titled(title)
+                self.quiet(comp)
+                self.copied()["recipeInstructions"][0]["title"] = other  # a person gives it the other one
+                self.saved(self.copied())
+                self.quiet(comp)
+                self.assertEqual(self.titles()[0], other)
+
+    def test_an_older_copy_syncs_like_a_new_one_and_keeps_its_title(self):
+        made = {}
+        for title in ("Get ready", "Prepare"):
+            with self.subTest(title=title):
+                comp = self.titled(title)
+                rest = self.titles()[1:]
+                # to the copy: the oven line and a new line to prepare are among the first lines
+                self.set_step(self.original(), 1, "add the flour then bake 12 minutes at 375°F")
+                self.ai.replies.append(answer({2: ["Add the flour.", "Bake for 12 minutes at 375°F."]}))
+                item = self.look(comp)
+                before = [s for s in easy_sync.card(item)["ways"][0]["old"]["steps"] if s.get("mark")]
+                self.assertTrue(before)
+                self.assertTrue(all("350" in s["text"] for s in before), before)  # only the oven, not the title
+                self.yes(comp)
+                self.original()["recipeIngredient"].append(self.fake.text_line("1 onion, chopped"))
+                self.saved(self.original())
+                self.look(comp)
+                self.yes(comp)
+                texts = self.texts(self.copied())
+                self.assertEqual((texts[0], self.titles()[0]), ("Preheat the oven to 375°F.", title))
+                self.assertLess(texts.index("Chop the onion."), self.titles().index("Cook"))
+                self.assertEqual([t for t in self.titles() if t], [title, *(t for t in rest if t)])
+                self.quiet(comp)
+                # to the original: a time and an amount
+                copied = next(n for n, t in enumerate(texts) if "12 minutes" in t)
+                self.set_step(self.copied(), copied, texts[copied].replace("12", "14"))
+                self.set_flour(self.copied(), 3)
+                self.look(comp)
+                for item in self.queue.of(self.id):
+                    self.yes(comp, item)
+                self.assertIn("14 minutes", self.texts(self.original())[1])
+                self.assertEqual(self.flour(self.original()), 3)
+                self.quiet(comp)
+                # and the line to prepare goes with its ingredient
+                del self.original()["recipeIngredient"][-1]
+                self.saved(self.original())
+                self.look(comp)
+                self.yes(comp)
+                self.assertNotIn("Chop the onion.", self.texts(self.copied()))
+                self.assertEqual(self.titles()[0], title)
+                self.quiet(comp)
+                made[title] = (self.texts(self.original()), self.texts(self.copied()), self.titles()[1:])
+        self.assertEqual(made["Get ready"], made["Prepare"])
+
+    def test_an_older_copy_that_is_made_again_gets_the_new_title(self):
+        comp = self.titled("Get ready")
+        self.ai.replies.append(answer(GOOD_EASY))
+        easy.suggest(comp.ai, self.store, comp.client.get_recipe(self.id), now=self.clock)
+        self.apply(comp, {"id": self.id}, now=self.clock, replace=True)
+        self.assertEqual(self.titles()[0], "Prepare")
+        self.assertNotIn("Get ready", self.titles())
+        self.quiet(comp)
+
+    def test_a_version_that_waits_with_the_old_title_can_be_approved(self):
+        with mock.patch.dict(easy.TEXTS["en"], ready="Get ready"):
+            comp, r = self.made()
+        self.apply(comp, r, now=self.clock)
+        self.slug, self.copy_slug, self.id = r["slug"], self.the_copy()["slug"], r["id"]
+        self.assertEqual(self.titles()[0], "Get ready")
+        self.quiet(comp)
+
     def test_an_ingredient_added_and_removed(self):
         comp = self.pair_up()
         lines = self.original()["recipeIngredient"]

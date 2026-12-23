@@ -525,6 +525,18 @@ def _only_sizes(piece: str) -> bool:
     return all(_ONE.fullmatch(size) for size in re.split(r" / | = ", piece.strip("/ ()")))
 
 
+def unmeasured(text: str) -> str:
+    """The text without brackets that hold only sizes, "(905 g)", "(32 oz / 905 g)", and with "(14 oz, drained)" for
+    "(14 oz / 395 g, drained)". To count its words, never to be written."""
+    def bare(m: re.Match) -> str:
+        if _only_sizes(m[0]):
+            return ""
+        first, *more = m[0].split(" / ")
+        return first + "".join(x[size.end():] if (size := _ONE.match(x)) else f" / {x}" for x in more)
+
+    return re.sub(r"\s*\([^()]*\)", bare, text)
+
+
 def renewed(text: str, pieces: Iterable[str], what: What | str, stale: Callable[[str], bool]) -> str:
     """``pieces`` were put in this text before: "(1400 g / 3.1 lb)", or "/ 395 g" in a bracket of the writer. Now as ``what``
     says. Where that is nothing they stay, unless ``stale`` ("2 kg (1400 g)"): the amount in front is another one now."""

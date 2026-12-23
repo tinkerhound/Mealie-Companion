@@ -4,9 +4,10 @@ words, tools, and only English."""
 import io
 import unittest
 
-from companion import commands, easy, easy_sync
+from companion import commands, easy, easy_sync, easy_words, measures
 from companion.ai import AiClient
 from companion.cleanup_feature import SuggestionRejected
+from companion.measures import What
 from companion.store import SnapshotStore
 from tests import test_easy, test_loop_ai
 from tests.fake_ai import FakeAI
@@ -182,6 +183,49 @@ class PiecesTest(unittest.TestCase):
                          "Take out: a bowl, baking paper, a blender.")
 
 
+class MeasuredTest(unittest.TestCase):
+    """The other sizes behind an amount don't make a step longer: it is cut as without them."""
+    ONE, THREE, OWN = What(), What(smaller=True, bigger=True), What(smaller=True, bigger=True, other=False)
+    STEPS = ("Add 2 lb beef and stir well.", "Pour in 1.5 l water and stir.", "Add the beef, then add 4 cups flour and mix.",
+             "Add 2 lb of beef and stir well.", "Melt 1 cup butter in a 9x13-inch pan and stir.",
+             "Heat the oven to 350°F and grease a 9-inch pan.", "Drain 1 can (14 oz, drained) beans and rinse.",
+             "Whisk 500 g flour and 1500 ml milk, then rest 30 minutes.",
+             "Pour 2 cups stock over, cover and bake at 350°F for 1 hour until soft.")
+
+    def test_a_measured_step_is_cut_like_the_same_step_without_sizes(self):
+        for short in (True, False):
+            for step in self.STEPS:
+                plain = [measures.unmeasured(a) for a in easy_words.own_actions(step, short)]
+                for what in (self.ONE, self.THREE, self.OWN):
+                    text = measures.add_other(step, what)
+                    with self.subTest(text=text, short=short):
+                        self.assertEqual([measures.unmeasured(a) for a in easy_words.own_actions(text, short)], plain)
+
+    def test_small_things_stay_one_step_and_the_sizes_stay_in_it(self):
+        for step in ("Add 2 lb beef and stir well.", "Pour in 1.5 l water and stir."):
+            for what in (self.ONE, self.THREE):
+                text = measures.add_other(step, what)
+                self.assertNotEqual(text, step)
+                self.assertEqual(easy_words.own_actions(text, True), [text])
+
+    def test_a_warning_stays_with_its_step_whatever_the_sizes(self):
+        step = "Add about 2 lb of beef and 1.5 l water, stirring often. Do not add more than 1.5 l water!"
+        for what in (None, self.ONE, self.THREE):
+            text = measures.add_other(step, what) if what else step
+            cut = easy_words.sentences(text)
+            self.assertEqual((len(cut), easy.tidy_actions(text, cut, "en")), (2, [text]))
+
+    def test_only_brackets_with_sizes_do_not_count(self):
+        for text, words in (("Add 2 lb beef.", 4), ("Add 2 lb (905 g) beef.", 4), ("Add 2 lb (32 oz / 905 g) beef.", 4),
+                            ("Bake at 350°F (175°C).", 3), ("Use a 9x13-inch (23x33 cm) pan.", 4),
+                            ("Add 1 cup (packed) sugar.", 5), ("Add 2 lb (about half) beef.", 6),
+                            ("Fry (5 minutes) and stir.", 5), ("Drain 1 can (14 oz, drained) beans.", 7),
+                            ("Drain 1 can (14 oz / 395 g, drained) beans.", 7), ("Mix (salt / pepper) in.", 5)):
+            self.assertEqual(easy_words.count(text), words, text)
+        for bracket, steps in (("", 1), (" (32 oz / 905 g)", 1), (" (big pieces with a bone go in first)", 2)):
+            self.assertEqual(len(easy_words.own_actions(f"Add 2 lb{bracket} beef and stir well.", True)), steps, bracket)
+
+
 class WithAi(test_loop_ai.AiStageTest):
     locals().update({name: None for name in dir(test_loop_ai.AiStageTest) if name.startswith("test_")})  # not again
 
@@ -254,7 +298,7 @@ class AdhdTest(WithAi):
         self.assertNotIn("fun", " ".join(found))
         self.assertIn("3 eggs", " ".join(found))
 
-    def test_get_ready_has_one_line_for_each_thing_to_do(self):
+    def test_prepare_has_one_line_for_each_thing_to_do(self):
         found = self.new(["Fry the zucchini, peppers and onion in a large pan."], {1: ["x"]}, "adhd", tools=["a large pan"],
                          prepare=["Minced garlic."],
                          lines=["2 zucchini, diced", "2 peppers, diced", "1 onion, chopped"])
@@ -335,13 +379,13 @@ class EnglishOnlyTest(WithAi):
 class SyncTest(WithAi):
     """A copy that is there already."""
 
-    def pair(self, steps, copied, style="standard", lines=("1 cup butter",)):
+    def pair(self, steps, copied, style="standard", lines=("1 cup butter",), title=""):
         comp = self.companion(cleanup=False, easy=True, easy_style=style, easy_for="new")
         comp.cycle()
         r = self.fake.add_recipe("Kuchen", list(lines), steps=steps)
         original = comp.client.get_recipe(r["id"])
         self.store = easy.EasyStore(self.data)
-        items = [{"text": t, "from": n, "kind": k, "title": ""} for t, n, k in copied]
+        items = [{"text": t, "from": n, "kind": k, "title": "" if at else title} for at, (t, n, k) in enumerate(copied)]
         self.store.save({"recipeId": r["id"], "slug": r["slug"], "name": r["name"], "createdAt": "", "model": "m",
                          "basedOnUpdatedAt": original["updatedAt"], "basis": easy.basis(original), "items": items,
                          "language": easy.language(original), "oldSteps": []})
@@ -374,6 +418,25 @@ class SyncTest(WithAi):
         [item] = easy_sync.SyncStore(self.data).waiting()
         steps = [s["text"] for s in item["ways"]["to-copy"]["new"]["steps"]]
         self.assertEqual(steps, ["Dice zucchini and peppers.", "Fry zucchini and peppers."])
+
+    def test_the_title_goes_to_the_next_line_when_the_first_one_goes(self):
+        """"Get ready" is what copies from before have."""
+        for title in ("Get ready", "Prepare"):
+            self.setUp()
+            comp, original = self.pair(["Fry the zucchini and the peppers."],
+                                       [("Dice the zucchini.", 0, "prepare"), ("Slice the peppers.", 0, "prepare"),
+                                        ("Fry the zucchini and the peppers.", 1, "action")],
+                                       lines=("2 zucchini, diced", "2 peppers, sliced"), title=title)
+            self.ai.replies += [answer({1: ["Fry the peppers."]})] * 3
+            original["recipeInstructions"][0]["text"] = "Fry the peppers."
+            del original["recipeIngredient"][0]
+            self.clock.advance(1)
+            original["updatedAt"] = self.fake.now()
+            self.later(comp, 2)
+            [item] = easy_sync.SyncStore(self.data).waiting()
+            steps = [(s["title"], s["text"]) for s in item["ways"]["to-copy"]["new"]["steps"]]
+            self.assertEqual(steps, [(title, "Slice the peppers."), ("", "Fry the peppers.")])
+            self.doCleanups()
 
 
 class PageTest(WebTest):

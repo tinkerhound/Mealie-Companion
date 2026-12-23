@@ -298,7 +298,7 @@ class SafetyTest(SyncTest):
         self.assertIn("Frosting", frozen(self.copied()["recipeIngredient"]))
         self.assertEqual(len(self.copied()["recipeIngredient"]), 4)
 
-    def test_the_persons_get_ready_line_stays_when_another_food_goes(self):
+    def test_the_persons_prepare_line_stays_when_another_food_goes(self):
         comp = self.pair_up()
         self.original()["recipeIngredient"].append(self.fake.text_line("1 red onion, chopped"))
         self.saved(self.original())
@@ -319,7 +319,7 @@ class SafetyTest(SyncTest):
         self.assertIn("Get out the red bowl.", self.texts(self.copied()))
         self.assertNotIn("Chop the onion.", self.texts(self.copied()))
 
-    def test_another_amount_does_not_leave_two_get_ready_lines(self):
+    def test_another_amount_does_not_leave_two_prepare_lines(self):
         comp = self.pair_up()
         self.original()["recipeIngredient"].append(self.fake.text_line("1 onion, chopped"))
         self.saved(self.original())

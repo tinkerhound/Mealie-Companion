@@ -530,7 +530,7 @@ def _moved_to(old: list[dict], new: list[dict]) -> dict[int, int]:
 
 def _known(was: dict, now: dict, *, is_copy: bool, theirs: bool = True) -> dict:
     """``now`` (a snapshot) with what is known about its steps: which one it is (``uid``) and, in the copy, which step
-    of the original it came from (``from``: its uid, 0 = Get ready, None = the person's own) and whether the words are
+    of the original it came from (``from``: its uid, 0 = Prepare, None = the person's own) and whether the words are
     a person's (``own``)."""
     found = match_steps(was["steps"], now["steps"])
     for n, step in enumerate(now["steps"]):
@@ -914,7 +914,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     changed |= {n + 1 for n, k in found.items()
                 if swapped & set(_food_words(old[k]["text"])) != swapped & set(_food_words(new[n]["text"]))}
 
-    # the copy's steps, each with the number of the original's step it stands for (0 = Get ready, None = no step's)
+    # the copy's steps, each with the number of the original's step it stands for (0 = Prepare, None = no step's)
     number_now = {s["uid"]: n + 1 for n, s in enumerate(new)}
     theirs, current = now["copy"]["steps"], target.get("recipeInstructions") or []
     numbers = [number_now.get(s["from"], -1) if isinstance(s.get("from"), str) else s.get("from") for s in theirs]
@@ -1090,7 +1090,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
                 step["title"] = ""
         body[0][0]["title"] = body[0][0].get("title") or cook
     if gone_lines or changed_lines or tools:
-        head = _get_ready(head, lang, gone_lines, changed_lines, lines, tools, [s["text"] for s, _, _ in body], steps,
+        head = _prepare_part(head, lang, gone_lines, changed_lines, lines, tools, [s["text"] for s, _, _ in body], steps,
                           ours_to_keep, style)
     result = head + body
     have = {i.get("referenceId") for i in lines}
@@ -1129,9 +1129,10 @@ def _food_of(line: dict) -> str:
     return _one(words[-1]) if words else ""
 
 
-def _get_ready(head: list, lang: str, gone: list, changed: list, lines: list, tools: list, body: list[str],
+def _prepare_part(head: list, lang: str, gone: list, changed: list, lines: list, tools: list, body: list[str],
                steps: list[dict], keep: set[int], style: str = "standard") -> list:
-    """The "Get ready" lines, by code: preparation of what went leaves, that of what is new comes."""
+    """The lines under "Prepare", by code: preparation of what went leaves, that of what is new comes. The title stays as
+    it is, also the "Get ready" of older copies."""
     texts = easy.TEXTS.get(lang)
     had_title = next((e[0].get("title") for e in head if e[0].get("title")), "")
     still = {w for i in lines for w in line_facts(i)["food"]}

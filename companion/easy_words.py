@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from . import measures
+
 # Words that start something to do. A word that is also a food or a tool counts only before a word of ``_AFTER``.
 _VERBS = """add adjust arrange assemble bake baste beat blend boil braise break bring broil carve check chill chop
 combine continue cook cover crack crumble crush cut deglaze dice dip discard dissolve divide drain dredge drizzle empty
@@ -144,8 +146,13 @@ def same_time(piece: str) -> str:
     return piece
 
 
+def count(text: str) -> int:
+    """How many words. The other sizes of an amount, "(32 oz / 905 g)", don't make a step longer."""
+    return len(measures.unmeasured(text).split())
+
+
 def _fits(whole: str, last: str) -> bool:
-    return len(shorten(whole).split()) <= (SMALL_LAST if waits(last) else SMALL)
+    return len(shorten(measures.unmeasured(whole)).split()) <= (SMALL_LAST if waits(last) else SMALL)
 
 
 def own_actions(text: str, short: bool = False) -> list[str]:
@@ -322,7 +329,7 @@ def parted(action: str) -> tuple[str, str, str]:
         found[0]) else found)
 
 
-# --- "Get ready" in ADHD Friendly ----------------------------------------------------------------------------
+# --- "Prepare" in ADHD Friendly ------------------------------------------------------------------------------
 
 _PREPARE = re.compile(r"^([A-Z][a-z]+(?:\s+(?:and\s+)?[a-z]+)*?)\s+the\s+([^.,]+)\.$")
 

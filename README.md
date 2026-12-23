@@ -510,7 +510,7 @@ A second copy of a recipe where every step is one thing to do, for reading while
   step by step, and asks again up to two times. A step that is still wrong keeps the recipe's own words, cut by plain
   rules where that is safe, and the card says which steps those are. The checks can't catch everything, for example a
   step that now says something slightly different.
-- "Preheat the oven", "Take out: ..." and the "Get ready" section are put together by Companion. Lines such as "Chop the
+- "Preheat the oven", "Take out: ..." and the "Prepare" section are put together by Companion. Lines such as "Chop the
   onion." come from the ingredient lines. The oven line never comes later than the recipe says, and there is none when
   the recipe has its own way ("30 minutes before the rise is over, heat the pot in the oven").
 - A warning with two parts ("Do not put water on an oil fire; cover it with a lid.") stays whole, in the recipe's words.

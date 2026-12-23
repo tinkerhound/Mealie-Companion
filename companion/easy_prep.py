@@ -1,4 +1,4 @@
-""""Get ready" lines from the ingredient lines, by code, for English recipes: "1 onion, chopped" -> "Chop the onion."
+""""Prepare" lines from the ingredient lines, by code, for English recipes: "1 onion, chopped" -> "Chop the onion."
 
 The small model often leaves these out, so a table of preparation words decides. When a line is doubtful (it may
 describe something that is bought that way, or happens after cooking) there is no line.
@@ -74,7 +74,7 @@ def as_instruction(action: str) -> str:
 
 
 def to_do(line: str) -> str:
-    """"Minced garlic." -> "Mince garlic.": the AI's line for "Get ready"."""
+    """"Minced garlic." -> "Mince garlic.": the AI's line for "Prepare"."""
     first, _, rest = " ".join(str(line).split()).partition(" ")
     return f"{_DO[first.lower()].capitalize()} {rest}" if first.lower() in _DO and rest else str(line)
 

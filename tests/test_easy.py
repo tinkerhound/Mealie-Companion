@@ -78,18 +78,18 @@ class PureTest(unittest.TestCase):
         self.assertEqual(easy.tools_line(["a pan of simmering water"], ["Melt it over a pan of water."], [], "en"),
                          "Take out: a pan.")
 
-    def test_get_ready_cook_tools_and_prepare(self):
+    def test_prepare_cook_tools_and_prepare(self):
         texts, items = self.pie()
         self.assertEqual(texts[:4], ["Take out: a large pot, a pie dish.", "Chop the onion.", "Beat the egg.",
                                      "Cube the butter."])
         self.assertEqual([(i["text"], i["title"]) for i in items if i["title"]],
-                         [(texts[0], "Get ready"), ("Rub the butter into the flour.", "Cook")])
+                         [(texts[0], "Prepare"), ("Rub the butter into the flour.", "Cook")])
 
     def test_the_oven_is_first_when_nothing_long_comes_before(self):
         r = recipe(["Heat the oven to 350°F. Mix the flour.", "Bake 20 minutes."])
         items = easy.assemble(r, {1: ["Heat the oven to 350°F.", "Mix the flour."], 2: ["Bake for 20 minutes."]}, [], [])
         self.assertEqual([(i["text"], i["title"]) for i in items],
-                         [("Preheat the oven to 350°F.", "Get ready"), ("Mix the flour.", "Cook"),
+                         [("Preheat the oven to 350°F.", "Prepare"), ("Mix the flour.", "Cook"),
                           ("Bake for 20 minutes.", "")])
 
     def test_fractions_of_an_hour_are_read_as_such(self):
@@ -279,7 +279,7 @@ class PureTest(unittest.TestCase):
         r = recipe(["Mix the flour.", "Stir the jam.", "Bake at 350°F."])
         r["recipeInstructions"][1]["title"] = "Filling"
         items = easy.assemble(r, {1: ["Mix the flour."], 2: ["Stir the jam."], 3: ["Bake at 350°F."]}, [], [])
-        self.assertEqual([i["title"] for i in items], ["Get ready", "Cook", "Filling", ""])
+        self.assertEqual([i["title"] for i in items], ["Prepare", "Cook", "Filling", ""])
 
     def test_more_minutes_warnings_and_at_the_same_time(self):
         self.assertEqual(easy.tidy_actions("Cook 10 more minutes. Careful, hot.", ["Cook 10 more minutes.", "Careful, hot."],
