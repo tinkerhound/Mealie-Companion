@@ -11,7 +11,7 @@ from pathlib import Path
 from flask import Flask, Response, abort, g, redirect, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
-from .. import access_keys as keys, actor, backup
+from .. import access_keys as keys, actor, backup, mealie_backup
 from ..config import ConfigError, SettingsChanged
 from ..history import may_read
 from ..log import get_logger
@@ -567,6 +567,9 @@ def create_app(site: Site) -> Flask:
                     me.backup = backup.read(sent.read(backup.MAX_BYTES + 1))
                 elif do == "cancel":
                     me.backup = None
+                elif do == "mealie-now":
+                    if not site.backup_mealie_now(config, request.form.get("label", "")):
+                        said(mealie_backup.BUSY, bad=True)
                 elif do == "restore" and me.backup is not None:
                     todo, seen = plan()
                     parts = set(request.form.getlist("part")) & set(todo.lines)
@@ -584,9 +587,17 @@ def create_app(site: Site) -> Flask:
                 said(str(exc), bad=True)
             return redirect(url_for("backup_page"), 303)
         note, me.note = me.note, None
+        job = site.backup_jobs.of("mealie")
+        if job and not job.running:
+            note = {"text": job.error or job.result, "lines": [], "bad": bool(job.error)}
+            site.backup_jobs.forget("mealie")
         todo, seen = plan() if me.backup is not None else (None, "")
+        mealie = site.mealie_backups(config)
+        mealie.update(last=day_and_time(mealie["last"]) if mealie["last"] else "",
+                      next=day_and_time(mealie["next"]) if mealie["next"] else "",
+                      made=[{**m, "at": day_and_time(m["at"])} for m in mealie["made"]])
         return render_template(
-            "backup.html", title="Backup", note=note, plan=todo, seen=seen, made=day_and_time(todo.made_at) if todo else "",
+            "backup.html", title="Backup", note=note, mealie=mealie, plan=todo, seen=seen, made=day_and_time(todo.made_at) if todo else "",
             rows=[{"id": p, "name": backup.NAMES[p], "lines": todo.lines.get(p), "problems": todo.problems.get(p),
                    "on": not (todo.other_mealie and p in (backup.PEOPLE, backup.MESSAGES))}
                    for p in backup.PARTS if p in todo.lines or p in todo.problems] if todo else [])

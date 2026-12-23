@@ -3,6 +3,11 @@
 All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3-beta.1`.
 
 ## Unreleased (dev branch)
+### Added
+- **Backups of Mealie on a schedule** (`MEALIE_BACKUP`: off, daily or weekly; `MEALIE_BACKUP_TIME`, `MEALIE_BACKUP_KEEP`).
+  Companion's Mealie user must be an admin. Only scheduled backups Companion made are ever deleted; ones by hand stay and can have a label. **Settings, Backup** has a
+  button "Back up Mealie now"; also `mealie-backup now` and `mealie-backup list`. Off by default.
+
 ### Added (safer first use)
 - **Dry run page:** each new recipe line by line, what it is and what it would become, and which new foods Mealie would
   get. "Do this one for real" writes only that recipe while the dry run stays on (also `process <slug> --for-real`).

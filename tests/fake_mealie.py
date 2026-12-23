@@ -57,6 +57,8 @@ class FakeMealie:
         self.people: list[dict] = []  # {"user", "password", "wrong", "sso"}: see add_person
         self.tokens: dict[str, dict] = {}  # session and API tokens made here -> the user
         self.api_tokens: dict[int, tuple[str, str]] = {}  # id -> (token, name)
+        self.backups: list[dict] = []
+        self._backup_number = 0
         self.recipes: dict[str, dict] = {}  # by slug
         self.foods: list[dict] = []
         self.units: list[dict] = []
@@ -280,6 +282,8 @@ class FakeMealie:
             gone, name = self.api_tokens.pop(int(m.group(1)))
             self.tokens.pop(gone, None)
             return 200, {"tokenDelete": name}
+        if path == "/api/admin/backups" or path.startswith("/api/admin/backups/"):
+            return self._backups(method, path, user)
         if method == "GET" and path == "/api/recipes":
             items = sorted(self.recipes.values(), key=lambda r: r["createdAt"],
                            reverse=q.get("orderDirection") == "desc")
@@ -332,6 +336,30 @@ class FakeMealie:
                 r[key] = [x for x in r[key] if x["id"] != found["id"]]
             return 200, copy.deepcopy(found)
         return 404, {"detail": f"fake has no route for {method} {path}"}
+
+    def add_backup(self, name=None, size="12.3 MB") -> dict:
+        self._backup_number += 1
+        item = {"name": name or f"mealie_2026.01.01.00.00.{self._backup_number:02d}.zip", "date": self.now(), "size": size}
+        self.backups.insert(0, item)  # newest first
+        return item
+
+    def _backups(self, method, path, user):
+        if not user["admin"]:
+            return 403, {"detail": "Forbidden"}
+        if path == "/api/admin/backups":
+            if method == "GET":
+                return 200, {"imports": copy.deepcopy(self.backups), "templates": []}
+            if method == "POST":
+                self.add_backup()
+                return 201, {"message": "Backup created successfully", "error": False}
+        elif method == "DELETE":
+            name = unquote(path.rsplit("/", 1)[1])
+            found = next((b for b in self.backups if b["name"] == name), None)
+            if found is None:
+                return 400, {"detail": {"message": "File not found", "error": True}}
+            self.backups.remove(found)
+            return 200, {"message": f"{name} successfully deleted", "error": False}
+        return 404, {"detail": "not found"}
 
     def _find_recipe(self, key):
         if key in self.recipes:

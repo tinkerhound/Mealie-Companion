@@ -6,6 +6,7 @@ import io
 import json
 import re
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -230,6 +231,42 @@ class BackupPage(PeopleWeb):
         r = self.send(b, json.dumps(evil).encode())
         self.assertEqual(r.status_code, 303)
         self.assertNotIn("<b>x</b>", b.get("/backup").text)
+
+    def test_backups_of_mealie(self):
+        b = self.start()
+        page = b.get("/backup").text
+        self.assertIn("Backups of Mealie", page)
+        self.assertIn("none by Companion yet", page)
+
+        def press(**more):
+            r = b.post("/backup", {"do": "mealie-now", **more})
+            for _ in range(500):
+                if not self.page.backup_jobs.busy():
+                    break
+                time.sleep(0.01)
+            return self.after(b, r)
+
+        self.assertIn("not an admin", press())  # Companion's own user is not one here
+        self.assertEqual(self.fake.backups, [])
+        self.fake.user["admin"] = True
+        text = press()
+        self.assertIn("Made the backup", text)
+        self.assertIn("(12.3 MB)", text)
+        self.assertEqual(len(self.fake.backups), 1)
+        self.assertIn("Mealie backup", b.get("/history?kind=companion").text)
+        self.assertIn("Made by hand", text)
+        press(label="<b>Before</b>\nmoving")
+        raw = b.get("/backup").text
+        self.assertIn("&lt;b&gt;Before&lt;/b&gt; moving", raw)
+        self.assertNotIn("<b>Before", raw)
+        self.assertLess(raw.index("Before&lt;"), raw.index("Made by hand</span>"))  # newest first
+        for item in self.fake.backups:
+            self.assertIn(item["name"], raw)
+        save_changes(self.data, {"MEALIE_BACKUP": "daily"})
+        self.assertIn("Next one:", b.get("/backup").text)
+        self.assertEqual(b.raw_post("/backup", {"do": "mealie-now"}).status_code, 400)  # no token
+        self.assertEqual(self.robin.post("/backup", {"do": "mealie-now"}, page="/").status_code, 403)
+        self.assertEqual(len(self.fake.backups), 2)
 
 
 if __name__ == "__main__":

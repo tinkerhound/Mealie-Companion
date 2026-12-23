@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, TextIO
 
-from . import __version__, ai_pause, release
+from . import __version__, ai_pause, mealie_backup, release
 from .catalog import Catalog
 from .cleanup_feature import SuggestionStore
 from .config import Config
@@ -1182,6 +1182,28 @@ def _mealie_group(config: Config) -> str:
         return str(client.current_user().get("groupId") or "")
     except HttpError:
         return ""  # only used to notice a backup from another Mealie
+
+
+def mealie_backup_cmd(config: Config, action: str, out: TextIO, client: MealieClient | None = None,
+                      *, label: str = "") -> int:
+    client = client or client_for(config)
+    if action == "now":
+        print("Asking Mealie for a backup. This can take a few minutes.", file=out, flush=True)
+        outcome = mealie_backup.backup_now(config.data_dir, client, keep=config.mealie_backup_keep, tz=container_tz(),
+                                           label=label)
+        print(outcome.message, file=out)
+        return REFUSED if outcome.result == mealie_backup.FAILED else OK
+    try:
+        ours = {m["name"]: m["label"] for m in mealie_backup.load(config.data_dir)["made"]}
+    except mealie_backup.Damaged:
+        print(mealie_backup.DAMAGED, file=out)
+        ours = {}
+    listed = client.list_backups()
+    for item in listed:
+        print(f"{item['name']}  {item['size']}  {'made by Companion: ' + ours[item['name']] if item['name'] in ours else ''}".rstrip(), file=out)
+    if not listed:
+        print("Mealie has no backups.", file=out)
+    return OK
 
 
 def backup_cmd(config: Config, out: TextIO) -> int:

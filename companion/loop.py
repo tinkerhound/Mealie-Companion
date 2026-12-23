@@ -48,7 +48,7 @@ from . import TESTED_MEALIE_VERSIONS, __version__, release
 from .catalog import Catalog, normalize
 from . import settings as settings_files
 from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
-from .health import (ADDRESS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TOKEN, UNREACHABLE, VERSION,
+from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TOKEN, UNREACHABLE, VERSION,
                      WARNING, WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
 from .gone import GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
@@ -67,7 +67,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_r
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone
-from . import ai_pause, measure_feature, tag_cleanup, tagging
+from . import ai_pause, mealie_backup, measure_feature, tag_cleanup, tagging
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -137,7 +137,7 @@ class _TryLater(Exception):
 class Companion:
     def __init__(self, config: Config, client: MealieClient, *, notifier=None, now=utc_now,
                  stop: threading.Event | None = None, ai: AiClient | None = None, tz=None,
-                 make_client=None, check_now: threading.Event | None = None):
+                 make_client=None, check_now: threading.Event | None = None, backup_run=None):
         self.config = config
         self.check_now = check_now or threading.Event()  # set = don't wait for the next check
         self.client = client
@@ -184,6 +184,7 @@ class Companion:
         self._ai_pause_over = last.over_at if last and not last.active(now()) else None
         self._ai_paused = False
         self.tz = tz or container_tz()  # for NOTIFY_SUMMARY_TIME
+        self.backups = mealie_backup.Scheduler(self.data_dir, now, self.tz, run=backup_run)
         self._notes: list[tuple[str, str, str]] = []  # (event, recipe name, line), sent after the cycle
         self.people = Courier(self.data_dir, now=self.now, tz=self.tz)  # messages to each person's own address
         self._ai_trouble: Problem | None = None  # for people's own messages: recipes wait for the AI
@@ -337,7 +338,18 @@ class Companion:
         self._tidy_stage(now)
         self._drop_deleted(now)
         self._forget_undo_data(now)
+        self._backup_stage()
         return True
+
+    def _backup_stage(self) -> None:
+        """MEALIE_BACKUP: the work itself runs in its own thread."""
+        c = self.config
+        rights, failed = self.backups.tick(c.mealie_backup, c.mealie_backup_time, c.mealie_backup_keep, self.client, self.user)
+        for code, message in ((BACKUP_RIGHTS, rights), (BACKUP, failed)):
+            if message:
+                self._raise(code, WARNING, message)
+            else:
+                self._clear(code)
 
     def _drop_deleted(self, now: datetime) -> None:
         """Suggestions for recipes that were deleted in Mealie go off the Waiting list."""
