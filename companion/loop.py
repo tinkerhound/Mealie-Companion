@@ -86,6 +86,7 @@ MAX_PER_CYCLE = 25  # keeps a cycle short during a backfill, so health stays fre
 MAX_FAILURES = 3  # attempts per recipe (at the same updatedAt) before it is skipped
 SELF_TEST_EVERY = timedelta(hours=1)
 WRITE_LOCK_WAIT = 30  # seconds to wait for a command (process, undo) to finish
+SYNC_TOLD = 3  # changes between a recipe and its easy copy told one by one; more at once are one message
 SELF_TEST_LINE = "2 cups flour"
 FORGET_PER_CYCLE = 200  # old undo data to clear in one cycle
 AI_PER_CYCLE = 3  # AI replies take seconds to minutes; keep each cycle short
@@ -989,7 +990,7 @@ class Companion:
         if None in stamps and any(now - self._sync_missing.get(x, now - SURE_AFTER) < SURE_AFTER for x in ids):
             return  # not found once: asked again in a while (as in gone.py)
         if None not in stamps:
-            if pair.get("checked") == stamps:
+            if pair.get("checked") == stamps and (pair.get("sync") or {}).get("v") == easy_sync.VERSION:
                 return
             seen = self._sync_seen.get(rid)
             if seen is None or seen[0] != stamps:  # someone may still be editing
@@ -1016,33 +1017,43 @@ class Companion:
                 return
         wait = ((self.config.dry_run and not self.config.ai_during_dry_run) or bool(ai_pause.current(self.data_dir, now))
                 or bool(self.ai_down_since and self._ai_next_try and now < self._ai_next_try))
-        try:
-            item = easy_sync.look(self.easy, self.sync, *recipes, ai=self._easy_ai(), style=self.config.easy_style,
-                                  wait=wait, now=self.now)
-        except easy_sync.Later:
+        seen = easy_sync.look(self.easy, self.sync, *recipes, ai=self._easy_ai(), style=self.config.easy_style,
+                              wait=wait, now=self.now)
+        if seen.trouble:
+            self._ai_failed(str(seen.trouble), now)
+        waits = []
+        for item in seen:
+            if not item["fresh"]:
+                continue
+            if item["model"] and not seen.trouble:
+                self._ai_answered(now)
+            there = item
+            if self.config.easy_sync == "auto":
+                there = self.sync.get(item["key"])  # as it is after the one before it was written
+                why = self._sync_by_itself(there, recipes, now) if there else None
+                if why is None:
+                    continue
+                self.sync.change(item["key"], why=why, told=there["sign"])
+            waits.append(there)
+        self._say_waiting(waits, recipes[0])
+
+    def _say_waiting(self, items: list[dict], recipe: dict) -> None:
+        """Each change is told on its own; many at once (someone rewrote a recipe) are one message."""
+        if len(items) > SYNC_TOLD:
+            [name] = {x["name"] for x in items}
+            said = f"{name} or its easy copy has {len(items)} new changes. Each one waits for your OK."
+            self._note("suggestion", name, f"{said} See them with: easy sync {items[0]['slug']}")
+            self._tell(SUGGESTION, recipe, said)
             return
-        except AiUnavailable as exc:
-            self._ai_failed(str(exc), now)
-            return
-        if not item or not item["fresh"]:
-            return
-        if item["model"]:
-            self._ai_answered(now)
-        if self.config.easy_sync == "auto":
-            why = self._sync_by_itself(item, recipes, now)
-            if why is None:
-                return
-            self.sync.save({**{k: v for k, v in item.items() if k != "fresh"}, "why": why})
-        name = item["name"]
-        self._note("suggestion", name, f"{name} or its easy copy was changed: {easy_sync.changes_text(item)}. It waits "
-                                       f"for you (see it with: easy sync {item['slug']})")
-        self._tell(SUGGESTION, recipes[0], f"{name} or its easy copy was changed: {easy_sync.changes_text(item)}. "
-                                           "It waits for your OK.")
+        for item in items:
+            said = f"{easy_sync.told(item)} It waits for your OK."
+            self._note("suggestion", item["name"], f"{said} See it with: easy sync {item['slug']}")
+            self._tell(SUGGESTION, recipe, said)
 
     def _sync_by_itself(self, item: dict, recipes: list[dict], now: datetime) -> str | None:
         """EASY_SYNC=auto: write the change. None when that is dealt with, else why someone is asked instead."""
         if len(item["changes"]) > 1:
-            return "Both were edited, so Companion asks which one goes over."
+            return "The same thing was changed in both, so Companion asks which one goes over."
         way = easy_sync.TO_COPY if "original" in item["changes"] else easy_sync.TO_ORIGINAL
         if way not in easy_sync.ready_ways(item):
             return ""  # the item says why it is by hand
@@ -1067,16 +1078,16 @@ class Companion:
                                                       else ""))
         try:
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
-                done = easy_sync.approve(self.client, self.store, self.easy, self.sync, item["recipeId"], way=way,
+                done = easy_sync.approve(self.client, self.store, self.easy, self.sync, item["key"], way=way,
                                          now=self.now)
         except (Busy, easy_sync.Outdated, EditedMeanwhile) as exc:
             if isinstance(exc, LeftAlone):
                 return f"Nothing was changed: {exc}."
             log.info("The change is looked at again later: %s", exc)
             if isinstance(exc, easy_sync.Outdated):
-                easy_sync.forget_change(self.easy, self.sync, item["recipeId"])
+                easy_sync.forget_change(self.easy, self.sync, item["key"])
             else:
-                easy_sync.try_again(self.easy, self.sync, item["recipeId"])
+                easy_sync.try_again(self.easy, self.sync, item["key"])
             return None
         except VerifyError as exc:
             self.state.stop_writes(str(exc), self.now())
@@ -1084,7 +1095,7 @@ class Companion:
             return "Something went wrong while writing, and Companion has stopped changing recipes."
         except HttpError as exc:
             if exc.kind in (NETWORK, TIMEOUT, AUTH):
-                easy_sync.try_again(self.easy, self.sync, item["recipeId"])
+                easy_sync.try_again(self.easy, self.sync, item["key"])
                 raise
             return "Mealie refused the change."
         name, said = item["name"], easy_sync.changes_text(item)

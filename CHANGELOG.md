@@ -13,9 +13,11 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   the card says so. The style ADHD Friendly uses as few words as possible. Only for recipes in English for now.
 - **Edits to a recipe or its easy copy** (experimental; `EASY_SYNC`, default `ask`): when ingredients, the order of the
   steps, times, temperatures or a warning change in one of the two, the same change for the other one waits on the Waiting page.
+  Each change is on its own, with its own card, message, answer and undo; steps added, removed or moved are one change.
+  A changed value is put into the copy's own step, so your wording there stays; the AI is asked only when it has no clear place.
   An amount in two sizes, "2 pounds (905 g)", goes over as a whole; when only one of the two was changed, a person
-  decides. When both recipes were edited, either one can go over. `auto`
-  (`EASY_SYNC_WHERE` says where) writes by itself only with a Mealie backup from the last 24 hours, and asks when it is
+  decides. When the same thing was changed in both, you pick which one goes over. `auto`
+  (`EASY_SYNC_WHERE` says where: `both` unless you change it, so your original too) writes by itself only with a Mealie backup from the last 24 hours, and asks when it is
   not certain what goes over or a warning changed. Also `easy sync`.
   The status for access keys has `waiting_easy_sync`.
 - **Mealie at a new address:** Companion knows its Mealie by an id, not by the address. The same Mealie at a new

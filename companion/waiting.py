@@ -60,6 +60,7 @@ class Item:
     since: str
     recipes: tuple[str, ...] = ()  # names of the recipes involved
     target: str = ""  # what the commands take: the recipe's slug, or the tag's name
+    number: int = 0  # which one of several changes of a recipe (easy copies)
 
     def to_data(self) -> dict:
         d = dict(self.__dict__)
@@ -250,9 +251,9 @@ def list_waiting(data_dir: Path) -> list[Item]:
                           since=s.get("createdAt", ""), recipes=(s.get("name") or "",),
                           target=s.get("slug") or ""))
     for s in SyncStore(data_dir).waiting():
-        items.append(Item(id=f"{EASY_SYNC}:{s['recipeId']}", kind=EASY_SYNC,
+        items.append(Item(id=f"{EASY_SYNC}:{s['key']}", kind=EASY_SYNC,
                           title=f"A change for {s.get('name')} and its easy copy", detail=changes_text(s),
-                          since=s.get("createdAt", ""), recipes=(s.get("name") or "",), target=s.get("slug") or ""))
+                          since=s.get("createdAt", ""), recipes=(s.get("name") or "",), target=s.get("slug") or "", number=s["no"]))
     for s in TitleStore(data_dir).waiting():
         items.append(Item(id=f"{TITLES}:{s['recipeId']}", kind=TITLES, title=f"New title for {s.get('name')}",
                           detail=f"{s.get('name')} -> {s.get('newName')}", since=s.get("createdAt", ""),
@@ -313,4 +314,5 @@ COMMANDS = {
 def commands_for(item: Item) -> tuple[str, str, str]:
     """(look, yes, no), ready to type; names are quoted where a shell needs it."""
     look, yes, no = (f"{c} {shlex.quote(item.target)}" if c else "" for c in COMMANDS[item.kind])
-    return look, yes, no
+    more = f" {item.number}" if item.number else ""  # one of several changes of a recipe
+    return look, yes + more, no + more

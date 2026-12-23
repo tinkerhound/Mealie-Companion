@@ -87,6 +87,8 @@ def saved_item(data_dir: Path, item_id: str) -> dict | None:
 def mark(saved: dict) -> str:
     """Stands for what the person saw, to notice that it changed before they clicked."""
     seen = {k: v for k, v in saved.items() if k not in ("lastAt", "told")}
+    if "sign" in saved:  # an easy copy's change: another one that is answered makes no difference to it
+        seen = {"sign": saved["sign"], "why": saved.get("why"), "doubts": easy_sync.card(saved)["doubts"]}
     return hashlib.sha256(json.dumps(seen, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 
@@ -220,8 +222,14 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
     if kind == EASY_SYNC:
         saved = _look_up(data_dir, item_id, seen)
         if not easy_sync.ready_ways(saved):  # changed by hand: nothing to write
-            easy_sync.leave(easy.EasyStore(data_dir), easy_sync.SyncStore(data_dir), saved["recipeId"], differs=False)
-            return {"text": f"Done. Companion goes on from how {saved['name']} and its easy copy are now.",
+            try:
+                easy_sync.approve(client, SnapshotStore(data_dir), easy.EasyStore(data_dir),
+                                  easy_sync.SyncStore(data_dir), saved["key"])
+            except CleanupRefused as exc:
+                raise CantDo(f"{exc}.") from None
+            except Busy:
+                raise CantDo("Companion is busy. Try again in a minute.") from None
+            return {"text": f"Done. Companion goes on from how this is in {saved['name']} and its easy copy now.",
                     "lines": [], "bad": False}
     with _changing(config):
         saved = _look_up(data_dir, item_id, seen)
@@ -280,7 +288,7 @@ def _approve_easy(config: Config, client: MealieClient, recipe: dict, replace: b
 def _approve_sync(config: Config, client: MealieClient, saved: dict, way: str) -> dict:
     try:
         done = easy_sync.approve(client, SnapshotStore(config.data_dir), easy.EasyStore(config.data_dir),
-                                 easy_sync.SyncStore(config.data_dir), saved["recipeId"], way=way,
+                                 easy_sync.SyncStore(config.data_dir), saved["key"], way=way,
                                  dry_run=config.dry_run)
     except Outdated:
         raise CantDo("Nothing was changed: the recipe or its copy was edited after this suggestion. Companion makes a "
@@ -423,6 +431,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
 
 def _sync_again(config: Config, ai: AiClient, client: MealieClient, key: str) -> dict:
     store, queue = easy.EasyStore(config.data_dir), easy_sync.SyncStore(config.data_dir)
+    shown, key = key, key.partition(".")[0]
     pair = store.pair(key)
     try:
         recipes = [client.get_recipe(key), client.get_recipe((pair or {}).get("copyId") or key)]
@@ -432,9 +441,13 @@ def _sync_again(config: Config, ai: AiClient, client: MealieClient, key: str) ->
                          "list.") from None
         raise
     name = recipes[0]["name"]
-    item = pair and easy_sync.look(store, queue, *recipes, ai=ai, style=config.easy_style, again=True)
+    if pair:
+        easy_sync.look(store, queue, *recipes, ai=ai, style=config.easy_style, again=True, tell=False)
+    item = queue.get(shown)
+    if item:  # the person who pressed it sees it
+        queue.change(item["key"], told=item["sign"])
     return {"text": f"There is a new suggestion for {name}." if item else
-            f"{name} and its easy copy say the same now, so this is off the list.", "lines": [], "bad": False}
+            f"{name} and its easy copy say the same here now, so this is off the list.", "lines": [], "bad": False}
 
 
 def approve_all(config: Config, client: MealieClient, items: list[tuple[str, str]], step: Callable[[], None],

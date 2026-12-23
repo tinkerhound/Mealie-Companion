@@ -136,7 +136,7 @@ class Change:
     feature: str  # parse, cleanup, undo ...
     status: str  # pending, written, failed, undone
     undo_next: bool  # True for the change ``undo <slug>`` would revert now
-    detail: str = ""  # tags and categories put on or taken off: "+Main, -Coal"
+    detail: str = ""  # tags and categories put on or taken off: "+Main, -Coal"; what an easy copy sync carried over
     undoes: str = ""  # for an undo: the feature it took back
     added: tuple[str, ...] = ()  # the same names as in ``detail``, as lists for the web page
     removed: tuple[str, ...] = ()
@@ -186,6 +186,8 @@ def _change(path: Path, snap: dict, undo_next: bool = False, slugs: dict | None 
     old, sent = snap.get("old") or {}, snap.get("sent") or {}
     if "name" in sent:
         detail = f"{old.get('name')} -> {sent['name']}"
+    if snap.get("syncChange"):  # several of these for one recipe: which one is this?
+        detail = str(snap["syncChange"])
     return Change(id=f"{folder}/{path.name}", at=_stamp(path.name), recipe_id=snap.get("recipeId", folder),
                   slug=Renames.now_at(slugs or {}, folder, snap.get("slug", "")),
                   name=snap.get("name") or "", feature=snap.get("feature", ""),

@@ -313,7 +313,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
 
     store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"])
     from .easy_sync import own_write  # here: it imports this module
-    own_write(store.root.parent, fresh, after)
+    own_write(store.root.parent, fresh, after, feature)
     from . import easy, step_names  # here: they import this module
     easy.follow_own_write(store.root.parent, fresh, after)
     step_names.follow_own_write(store.root.parent, fresh, after)
@@ -377,7 +377,8 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     if snap.get("createdCopyOf"):
         return _remove_copy(client, store, recipe, path, now)
     last = _last_write_time(store, recipe["id"])
-    if snap["status"] == WRITTEN and recipe["updatedAt"] != last and not force:
+    edited = recipe["updatedAt"] != last or _edited_between(store, recipe["id"], path)
+    if snap["status"] == WRITTEN and edited and not force:
         raise EditedSince(f"{recipe['name']!r} was changed after Companion's last write; "
                           "use --force to undo anyway (later edits to these fields are lost)")
 
@@ -400,7 +401,7 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
         extras = changes.get("extras", recipe.get("extras") or {})
         changes["extras"] = {**(extras or {}), feature_key: marker_value("undone", now())}
 
-    forced = snap["status"] == WRITTEN and recipe["updatedAt"] != last
+    forced = snap["status"] == WRITTEN and edited
     result = apply_change(client, store, recipe, changes, feature="undo",
                           note={"undoes": path.name, **({"forced": True} if forced else {})}, now=now)
     store.update(path, status=UNDONE, undoneAt=now().isoformat())
@@ -409,6 +410,15 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
         log.info("Undo of %r does not remove foods Companion created: %s", recipe["name"], ", ".join(created))
         result.foods_left = tuple(created)
     return result
+
+
+def _edited_between(store: SnapshotStore, recipe_id: str, first: Path) -> bool:
+    """Someone edited the recipe between that change and a later one by Companion. Asked for where changes of an easy
+    copy were carried over: there are several of those in a row."""
+    writes = [snap for path, snap in store.history(recipe_id) if path.name >= first.name and snap["status"] != FAILED]
+    return any(snap.get("feature") == "easy-sync" for snap in writes) and any(
+        a.get("updatedAtAfter") and b.get("updatedAtBefore") and a["updatedAtAfter"] != b["updatedAtBefore"]
+        for a, b in zip(writes, writes[1:]))
 
 
 def _remove_copy(client: MealieClient, store: SnapshotStore, recipe: dict, made: Path,

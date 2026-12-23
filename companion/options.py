@@ -204,12 +204,12 @@ OPTIONS: tuple[Option, ...] = (
            empty_is_off=True),
     Option("EASY_SYNC", EASY, "choice", "ask", "When one of the two is edited",
            "When the ingredients, the order of the steps, a time or a temperature change in the original or in its copy: "
-           "ask = the same change for the other one waits for your OK; off = do nothing; auto = do it without asking. "
-           "Warning: auto changes recipes that nobody looked at. It only does so while Companion has a Mealie backup "
+           "ask = the same change for the other one waits for your OK, each change on its own; off = do nothing; auto = do it without asking. "
+           "Warning: auto changes recipes that nobody looked at, the original too. It only does so while Companion has a Mealie backup "
            "from the last 24 hours (Back up Mealie), and asks otherwise.", choices=EASY_SYNC_MODES),
-    Option("EASY_SYNC_WHERE", EASY, "choice", "to-copy", "Where auto may write",
-           "to-copy = only the copy; to-original = only the original; both = either one. The other way still asks. "
-           "Only for auto.", choices=EASY_SYNC_WHERE_MODES),
+    Option("EASY_SYNC_WHERE", EASY, "choice", "both", "Where auto may write",
+           "both = the copy and the original, so your original recipe is changed too; to-copy = only the copy; "
+           "to-original = only the original. What it may not write still asks. Only for auto.", choices=EASY_SYNC_WHERE_MODES),
 
     Option("MEASURE_STEPS", MEASURES, "bool", False, "In the steps",
            "Put the other measurement in brackets behind each one in the steps of new recipes: 350°F (175°C), 9x13-inch "

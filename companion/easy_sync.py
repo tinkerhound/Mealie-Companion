@@ -3,12 +3,19 @@
 Only facts count: an ingredient added, removed or with another amount or unit; a step added, removed or moved; another
 amount, time or temperature. Wording, names, tags, pictures and Companion's own writes don't.
 
-    look     the facts of both now, against the facts saved in the pair  ->  what differs  ->  a suggestion per way
-    approve  both unchanged since?  ->  write the other recipe (shared write path)  ->  new facts saved
-    leave    new facts saved, nothing written
+    look     the facts of both now, against the facts saved in the pair  ->  edits  ->  one item for each change
+    approve  worked out again from the recipes as they are; still what the person saw?  ->  write the other recipe
+             (shared write path)  ->  that change is settled
+    leave    that change is settled, nothing written
 
-To the copy, only the changed and new steps are made again by the AI; every other step stays byte for byte. To the
-original there is no AI: a changed value is replaced in the step it came from, only when it is there exactly once.
+Each change is an item of its own: one value or one ingredient, with the places that clearly say the same; steps added,
+removed, moved or rewritten together; or the same thing changed in both recipes. To settle one, the saved facts become
+the facts as they are now **without the changes that still wait** (``revert``), so those are found again just as before,
+in any order of answers, after a restart and after another edit.
+
+To the copy, a changed value is put into the copy's own step; only new, moved or rewritten steps, or a value without a
+clear place there, are made again by the AI. To the original there is no AI: a changed value is replaced in the step it
+came from, only when it is there exactly once.
 
 The saved facts are ``pair["sync"]`` in ``easy-pairs.json``; what waits is ``<data>/easy-sync/<original id>.json``.
 """
@@ -17,6 +24,8 @@ from __future__ import annotations
 
 import copy
 import difflib
+import hashlib
+import json
 import re
 import uuid
 from datetime import datetime
@@ -25,12 +34,12 @@ from typing import Callable
 
 from . import cleanup_checks as checks
 from . import easy, easy_prep, easy_words
-from .ai import AiBadReply, AiClient
+from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .easy_values import UNIT_WORDS, UNITS, Value, amounts_said, differ, is_size, left, mismatch, same, values
 from .log import get_logger
 from .mealie import MealieClient
-from .store import _SAFE_ID, SnapshotStore, read_checked, utc_now, write_json
+from .store import _SAFE_ID, SnapshotStore, file_lock, read_checked, utc_now, write_json
 from .step_names import _words
 from .writer import apply_change, refuse_left_alone
 
@@ -276,8 +285,22 @@ def _stayed(found: dict[int, int]) -> set[int]:
 
 
 def snap(recipe: dict) -> dict:
-    return {"lines": [f for f in map(line_facts, recipe.get("recipeIngredient") or []) if f["raw"]],
-            "steps": [step_facts(s) for s in recipe.get("recipeInstructions") or []]}
+    """``at``: the place in the recipe as it is now (not saved)."""
+    lines = [{**line_facts(i), "at": n} for n, i in enumerate(recipe.get("recipeIngredient") or [])]
+    return {"lines": [f for f in lines if f["raw"]],
+            "steps": [{**step_facts(s), "at": n} for n, s in enumerate(recipe.get("recipeInstructions") or [])]}
+
+
+def _uid() -> str:
+    return uuid.uuid4().hex[:10]
+
+
+def _found(old: list[dict], new: list[dict]) -> dict[int, int]:
+    """new position -> old position: by the ``uid`` when it is known already which step is which (``carried``)."""
+    if new and all(s.get("uid") for s in old + new):
+        at = {s["uid"]: k for k, s in enumerate(old)}
+        return {n: at[s["uid"]] for n, s in enumerate(new) if s["uid"] in at}
+    return match_steps(old, new)
 
 
 def _said(line: dict) -> str:
@@ -290,68 +313,210 @@ def _sizes_said(line: dict) -> str:
     return first.said if first and first.second and first.said.startswith(line["said"]) else _said(line)
 
 
-def differences(old: dict, new: dict) -> list[str]:
-    """What another cook would notice, in plain words. Empty: only wording."""
-    out: list[str] = []
+def _restep(step: dict, text: str) -> dict:
+    return {**step, **step_facts({"text": text})}
+
+
+def _without(step: dict, was: dict, spots: list[tuple[str, int]]) -> dict | None:
+    """``step`` with these values (kind, which one) as they were in ``was``. None: that can't be done."""
+    for kind, i in spots:
+        rows, before = values(step["raw"])[kind], values(was["raw"])[kind]
+        if i >= len(rows) or i >= len(before):
+            return None
+        made, _ = _put_in(step["raw"], rows[i], rows[i], before[i])
+        if made is None:
+            return None
+        step = _restep(step, _edited(step["raw"], made))
+    return step
+
+
+def _edited(text: str, made: list[tuple[int, int, str]]) -> str:
+    for start, end, said in sorted(made, reverse=True):
+        text = text[:start] + said + text[end:]
+    return text
+
+
+def _split(was: dict, step: dict) -> list[tuple[str, int]] | None:
+    """The values (kind, which one) that are other ones now, when each is a change of its own. None: only the step as
+    a whole can be taken, for example with a value more or less, or a warning in other words."""
+    old, new = values(was["raw"]), values(step["raw"])
+    spots: list[tuple[str, int]] = []
+    for kind in KINDS:
+        if [v.row for v in old[kind]] != was[kind] or [v.row for v in new[kind]] != step[kind]:
+            return None  # markup or a picture is in the way
+        if same(was[kind], step[kind]):
+            continue
+        if len(old[kind]) != len(new[kind]) or _changed_places([v.key for v in old[kind]], [v.key for v in new[kind]]):
+            return None
+        spots += [(kind, i) for i, (a, b) in enumerate(zip(old[kind], new[kind])) if differ(a, b)]
+    if not spots:
+        return None
+    for spot in spots:  # each one on its own changes nothing else
+        alone = _without(step, was, [spot])
+        if alone is None or any(len(alone[kind]) != len(step[kind]) or any(
+                a != b for i, (a, b) in enumerate(zip(alone[kind], step[kind])) if (kind, i) != spot) for kind in KINDS):
+            return None
+    rest = _without(step, was, spots)
+    if rest is None or not _same_facts(was, rest) or _warning_change(was["text"], rest["text"]) \
+            or _alike(was, rest) < CLEAR:
+        return None
+    return spots
+
+
+def _step_lines(n: int, was: dict, step: dict) -> list[str]:
+    out = []
+    for kind in KINDS:
+        if not same(was[kind], step[kind]):
+            before, after = left(was[kind], step[kind]), left(step[kind], was[kind])
+            out.append(f"Step {n + 1}: {', '.join(before) or 'nothing'} -> {', '.join(after) or 'nothing'}")
+    if change := _warning_change(was["text"], step["text"]):
+        out.append(f"Step {n + 1}: the warning changed: {change}")
+    return out
+
+
+LINE, NEW_LINE, GONE_LINE, VALUE, STEP, ORDER = "line", "new line", "gone line", "value", "step", "steps"
+
+
+def edits(old: dict, new: dict, side: str = "") -> list[dict]:
+    """What another cook would notice, each change on its own, in plain words (``lines``). ``n`` and ``k``: the place in
+    ``new`` and in ``old``. The ``key`` stays the same while other changes are answered."""
+    out: list[dict] = []
+
+    def add(key: str, what: str, lines: list[str], says: object = None, **more) -> None:
+        out.append({"key": f"{side}|{key}", "side": side, "what": what, "lines": lines,
+                    "says": lines if says is None else says, **more})
+
     found = match_lines(old["lines"], new["lines"])
     for n, line in enumerate(new["lines"]):
         if n not in found:
-            out.append(f"New ingredient: {line['raw']}")
+            add(f"new:{line['ref'] or line['raw']}", NEW_LINE, [f"New ingredient: {line['raw']}"], n=n, ref=line["ref"])
             continue
         was = old["lines"][found[n]]
         if _same_line(was, line):
             continue
         name = line["name"][:1].upper() + line["name"][1:]
-        if was["food"] == line["food"] and _said(was) != _said(line):
-            out.append(f"{name}: {_sizes_said(was)} -> {_sizes_said(line)}")
-        else:
-            out.append(f"Ingredient changed: “{was['raw']}” -> “{line['raw']}”")
-    out += [f"Ingredient removed: {line['raw']}" for k, line in enumerate(old["lines"]) if k not in found.values()]
-
-    found = match_steps(old["steps"], new["steps"])
-    stayed = _stayed(found)
-    for n, step in enumerate(new["steps"]):
-        if n not in found:
-            out.append(f"New step after step {n}" if n else "New first step")
-            if change := _warning_change("", step["text"]):
-                out.append(f"Step {n + 1}: the warning changed: {change}")
-            continue
-        was = old["steps"][found[n]]
-        if n not in stayed:
-            out.append(f"Step {found[n] + 1} moved to place {n + 1}")
-        for kind in KINDS:
-            if not same(was[kind], step[kind]):
-                before, after = left(was[kind], step[kind]), left(step[kind], was[kind])
-                out.append(f"Step {n + 1}: {', '.join(before) or 'nothing'} -> {', '.join(after) or 'nothing'}")
-        if change := _warning_change(was["text"], step["text"]):
-            out.append(f"Step {n + 1}: the warning changed: {change}")
-    for k, was in enumerate(old["steps"]):
+        said = (f"{name}: {_sizes_said(was)} -> {_sizes_said(line)}"
+                if was["food"] == line["food"] and _said(was) != _said(line) else
+                f"Ingredient changed: “{was['raw']}” -> “{line['raw']}”")
+        add(f"line:{was['ref'] or was['raw']}", LINE, [said], n=n, k=found[n], ref=line["ref"], was=was["ref"])
+    for k, line in enumerate(old["lines"]):
         if k not in found.values():
-            out.append(f"Step {k + 1} removed")
-            if change := _warning_change(was["text"], ""):
-                out.append(f"Step {k + 1}: the warning changed: {change}")
+            add(f"line:{line['ref'] or line['raw']}", GONE_LINE, [f"Ingredient removed: {line['raw']}"], k=k,
+                was=line["ref"])
+
+    before, after = old["steps"], new["steps"]
+    found = _found(before, after)
+    stayed = _stayed(found)
+    gone = [k for k in range(len(before)) if k not in found.values()]
+    loose = reshaped(before, after, found) | {n for n in range(len(after)) if n not in found}
+    order: list[str] = []
+    for n, step in enumerate(after):
+        if n not in found:
+            order.append(f"New step after step {n}" if n else "New first step")
+            if change := _warning_change("", step["text"]):
+                order.append(f"Step {n + 1}: the warning changed: {change}")
+            continue
+        was = before[found[n]]
+        if n not in stayed:
+            order.append(f"Step {found[n] + 1} moved to place {n + 1}")
+        if n in loose:
+            order += _step_lines(n, was, step)
+            continue
+        if _same_facts(was, step) and not _warning_change(was["text"], step["text"]):
+            continue
+        uid, spots = was.get("uid") or found[n], _split(was, step)
+        if spots is None:
+            add(f"step:{uid}", STEP, _step_lines(n, was, step), [was["text"], step["text"]], n=n, k=found[n])
+        for kind, i in spots or []:
+            a, b = was[kind][i], step[kind][i]
+            lines = [f"Step {n + 1}: {a[1]} -> {b[1]}"]
+            if change := _warning_change(_without(step, was, [(kind, i)])["text"], step["text"]):
+                lines.append(f"Step {n + 1}: the warning changed: {change}")
+            add(f"step:{uid}:{kind}:{i}", VALUE, lines, [a[1], b[1]], n=n, k=found[n], kind=kind, i=i, a=a, b=b)
+    for k in gone:
+        order.append(f"Step {k + 1} removed")
+        if change := _warning_change(before[k]["text"], ""):
+            order.append(f"Step {k + 1}: the warning changed: {change}")
+    if order:
+        add("steps", ORDER, order, [[after[n]["text"] for n in sorted(loose)], [before[k]["text"] for k in gone],
+                                    [before[found[n]]["text"] for n in found if n not in stayed]],
+            loose=sorted(loose), gone=gone,
+            plain=not any(n in loose or n not in stayed for n in found))
     return out
+
+
+def differences(old: dict, new: dict) -> list[str]:
+    """All of it in plain words. Empty: only wording."""
+    return [line for e in edits(old, new) for line in e["lines"]]
+
+
+def revert(new: dict, old: dict, rest: list[dict]) -> dict | None:
+    """``new`` as it was before the edits ``rest`` (from ``old`` to ``new``), and everything else of it as it is."""
+    steps, lines = list(new["steps"]), list(new["lines"])
+    for e in rest:
+        if e["what"] == VALUE:
+            made = _without(steps[e["n"]], old["steps"][e["k"]], [(e["kind"], e["i"])])
+            if made is None:
+                return None
+            steps[e["n"]] = made
+        elif e["what"] == STEP:
+            was = old["steps"][e["k"]]
+            steps[e["n"]] = {**steps[e["n"]], **{x: was[x] for x in ("text", "raw", *KINDS)}}
+        elif e["what"] == LINE:
+            lines[e["n"]] = old["lines"][e["k"]]
+    order = next((e for e in rest if e["what"] == ORDER), None)
+    if order:
+        there = {s["uid"]: s for n, s in enumerate(steps) if n not in order["loose"]}
+        back = [there.get(was["uid"], was) for was in old["steps"] if was["uid"] not in order.get("dropped", ())]
+        for n in order.get("ours", ()):  # put there by Companion since: behind the step it stands behind
+            before = next((m for m in range(n - 1, -1, -1) if any(s is steps[m] for s in back)), None)
+            at = 0 if before is None else next(k for k, s in enumerate(back) if s is steps[before]) + 1
+            back.insert(at, steps[n])
+        steps = back
+    new_ones = {e["n"] for e in rest if e["what"] == NEW_LINE}
+    kept = [line for n, line in enumerate(lines) if n not in new_ones]
+    for e in sorted((e for e in rest if e["what"] == GONE_LINE), key=lambda e: e["k"]):
+        refs = [x["ref"] for x in kept]
+        before = next((refs.index(x["ref"]) for x in reversed(old["lines"][:e["k"]]) if x["ref"] in refs), -1)
+        kept.insert(before + 1, old["lines"][e["k"]])
+    return {**new, "steps": steps, "lines": kept}
 
 
 # --- the saved facts of a pair --------------------------------------------------------------------
 
+VERSION = 2  # of pair["sync"]: each step has a "uid", and "from" of a step of the copy is one
 
-def _with_origin(copy_snap: dict, origin: list[tuple]) -> dict:
-    """``from``: the original's step a step of the copy came from (0 = Get ready, None = the person's own)."""
-    for step, (number, kind) in zip(copy_snap["steps"], origin):
-        step["from"], step["kind"] = number, kind
-    return copy_snap
+
+def _stripped(side: dict) -> dict:
+    return {**side, **{part: [{k: v for k, v in x.items() if k != "at"} for x in side[part]]
+                       for part in ("lines", "steps")}}
 
 
 def first_baseline(original: dict, copy_recipe: dict, items: list[dict]) -> dict:
-    origin = [(i["from"], i["kind"] if i["kind"] in _PREHEAT_KINDS else "") for i in items]
-    return {"original": snap(original), "copy": _with_origin(snap(copy_recipe), origin),
-            "refs": {a: b for a, (b, _) in easy.line_pairs(original, copy_recipe).items()}}
+    base = {"original": snap(original), "copy": snap(copy_recipe)}
+    for step, i in zip(base["copy"]["steps"], items):
+        step["from"], step["kind"] = i["from"], i["kind"] if i["kind"] in _PREHEAT_KINDS else ""
+    return _upgraded({**base, "refs": {a: b for a, (b, _) in easy.line_pairs(original, copy_recipe).items()}})
+
+
+def _upgraded(base: dict) -> dict:
+    """Also what an earlier version saved: there ``from`` was the number of the step."""
+    if base.get("v") == VERSION:
+        return base
+    base = {**base, "v": VERSION, "original": _stripped(base["original"]), "copy": _stripped(base["copy"])}
+    for step in base["original"]["steps"] + base["copy"]["steps"]:
+        step["uid"] = _uid()
+    ours = base["original"]["steps"]
+    for step in base["copy"]["steps"]:
+        number = step.get("from")
+        step["from"] = ours[number - 1]["uid"] if number and number <= len(ours) else number if number == 0 else None
+        step["kind"] = step.get("kind") or ""
+    return base
 
 
 def _moved_to(old: list[dict], new: list[dict]) -> dict[int, int]:
     """old position -> new position of the original's steps. Two may go to one that was made of both."""
-    found = {k: n for n, k in match_steps(old, new).items()}
+    found = {k: n for n, k in _found(old, new).items()}
     for k, step in enumerate(old):
         words = set(_words(step["text"]))
         if k in found or not words:
@@ -363,48 +528,134 @@ def _moved_to(old: list[dict], new: list[dict]) -> dict[int, int]:
     return found
 
 
-def carried(base: dict, original_snap: dict, copy_snap: dict, *, theirs: bool = True) -> dict:
+def _known(was: dict, now: dict, *, is_copy: bool, theirs: bool = True) -> dict:
+    """``now`` (a snapshot) with what is known about its steps: which one it is (``uid``) and, in the copy, which step
+    of the original it came from (``from``: its uid, 0 = Get ready, None = the person's own) and whether the words are
+    a person's (``own``)."""
+    found = match_steps(was["steps"], now["steps"])
+    for n, step in enumerate(now["steps"]):
+        old = was["steps"][found[n]] if n in found else {}
+        step["uid"] = old.get("uid") or _uid()
+        if is_copy:
+            step["from"], step["kind"] = old.get("from"), old.get("kind") or ""
+            if old.get("own") or (theirs and old.get("raw") != step["raw"]):
+                step["own"] = True
+    if is_copy and (was.get("lost") or theirs and len(found) < min(len(was["steps"]), len(now["steps"]))):
+        now["lost"] = True  # a step of the copy was rewritten: where it belongs is not known
+    return now
+
+
+def carried(base: dict, original_snap: dict, copy_snap: dict) -> dict:
     """The pair's facts for these two snapshots, keeping which step of the copy came from which."""
-    moved = _moved_to(base["original"]["steps"], original_snap["steps"])
-    found = match_steps(base["copy"]["steps"], copy_snap["steps"])
-    origin = []
-    for n in range(len(copy_snap["steps"])):
-        was = base["copy"]["steps"][found[n]] if n in found else {"from": None, "kind": ""}
-        number = was.get("from")
-        if number:
-            number = moved[number - 1] + 1 if number - 1 in moved else None
-        origin.append((number, was.get("kind") or ""))
-        step = copy_snap["steps"][n]  # ``own``: the words are a person's, not what Companion put there
-        if was.get("own") or (theirs and (n not in found or was.get("raw", step["raw"]) != step["raw"])):
-            step["own"] = True
-    if theirs and len(found) < min(len(base["copy"]["steps"]), len(copy_snap["steps"])) \
-            or base["copy"].get("lost"):
-        copy_snap["lost"] = True  # a step of the copy was rewritten: where it belongs is not known
-    return {"original": original_snap, "copy": _with_origin(copy_snap, origin), "refs": dict(base.get("refs") or {})}
+    return {"original": _known(base["original"], original_snap, is_copy=False),
+            "copy": _known(base["copy"], copy_snap, is_copy=True), "refs": dict(base.get("refs") or {})}
 
 
-def own_write(data_dir: Path, before: dict, after: dict) -> None:
+def _saved(base: dict, sides: dict, refs: dict) -> dict:
+    """To save: every step of the copy points to a step the original has."""
+    ours, here = base["original"]["steps"], sides["original"]["steps"]
+    uids = {s["uid"] for s in here}
+    moved = {ours[k]["uid"]: here[n]["uid"] for k, n in _moved_to(ours, here).items()}
+    theirs = [{**s, "from": moved.get(s["from"])} if isinstance(s.get("from"), str) and s["from"] not in uids else s
+              for s in sides["copy"]["steps"]]
+    return {"v": VERSION, "original": _stripped(sides["original"]), "copy": _stripped({**sides["copy"], "steps": theirs}),
+            "refs": refs}
+
+
+def _by_text(old: list[dict], new: list[dict]) -> list[int | None]:
+    """For each new step the old one it was: the same text first, then the most alike."""
+    out: list[int | None] = [None] * len(new)
+    free = list(range(len(old)))
+    for n, step in enumerate(new):
+        k = next((k for k in sorted(free, key=lambda k: abs(k - n)) if old[k]["raw"] == step["raw"]), None)
+        if k is not None:
+            out[n] = k
+            free.remove(k)
+    rest = [n for n in range(len(new)) if out[n] is None]
+    for a, b in match_steps([old[k] for k in free], [new[n] for n in rest]).items():
+        out[rest[a]] = free[b]
+    return out
+
+
+def _onward(base: dict, was: dict, after: dict, rest: list[dict], came: list[int | None] | None = None,
+            origin: list | None = None) -> dict | None:
+    """Companion wrote ``after`` over ``was`` (both one side, ``was`` with its uids), while the edits ``rest`` still
+    wait: the facts to save for this side, so that exactly those still wait. None: that can't be told."""
+    came = _by_text(was["steps"], after["steps"]) if came is None else came
+    if len(came) != len(after["steps"]):
+        return None
+    for n, step in enumerate(after["steps"]):
+        old = was["steps"][came[n]] if came[n] is not None else {}
+        step["uid"] = old.get("uid") or _uid()
+        step.update({k: old[k] for k in ("from", "kind", "own") if k in old})
+        if origin:
+            step["from"], step["kind"] = origin[n]
+    if was.get("lost"):
+        after["lost"] = True
+    place = {k: n for n, k in enumerate(came) if k is not None}
+    refs = [x["ref"] or x["raw"] for x in after["lines"]]
+    moved = []
+    for e in rest:
+        e = dict(e)
+        if e["what"] in (VALUE, STEP):
+            if e["n"] not in place:
+                return None
+            old, e["n"] = e["n"], place[e["n"]]
+            if e["what"] == VALUE and len(was["steps"][old][e["kind"]]) != len(after["steps"][e["n"]][e["kind"]]):
+                return None
+        elif e["what"] == ORDER:
+            if any(n not in place for n in e["loose"]):
+                return None
+            e["loose"] = [place[n] for n in e["loose"]]
+            e["ours"] = [n for n, k in enumerate(came) if k is None]
+            e["dropped"] = [s["uid"] for k, s in enumerate(was["steps"]) if k not in place]
+        elif e["what"] in (LINE, NEW_LINE):
+            line = was["lines"][e["n"]]
+            if (line["ref"] or line["raw"]) not in refs:
+                return None
+            e["n"] = refs.index(line["ref"] or line["raw"])
+        moved.append(e)
+    return _sure(revert(after, base, moved), after, rest)
+
+
+def _sure(made: dict | None, now: dict, rest: list[dict]) -> dict | None:
+    """``made`` only if exactly the edits ``rest`` are found from there to ``now``, as the next look will see it."""
+    if made is None:
+        return None
+    seen = _known(made, copy.deepcopy(_stripped(now)), is_copy=False)
+    return made if {e["key"].split("|")[1] for e in edits(made, seen)} == {e["key"].split("|")[1] for e in rest} else None
+
+
+def _lock(data_dir: Path):
+    """Around reading and writing the pair and what waits about it."""
+    return file_lock(Path(data_dir) / "easy-pairs.lock", timeout=10)
+
+
+def own_write(data_dir: Path, before: dict, after: dict, feature: str = "") -> None:
     """Companion changed a recipe itself (parsing, clearer steps, undo ...): that is no edit to hand on. A person's
-    edit that was not handled yet stays one. Never a reason for the write to fail."""
+    edits that were not handled yet stay what they are. Never a reason for the write to fail."""
+    if feature == FEATURE:
+        return  # ``approve`` does this itself
     try:
         store = easy.EasyStore(data_dir)
         if not store.pairs_file.exists():
             return
-        for rid, pair in store.pairs().items():
-            side = "original" if rid == before["id"] else "copy" if pair.get("copyId") == before["id"] else ""
-            base = pair.get("sync")
-            if not side or not base:
-                continue
-            old, new = snap(before), snap(after)
-            if not differences(base[side], old):
-                both = {"original": base["original"], "copy": base["copy"], side: new}
-                pair["sync"] = {**carried(base, both["original"], copy.deepcopy(both["copy"]), theirs=False),
-                                **({"mixed": True} if base.get("mixed") else {})}
-            elif differences(old, new):
-                pair["sync"] = {**base, "mixed": True}  # both in one: never by itself
-            else:
-                continue
-            store.set_pair(rid, pair)
+        with _lock(data_dir):
+            for rid, pair in store.pairs().items():
+                side = "original" if rid == before["id"] else "copy" if pair.get("copyId") == before["id"] else ""
+                if not side or not pair.get("sync"):
+                    continue
+                base = _upgraded(pair["sync"])
+                was = _known(base[side], snap(before), is_copy=side == "copy")
+                made = _onward(base[side], was, snap(after), edits(base[side], was, side))
+                if made:
+                    sync = _saved(base, {**base, side: made}, base.get("refs") or {})
+                    pair["sync"] = {**sync, **({"mixed": True} if base.get("mixed") else {})}
+                elif differences(was, snap(after)):
+                    pair["sync"] = {**base, "mixed": True}  # both in one: never by itself
+                else:
+                    continue
+                store.set_pair(rid, pair)
     except Exception:
         log.exception("Could not note Companion's own change for Easy to follow")
 
@@ -413,6 +664,9 @@ def own_write(data_dir: Path, before: dict, after: dict) -> None:
 
 
 class SyncStore:
+    """One file for each pair, with every change that waits as an item of its own. An item is found by its key,
+    ``<original id>.<number>``; the id alone finds the only one, or the first."""
+
     def __init__(self, data_dir: Path):
         self.data_dir = Path(data_dir)
         self.root = self.data_dir / "easy-sync"
@@ -425,15 +679,43 @@ class SyncStore:
     @staticmethod
     def _read(p: Path) -> dict | None:
         def fits(data: dict) -> None:
-            if data["recipeId"] != p.stem or not isinstance(data["ways"], dict) or not isinstance(data["snaps"], dict):
+            if data["recipeId"] != p.stem or not isinstance(data["snaps"], dict):
                 raise ValueError("not a change to hand on")
-        return read_checked(p, fits)
+            if "items" in data and not all(isinstance(x["no"], int) and isinstance(x["ways"], dict) and x["keys"]
+                                           for x in data["items"]):
+                raise ValueError("not a list of changes")
+        data = read_checked(p, fits)
+        return data if data and "items" in data else None  # (an earlier version had one for all: looked at again)
 
-    def get(self, recipe_id: str) -> dict | None:
+    def load(self, recipe_id: str) -> dict | None:
         return self._read(self.path(recipe_id))
 
+    @staticmethod
+    def _views(data: dict | None) -> list[dict]:
+        shared = {k: v for k, v in (data or {}).items() if k not in ("items", "snaps", "made")}
+        return [{**shared, **x, "key": f"{shared['recipeId']}.{x['no']}"} for x in (data or {}).get("items", ())]
+
+    def of(self, recipe_id: str) -> list[dict]:
+        return self._views(self.load(recipe_id))
+
+    def get(self, key: str) -> dict | None:
+        recipe_id, _, number = key.partition(".")
+        return next((x for x in self.of(recipe_id) if number in ("", str(x["no"]))), None)
+
     def save(self, data: dict) -> None:
-        write_json(self.path(data["recipeId"]), data)
+        if data["items"]:
+            write_json(self.path(data["recipeId"]), data)
+        else:
+            self.remove(data["recipeId"])
+
+    def change(self, key: str, drop: bool = False, **what) -> None:
+        recipe_id, _, number = key.partition(".")
+        with _lock(self.data_dir):
+            data = self.load(recipe_id)
+            if data:
+                data["items"] = [{**x, **what} if str(x["no"]) == number else x for x in data["items"]
+                                 if not (drop and str(x["no"]) == number)]
+                self.save(data)
 
     def remove(self, recipe_id: str) -> None:
         self.path(recipe_id).unlink(missing_ok=True)
@@ -441,7 +723,7 @@ class SyncStore:
     def waiting(self) -> list[dict]:
         if not self.root.is_dir():
             return []
-        return [data for p in sorted(self.root.glob("*.json")) if (data := self._read(p))]
+        return [x for p in sorted(self.root.glob("*.json")) for x in self._views(self._read(p))]
 
 
 def ready_ways(item: dict) -> list[str]:
@@ -452,41 +734,81 @@ def ready_ways(item: dict) -> list[str]:
 # --- to the copy ----------------------------------------------------------------------------------
 
 
-def _lines_for_copy(pair_base: dict, original: dict, target: dict, now_original: dict) -> tuple[list, dict, list, list]:
-    """(the copy's new ingredient lines, refs, the original lines that are new or changed, the foods that went)."""
-    base = pair_base["original"]["lines"]
-    refs = dict(pair_base.get("refs") or {})
-    theirs = {i.get("referenceId"): i for i in target.get("recipeIngredient") or []}
-    found = match_lines(base, now_original["lines"])
-    out, changed, new_refs, replaced = [], [], {}, []
-    n = -1
-    for line in original.get("recipeIngredient") or []:
-        if not line_facts(line)["raw"]:  # only a heading: the copy's own stays
-            there = refs.get(line.get("referenceId"))
-            if there in theirs:
-                out.append(copy.deepcopy(theirs[there]))
-                new_refs[line["referenceId"]] = there
+def _full(recipe: dict, line: dict) -> dict:
+    """The recipe's ingredient for a line of a snapshot. One that is not in it now (its change still waits, or is
+    refused): as text."""
+    if "at" in line:
+        return recipe["recipeIngredient"][line["at"]]
+    return {"quantity": 0, "unit": None, "food": None, "referencedRecipe": None, "note": line["raw"],
+            "display": line["raw"], "title": None, "originalText": None, "substitutions": [], "referenceId": line["ref"]}
+
+
+def recipe_of(recipe: dict, side: dict) -> dict:
+    """``recipe`` as the snapshot ``side`` says it: without the changes that are not in there."""
+    blank = {"title": "", "summary": "", "ingredientReferences": [], "noteReferences": [], "durationSeconds": None}
+    steps = recipe.get("recipeInstructions") or []
+    return {**recipe, "recipeIngredient": [_full(recipe, x) for x in side["lines"]],
+            "recipeInstructions": [{**(steps[s["at"]] if "at" in s else blank), "text": s["raw"]} for s in side["steps"]]}
+
+
+def _behind(lines: list[dict], ref: str | None) -> int:
+    return next((n + 1 for n, i in enumerate(lines) if ref and i.get("referenceId") == ref), len(lines))
+
+
+def _lines_for_copy(base: dict, now: dict, original: dict, target: dict) -> tuple[list, dict, list, list, str]:
+    """(the copy's new ingredient lines, what belongs to which now: the original's line -> the copy's or None, the
+    original's lines that are new or changed, those that went, a doubt)."""
+    old, new = base["original"]["lines"], now["original"]["lines"]
+    refs = dict(base.get("refs") or {})
+    out = copy.deepcopy(target.get("recipeIngredient") or [])
+    found = match_lines(old, new)
+    link: dict[str, str | None] = {}
+    changed, replaced, unsure = [], [], ""
+
+    def place(ref: str | None) -> int | None:
+        return next((n for n, i in enumerate(out) if ref and i.get("referenceId") == ref), None)
+
+    for n, line in enumerate(new):
+        was = old[found[n]] if n in found else None
+        if was and _same_line(was, line):
+            if was["ref"] != line["ref"] and was["ref"] in refs:
+                link.update({was["ref"]: None, line["ref"]: refs[was["ref"]]})
             continue
-        n += 1
-        was = base[found[n]] if n in found else None
+        full = _full(original, line)
         there = refs.get(was["ref"]) if was else None
-        if was and _same_line(was, now_original["lines"][n]):
-            if there in theirs:  # else: the copy has it no more, and that stays so
-                out.append(copy.deepcopy(theirs[there]))
-                new_refs[line["referenceId"]] = there
-            continue
         if was and not there:  # a second line beside the old one would be wrong
             raise CleanupRefused("Companion can't tell which ingredient of the copy belongs to a changed one")
-        made = {**copy.deepcopy(line), "referenceId": there or str(uuid.uuid4())}
-        if was and _food_of(was) != _food_of(now_original["lines"][n]):
+        if not was:  # the copy may have a line of its own for it
+            linked = set(refs.values())
+            there = next((i.get("referenceId") for i in out if i.get("referenceId") not in linked
+                          and line["food"] and line_facts(i)["food"] == line["food"]), None)
+        at = place(there)
+        if was and was["ref"] != line["ref"]:
+            link[was["ref"]] = None
+        made = {**copy.deepcopy(full), "referenceId": there or str(uuid.uuid4())}
+        link[line["ref"]] = made["referenceId"]
+        if at is not None and _same_line(line_facts(out[at]), line):
+            continue  # it says so already
+        if at is None:
+            if was:
+                unsure = f"The copy has no line for {line['name'] or line['raw']} any more."
+            before = next((refs.get(x["ref"]) for x in reversed(new[:n]) if place(refs.get(x["ref"])) is not None), None)
+            out.insert(_behind(out, before), made)
+        else:
+            if not was:
+                unsure = f"The copy has a line of its own for {line['name'] or line['raw']}."
+            out[at] = made
+        if was and _food_of(was) != _food_of(line):
             replaced.append(was)
-        out.append(made)
-        new_refs[line["referenceId"]] = made["referenceId"]
-        changed.append(line)
-    from_original = set(refs.values())
-    out += [copy.deepcopy(i) for ref, i in theirs.items() if ref not in from_original]  # the copy's own
-    gone = [base[k] for k in range(len(base)) if k not in found.values()] + replaced
-    return out, new_refs, changed, gone
+        changed.append(full)
+        refs[line["ref"]] = made["referenceId"]
+    gone = [old[k] for k in range(len(old)) if k not in found.values()]
+    for was in gone:
+        link[was["ref"]] = None
+        at = place(refs.get(was["ref"]))
+        if at is not None:
+            del out[at]
+    return out, link, changed, gone + replaced, unsure
 
 
 def _new_items(ai: AiClient | None, original: dict, numbers: list[int], style: str) -> tuple[dict, list, str]:
@@ -505,111 +827,250 @@ def _new_items(ai: AiClient | None, original: dict, numbers: list[int], style: s
             tools, model)
 
 
-def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, target: dict, style: str) -> dict:
-    """``now``: the pair's facts for both recipes as they are (``carried``)."""
+class Answers:
+    """What the AI made of steps, by their text: it is asked once, also when other changes are answered meanwhile."""
+
+    def __init__(self, ai: AiClient | None, style: str, known: dict | None = None, wait: bool = False):
+        self.ai, self.style, self.known, self.wait, self.used = ai, style, dict(known or {}), wait, {}
+
+    def items(self, original: dict, numbers: list[int]) -> tuple[dict, list, str]:
+        if not numbers:
+            return {}, [], ""
+        steps = [original["recipeInstructions"][n - 1].get("text") or "" for n in numbers]
+        key = hashlib.sha256(json.dumps([steps, self.style]).encode()).hexdigest()[:32]
+        said = self.used.get(key) or self.known.get(key)
+        if said is None:
+            if self.wait and any(easy.plain_step(t)[0].strip() for t in steps):
+                raise Later()
+            try:
+                made, tools, model = _new_items(self.ai, original, numbers, self.style)
+                said = {"made": [[i["text"] for i in made[n]] for n in numbers], "tools": tools, "model": model}
+            except SuggestionRejected:
+                said = {"failed": "The AI's new steps did not pass Companion's checks"}
+            except AiBadReply:
+                said = {"failed": "The AI gave an answer Companion can't use"}
+        self.used[key] = said
+        if "failed" in said:
+            raise CleanupRefused(said["failed"])
+        return ({n: [{"text": t, "from": n, "kind": "action", "title": ""} for t in texts]
+                 for n, texts in zip(numbers, said["made"])}, said["tools"], said["model"])
+
+
+def _touched(before: list[dict], after: list[dict]) -> dict[int, set | None]:
+    """Which steps of ``before`` are not as they were: position -> the values that are others now, None = all of it.
+    (``_m`` in a step of ``after``: the one it was.)"""
+    out: dict[int, set | None] = {}
+    for m, old in enumerate(before):
+        new = [s for s in after if s.get("_m") == m]
+        if any(s["text"] == (old.get("text") or "") for s in new):
+            continue
+        a, b = values(old.get("text") or ""), values(new[0]["text"]) if len(new) == 1 else {}
+        if b and all(len(a[k]) == len(b[k]) for k in KINDS):
+            out[m] = {(k, i) for k in KINDS for i, (x, y) in enumerate(zip(a[k], b[k])) if x.row != y.row} or None
+        else:
+            out[m] = None
+    return out
+
+
+def _put_all(text: str, made: list[tuple[int, int, str]], where: str) -> str:
+    after = _edited(text, made)
+    if wrong := mismatch(text, after):
+        raise CleanupRefused(_no_match(wrong, where).removesuffix(f". {BY_HAND}"))
+    return after
+
+
+def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, target: dict, style: str,
+                 answers: Answers | None = None) -> dict:
+    """``now``: the pair's facts for both recipes as they are (``carried``); the original's may leave out changes that
+    are items of their own, and ``original`` is the recipe without them too. A changed value is put into the copy's own
+    step; only a step it has no clear place in is made again by the AI."""
     if why := _own_mismatch(base["original"], now["original"], "original"):
         raise CleanupRefused(why.removesuffix(f". {BY_HAND}"))
+    answers = answers or Answers(ai, style)
     steps = original.get("recipeInstructions") or []
-    lines, refs, changed_lines, gone_lines = _lines_for_copy(base, original, target, now["original"])
-    found = match_steps(base["original"]["steps"], now["original"]["steps"])
-    changed = [n + 1 for n, s in enumerate(now["original"]["steps"])
-               if n not in found or not _same_facts(base["original"]["steps"][found[n]], s)
-               or _warning_change(base["original"]["steps"][found[n]]["text"], s["text"])]
-    changed = sorted(set(changed) | {n + 1 for n in reshaped(base["original"]["steps"], now["original"]["steps"],
-                                                             found)})
+    old, new = base["original"]["steps"], now["original"]["steps"]
+    lines, link, changed_lines, gone_lines, unsure = _lines_for_copy(base, now, original, target)
+    refs = {**(base.get("refs") or {}), **link}
+    refs = {a: b for a, b in refs.items() if b}
+    found = _found(old, new)
+    split = reshaped(old, new, found)
+    order = bool(split) or len(found) != len(old) or len(found) != len(new) or len(_stayed(found)) != len(found)
+    changed = {n + 1 for n in range(len(new)) if n not in found or n in split}
+    wanted: list[tuple[int, str, Value, Value]] = []
+    for n, k in found.items():
+        if n + 1 in changed or _same_facts(old[k], new[n]) and not _warning_change(old[k]["text"], new[n]["text"]):
+            continue
+        spots = _split(old[k], new[n])
+        if spots is None:
+            changed.add(n + 1)
+            continue
+        a, b = values(old[k]["raw"]), values(new[n]["raw"])
+        wanted += [(n + 1, kind, a[kind][i], b[kind][i]) for kind, i in spots]
     # the same facts, but a step names another of the ingredients that changed ("the butter" -> "the oil")
     have = {w for w in map(_food_of, base["original"]["lines"]) if w}
+    went = {_food_of(x) for x in gone_lines}
     swapped = {w for w in map(_food_of, gone_lines + [line_facts(i) for i in changed_lines]) if w
-               if w not in have or w in {_food_of(x) for x in gone_lines}}
-    changed = sorted(set(changed) | {
-        n + 1 for n, k in found.items()
-        if swapped & set(_food_words(base["original"]["steps"][k]["text"]))
-        != swapped & set(_food_words(now["original"]["steps"][n]["text"]))})
-    if changed and not any(s.get("from") for s in base["copy"]["steps"]):  # it would double the steps
-        raise CleanupRefused("Companion can't tell which steps of the copy belong to which of the original")
-    made, tools, model = _new_items(ai, original, changed, style)
+               if w not in have or w in went}
+    changed |= {n + 1 for n, k in found.items()
+                if swapped & set(_food_words(old[k]["text"])) != swapped & set(_food_words(new[n]["text"]))}
 
-    # which old step of the original each step of the copy stands for now, by the original's numbering today
-    number_now = {k + 1: n + 1 for n, k in found.items()}
-    was = match_steps(base["copy"]["steps"], now["copy"]["steps"])
-    current = target.get("recipeInstructions") or []
-    if changed:  # a step that stays as it is, with nothing in the copy: making others again could lose what it says
-        placed = {number_now.get(base["copy"]["steps"][k].get("from")) for k in was.values()}
+    # the copy's steps, each with the number of the original's step it stands for (0 = Get ready, None = no step's)
+    number_now = {s["uid"]: n + 1 for n, s in enumerate(new)}
+    theirs, current = now["copy"]["steps"], target.get("recipeInstructions") or []
+    numbers = [number_now.get(s["from"], -1) if isinstance(s.get("from"), str) else s.get("from") for s in theirs]
+    before = {s["uid"]: s for s in base["copy"]["steps"]}
+    if (changed or wanted) and not any(isinstance(s.get("from"), str) for s in base["copy"]["steps"]):
+        raise CleanupRefused("Companion can't tell which steps of the copy belong to which of the original")
+
+    old_temp = easy.oven_temperature(base["original"]["steps"])[0]
+    temp, oven_step = easy.oven_temperature(steps)
+    other_oven = checks.numbers(temp) != checks.numbers(old_temp)
+    preheats = [m for m, s in enumerate(theirs) if s["kind"] in _PREHEAT_KINDS]
+    made_in: dict[int, list] = {}
+    for n, kind, a, b in wanted:
+        if n in changed:
+            continue
+        spots = [(m, here) for m, s in enumerate(theirs) if numbers[m] == n and s["kind"] not in _PREHEAT_KINDS
+                 if (here := _place_of(str(a.row[0]), values(s["raw"])[kind], before.get(s["uid"], s)[kind]))]
+        others = [row[0] for m, s in enumerate(theirs) if numbers[m] == n and s["kind"] not in _PREHEAT_KINDS
+                  for row in s["temps"]]
+        if not spots and kind == "temps" and other_oven and any(numbers[m] == n for m in preheats) \
+                and all(x in [row[0] for row in old[found[n - 1]]["temps"]] for x in others):
+            continue  # only the preheat line says it
+        several = sum(str(row[0]) == str(a.row[0]) for m, s in enumerate(theirs)
+                      if numbers[m] == n and s["kind"] not in _PREHEAT_KINDS for row in s[kind]) > 1 \
+            or sum(str(row[0]) == str(a.row[0]) for row in old[found[n - 1]][kind]) > 1
+        put, doubt_about = _put_in(theirs[spots[0][0]]["raw"], spots[0][1], a, b, "copy") if len(spots) == 1 \
+            and not several else (None, "")
+        if put is None:
+            changed.add(n)
+            if not spots:
+                unsure = unsure or f"The copy does not say “{a.said}”, so a step of it would be written anew."
+            continue
+        unsure = unsure or doubt_about
+        made_in.setdefault(n, []).append((spots[0][0], put))
+    entries = []
+    for m, step in enumerate(current):
+        text = step.get("text") or ""
+        put = [x for n, some in made_in.items() if n not in changed for at, made in some if at == m for x in made]
+        if put:
+            text = _put_all(text, put, f"step {m + 1} of the copy")
+        kind = theirs[m]["kind"]
+        number = oven_step or None if numbers[m] == -1 and kind in _PREHEAT_KINDS else numbers[m]
+        entries.append(({**copy.deepcopy(step), "text": text, "_m": m}, number, kind))
+    for n in [n for n in sorted(changed) if n - 1 not in found]:  # the copy may have that new step already
+        m = next((m for m, s in enumerate(theirs) if numbers[m] is None and s["raw"].strip()
+                  and _words(s["raw"]) == _words(new[n - 1]["raw"])), None)
+        if m is not None:
+            changed.remove(n)
+            numbers[m] = n
+            entries[m] = (entries[m][0], n, entries[m][2])
+    remade = sorted(changed)
+    for n in remade:  # someone wanted another value in the copy
+        if n - 1 in found:
+            was = old[found[n - 1]]
+            if any(row[0] not in [x[0] for x in was[kind]] for m, s in enumerate(theirs)
+                   if numbers[m] == n and s["kind"] not in _PREHEAT_KINDS for kind in KINDS for row in s[kind]):
+                unsure = unsure or f"The copy says something else than the original in step {n}, and that would be lost."
+    if any(n - 1 in found and n not in numbers for n in remade):
+        unsure = unsure or "Companion can't tell where this belongs in the copy, so it would be a step more."
+    there = {s["uid"] for s in theirs}
+    if any(s.get("from") == old[found[n - 1]]["uid"] and s["uid"] not in there for n in remade if n - 1 in found
+           for s in base["copy"]["steps"]):
+        unsure = unsure or "A step for this was removed from the copy, and would be put back."
+    if remade or order:  # a step that stays as it is, with nothing in the copy: making others again could lose what it says
         for n, step in enumerate(steps, 1):
             text = easy.plain_step(step.get("text") or "")[0].strip()
-            if text and n not in changed and n not in placed and not easy._is_preheat(text):
+            if text and n not in changed and n not in numbers and not easy._is_preheat(text):
                 raise CleanupRefused("Companion can't tell which steps of the copy belong to which of the original")
-    own_lost = False  # words of a person in a step that goes or is made again
+    made, tools, model = answers.items(original, remade)
+
+    own_lost = any(theirs[m].get("own") and (numbers[m] == -1 or numbers[m] in changed
+                                             and theirs[m]["kind"] not in _PREHEAT_KINDS) for m in range(len(entries)))
     titles: dict[int, str] = {}  # of the groups that are made again
-    head: list[tuple[dict, int, str]] = []
-    groups: dict[int, list] = {}
-    after: dict[int, list] = {}  # lines that are no step of the original: behind the group they stood behind
-    last = 0
-    for k, step in enumerate(current):
-        info = base["copy"]["steps"][was[k]] if k in was else {"from": None, "kind": ""}
-        number, kind = info.get("from"), info.get("kind") or ""
-        entry = (copy.deepcopy(step), number_now.get(number) if number else number, kind)
-        if (number == 0 or kind in _PREHEAT_KINDS) and not last:
+    head: list[tuple[dict, int | None, str]] = []
+    rows: list[tuple[dict, int | None, str]] = []
+    for entry in entries:
+        step, number, kind = entry
+        aside = number in (0, None, -1) or kind in _PREHEAT_KINDS
+        if not rows and (number == 0 or kind in _PREHEAT_KINDS):
             head.append(entry)
-        elif number == 0 or kind in _PREHEAT_KINDS or number is None:
-            after.setdefault(last, []).append(entry)
-        elif number in number_now:
-            last = number_now[number]
-            if last not in changed:
-                groups.setdefault(last, []).append(entry)
-            else:
-                own_lost = own_lost or bool(info.get("own"))
-                if step.get("title"):
-                    titles.setdefault(last, step["title"])
+        elif aside or number not in changed:
+            if number != -1 or kind in _PREHEAT_KINDS:
+                rows.append(entry)
         else:
-            own_lost = own_lost or bool(info.get("own"))
+            if step.get("title"):
+                titles.setdefault(number, step["title"])
+            rows.append(({}, number, "remade"))  # where the new ones go
 
     lang = easy.language(original)
     texts = easy.TEXTS.get(lang)
-    old_temp = easy.oven_temperature(base["original"]["steps"])[0]
-    temp, oven_step = easy.oven_temperature(steps)
-    preheats = [e for e in head + [e for some in after.values() for e in some] if e[2] in _PREHEAT_KINDS]
-    if preheats and checks.numbers(temp) != checks.numbers(old_temp):
+    if preheats and other_oven:
         def move(entry: tuple) -> list:
             if entry[2] not in _PREHEAT_KINDS:
                 return [entry]
             if not temp or not texts:
                 return []
             text = entry[0]["text"]
-            there = [v for v in values(text)["temps"] if v.key == values(old_temp)["temps"][0].key] if old_temp else []
+            key = values(old_temp)["temps"][0].key if old_temp else None
+            there = [v for v in values(text)["temps"] if v.key == key]
             if len(there) == 1:  # with its second size
                 text = text[:there[0].start] + temp + text[(there[0].second or there[0]).end:]
             else:
                 text = texts["preheat"].format(temp)
             return [({**entry[0], "text": text}, oven_step, entry[2])]
-        head = [e for x in head for e in move(x)]
-        after = {key: [e for x in some for e in move(x)] for key, some in after.items()}
+        head, rows = [e for x in head for e in move(x)], [e for x in rows for e in move(x)]
     if preheats:
         made = {n: [i for i in items if not (easy._is_preheat(i["text"])
                                              and checks.numbers(i["text"]) <= checks.numbers(temp))]
                 for n, items in made.items()}
 
+    # what a step of the copy that stays says already is not added
+    stay = [_words(s["text"]) for s, n, kind in head + rows if kind != "remade"]
+    made = {n: [i for i in items if not _words(i["text"]) or _words(i["text"]) not in stay] for n, items in made.items()}
+
     # the new steps, with pictures, links, times and ingredient links as in a new version
-    fresh = [i for n in changed for i in made[n]]
-    for n in changed:  # a step that is only a picture
+    fresh = [i for n in remade for i in made[n]]
+    for n in remade:  # a step that is only a picture
         if not made[n] and easy.plain_step(steps[n - 1].get("text") or "")[1]:
             fresh.append({"text": "", "from": n, "kind": "action", "title": ""})
     ours = [i for i in original.get("recipeIngredient") or [] if i.get("referenceId") in refs]
     linked = {**original, "recipeIngredient": ours,
               "recipeInstructions": [s if n in changed else {"text": ""} for n, s in enumerate(steps, 1)]}
     mirrored = {**target, "recipeIngredient": [{**i, "referenceId": refs[i["referenceId"]]} for i in ours]}
-    built = easy.build_steps(linked, fresh, mirrored)
-    for item, step in zip(fresh, built):
+    groups: dict[int, list] = {}
+    for item, step in zip(fresh, easy.build_steps(linked, fresh, mirrored)):
         step["text"] = step["text"].strip()
         groups.setdefault(item["from"], []).append((step, item["from"], ""))
-    for n in changed:
+    for n in remade:
         title = (steps[n - 1].get("title") or "").strip() or titles.get(n, "")
         if title and groups.get(n):
             groups[n][0][0]["title"] = title
 
-    body = list(after.get(0, []))
-    for n in range(1, len(steps) + 1):
-        body += groups.get(n, []) + after.get(n, [])
+    if order:  # in the original's order; lines that are no step of it stay behind the group they stood behind
+        after: dict[int, list] = {}
+        last = 0
+        for entry in rows:
+            if entry[1] is None or entry[1] == 0 or entry[2] in _PREHEAT_KINDS:
+                after.setdefault(last, []).append(entry)
+                continue
+            last = entry[1]
+            if entry[2] != "remade":
+                groups.setdefault(last, []).append(entry)
+        body = list(after.get(0, []))
+        for n in range(1, len(steps) + 1):
+            body += groups.get(n, []) + after.get(n, [])
+        stood = [n for m, n in enumerate(numbers) if n and n > 0 and theirs[m]["kind"] not in _PREHEAT_KINDS]
+        kept = {n: k for n, k in found.items()}
+        if [kept.get(n - 1, n) for n in stood] != sorted(kept.get(n - 1, n) for n in stood):
+            unsure = unsure or "The copy has its steps in an order of its own."
+    else:  # every other step of the copy stays where it is
+        body = []
+        for entry in rows:
+            body += [entry] if entry[2] != "remade" else groups.pop(entry[1], [])
+        for n in [n for n in remade if groups.get(n)]:  # the copy had nothing for it
+            at = max((k + 1 for k, e in enumerate(body) if e[1] and 0 < e[1] < n), default=0)
+            body[at:at] = groups.pop(n)
     if texts and temp and not old_temp and not preheats:  # the oven is new
         items = [{"text": s["text"], "from": number, "entry": (s, number, kind)} for s, number, kind in body]
         placed = easy.place_preheat(items, temp, oven_step, texts, [s.get("text") or "" for s in steps])
@@ -619,17 +1080,18 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
                 ({"title": "", "summary": "", "text": i["text"], "ingredientReferences": [], "noteReferences": [],
                   "durationSeconds": None}, i["from"], i["kind"]) for i in placed]
 
-    persons = {s.get("raw") for s in base["copy"]["steps"] + now["copy"]["steps"] if s.get("own")}
+    persons = {s["raw"] for s in base["copy"]["steps"] + theirs if s.get("own")}
     ours_to_keep = {id(entry[0]) for entry in head if entry[0].get("text") in persons}
     cook = texts["cook"] if texts and head else ""
-    if cook and not any((s.get("title") or "").strip() == cook for s in steps) \
+    if order and cook and not any((s.get("title") or "").strip() == cook for s in steps) \
             and any(s.get("title") == cook for s, _, _ in body[1:]):
         for step, _, _ in body:
             if step.get("title") == cook:
                 step["title"] = ""
         body[0][0]["title"] = body[0][0].get("title") or cook
-    head = _get_ready(head, lang, gone_lines, changed_lines, lines, tools, [s["text"] for s, _, _ in body], steps,
-                      ours_to_keep, style)
+    if gone_lines or changed_lines or tools:
+        head = _get_ready(head, lang, gone_lines, changed_lines, lines, tools, [s["text"] for s, _, _ in body], steps,
+                          ours_to_keep, style)
     result = head + body
     have = {i.get("referenceId") for i in lines}
     for step, _, _ in result:
@@ -638,14 +1100,27 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     for step, _, _ in result:
         if (wrong := mismatch("", step["text"])) and wrong not in had:
             raise CleanupRefused(_no_match(wrong, "a new step of the copy").removesuffix(f". {BY_HAND}"))
+    came: list[int | None] = []
+    for step, _, _ in result:  # a line cut in two is the first of them
+        came.append(step["_m"] if step.get("_m") not in (None, *came) else None)
+    uids = {n: uid for uid, n in number_now.items()}
+    plan = {"origin": [[uids.get(n, n), k] for _, n, k in result], "came": came, "link": link, "model": model,
+            "ownLost": own_lost, "unsure": unsure, "order": order,
+            "touched": {"steps": _touched(current, [s for s, _, _ in result]),
+                        "lines": _other_lines(target.get("recipeIngredient") or [], lines)}}
+    out = [{k: v for k, v in s.items() if k != "_m"} for s, _, _ in result]
     changes = {}
     if [easy._line_key(i) for i in lines] != [easy._line_key(i) for i in target.get("recipeIngredient") or []]:
         changes["recipeIngredient"] = lines
-    if [(s.get("title") or "", s["text"]) for s, _, _ in result] != [(s.get("title") or "", s.get("text") or "")
-                                                                   for s in current] or changes:
-        changes["recipeInstructions"] = [s for s, _, _ in result]
-    return {**({"changes": changes} if changes else {"nothing": True}), "origin": [[n, k] for _, n, k in result],
-            "refs": refs, "model": model, "ownLost": own_lost}
+    if [(s.get("title") or "", s["text"]) for s in out] != [(s.get("title") or "", s.get("text") or "")
+                                                            for s in current] or changes:
+        changes["recipeInstructions"] = out
+    return {**plan, **({"changes": changes} if changes else {"nothing": True})}
+
+
+def _other_lines(before: list[dict], after: list[dict]) -> list[str]:
+    now = {i.get("referenceId"): easy._line_key(i) for i in after}
+    return [i.get("referenceId") for i in before if now.get(i.get("referenceId")) != easy._line_key(i)]
 
 
 def _food_of(line: dict) -> str:
@@ -737,10 +1212,10 @@ def _wrong_lines(before: list[dict], after: list[dict]) -> str:
 
 def _own_mismatch(old: dict, new: dict, side: str) -> str:
     """Why an edit can't be handed on: only one of two sizes was changed, "3 pounds (905 g)"."""
-    for n, k in match_steps(old["steps"], new["steps"]).items():
+    for n, k in _found(old["steps"], new["steps"]).items():
         was, step = old["steps"][k], new["steps"][n]
         if not _same_facts(was, step) and (wrong := mismatch(was["text"], step["text"])):
-            return _no_match(wrong, f"step {n + 1} of the {side}")
+            return _no_match(wrong, f"step {step.get('at', n) + 1} of the {side}")
     found = match_lines(old["lines"], new["lines"])
     for n, line in enumerate(new["lines"]):
         was = old["lines"][found[n]] if n in found else None
@@ -757,20 +1232,26 @@ def _changed_places(before: list, after: list) -> bool:
     return any(a != b and (b in before or a in after) for a, b in zip(before, after))
 
 
-def _place_of(value: str, rows: list[Value], base_rows: list[list]) -> Value | None:
-    """Where the original says the value. When the original was edited too, what stands in its place now."""
-    keys, was = [str(v.row[0]) for v in rows], [str(row[0]) for row in base_rows]
+def _place_of(value: str, rows: list[Value], base_rows: list[list] | None) -> Value | None:
+    """Where the step says the value. When it was edited too, what stands in its place now. ``base_rows``: what the step
+    said before; a value that was not there is another one with the same number."""
+    keys, was = [str(v.row[0]) for v in rows], [str(row[0]) for row in base_rows or []]
+    if base_rows is not None and value not in was:
+        return None
     if keys != was and was.count(value) == 1 and len(keys) == len(was):
         return None if _changed_places(was, keys) else rows[was.index(value)]
     return rows[keys.index(value)] if keys.count(value) == 1 else None
 
 
-def _put_in(text: str, here: Value, a: Value, b: Value) -> tuple[list[tuple[int, int, str]] | None, str]:
-    """(what to replace in ``text``, a doubt) so that ``here`` says what became of ``a`` in the copy, ``b``. Both sizes
+def _put_in(text: str, here: Value, a: Value, b: Value,
+            there: str = "original") -> tuple[list[tuple[int, int, str]] | None, str]:
+    """(what to replace in ``text``, a doubt) so that ``here`` says what became of ``a`` in the other one, ``b``. Both sizes
     change together; one that only the original has is taken away, since it would be the old one. None: not certain."""
-    out, unsure = [], ""
+    out, unsure, other = [], "", "copy" if there == "original" else "original"
     if here.key != b.key:
         said = b.said[:b.end - b.start]
+        if there == "copy" and b.second and not here.second:  # an amount goes over with both of its sizes
+            said = b.said
         if said.endswith(".") and text[here.end:here.end + 1] == ".":
             said = said[:-1]
         out.append((here.start, here.end, said))
@@ -778,7 +1259,7 @@ def _put_in(text: str, here: Value, a: Value, b: Value) -> tuple[list[tuple[int,
     if not ours or (theirs and theirs.key == ours.key) or (not theirs and (here.key == b.key or ours.each)):
         return out, ""
     if here.key == a.key and (a.second is None or a.second.key != ours.key):
-        unsure = f"The original gave another second size than the copy: “{here.said}”."
+        unsure = f"The {there} gave another second size than the {other}: “{here.said}”."
     if theirs and len(theirs.spans) == len(ours.spans):
         for (start, end), (x, y) in zip(ours.spans, theirs.spans):
             out.append((start, end, theirs.text[x - theirs.start:y - theirs.start]))
@@ -786,70 +1267,68 @@ def _put_in(text: str, here: Value, a: Value, b: Value) -> tuple[list[tuple[int,
         return None, ""
     else:
         out.append((ours.start, ours.end, theirs.text if theirs else ""))
-        unsure = unsure if theirs else f"The second size in “{here.said}” would go, since the copy gives no new one."
+        unsure = unsure if theirs else f"The second size in “{here.said}” would go, since the {other} gives no new one."
     return out, unsure
 
 
 def plan_to_original(base: dict, now: dict, original: dict, copy_recipe: dict) -> dict:
-    """``{"changes": ...}``, or ``{"manual": why}`` when it is not certain what to change."""
+    """``{"changes": ...}``, or ``{"manual": why}`` when it is not certain what to change. ``now``: as ``carried``;
+    the copy's may leave out changes that are items of their own."""
     old, new = base["copy"]["steps"], now["copy"]["steps"]
-    found = match_steps(old, new)
+    found = _found(old, new)
     if len(found) != len(old) or len(found) != len(new) or len(_stayed(found)) != len(found):
         return {"manual": f"Steps were added, removed or moved in the copy. {BY_HAND}"}
 
     if why := _own_mismatch(base["copy"], now["copy"], "copy"):
         return {"manual": why}
 
+    ours, theirs = base["original"]["steps"], now["original"]["steps"]
+    place = {ours[k]["uid"]: n for k, n in _moved_to(ours, theirs).items()}
+    base_of = {n: ours[k] for n, k in _found(ours, theirs).items()}
     steps = copy.deepcopy(original.get("recipeInstructions") or [])
     wanted: dict[tuple, tuple[Value, Value]] = {}  # (step of the original, kind, value) -> in the copy: was, is now
     unsure = ""
     for n, k in found.items():
         was, step = old[k], new[n]
+        said = step.get("at", n) + 1
         if _warning_change(was["text"], step["text"]):  # words can't be carried over by code
-            return {"manual": f"A warning changed in step {n + 1} of the copy. {BY_HAND}"}
+            return {"manual": f"A warning changed in step {said} of the copy. {BY_HAND}"}
         if _same_facts(was, step):
             continue
         before, after = values(was["text"]), values(step["text"])
         for kind in KINDS:
             if same(was[kind], step[kind]):
                 continue
-            number = step.get("from")  # already in the original's numbering of today
-            if not number or len(before[kind]) != len(after[kind]):
-                return {"manual": f"It is not clear where step {n + 1} of the copy belongs in the original. {BY_HAND}"}
+            number = place.get(step.get("from")) if isinstance(step.get("from"), str) else None
+            if number is None or len(before[kind]) != len(after[kind]):
+                return {"manual": f"It is not clear where step {said} of the copy belongs in the original. {BY_HAND}"}
             if _changed_places([v.key for v in before[kind]], [v.key for v in after[kind]]):
-                return {"manual": f"Values changed places in step {n + 1} of the copy. {BY_HAND}"}
+                return {"manual": f"Values changed places in step {said} of the copy. {BY_HAND}"}
             for a, b in zip(before[kind], after[kind]):
                 if not differ(a, b):
                     continue
-                if any(m != n and s.get("from") == number and a.row[0] in [v[0] for v in s[kind]]
-                       for m, s in enumerate(new)):
-                    unsure = f"Another step of the copy still says the old value of step {number}."
-                if differ(wanted.setdefault((number - 1, kind, str(a.row[0])), (a, b))[1], b):
-                    return {"manual": f"The copy says two different things about step {number}. {BY_HAND}"}
-    edits: dict[int, list[tuple[int, int, str]]] = {}
-    origin_of = match_steps(base["original"]["steps"], now["original"]["steps"])
+                if any(s.get("from") == step["from"] and a.row[0] in [v[0] for v in s[kind]] for s in new):
+                    unsure = f"Another step of the copy still says the old value of step {number + 1}."
+                if differ(wanted.setdefault((number, kind, str(a.row[0])), (a, b))[1], b):
+                    return {"manual": f"The copy says two different things about step {number + 1}. {BY_HAND}"}
+    made_in: dict[int, list[tuple[int, int, str]]] = {}
     for (n, kind, value), (a, b) in wanted.items():
-        text = steps[n].get("text") or ""
-        here = _place_of(value, values(text)[kind],
-                         base["original"]["steps"][origin_of[n]][kind] if n in origin_of else [])
+        here = _place_of(value, values(steps[n].get("text") or "")[kind], base_of[n][kind] if n in base_of else None)
         if not here:
             return {"manual": f"Step {n + 1} of the original does not say the old value exactly once. {BY_HAND}"}
-        made, doubt_about = _put_in(text, here, a, b)
+        made, doubt_about = _put_in(steps[n]["text"], here, a, b)
         if made is None:
             return {"manual": f"Companion can't tell what to do with “{here.said}” in step {n + 1} of the original. "
                               f"{BY_HAND}"}
         unsure = unsure or doubt_about
-        edits.setdefault(n, []).extend(made)
-    for n, made in edits.items():
-        text = was_text = steps[n]["text"]
-        for start, end, said in sorted(made, reverse=True):
-            text = text[:start] + said + text[end:]
-        if wrong := mismatch(was_text, text):
-            return {"manual": _no_match(wrong, f"step {n + 1} of the original")}
-        steps[n]["text"] = text
-    spots = [n for n, made in edits.items() if made]
+        made_in.setdefault(n, []).extend(made)
+    try:
+        for n, made in made_in.items():
+            steps[n]["text"] = _put_all(steps[n]["text"], made, f"step {n + 1} of the original")
+    except CleanupRefused as exc:
+        return {"manual": f"{exc}. {BY_HAND}"}
 
-    lines, refs = _lines_for_original(base, now["copy"], original, copy_recipe)
+    lines, link, doubt_about = _lines_for_original(base, now["copy"], original, copy_recipe)
     if lines is None:
         return {"manual": f"A changed ingredient of the copy has no partner in the original. {BY_HAND}"}
     if wrong := _wrong_lines(original.get("recipeIngredient") or [], lines):
@@ -861,57 +1340,73 @@ def plan_to_original(base: dict, now: dict, original: dict, copy_recipe: dict) -
         for step in steps:
             step["ingredientReferences"] = [r for r in step.get("ingredientReferences") or []
                                             if r.get("referenceId") in have]
-    if spots or changes:
+    if any(made_in.values()) or changes:
         changes["recipeInstructions"] = steps
-    origin = [[s.get("from"), s.get("kind") or ""] for s in new]
-    return {**({"changes": changes} if changes else {"nothing": True}), "origin": origin, "refs": refs,
-            "unsure": unsure}
+    marked = [{**s, "_m": m} for m, s in enumerate(steps)]
+    return {**({"changes": changes} if changes else {"nothing": True}), "came": list(range(len(steps))), "link": link,
+            "touched": {"steps": _touched(original.get("recipeInstructions") or [], marked),
+                        "lines": _other_lines(original.get("recipeIngredient") or [], lines)},
+            "unsure": unsure or doubt_about}
 
 
-def _lines_for_original(base: dict, copy_snap: dict, original: dict, copy_recipe: dict) -> tuple[list | None, dict]:
+def _lines_for_original(base: dict, copy_snap: dict, original: dict, copy_recipe: dict) -> tuple[list | None, dict, str]:
     old, new = base["copy"]["lines"], copy_snap["lines"]
-    back = {b: a for a, b in (base.get("refs") or {}).items()}
-    refs = dict(base.get("refs") or {})
+    refs = base.get("refs") or {}
+    back = {b: a for a, b in refs.items()}
+    link: dict[str, str | None] = {}
+    unsure = ""
     found = match_lines(old, new)
-    theirs = [i for i in copy_recipe.get("recipeIngredient") or [] if line_facts(i)["raw"]]
     lines = copy.deepcopy(original.get("recipeIngredient") or [])
     where = {i.get("referenceId"): n for n, i in enumerate(lines)}
     drop, add = set(), []
-    for n, line in enumerate(theirs):
+    for n, facts in enumerate(new):
+        line = _full(copy_recipe, facts)
         if n not in found:
-            made = {**copy.deepcopy(line), "referenceId": str(uuid.uuid4())}
-            add.append(made)
-            refs[made["referenceId"]] = line.get("referenceId")
-        elif not _same_line(old[found[n]], new[n]):
-            ref = back.get(old[found[n]]["ref"])
+            own = next((i for i in lines if i.get("referenceId") not in refs and facts["food"]
+                        and line_facts(i)["food"] == facts["food"]), None)
+            if own is None:
+                made = {**copy.deepcopy(line), "referenceId": str(uuid.uuid4())}
+                add.append(made)
+                link[made["referenceId"]] = line.get("referenceId")
+                continue
+            link[own["referenceId"]] = line.get("referenceId")
+            if not _same_line(line_facts(own), facts):
+                unsure = f"The original has a line of its own for {facts['name'] or facts['raw']}."
+                lines[where[own["referenceId"]]] = {**copy.deepcopy(line), "referenceId": own["referenceId"],
+                                                    "title": own.get("title")}
+            continue
+        was = old[found[n]]
+        if was["ref"] != facts["ref"] and was["ref"] in back:
+            link[back[was["ref"]]] = facts["ref"]
+        if not _same_line(was, facts):
+            ref = back.get(was["ref"])
             if ref not in where:
-                return None, refs
+                return None, link, ""
             ours = lines[where[ref]]
-            if line.get("food") and ours.get("food") and old[found[n]]["food"] == new[n]["food"]:
+            if _same_line(line_facts(ours), facts):
+                continue  # it says so already
+            if line.get("food") and ours.get("food") and was["food"] == facts["food"]:
                 # the amount and unit; their own note stays unless the copy's was changed
                 lines[where[ref]] = {**ours, "quantity": line.get("quantity"), "unit": copy.deepcopy(line.get("unit")),
-                                     **({"note": line.get("note")} if old[found[n]].get("note") != new[n]["note"]
-                                        else {}), "display": ""}
+                                     **({"note": line.get("note")} if was.get("note") != facts["note"] else {}),
+                                     "display": ""}
             else:
                 lines[where[ref]] = {**copy.deepcopy(line), "referenceId": ref, "title": ours.get("title")}
     for k, line in enumerate(old):
         if k not in found.values():
             ref = back.get(line["ref"])
-            if ref not in where:
-                return None, refs
-            drop.add(ref)
-            refs.pop(ref, None)
-    return [i for i in lines if i.get("referenceId") not in drop] + add, refs
+            if ref is None:
+                return None, link, ""
+            drop.add(ref)  # (it may be gone there too)
+            link[ref] = None
+    return [i for i in lines if i.get("referenceId") not in drop] + add, link, unsure
 
 
 # --- is it certain? ---------------------------------------------------------------------------------
 
 
-def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: dict) -> str:
-    """Why Companion is not sure what goes over, for auto to ask. "" when it is certain."""
-    side = SOURCE[way]
-    old, new = base[side], now[side]
-    found = match_steps(old["steps"], new["steps"])
+def _doubt_steps(old: dict, new: dict) -> str:
+    found = _found(old["steps"], new["steps"])
     if old["steps"] and not new["steps"]:
         return "All the steps are gone."
     if reshaped(old["steps"], new["steps"], found):
@@ -921,6 +1416,20 @@ def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: d
     if len(found) < len(old["steps"]) and any(old["steps"][k]["raw"] != new["steps"][n]["raw"]
                                               for n, k in found.items()):
         return "A step was removed and another one changed."
+    return ""
+
+
+def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: dict, whole: dict | None = None) -> str:
+    """Why Companion is not sure what goes over, for auto to ask. "" when it is certain. ``now`` may leave out changes
+    that are items of their own; ``whole`` is the edited side with all of them."""
+    side = SOURCE[way]
+    old, new = base[side], now[side]
+    whole = whole or new
+    found = _found(old["steps"], new["steps"])
+    if any(old["steps"][k]["raw"] != new["steps"][n]["raw"] for n, k in found.items()) \
+            or len(found) != len(old["steps"]) or len(found) != len(new["steps"]):
+        if why := _doubt_steps(old, new) or _doubt_steps(old, whole):
+            return why
     if any(_alike(old["steps"][k], new["steps"][n]) < CLEAR and not _same_facts(old["steps"][k], new["steps"][n])
            for n, k in found.items()):
         return "A step reads very differently now, so it may not be the same step."
@@ -940,7 +1449,7 @@ def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: d
         one = line or was
         food, name = _food_of(one), one["name"] or one["raw"]
         food_now = food if line else ""
-        for side_lines in (old["lines"], new["lines"]):
+        for side_lines in (old["lines"], new["lines"], whole["lines"]):
             if one["food"] and sum(x["food"] == one["food"] for x in side_lines) > 1:
                 return f"There is more than one line of {name}, so Companion is not sure which one changed."
         if line and (line["unit"] not in ("", *UNIT_WORDS) or (was and bool(was["unit"]) != bool(line["unit"]))):
@@ -954,10 +1463,11 @@ def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: d
                 *(v.second.key.split("|") for v in values(_line_text(was))["amounts"] if v.second and not v.second.each))
             if any(food in _food_words(text) and said & amounts_said(text) for text in steps):
                 return f"A step still says the old amount of {name}."
-    if way != TO_COPY:
+    if plan.get("unsure") or way != TO_COPY:
         return plan.get("unsure") or ""
-    if plan.get("ownLost") or (now["copy"].get("lost") and "recipeInstructions" in (plan.get("changes") or {})):
-        return "You changed the words of a step of the copy that would be made again."
+    if plan.get("ownLost") or (now["copy"].get("lost") and "recipeInstructions" in (plan.get("changes") or {})
+                               and any(where is None for where in plan["touched"]["steps"].values())):
+        return "A step of the copy with your own words in it would be written anew, and your words would be lost."
     theirs = {x["ref"]: x for x in base["copy"]["lines"]}
     ours = {x["ref"]: x for x in base["original"]["lines"]}
     for was, line in pairs + removed:
@@ -965,6 +1475,162 @@ def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: d
         if there and was["ref"] in ours and not (there["raw"] == was["raw"] or _same_line(was, there)):
             return f"The copy's line for {was['name'] or was['raw']} was different already."
     return ""
+
+
+# --- which edits are one change -------------------------------------------------------------------
+
+
+def _amounts_of(line: dict) -> set[str]:
+    return {v.key for v in values(_line_text(line))["amounts"][:1]}
+
+
+def _step_foods(base: dict, now: dict, e: dict) -> set[str]:
+    """The foods that only the step before or only the step after names."""
+    old, new = base[e["side"]]["steps"], now[e["side"]]["steps"]
+    if e["what"] == STEP:
+        return set(_food_words(old[e["k"]]["text"])) ^ set(_food_words(new[e["n"]]["text"]))
+    before = {w for k in e["gone"] for w in _food_words(old[k]["text"])}
+    return before ^ {w for n in e["loose"] for w in _food_words(new[n]["text"])}
+
+
+def _together(base: dict, now: dict, a: dict, b: dict) -> bool:
+    """Two edits that are clearly one change, or the same thing changed in both recipes."""
+    if a["side"] == b["side"]:
+        side = a["side"]
+        old, new = base[side], now[side]
+        if a["what"] == b["what"] == VALUE:
+            if a["kind"] != b["kind"] or a["a"][0] != b["a"][0]:
+                return False
+            steps = [new["steps"][e["n"]].get("from") for e in (a, b)]
+            return a["kind"] == "temps" and a["b"][0] == b["b"][0] or isinstance(steps[0], str) and steps[0] == steps[1]
+        line, step = (a, b) if b["what"] in (VALUE, STEP, ORDER) else (b, a)
+        if line["what"] not in (LINE, NEW_LINE, GONE_LINE) or step["what"] not in (VALUE, STEP, ORDER):
+            return False
+        was = old["lines"][line["k"]] if "k" in line else None
+        is_now = new["lines"][line["n"]] if "n" in line else None
+        food = _food_of(is_now or was)
+        if step["what"] == VALUE:
+            return bool(step["kind"] == "amounts" and was and is_now and step["a"][0] in _amounts_of(was)
+                        and step["b"][0] in _amounts_of(is_now)
+                        and food and food in _food_words(new["steps"][step["n"]]["text"]))
+        foods = _step_foods(base, now, step)
+        if was and is_now and _food_of(was) == food:  # another amount
+            return bool(step["what"] == STEP and food and food in _food_words(new["steps"][step["n"]]["text"])
+                        and _amounts_of(was) & {r[0] for r in old["steps"][step["k"]]["amounts"]}
+                        and _amounts_of(is_now) & {r[0] for r in new["steps"][step["n"]]["amounts"]})
+        return any(x and _food_of(x) in foods for x in (was, is_now))
+    if a["side"] == "copy":
+        a, b = b, a
+    refs = base.get("refs") or {}
+    if a["what"] == b["what"] == ORDER:  # steps the copy only has more or less stay as they are
+        return not b["plain"]
+    if a["what"] == b["what"] == NEW_LINE:
+        lines = [now[e["side"]]["lines"][e["n"]]["food"] for e in (a, b)]
+        return bool(lines[0]) and lines[0] == lines[1]
+    if a.get("was") and b.get("was"):
+        return refs.get(a["was"]) == b["was"]
+    line, step = (a, b) if b["what"] == VALUE else (b, a)
+    if line["what"] == LINE and step["what"] == VALUE and step["kind"] == "amounts":
+        was = base[line["side"]]["lines"][line["k"]]
+        return step["a"][0] in _amounts_of(was) and _food_of(was) in _food_words(
+            now[step["side"]]["steps"][step["n"]]["text"])
+    return False
+
+
+def _hit(plan: dict, e: dict) -> bool:
+    """The plan writes where the other recipe has the edit ``e`` of its own."""
+    steps = plan["touched"]["steps"]
+    if e["what"] == VALUE:
+        return e["n"] in steps and (steps[e["n"]] is None or (e["kind"], e["i"]) in steps[e["n"]])
+    if e["what"] == STEP:
+        return e["n"] in steps
+    if e["what"] == ORDER:
+        return any(n in steps for n in e["loose"]) or bool(plan.get("order") and not e["plain"])
+    return e.get("ref") in plan["touched"]["lines"]
+
+
+def _offers(base: dict, now: dict, recipes: dict, answers: Answers) -> list[dict]:
+    """Every change with its plan for each way. One that needs the AI while it can't be asked has ``later``."""
+    every = {side: edits(base[side], now[side], side) for side in ("original", "copy")}
+    known = {e["key"]: e for side in every for e in every[side]}
+    groups = [{key} for key in known]
+
+    def join(some: Callable[[set, set], bool]) -> bool:
+        for n, a in enumerate(groups):
+            for b in groups[n + 1:]:
+                if some(a, b):
+                    a |= b
+                    groups.remove(b)
+                    return True
+        return False
+
+    while join(lambda a, b: any(_together(base, now, known[x], known[y]) for x in a for y in b)):
+        pass
+    planned: dict[frozenset, dict] = {}
+    while True:
+        for keys in map(frozenset, groups):
+            if keys not in planned:
+                planned[keys] = _plans(base, now, recipes, every, keys, answers)
+
+        def hits(a: set, b: set) -> bool:
+            return any(_hit(plan, known[key]) for x, y in ((a, b), (b, a))
+                       for way, plan in planned[frozenset(x)]["ways"].items() if "touched" in plan
+                       for key in y if known[key]["side"] == TARGET[way])
+        if not join(hits):
+            return [planned[frozenset(keys)] for keys in groups]
+
+
+def _plans(base: dict, now: dict, recipes: dict, every: dict, keys: frozenset, answers: Answers) -> dict:
+    mine = [e for side in every.values() for e in side if e["key"] in keys]
+    out = {"keys": sorted(keys), "ways": {}, "changes": {}, "says": [[e["key"], e["says"]] for e in mine]}
+    for side in ("original", "copy"):
+        said = [line for e in mine if e["side"] == side for line in e["lines"]]
+        if not said:
+            continue
+        out["changes"][side] = said
+        way = TO_COPY if side == "original" else TO_ORIGINAL
+        alone = revert(now[side], base[side], [e for e in every[side] if e["key"] not in keys])
+        if alone is None:
+            out["ways"][way] = {"manual": f"Companion can't tell this change apart from another one. {BY_HAND}"}
+            continue
+        source, target = recipe_of(recipes[side], alone), recipes[TARGET[way]]
+        then = {**now, side: {**alone, "lines": [{**x, "at": n} for n, x in enumerate(alone["lines"])]}}
+        try:
+            if way == TO_COPY:
+                plan = plan_to_copy(answers.ai, base, then, source, target, answers.style, answers)
+            else:
+                plan = plan_to_original(base, then, target, source)
+        except (Later, AiUnavailable) as exc:
+            out.update(later=True, trouble=exc if isinstance(exc, AiUnavailable) else None)
+            continue
+        except CleanupRefused as exc:
+            plan = {"manual": f"{exc}. {BY_HAND}"}
+        if "changes" in plan:
+            plan["unsure"] = doubt(base, then, way, plan, source, target, now[side])
+            plan.update(old=_shown(target), new=_shown({**target, **plan["changes"]}))
+        out["ways"][way] = plan
+    return out
+
+
+def _other(old: list, new: list) -> list[tuple[list, list]]:
+    """The parts of two lists that are not the same."""
+    found = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    return [(old[a:b], new[c:d]) for what, a, b, c, d in found if what != "equal"]
+
+
+def _sign(offer: dict) -> str:
+    """Stands for what a person says yes to: what changed, and which words would be others in the other recipe. The
+    rest of a step is not in it, so another change that is answered leaves this one as it is."""
+    ways = {}
+    for way, plan in offer["ways"].items():
+        if "changes" not in plan:
+            ways[way] = plan.get("manual")
+            continue
+        old, new = ([(s["title"], s["text"]) for s in plan[k]["steps"]] for k in ("old", "new"))
+        ways[way] = [_other(plan["old"]["lines"], plan["new"]["lines"]), [
+            [_other([a[0], *a[1].split()], [b[0], *b[1].split()]) for a, b in zip(was, now)] if len(was) == len(now)
+            else [was, now] for was, now in _other(old, new)]]
+    return hashlib.sha256(json.dumps([offer["says"], ways], sort_keys=True).encode()).hexdigest()[:32]
 
 
 # --- looking --------------------------------------------------------------------------------------
@@ -976,161 +1642,288 @@ def _shown(recipe: dict) -> dict:
                       for s in recipe.get("recipeInstructions") or []]}
 
 
+class Seen(list):
+    """The items that wait, each with ``fresh``: nobody was told about it. ``trouble``: the AI did not answer."""
+    trouble: AiUnavailable | None = None
+
+
 def look(store: easy.EasyStore, queue: SyncStore, original: dict, copy_recipe: dict, *, ai: AiClient | None,
-         style: str, wait: bool = False, again: bool = False, now: Callable[[], datetime] = utc_now) -> dict | None:
-    """Compare a pair; returns what waits about it now, or None. ``wait``: the AI can't be asked right now (raises
-    Later when it is needed). ``again``: make the suggestion anew. The item's ``fresh`` says that the change is one
-    that nobody was told about."""
+         style: str, wait: bool = False, again: bool = False, tell: bool = True,
+         now: Callable[[], datetime] = utc_now) -> Seen:
+    """Compare a pair; returns what waits about it now. ``wait``: the AI can't be asked right now; a change that needs
+    it is looked at later, the others are not held up. ``again``: ask the AI anew. ``tell``: the caller tells people
+    about what is fresh."""
     rid = original["id"]
-    pair = store.pair(rid)
-    base = pair.get("sync")
+    recipes = {"original": original, "copy": copy_recipe}
     checked = [original["updatedAt"], copy_recipe["updatedAt"]]
-    if not base:  # a pair from before this: from here on
-        pair.update(sync=first_baseline(original, copy_recipe, []), checked=checked)
-        store.set_pair(rid, pair)
-        return None
+    pair = store.pair(rid)
+    if not pair:
+        return Seen()
+    if not pair.get("sync"):  # a pair from before this: from here on
+        with _lock(store.data_dir):
+            store.set_pair(rid, {**pair, "sync": first_baseline(original, copy_recipe, []), "checked": checked})
+        return Seen()
+    base = _upgraded(pair["sync"])
+    basis = {side: easy.basis(r) for side, r in recipes.items()}
+    data = queue.load(rid)
+    if data and data["basis"] == basis and not again and not data.get("open"):
+        with _lock(store.data_dir):  # nothing that counts was saved since: only what could not be written last time
+            if store.pair(rid) != pair or queue.load(rid) != data:
+                return Seen()
+            fresh = {x["no"] for x in data["items"] if x.get("retry") or x["told"] != x["sign"]}
+            if tell or not fresh:
+                data["items"] = [{**x, "retry": False, "told": x["sign"]} for x in data["items"]]
+                queue.save(data)
+                store.set_pair(rid, {**pair, "sync": base, "checked": checked})
+        return Seen({**x, "fresh": x["no"] in fresh} for x in queue.of(rid))
+
     both = carried(base, snap(original), snap(copy_recipe))
-    changed = {side: differences(base[side], both[side]) for side in ("original", "copy")}
-    changed = {side: found for side, found in changed.items() if found}
-    if not changed:
-        pair.update(sync=both, checked=checked)
+    answers = Answers(ai, style, None if again else (data or {}).get("made"), wait)
+    offers, same_now = _offers(base, both, recipes, answers), set()
+    while settled := [o for o in offers if not o.get("later") and all("nothing" in p for p in o["ways"].values())]:
+        keys = {k for o in settled for k in o["keys"]}  # the other one says it already
+        sync = _settled(base, both, keys, {a: b for o in settled for p in o["ways"].values() for a, b in p["link"].items()})
+        if not sync:
+            offers = [o for o in offers if o not in settled]
+            break
+        base, same_now = sync, same_now | keys
+        both = carried(base, snap(original), snap(copy_recipe))
+        offers = _offers(base, both, recipes, answers)
+    trouble = next((o["trouble"] for o in offers if o.get("trouble")), None)
+    if again and trouble:  # what waits already stays
+        raise trouble
+    with _lock(store.data_dir):
+        there = store.pair(rid)
+        if there != pair:  # someone answered while this was worked out: the next look starts from that
+            return Seen()
+        pair = {**pair, "sync": base, **(_left(pair, drop=same_now) if same_now else {})}
+        if not offers:
+            sync = _saved(base, both, dict(base.get("refs") or {}))
+            store.set_pair(rid, {**pair, "sync": sync, "checked": checked})
+            queue.remove(rid)
+            return Seen()
+        items, number, waits = _numbered(offers, data, pair, now), pair.get("syncNo") or 0, False
+        fresh = {x["no"] for x in items if x["told"] != x["sign"] or x["retry"]}
+        waits = any(o.get("later") for o in offers) or bool(fresh and not tell)
+        if tell:
+            items = [{**x, "told": x["sign"], "retry": False} for x in items]
+        number = max([number, *(x["no"] for x in items)])
+        queue.save({"recipeId": rid, "slug": original["slug"], "name": original.get("name") or original["slug"],
+                    "copyId": copy_recipe["id"], "copySlug": copy_recipe["slug"],
+                    "copyName": copy_recipe.get("name") or copy_recipe["slug"], "basis": basis, "snaps": both,
+                    "style": style, "checked": checked, "mixed": bool(base.get("mixed")),
+                    "made": answers.used, "items": items, "open": waits})
+        pair = {**pair, "syncNo": number, "checked": checked}
+        if waits:
+            pair.pop("checked")
         store.set_pair(rid, pair)
-        queue.remove(rid)
-        return None
-    basis = {"original": easy.basis(original), "copy": easy.basis(copy_recipe)}
-    old = queue.get(rid)
-    if old and old["basis"] == basis and not again:
-        pair["checked"] = checked
-        store.set_pair(rid, pair)
-        retry = old.pop("retry", False)  # it could not be written last time
-        if retry:
-            queue.save(old)
-        return {**old, "fresh": retry}
+    seen = Seen({**x, "fresh": x["no"] in fresh} for x in queue.of(rid))
+    seen.trouble = trouble
+    for x in seen:
+        if x["fresh"]:
+            log.info("%r or its Easy to follow copy was changed: %s", x["name"], changes_text(x))
+    return seen
 
-    ways = {}
-    for side in changed:
-        way = TO_COPY if side == "original" else TO_ORIGINAL
-        if way == TO_ORIGINAL:
-            ways[way] = plan_to_original(base, both, original, copy_recipe)
+
+def _numbered(offers: list[dict], data: dict | None, pair: dict, now: Callable[[], datetime]) -> list[dict]:
+    """The offers as items. A change that was offered before keeps its number, also when it is another value now."""
+    old = list((data or {}).get("items", ()))
+    number = max([pair.get("syncNo") or 0, *(x["no"] for x in old)])
+    items = []
+    for offer in offers:
+        if offer.get("later"):
             continue
-        try:
-            if wait and any(x.startswith(("New", "Step")) for x in changed[side]):
-                raise Later()
-            ways[way] = plan_to_copy(ai, base, both, original, copy_recipe, style)
-        except SuggestionRejected:
-            ways[way] = {"manual": f"The AI's new steps did not pass Companion's checks. {BY_HAND}"}
-        except AiBadReply:
-            ways[way] = {"manual": f"The AI gave an answer Companion can't use. {BY_HAND}"}
-        except CleanupRefused as exc:
-            ways[way] = {"manual": f"{exc}. {BY_HAND}"}
-    if all("nothing" in plan for plan in ways.values()):  # the other one says it already
-        pair.update(sync=both, checked=checked, differs=False)
-        store.set_pair(rid, pair)
-        queue.remove(rid)
-        return None
-    targets = {"copy": copy_recipe, "original": original}
-    for way, plan in ways.items():
-        if "changes" in plan:
-            plan["unsure"] = doubt(base, both, way, plan, original, targets[TARGET[way]])
-            after = {**targets[TARGET[way]], **plan["changes"]}
-            plan.update(old=_shown(targets[TARGET[way]]), new=_shown(after))
-    item = {"recipeId": rid, "slug": original["slug"], "name": original.get("name") or original["slug"],
-            "copyId": copy_recipe["id"], "copySlug": copy_recipe["slug"],
-            "copyName": copy_recipe.get("name") or copy_recipe["slug"],
-            "createdAt": (old or {}).get("createdAt") or now().isoformat(), "changes": changed, "ways": ways,
-            "basis": basis, "snaps": both, "checked": checked, "mixed": bool(base.get("mixed")),
-            "why": (old or {}).get("why") or "",
-            "model": next((p["model"] for p in ways.values() if p.get("model")), "")}
-    queue.save(item)
-    pair["checked"] = checked
-    store.set_pair(rid, pair)
-    log.info("%r or its Easy to follow copy was changed: %s", item["name"],
-             "; ".join(x for found in changed.values() for x in found))
-    return {**item, "fresh": again or not old or old["changes"] != changed}
+        was = next((x for x in old if x["keys"] == offer["keys"]), None) \
+            or next((x for x in old if set(x["keys"]) & set(offer["keys"])
+                     and not any(x["keys"] == o["keys"] for o in offers)), None)
+        if was:
+            old.remove(was)
+        else:
+            number += 1
+        sign = _sign(offer)
+        kept = was if was and was["sign"] == sign else {}
+        items.append({"no": was["no"] if was else number, "keys": offer["keys"], "changes": offer["changes"],
+                      "ways": {way: {k: v for k, v in p.items() if k not in ("touched", "came", "origin", "link", "order")}
+                               for way, p in offer["ways"].items()},
+                      "sign": sign, "told": (was or {}).get("told", ""), "retry": bool(kept.get("retry")),
+                      "why": kept.get("why") or "", "createdAt": (was or {}).get("createdAt") or now().isoformat(),
+                      "model": next((p["model"] for p in offer["ways"].values() if p.get("model")), "")})
+    return sorted(items, key=lambda x: x["no"])
 
 
-def forget_change(store: easy.EasyStore, queue: SyncStore, recipe_id: str) -> None:
-    """Make the suggestion anew at the next look."""
-    pair = store.pair(recipe_id)
+def forget_change(store: easy.EasyStore, queue: SyncStore, key: str) -> None:
+    """Make this suggestion anew at the next look; the others stay."""
+    with _lock(store.data_dir):
+        rid = key.partition(".")[0]
+        _look_again(store, rid)
+        queue.change(key, drop=True)
+        data = queue.load(rid)
+        if data:
+            queue.save({**data, "open": True})
+
+
+def _look_again(store: easy.EasyStore, rid: str) -> None:
+    pair = store.pair(rid)
     if pair:
-        pair.pop("checked", None)
-        store.set_pair(recipe_id, pair)
-    queue.remove(recipe_id)
+        store.set_pair(rid, {k: v for k, v in pair.items() if k != "checked"})
 
 
-def try_again(store: easy.EasyStore, queue: SyncStore, recipe_id: str) -> None:
+def try_again(store: easy.EasyStore, queue: SyncStore, key: str) -> None:
     """It could not be written just now: the same suggestion is taken up at the next look."""
-    pair, item = store.pair(recipe_id), queue.get(recipe_id)
-    if pair and item:
-        pair.pop("checked", None)
-        store.set_pair(recipe_id, pair)
-        queue.save({**item, "retry": True})
+    with _lock(store.data_dir):
+        _look_again(store, key.partition(".")[0])
+        queue.change(key, retry=True)
 
 
 # --- yes and no -----------------------------------------------------------------------------------
 
 
-def leave(store: easy.EasyStore, queue: SyncStore, recipe_id: str, *, differs: bool = True) -> dict:
-    """"Leave them different" (or "Done, I changed it"): these facts are not asked about again."""
-    item = queue.get(recipe_id)
-    if not item:
+def _settled(base: dict, now: dict, keys: set[str], link: dict, way: str = "", plan: dict | None = None,
+             after: dict | None = None) -> dict | None:
+    """The facts to save when the changes ``keys`` are answered: how it is now, without the changes that still wait.
+    ``after``: the recipe as it was written (``way``, ``plan``). None: that can't be told."""
+    sides, waits = {}, False
+    for side in ("original", "copy"):
+        rest = [e for e in edits(base[side], now[side], side) if e["key"] not in keys]
+        waits = waits or bool(rest)
+        if after is not None and TARGET[way] == side:
+            made = _onward(base[side], now[side], after, rest, plan["came"], plan.get("origin"))
+        else:
+            made = _sure(revert(now[side], base[side], rest), now[side], rest)
+        if made is None:
+            log.warning("A change of a recipe or its easy copy could not be told apart from the others")
+            return None
+        sides[side] = made
+    refs = {**(base.get("refs") or {}), **link}
+    return {**_saved(base, sides, {a: b for a, b in refs.items() if b}),
+            **({"mixed": True} if waits and base.get("mixed") else {})}
+
+
+def _left(pair: dict, *, drop: set[str] = frozenset(), add: set[str] = frozenset()) -> dict:
+    """The changes that someone wants to be different in the two."""
+    left_ = sorted((set(pair.get("left") or ()) - set(drop)) | set(add))
+    return {"left": left_, "differs": bool(left_)}
+
+
+def _that_one(queue: SyncStore, key: str) -> dict:
+    rid, _, number = key.partition(".")
+    items = [x for x in queue.of(rid) if number in ("", str(x["no"]))] if rid else []
+    if not items:
         raise CleanupRefused("Nothing is waiting about that recipe")
-    pair = store.pair(recipe_id)
-    if pair:
-        pair.update(sync=item["snaps"], checked=item["checked"], differs=differs)
-        store.set_pair(recipe_id, pair)
-    queue.remove(recipe_id)
+    if len(items) > 1:
+        raise CleanupRefused("More than one change is waiting: say which one ("
+                             + ", ".join(str(x["no"]) for x in items) + ")")
+    return items[0]
+
+
+def leave(store: easy.EasyStore, queue: SyncStore, key: str) -> dict:
+    """"Leave them different": this change is not asked about again. Works without Mealie."""
+    with _lock(store.data_dir):
+        item = _that_one(queue, key)
+        rid = item["recipeId"]
+        pair, data = store.pair(rid), queue.load(rid)
+        if pair:
+            keys = set(item["keys"])
+            sync = _settled(_upgraded(pair["sync"]), data["snaps"], keys, {})
+            if sync is None:
+                raise CleanupRefused("Companion can't tell this change apart from the others. Answer those first")
+            store.set_pair(rid, {**pair, "sync": sync, **_left(pair, add=keys)})
+        queue.change(item["key"], drop=True)
     return item
 
 
-def approve(client: MealieClient, snapshots: SnapshotStore, store: easy.EasyStore, queue: SyncStore, recipe_id: str,
+def _by_hand(client: MealieClient, store: easy.EasyStore, queue: SyncStore, item: dict) -> dict:
+    """"Done, I changed it": go on from how this change is in the two now."""
+    recipes = {"original": client.get_recipe(item["recipeId"]), "copy": client.get_recipe(item["copyId"])}
+    with _lock(store.data_dir):
+        rid = item["recipeId"]
+        pair, data = store.pair(rid), queue.load(rid) or {}
+        _that_one(queue, item["key"])  # still there
+        if pair:
+            base = _upgraded(pair["sync"])
+            both = carried(base, snap(recipes["original"]), snap(recipes["copy"]))
+            offers = _offers(base, both, recipes, Answers(None, item["style"], data.get("made"), wait=True))
+            keys = {k for o in offers if set(o["keys"]) & set(item["keys"]) for k in o["keys"]}
+            sync = _settled(base, both, keys, {})
+            if sync is None:
+                raise CleanupRefused("Companion can't tell this change apart from the others. Answer those first")
+            store.set_pair(rid, {**pair, "sync": sync, **_left(pair, drop=keys)})
+        queue.change(item["key"], drop=True)
+        _look_again(store, rid)
+    return {**item, "way": ""}
+
+
+def approve(client: MealieClient, snapshots: SnapshotStore, store: easy.EasyStore, queue: SyncStore, key: str,
             *, way: str = "", dry_run: bool = False, now: Callable[[], datetime] = utc_now) -> dict:
-    """Write one way. Returns the item with "way", the written recipe's "targetSlug" and "targetName". With nothing to
-    write (by hand) it counts as done."""
-    item = queue.get(recipe_id)
-    pair = store.pair(recipe_id)
-    if not item or not pair:
+    """Write one change one way. Returns the item with "way", the written recipe's "targetSlug" and "targetName". With
+    nothing to write (by hand) it counts as done. The change is worked out again from the recipes as they are now, and
+    only written when it is still what the person saw."""
+    item = _that_one(queue, key)
+    rid = item["recipeId"]
+    pair = store.pair(rid)
+    if not pair:
         raise CleanupRefused("Nothing is waiting about that recipe")
     ready = ready_ways(item)
     if not ready:
-        return {**leave(store, queue, recipe_id, differs=False), "way": ""}
+        return _by_hand(client, store, queue, item)
     if not way and len(ready) == 1 and len(item["changes"]) == 1:
         way = ready[0]
     if way not in ready:
         raise CleanupRefused("Say which way the change goes: to the copy or to the original"
                              if not way else f"There is nothing to write to {WAY_WORDS.get(way, way)}")
-    recipes = {"original": client.get_recipe(recipe_id), "copy": client.get_recipe(item["copyId"])}
-    if any(easy.basis(recipes[side]) != item["basis"][side] for side in recipes):
-        forget_change(store, queue, recipe_id)
+    recipes = {"original": client.get_recipe(rid), "copy": client.get_recipe(item["copyId"])}
+    data = queue.load(rid) or {}
+    base = _upgraded(pair["sync"])
+    both = carried(base, snap(recipes["original"]), snap(recipes["copy"]))
+    offers = _offers(base, both, recipes, Answers(None, item["style"], data.get("made"), wait=True))
+    offer = next((o for o in offers if o["keys"] == item["keys"] and not o.get("later")), None)
+    doubts = [(offer or {"ways": {}})["ways"].get(way, {}).get("unsure"), item["ways"][way].get("unsure")]
+    if not offer or _sign(offer) != item["sign"] or doubts[0] and doubts[0] != doubts[1]:
+        forget_change(store, queue, item["key"])
         raise Outdated(f"{item['name']!r} or its copy was changed after this suggestion; a new one is made")
-    plan, side = item["ways"][way], TARGET[way]
+    plan, side = offer["ways"][way], TARGET[way]
     target = recipes[side]
     refuse_left_alone(client, target)
     done = {**item, "way": way, "targetSlug": target["slug"], "targetName": target.get("name") or target["slug"]}
     if dry_run:
         return done
     result = apply_change(client, snapshots, target, copy.deepcopy(plan["changes"]), feature=FEATURE,
-                          note={"sync": way, "suggestionModel": plan.get("model")}, now=now)
-    snaps = copy.deepcopy(item["snaps"])
-    own = {s["raw"] for s in snaps[side]["steps"] if s.get("own")}
-    snaps[side] = snap(result.recipe)
-    for step in snaps[side]["steps"]:
-        if step["raw"] in own:
-            step["own"] = True
-    _with_origin(snaps["copy"], plan["origin"])
-    snaps["refs"] = plan["refs"]
-    checked = list(item["checked"])
-    checked[0 if side == "original" else 1] = result.recipe["updatedAt"]
-    pair = store.pair(recipe_id)
-    pair.update(sync=snaps, checked=checked, differs=False)
-    store.set_pair(recipe_id, pair)
-    queue.remove(recipe_id)
+                          note={"sync": way, "syncChange": changes_text(item), "suggestionModel": plan.get("model")},
+                          now=now)
+    with _lock(store.data_dir):
+        pair, keys = store.pair(rid), set(offer["keys"])
+        if pair:  # (another change may have been answered while Mealie wrote)
+            base = _upgraded(pair["sync"])
+            sync = _settled(base, both, keys, plan["link"], way, plan, snap(result.recipe))
+            if sync:
+                store.set_pair(rid, {**pair, "sync": sync, **_left(pair, drop=keys)})
+            else:  # both say it now, which the next look finds
+                store.set_pair(rid, {**{k: v for k, v in pair.items() if k != "checked"}, "sync": {**base, "mixed": True}})
+        queue.change(item["key"], drop=True)
     log.info("The change was put on %s of %r", WAY_WORDS[way], item["name"])
+    try:  # what still waits is shown as it would be now
+        fresh = {**recipes, side: result.recipe}
+        look(store, queue, fresh["original"], fresh["copy"], ai=None, style=item["style"], wait=True, tell=False,
+             now=now)
+    except Exception:  # it is written; the next look does this too
+        log.exception("What still waits could not be worked out again")
+        _look_again(store, rid)
     return done
 
 
 def changes_text(item: dict) -> str:
     return "; ".join(x for found in item["changes"].values() for x in found)
+
+
+def told(item: dict) -> str:
+    """What happened, for a message: "Shepherd's Pie was changed: Step 3: 350°F -> 375°F."."""
+    both = {"original": item["name"], "copy": f"The easy copy of {item['name']}"}
+    if len(item["changes"]) > 1:
+        what = "; ".join(f"in {WAY_WORDS[way]}, {'; '.join(item['changes'][TARGET[way]])}"
+                         for way in (TO_ORIGINAL, TO_COPY))
+        return f"{item['name']} and its easy copy were changed in the same place: {what}."
+    [side] = item["changes"]
+    return f"{both[side]} was changed: {'; '.join(item['changes'][side])}."
 
 
 def _marked(plan: dict) -> dict:

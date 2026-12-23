@@ -980,13 +980,14 @@ def easy_list_cmd(config: Config, out: TextIO) -> int:
     return OK
 
 
-def _sync_pair(config: Config, slug: str) -> str:
-    """The original's id for a slug: of the original or of the copy, without asking Mealie."""
+def _sync_pair(config: Config, slug: str, number: int | None = None) -> str:
+    """The original's id for a slug: of the original or of the copy, without asking Mealie. ``number``: the key of
+    that one of its changes."""
     from .easy import EasyStore
     from .easy_sync import SyncStore
     for item in SyncStore(config.data_dir).waiting():
         if slug in (item.get("slug"), item.get("copySlug")):
-            return item["recipeId"]
+            return item["recipeId"] + (f".{number}" if number else "")
     return next((rid for rid, p in EasyStore(config.data_dir).pairs().items() if p.get("copySlug") == slug), "")
 
 
@@ -1005,12 +1006,14 @@ def easy_sync_cmd(config: Config, slug: str | None, out: TextIO, client: MealieC
     found = 0
     for rid, pair in pairs.items():
         name = (pair.get("names") or [rid])[0]
-        item = queue.get(rid)
-        if item:
+        items = queue.of(rid)
+        for item in items:
             found += 1
             for line in easy_sync.describe(item):
                 print(line, file=out)
-            print(f"Yes: easy sync apply {item['slug']}   No: easy sync leave {item['slug']}\n", file=out)
+            which = item["slug"] if len(items) == 1 else f"{item['slug']} {item['no']}"
+            print(f"Yes: easy sync apply {which}   No: easy sync leave {which}\n", file=out)
+        if items:
             continue
         if pair.get("gone") or not pair.get("sync"):
             continue
@@ -1021,9 +1024,10 @@ def easy_sync_cmd(config: Config, slug: str | None, out: TextIO, client: MealieC
                 raise
             print(f"  {name}: one of the two is not in Mealie any more.", file=out)
             continue
-        both = easy_sync.carried(pair["sync"], easy_sync.snap(original), easy_sync.snap(copied))
+        base = easy_sync._upgraded(pair["sync"])
+        both = easy_sync.carried(base, easy_sync.snap(original), easy_sync.snap(copied))
         changes = [f"{side}: {x}" for side in ("original", "copy")
-                   for x in easy_sync.differences(pair["sync"][side], both[side])]
+                   for x in easy_sync.differences(base[side], both[side])]
         if changes:
             found += 1
             print(f"{original['slug']}: {original.get('name')} was changed: {'; '.join(changes)}. Companion looks at it "
@@ -1037,7 +1041,7 @@ def easy_sync_cmd(config: Config, slug: str | None, out: TextIO, client: MealieC
 
 
 def easy_sync_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, *,
-                        to: str | None = None) -> int:
+                        to: str | None = None, number: int | None = None) -> int:
     from . import easy, easy_sync
     from .cleanup_feature import CleanupRefused
     client = client or client_for(config)
@@ -1048,7 +1052,7 @@ def easy_sync_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieCl
     try:
         with write_lock(config.data_dir, timeout=LOCK_WAIT):
             done = easy_sync.approve(client, SnapshotStore(config.data_dir), easy.EasyStore(config.data_dir),
-                                     easy_sync.SyncStore(config.data_dir), _sync_pair(config, slug),
+                                     easy_sync.SyncStore(config.data_dir), _sync_pair(config, slug, number),
                                      way=f"to-{to}" if to else "", dry_run=config.dry_run)
     except Busy as exc:
         print(f"Refused: {exc}. Try again in a minute.", file=out)
@@ -1072,14 +1076,17 @@ def easy_sync_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieCl
     return OK
 
 
-def easy_sync_leave_cmd(config: Config, slug: str, out: TextIO) -> int:
+def easy_sync_leave_cmd(config: Config, slug: str, out: TextIO, *, number: int | None = None) -> int:
     from . import easy, easy_sync
     from .cleanup_feature import CleanupRefused
     try:
         item = easy_sync.leave(easy.EasyStore(config.data_dir), easy_sync.SyncStore(config.data_dir),
-                               _sync_pair(config, slug))
-    except (CleanupRefused, ValueError):
-        print(f"Refused: nothing is waiting about {slug!r}.", file=out)
+                               _sync_pair(config, slug, number))
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}.", file=out)
+        return REFUSED
+    except (Busy, ValueError):
+        print(f"Refused: nothing is waiting about {slug!r}, or Companion is busy.", file=out)
         return REFUSED
     print(f"Left different. Companion does not ask about this change of {item['name']!r} again.", file=out)
     return OK

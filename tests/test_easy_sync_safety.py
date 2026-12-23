@@ -13,7 +13,7 @@ from companion.httpclient import NETWORK, HttpError
 from companion.store import SnapshotStore
 from companion.writer import apply_change, undo
 from tests.test_easy import answer
-from tests.test_easy_sync import NEW_STEP_2, SyncTest, frozen
+from tests.test_easy_sync import MORE_IN_STEP_2, NEW_STEP_2, SyncTest, frozen
 
 
 class SafetyTest(SyncTest):
@@ -163,9 +163,19 @@ class SafetyTest(SyncTest):
         comp = self.auto()
         self.set_step(self.copied(), 3, "Bake for 12 minutes at 350°F, on the middle rack.")
         self.look(comp)
-        self.only_step(self.original(), 1, "12 minutes", "15 minutes")
+        self.set_step(self.original(), 1, MORE_IN_STEP_2)
         self.ai.replies.append(answer({2: NEW_STEP_2}))
-        self.asked_why(comp, "words")
+        self.asked_why(comp, "your own words", "would be lost")
+
+    def test_another_value_goes_into_the_persons_own_wording(self):
+        comp = self.auto()
+        self.set_step(self.copied(), 3, "Bake for 12 minutes at 350°F, on the middle rack.")
+        self.look(comp)
+        self.only_step(self.original(), 1, "12 minutes", "15 minutes")
+        with self.backed():
+            self.assertIsNone(self.look(comp))
+        self.assertEqual(self.texts(self.copied())[3], "Bake for 15 minutes at 350°F, on the middle rack.")
+        self.assertEqual(self.chats(), self.asked)
 
     def test_auto_asks_when_a_step_still_names_the_old_amount(self):
         comp = self.auto()
@@ -429,7 +439,8 @@ class SafetyTest(SyncTest):
         self.saved(self.original())
         self.ai.replies.append(answer({}))
         self.look(comp)
-        self.yes(comp)
+        for item in self.queue.of(self.id):
+            self.yes(comp, item)
         for recipe in (self.original(), self.copied()):
             have = {i["referenceId"] for i in recipe["recipeIngredient"]}
             used = {r["referenceId"] for s in recipe["recipeInstructions"] for r in s["ingredientReferences"]}
@@ -499,7 +510,7 @@ class SafetyTest(SyncTest):
     def test_a_busy_lock_is_tried_again_without_the_ai(self):
         from companion.store import Busy
         comp = self.auto()
-        self.only_step(self.original(), 1, "12 minutes", "15 minutes")
+        self.set_step(self.original(), 1, MORE_IN_STEP_2)
         self.ai.replies.append(answer({2: NEW_STEP_2}))
         with self.backed(), mock.patch("companion.loop.write_lock", side_effect=Busy("busy")):
             for _ in range(5):

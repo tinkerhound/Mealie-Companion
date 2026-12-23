@@ -81,6 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("action", choices=["suggest", "show", "apply", "reject", "list", "sync"])
     sp.add_argument("slug", nargs="?", help="of the original (for sync: apply, leave, or the slug to look at)")
     sp.add_argument("other", nargs="?", help="sync apply / sync leave: the slug of the original")
+    sp.add_argument("number", nargs="?", type=int, help="sync apply / sync leave: which change, when more than one waits")
     sp.add_argument("--to", choices=["copy", "original"], help="sync apply: which one gets the change, when both were edited")
     sp.add_argument("--replace", action="store_true", help="apply: replace the steps of the copy there already is")
     sp = sub.add_parser("titles", help="take listed words out of recipe names: check [slug], apply <slug>, reject <slug>")
@@ -434,8 +435,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
                           file=sys.stderr)
                     return 2
                 if args.slug == "leave":
-                    return c.easy_sync_leave_cmd(config, args.other, out)
-                return c.easy_sync_apply_cmd(config, args.other, out, to=args.to)
+                    return c.easy_sync_leave_cmd(config, args.other, out, number=args.number)
+                return c.easy_sync_apply_cmd(config, args.other, out, to=args.to, number=args.number)
             if not args.slug:
                 print(f"easy {args.action} needs a recipe slug, like: easy {args.action} my-recipe", file=sys.stderr)
                 return 2

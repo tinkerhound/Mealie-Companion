@@ -21,7 +21,9 @@ from tests import test_loop_ai
 from tests.test_easy import GOOD_EASY, EasyPageTest, EasyTest, answer
 from tests.test_web import TOKEN, load_saved
 
-NEW_STEP_2 = ["Add the flour.", "Bake for 15 minutes at 350°F."]
+# a value more: there is no place for it in the copy, so the AI makes the step again
+MORE_IN_STEP_2 = "add the flour and 1 cup milk then bake 15 minutes at 350°F"
+NEW_STEP_2 = ["Add the flour and 1 cup milk.", "Bake for 15 minutes at 350°F."]
 
 
 def frozen(recipe):
@@ -76,8 +78,13 @@ class SyncTest(EasyTest):
         self.later(comp, 2)
         return self.item()
 
-    def yes(self, comp, **more):
-        return easy_sync.approve(comp.client, SnapshotStore(self.data), self.store, self.queue, self.id, **more)
+    def yes(self, comp, item=None, **more):
+        return easy_sync.approve(comp.client, SnapshotStore(self.data), self.store, self.queue,
+                                 item["key"] if item else self.id, **more)
+
+    def said(self):
+        """What each item that waits says."""
+        return [easy_sync.changes_text(x) for x in self.queue.of(self.id)]
 
     def quiet(self, comp, rounds=3):
         """Several more looks: nothing is written and nothing comes to wait."""
@@ -190,24 +197,25 @@ class SyncTest(EasyTest):
         self.assertEqual((frozen(self.original()), self.chats()), (before, self.asked))
         self.quiet(comp)
 
-    def test_another_time_makes_only_that_step_again(self):
+    def test_a_step_with_more_in_it_makes_only_that_step_again(self):
         comp = self.pair_up()
         self.set_step(self.copied(), 1, "Mix the butter and the sugar well until creamy.")
         self.look(comp)
         untouched = copy.deepcopy(self.copied()["recipeInstructions"])
-        self.set_step(self.original(), 1, "add the flour then bake 15 minutes at 350°F")
+        self.set_step(self.original(), 1, MORE_IN_STEP_2)
         self.ai.replies.append(answer({2: NEW_STEP_2}))
         item = self.look(comp)
-        self.assertEqual(item["changes"]["original"], ["Step 2: 12 minutes -> 15 minutes"])
+        self.assertEqual(item["changes"]["original"], ["Step 2: nothing -> 1 cup", "Step 2: 12 minutes -> 15 minutes"])
         self.assertEqual(self.chats(), self.asked + 1)
         self.assertEqual(json.loads(self.ai.requests[-1]["body"]["messages"][-1]["content"])["data"]["steps"],
-                         [{"number": 2, "text": "add the flour then bake 15 minutes at 350°F"}])
+                         [{"number": 2, "text": MORE_IN_STEP_2}])
         self.yes(comp)
         after = self.copied()["recipeInstructions"]
         self.assertEqual(self.texts(self.copied()),
-                         [s["text"].replace("12 minutes", "15 minutes") for s in untouched])
+                         [s["text"].replace("12 minutes", "15 minutes").replace("the flour", "the flour and 1 cup milk")
+                          for s in untouched])
         for old, new in zip(untouched, after):
-            if "minutes" not in old["text"]:
+            if "minutes" not in old["text"] and "flour" not in old["text"]:
                 self.assertEqual({**old, "id": ""}, {**new, "id": ""})
         self.quiet(comp)
 
@@ -249,9 +257,10 @@ class SyncTest(EasyTest):
         lines.append(self.fake.text_line("1 onion, chopped"))
         removed = lines.pop(0)
         self.saved(self.original())
-        item = self.look(comp)
-        self.assertEqual(len(item["changes"]["original"]), 2, item["changes"])
-        self.yes(comp)
+        self.look(comp)
+        self.assertEqual(self.said(), ["New ingredient: 1 onion, chopped", f"Ingredient removed: {removed['note'] or '1 cup butter'}"])
+        for item in self.queue.of(self.id):
+            self.yes(comp, item)
         said = frozen(self.copied()["recipeIngredient"])
         self.assertIn("onion", said)
         self.assertNotIn(removed["referenceId"], said)
@@ -288,7 +297,7 @@ class SyncTest(EasyTest):
 
     def test_the_ai_being_down_is_waited_for_also_over_a_restart(self):
         comp = self.pair_up()
-        self.set_step(self.original(), 1, "add the flour then bake 15 minutes at 350°F")
+        self.set_step(self.original(), 1, MORE_IN_STEP_2)
         self.ai.down = True
         self.assertIsNone(self.look(comp))
         self.ai.down = False
@@ -304,7 +313,7 @@ class SyncTest(EasyTest):
 
     def test_an_answer_that_fails_the_checks_is_by_hand(self):
         comp = self.pair_up()
-        self.set_step(self.original(), 1, "add the flour then bake 15 minutes at 350°F")
+        self.set_step(self.original(), 1, MORE_IN_STEP_2)
         self.ai.replies += [answer({2: ["Add the flour."]})] * 3
         item = self.look(comp)
         self.assertEqual(easy_sync.ready_ways(item), [])
@@ -386,26 +395,25 @@ class SyncTest(EasyTest):
         self.assertEqual(frozen(self.original()), before)
         self.quiet(comp)
 
-    def test_both_edited_asks_which_one_goes_over(self):
+    def test_the_same_edited_in_both_asks_which_one_goes_over(self):
         comp = self.pair_up(easy_sync="auto", easy_sync_where="both", mealie_backup="daily")
         self.set_flour(self.original(), 3)
-        self.set_step(self.copied(), 3, "Bake for 20 minutes at 350°F.")
+        self.set_flour(self.copied(), 4)
         with mock.patch.object(mealie_backup, "fresh_backup_there", return_value=True):
             item = self.look(comp)
         self.assertEqual(sorted(item["changes"]), ["copy", "original"])
-        self.assertIn("Both were edited", item["why"])
+        self.assertIn("changed in both", item["why"])
         with self.assertRaises(easy_sync.CleanupRefused):
             self.yes(comp)
         original = frozen(self.original())
         self.yes(comp, way="to-copy")
         self.assertEqual((frozen(self.original()), self.flour(self.copied())), (original, 3))
-        self.assertIn("Bake for 20 minutes at 350°F.", self.texts(self.copied()))  # its own change stays
         self.quiet(comp)
 
     # --- auto ------------------------------------------------------------------------------------
 
     def auto(self, **changes):
-        return self.pair_up(easy_sync="auto", mealie_backup="daily", notify_level="activity", **changes)
+        return self.pair_up(**{"easy_sync": "auto", "mealie_backup": "daily", "notify_level": "activity", **changes})
 
     def test_auto_with_a_backup_writes_and_says_how_to_undo(self):
         self.fake.user["admin"] = True
@@ -431,7 +439,7 @@ class SyncTest(EasyTest):
                                      ({}, "original", "stopped"), ({}, "original", "leaves it alone")):
             self.setUp()
             comp = self.auto()
-            comp = self.easy_only(easy_sync="auto", mealie_backup="daily", **changes)
+            comp = self.easy_only(easy_sync="auto", easy_sync_where="to-copy", mealie_backup="daily", **changes)
             if words == "stopped":
                 stop_writes(self.data, "odd answer", utc_now())
                 comp = self.easy_only(easy_sync="auto", mealie_backup="daily")

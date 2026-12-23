@@ -528,25 +528,33 @@ A second copy of a recipe where every step is one thing to do, for reading while
   "contains", "at least" or "must" (also the German ones). `auto` always asks about it. A warning changed in the copy
   you put into the original by hand. The list is short: a warning in other words is not noticed.
 - `ask` (the default): the change shows on the Waiting page ("Flour: 2 cups -> 3 cups") with what the other recipe would
-  look like. Press **Approve** or **Leave them different**; a newer edit replaces the one that waits. `off`: nothing.
-- **To the copy:** the ingredients are taken over, the AI makes only the changed or new steps again, with the same
-  checks, and every other step of the copy stays exactly as it is, your own wording included.
+  look like. Press **Approve** or **Leave them different**. `off`: nothing.
+- **Every change is on its own:** another oven temperature in the copy and more flour in the original are two cards, two
+  messages, two answers and two entries under History, in any order. One change is one value or one ingredient, with both
+  of its sizes and every place that clearly says the same. Steps added, removed, moved or rewritten stay together as one.
+  A newer edit of the same thing replaces only its own card. More than 3 changes at once are told in one message.
+- **To the copy:** the ingredients are taken over, and a changed amount, time or temperature is put into the copy's own
+  step, so your own wording there stays. Only a new, moved or rewritten step, or a value without a clear place in the
+  copy, is made again by the AI, with the same checks.
 - **To the original:** there is no AI. A changed amount, time or temperature is replaced in the step it came from, only
   when the old value is there exactly once. Added, removed or moved steps, and anything unclear, you change by hand, then
   press **Done, I changed it**.
-- Both edited: you pick which change goes over. Undo on the History page puts a recipe back and does not ask again.
-  If the original is deleted, the copy stays.
+- The same thing changed in both: one card, and you pick which change goes over. Undo on the History page takes back one
+  change, the newest of a recipe first, and does not ask again. If the original is deleted, the copy stays.
 - `auto` (under Advanced options, admins only) writes without asking. **It changes recipes that nobody looked at.** It
   only does so while Companion has a Mealie backup from the last 24 hours that it made and saw (`MEALIE_BACKUP=daily`;
-  the web page switches that on with it), and asks otherwise. `EASY_SYNC_WHERE` says where it may write: `to-copy` (the
-  default), `to-original` or `both`; the other way still asks. When both were edited, it always asks.
-- **Start with `ask`.** When its suggestions have been right for a while, try `auto` with `to-copy`, which leaves your
+  the web page switches that on with it), and asks otherwise. `EASY_SYNC_WHERE` says where it may write: `both` (the
+  default: **an edit in the copy changes your original recipe too**), `to-copy` or `to-original`; the other way then
+  still asks. When the same thing was changed in both, it always asks.
+- **Start with `ask`.** When its suggestions have been right for a while, try `auto`. With `to-copy` it leaves your
   original alone.
 - `auto` also asks, and says why, when it is not certain what goes over: a step that was rewritten, split or joined, two
   lines of the same ingredient, a unit it does not know, a step that still names an old or removed ingredient, your own
-  words in a step of the copy that would be made again, or the leave-alone tag on either recipe.
-- Commands: `easy sync [slug]` shows what differs; `easy sync apply <slug>` (`--to copy` or `--to original` when both
-  were edited) and `easy sync leave <slug>`.
+  words in a step of the copy that would be written anew, or the leave-alone tag on either recipe. It asks only about that
+  change; the others go over.
+- Commands: `easy sync [slug]` shows what differs; `easy sync apply <slug> [number]` (`--to copy` or `--to original` when
+  the same thing was changed in both) and `easy sync leave <slug> [number]`. The number says which change, when more than
+  one waits.
 
 ### Title clean-up (beta, no AI needed)
 Imported recipes often carry filler words: "Rhubarb Blueberry Basil Mocktail Recipe". List the words in

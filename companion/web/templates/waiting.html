@@ -69,7 +69,7 @@
 {% if way.old.lines != way.new.lines %}<div class="ba"><div><span class="strong">Ingredients now</span><ul>{% for x in way.old.lines %}<li>{{ x }}</li>{% endfor %}</ul></div><div><span class="strong">Ingredients after</span><ul>{% for x in way.new.lines %}<li>{{ x }}</li>{% endfor %}</ul></div></div>{% endif %}
 <div class="ba">{{ parts.steps('Now', way.old.steps) }}{{ parts.steps('After', way.new.steps) }}</div>{% endfor %}
 {% for text in w.manual %}<p><span class="pill">By hand</span> {{ text }}</p>{% endfor %}
-{% if w.both and w.ways %}<p>Both were edited. Which one goes over?</p><input type="hidden" name="choose" value="yes">
+{% if w.both and w.ways %}<p>This was changed in both. Which one goes over?</p><input type="hidden" name="choose" value="yes">
 <div class="chips" role="group" aria-label="Which change goes over">{% for way in w.ways %}<label><input type="radio" name="on" value="{{ way.way }}"{% if w.ways | length == 1 %} checked{% endif %}><span>Change {{ way.where }}</span></label>{% endfor %}</div>{% endif %}
 {% elif w.kind == 'names' %}
 <ul>

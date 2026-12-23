@@ -54,13 +54,13 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "standard": ("Single actions", "One thing to do in every step."),
         "adhd": ("ADHD Friendly", "As few words as possible. Small things that belong together are one step.")},
     "EASY_SYNC": {
-        "ask": ("Ask me first", "The same change for the other one waits for your OK."),
+        "ask": ("Ask me first", "The same change for the other one waits for your OK. Each change on its own."),
         "off": ("Do nothing", "The two go their own ways."),
-        "auto": ("Without asking", "Changes a recipe nobody looked at. Only with a Mealie backup from the last 24 hours.")},
+        "auto": ("Without asking", "Changes recipes nobody looked at, the original too. Only with a Mealie backup from the last 24 hours.")},
     "EASY_SYNC_WHERE": {
         "to-copy": ("Only the copy", "A change to the original goes to the copy by itself."),
         "to-original": ("Only the original", "A change to the copy goes to the original by itself."),
-        "both": ("Either one", "Both ways by itself.")},
+        "both": ("Both", "Both ways by itself. Your original recipe is changed too.")},
     "TITLE_REMOVE_WHERE": {
         "ends": ("Start and end", "Only words the name begins or ends with."),
         "anywhere": ("Anywhere", "Also words in the middle of the name.")},
@@ -123,11 +123,11 @@ HELP = {
                           "address from a new name, so old links and bookmarks to that recipe stop working.",
     "TITLE_REMOVE_WHERE": "",
     "EASY_SYNC": "Counts: ingredients, the order of the steps, times and temperatures. Not wording. Without asking is a "
-                 "risk: Companion then changes recipes nobody looked at. It needs a Mealie backup from the last 24 hours "
+                 "risk: Companion then changes recipes nobody looked at, the original too. It needs a Mealie backup from the last 24 hours "
                  "that it made itself, and turning this on switches on a daily backup.",
     "EASY_FOR": "Which recipes get an easy version. You approve each one.",
     "EASY_STYLE": "How short each step of the copy is.",
-    "EASY_SYNC_WHERE": "Only for “Without asking”. The other way still asks.",
+    "EASY_SYNC_WHERE": "Only for “Without asking”. With “Both”, an edit in the easy copy also changes your original recipe. What it may not change still asks.",
     "TITLE_APPLY": "Mealie makes a new web address from a new name, so old links and bookmarks to that recipe stop working.",
     "STEP_NAMES": "A short name for a step, like Bake. The step text stays as it is.",
     "MEASURE_STEPS": "350°F (175°C), 9x13-inch (23x33 cm), 1 cup (240 ml). While a suggestion for clearer steps waits for your "
