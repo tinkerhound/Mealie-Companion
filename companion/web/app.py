@@ -574,7 +574,7 @@ def create_app(site: Site) -> Flask:
         return render_template(
             "settings.html", title=settings_page.NAMES.get(group, group), slug=slug, about=settings_page.ABOUT[group],
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
-                "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), problems=problems, seen=g.seen,
+                "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
             mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(site.data_dir) if confirm else None,
             saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status
 

@@ -37,7 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug")
     sp.add_argument("--for-real", action="store_true", help="write this one recipe even while DRY_RUN is on")
     sp = sub.add_parser("measure", help="add the other measurements (°C with °F, grams with ounces) to one recipe, as set "
-                                        "with MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE")
+                                        "with MEASURE_STEPS, MEASURE_LINES, MEASURE_NOTE (where) and MEASURE_OTHER, "
+                                        "MEASURE_SMALLER, MEASURE_BIGGER (what)")
     sp.add_argument("slug")
     sp.add_argument("--for-real", action="store_true", help="write this one recipe even while DRY_RUN is on")
     sp = sub.add_parser("undo", help="revert Companion's latest change to a recipe (again: the one before)")

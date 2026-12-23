@@ -112,7 +112,7 @@ def measure_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
     """Add the other measurements to one recipe, also an older one or one that had them before."""
     settings = MeasureSettings.of(config)
     if not settings.on:
-        print("Refused: MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE are all off, so there is nothing to add.", file=out)
+        print(f"Refused: {settings.why_nothing}, so there is nothing to add.", file=out)
         return REFUSED
     client = client or client_for(config)
     dry = config.dry_run and not for_real

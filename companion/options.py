@@ -221,9 +221,23 @@ OPTIONS: tuple[Option, ...] = (
            "shopping list; rule = (1 lb = 454 g), which is always right.", choices=MEASURE_LINES_MODES),
     Option("MEASURE_NOTE", MEASURES, "bool", False, "In a note under the recipe",
            "One note with the ingredients in the other measurement, for the servings the recipe has."),
+    Option("MEASURE_OTHER", MEASURES, "bool", True, "The other system",
+           "What to add: metric to US and US to metric. 2 pounds (905 g), 500 g (1.1 lb), 350°F (175°C). Only where one of the "
+           "three above is on, like the next ones. Any mix works, all in one bracket: 2 pounds (32 oz / 905 g)."),
     Option("MEASURE_ADD", MEASURES, "choice", "both", "Which one to add",
            "both = the other one, whichever the recipe uses; metric = only add grams, millilitres, cm and °C; us = only add "
-           "ounces, pounds, cups, inches and °F.", choices=DIRECTIONS),
+           "ounces, pounds, cups, inches and °F. Only for the other system.", choices=DIRECTIONS),
+    Option("MEASURE_SMALLER", MEASURES, "bool", False, "Smaller units",
+           "The same amount in a smaller unit of its own system, metric or US: 1.4 kg (1400 g), 1.5 l (1500 ml), 2 lb (32 oz), "
+           "1 quart (4 cups). Not cups to spoons."),
+    Option("MEASURE_BIGGER", MEASURES, "bool", False, "Bigger units",
+           "The same amount in a bigger unit of its own system, metric or US: 1500 g (1.5 kg), 2000 ml (2 l), 32 oz (2 lb), "
+           "4 cups (1 quart). Only where people say it like that: not 200 g or 17 oz."),
+    Option("MEASURE_WEIGHTS", MEASURES, "bool", True, "Weights", "Add something to grams, kilograms, ounces and pounds."),
+    Option("MEASURE_VOLUMES", MEASURES, "bool", True, "Volumes", "Add something to millilitres, litres, cups, pints and quarts."),
+    Option("MEASURE_TEMPERATURES", MEASURES, "bool", True, "Temperatures", "Add °C to °F and °F to °C. Only with the other system."),
+    Option("MEASURE_LENGTHS", MEASURES, "bool", True, "Lengths and pans",
+           "Add cm to inches and inches to cm, also for pans. Only with the other system."),
 
     Option("AI_TAGS", TAGS, "bool", False, "AI tags",
            "Give new recipes a category and tags from the tag list. Needs the AI."),

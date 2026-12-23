@@ -102,7 +102,14 @@ class Config:
     measure_steps: bool = default("MEASURE_STEPS")
     measure_lines: str = default("MEASURE_LINES")
     measure_note: bool = default("MEASURE_NOTE")
+    measure_other: bool = default("MEASURE_OTHER")
     measure_add: str = default("MEASURE_ADD")
+    measure_smaller: bool = default("MEASURE_SMALLER")
+    measure_bigger: bool = default("MEASURE_BIGGER")
+    measure_weights: bool = default("MEASURE_WEIGHTS")
+    measure_volumes: bool = default("MEASURE_VOLUMES")
+    measure_temperatures: bool = default("MEASURE_TEMPERATURES")
+    measure_lengths: bool = default("MEASURE_LENGTHS")
     cleanup_level: str = default("CLEANUP_LEVEL")
     cleanup_auto: bool = default("CLEANUP_AUTO")
     step_names: str = default("STEP_NAMES")
@@ -224,7 +231,14 @@ class Config:
             "MEASURE_STEPS": str(self.measure_steps).lower(),
             "MEASURE_LINES": self.measure_lines,
             "MEASURE_NOTE": str(self.measure_note).lower(),
+            "MEASURE_OTHER": str(self.measure_other).lower(),
             "MEASURE_ADD": self.measure_add,
+            "MEASURE_SMALLER": str(self.measure_smaller).lower(),
+            "MEASURE_BIGGER": str(self.measure_bigger).lower(),
+            "MEASURE_WEIGHTS": str(self.measure_weights).lower(),
+            "MEASURE_VOLUMES": str(self.measure_volumes).lower(),
+            "MEASURE_TEMPERATURES": str(self.measure_temperatures).lower(),
+            "MEASURE_LENGTHS": str(self.measure_lengths).lower(),
         }
 
 

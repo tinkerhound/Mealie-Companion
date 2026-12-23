@@ -53,6 +53,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   steps, small under each ingredient and/or in one note; each has its own switch, and all are off (`MEASURE_STEPS`,
   `MEASURE_LINES`, `MEASURE_NOTE`, `MEASURE_ADD`). It works both ways, metric to US too. Companion does the math, not the
   AI. Undo works, the dry run shows it, and `measure <slug>` does an older recipe.
+- **Smaller and bigger units in the same bracket:** 1.4 kg (1400 g), 32 oz (2 lb), or with the other system
+  2 lb (32 oz / 905 g). `MEASURE_OTHER` (on), `MEASURE_SMALLER` and `MEASURE_BIGGER` (off) are separate switches, for metric and
+  US, and `MEASURE_WEIGHTS`, `MEASURE_VOLUMES`, `MEASURE_TEMPERATURES` and `MEASURE_LENGTHS` say which measurements it is for.
+  Without the new switches everything stays as it was. Recipes that are done are not changed.
 - Your Mealie profile picture is in the menu, and everyone's is in the People list. Without a picture you see the first
   letter of the name, as before.
 - Home shows recipes that were skipped, and recipes the AI gave no usable answer for, each with the reason.
@@ -97,6 +101,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - Measurements added by Companion no longer make waiting step names or an Easy to follow version outdated.
 - An amount with a second size that does not match, "3 pounds (905 g)", gets no third one. Companion updates only a bracket it wrote
   itself; for any other it says that the two do not match.
+- The other measurements no longer add a size that is there already, as in "1 pound (16 ounces, 455 g)", "1 cup (2 sticks / 226 g)" and
+  "8-ounce packages (225 g each)"; "1 pound (16 ounces)" gets it once; and 1 g gets no "(0 oz)".
+- Running `measure` twice could take away the note under the recipe when an ingredient's own words had a size, "14 oz each".
 - What waits for a recipe that you deleted in Mealie goes off the Waiting list by itself, after Mealie said twice that
   the recipe is gone. When Mealie does not answer, everything stays.
 - The Dry run page no longer says that nothing was changed in Mealie right after you did a recipe for real.
