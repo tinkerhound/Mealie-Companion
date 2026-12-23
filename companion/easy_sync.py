@@ -27,6 +27,7 @@ from . import cleanup_checks as checks
 from . import easy, easy_prep
 from .ai import AiBadReply, AiClient
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
+from .easy_values import UNIT_WORDS, UNITS, Value, amounts_said, differ, is_size, left, mismatch, same, values
 from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, read_checked, utc_now, write_json
@@ -45,9 +46,8 @@ BY_HAND = "Please make this change by hand in Mealie."
 SIMILAR = 0.35  # of the words, for two steps to be the same step
 CLEAR = 0.6  # below this it may be another step: auto asks
 PART_OF = 0.6  # of a step's words are in another one: it was split off or joined to it
-_ONE_BY_ONE = re.compile(r"\s*(?:[^\W\d_]+\s+)?(?:at a time|by one)\b", re.I)  # "one spoon at a time": no amount
-_FRACTION = re.compile(r"(?:(\d+)\s+)?(\d+)\s*[/⁄]\s*$")
 _PREHEAT_KINDS = ("preheat", "oven")
+KINDS = ("amounts", "times", "temps")
 
 
 class Later(Exception):
@@ -56,15 +56,6 @@ class Later(Exception):
 
 # --- the facts of one ingredient line -------------------------------------------------------------
 
-_UNIT_WORDS = {
-    "cup": "cup cups c", "tbsp": "tbsp tbsps tablespoon tablespoons tbs el", "tsp": "tsp tsps teaspoon teaspoons tl",
-    "g": "g gram grams gramm", "kg": "kg kilogram kilograms", "ml": "ml milliliter milliliters millilitre millilitres",
-    "l": "l liter liters litre litres", "oz": "oz ounce ounces", "lb": "lb lbs pound pounds", "clove": "clove cloves",
-    "can": "can cans tin tins", "pack": "package packages packet packets pkg", "stick": "stick sticks",
-    "pinch": "pinch pinches prise", "bunch": "bunch bunches", "sprig": "sprig sprigs", "slice": "slice slices",
-    "piece": "piece pieces stück", "dash": "dash dashes", "head": "head heads", "handful": "handful handfuls",
-}
-_UNITS = {word: unit for unit, words in _UNIT_WORDS.items() for word in words.split()}
 _NOT_FOOD = {"of", "a", "an", "the", "large", "medium", "small", "big", "fresh", "ripe", "about", "approximately", "von"}
 _LEADING = re.compile(r"^\s*(?:(?:about|approximately|roughly|etwa|ca\.?)\s+)?"
                       r"((?:\d+(?:[.,]\d+)?(?:\s*/\s*\d+)?(?:\s*(?:-|–|to\b)\s*|\s+)?)+|(?:a|an|one)\s+)?", re.I)
@@ -105,7 +96,8 @@ def line_facts(ing: dict) -> dict:
     else:
         raw = note or " ".join(str(ing.get("originalText") or ing.get("display") or "").split())
         clean = checks._clean(raw)
-        sizes = _amounts(" ".join(re.findall(r"\(([^)]*)\)", clean)))
+        sizes = _amounts(" ".join(a or b for a, b in re.findall(  # "2 pounds (905 g)", "2 lb/905 g"
+            r"\(([^)]*)\)|[^\W\d_]\s*/\s*(?=\d)([^,(]*)", clean)))
         head = re.sub(r"\([^)]*\)", " ", clean).split(",")[0]
         found = _LEADING.match(head)
         lead = (found.group(1) or "").strip()
@@ -114,8 +106,8 @@ def line_facts(ing: dict) -> dict:
         said = lead
     words = name.split()
     for k, word in enumerate(words):  # "3 garlic cloves", "2 cups flour"
-        if not unit or _UNITS.get(unit, unit) == _UNITS.get(word.casefold().rstrip("."), ""):
-            known = _UNITS.get(word.casefold().rstrip("."))
+        if not unit or UNITS.get(unit, unit) == UNITS.get(word.casefold().rstrip("."), ""):
+            known = UNITS.get(word.casefold().rstrip("."))
             if known and len(words) > 1:
                 unit, said = unit or known, f"{said} {word}".strip() if not parsed else said
                 words = words[:k] + words[k + 1:]
@@ -123,7 +115,7 @@ def line_facts(ing: dict) -> dict:
     if words and words[0].casefold() == "of":
         words = words[1:]
     name = " ".join(words)
-    return {"ref": ing.get("referenceId") or "", "amount": amount, "unit": _UNITS.get(unit, unit.rstrip("s")),
+    return {"ref": ing.get("referenceId") or "", "amount": amount, "unit": UNITS.get(unit, unit.rstrip("s")),
             "food": _food_words(name), "name": name, "said": said, "sizes": sizes, "raw": raw,
             "parsed": parsed, "note": note, "from": " ".join(str(ing.get("originalText") or "").split())}
 
@@ -132,6 +124,10 @@ def _same_line(old: dict, new: dict) -> bool:
     if old["sizes"] and new["sizes"] and not (set(old["sizes"]) <= set(new["sizes"])
                                               or set(new["sizes"]) <= set(old["sizes"])):
         return False
+    if not old["parsed"] and not new["parsed"]:  # "2 pounds or 905 g", "9x13-inch pan"
+        rows = [[v.row for v in values(line["raw"])["amounts"] if v.size or v.second] for line in (old, new)]
+        if not same(*rows):
+            return False
     # parsed since: Mealie may call the food or the unit by another name
     since = next(((a, b) for a, b in ((old, new), (new, old))
                   if not a["parsed"] and b["parsed"] and b["from"] == a["raw"]), None)
@@ -142,7 +138,7 @@ def _same_line(old: dict, new: dict) -> bool:
                              or text["amount"] == [1.0] and not line["amount"]
                              and text["said"].split()[:1] in (["a"], ["an"])):
             return False
-    if old["unit"] != new["unit"] and {old["unit"], new["unit"]} <= set(_UNIT_WORDS):  # two units we know
+    if old["unit"] != new["unit"] and {old["unit"], new["unit"]} <= set(UNIT_WORDS):  # two units we know
         return False
     return bool(since) or old["unit"] == new["unit"] and old["food"] == new["food"]
 
@@ -179,7 +175,8 @@ def warnings_of(text: str, *, numbers: bool = False) -> list[tuple[str, str]]:
     for sentence in re.split(r"(?<=[.!?;])\s+|\n+", text or ""):
         if not _WARN.search(sentence):
             continue
-        key = re.sub(r"\([^()]*\d[^()]*\)", " ", sentence).casefold().replace("’", "'")  # "(240 ml)"
+        key = sentence if numbers else re.sub(r"\([^()]*\d[^()]*\)", " ", sentence)  # "(240 ml)"
+        key = key.casefold().replace("’", "'")
         if not (numbers or _LIMIT.search(sentence)):
             key = re.sub(r"(?:\d+(?:[.,/]\d+)*|[¼½¾⅓⅔⅛])(?:\s*(?:\d+/\d+|[¼½¾⅓⅔⅛]))?", "#", key)
             key = re.sub(r"(#\s*[^\W\d_]+?)s\b", r"\1", key)  # "1 cup", "2 cups"
@@ -208,52 +205,14 @@ def _warning_change(old: str, new: str) -> str:
 # --- the facts of one step ------------------------------------------------------------------------
 
 
-def values(text: str) -> dict[str, list[tuple]]:
-    """The amounts, times and temperatures of a text: per kind (value, as written, start, end), in order. An amount
-    goes with its unit, and a fraction of an hour is one time."""
-    times, temps, numbers = [], [], []
-    for m in easy._WAIT.finditer(text):
-        value, start = easy._times(m.group(0))[0], m.start()
-        part = _FRACTION.search(text[:start])
-        if part and float(m.group(1).replace(",", ".")):  # "1/2 hour", "1 1/2 hours"
-            each = value[0] / float(m.group(1).replace(",", "."))
-            low = (int(part.group(1) or 0) + int(part.group(2)) / float(m.group(1).replace(",", "."))) * each
-            value, start = (low, value[1] if m.group(2) else low), part.start()
-        times.append((value, text[start:m.end()], start, m.end()))
-    for m in easy._NIGHT.finditer(text):
-        times.append(((28800.0, 28800.0), m.group(0), m.start(), m.end()))
-    for m in easy._TEMP.finditer(text):
-        head = m.group(0).split("(")[0]
-        celsius = " C" if re.search(r"(?:\d\s*|[°º]\s*|degrees?\s*|grad\s*)(?:C\b|celsius)", head, re.I) else ""
-        temps.append((re.sub(r"[^\d-]", "", head) + celsius, m.group(0).rstrip(), m.start(), m.end()))
-    taken = [(v[2], v[3]) for v in times + temps] + [m.span() for m in re.finditer(r"\([^)]*\)", text)]
-    for m in checks._NUMBER_RE.finditer(text):
-        value = checks._value(m.group(1) or m.group(2))
-        if value is None or any(a <= m.start() < b for a, b in taken) \
-                or (m.group(2) and _ONE_BY_ONE.match(text, m.end())):
-            continue
-        end, unit = m.end(), ""
-        word = re.compile(r"[ \t-]*([^\W\d_]+)").match(text, end)
-        if word and word.group(1).casefold() in _UNITS:
-            end, unit = word.end(), " " + _UNITS[word.group(1).casefold()]
-        numbers.append((f"{float(value):g}{unit}", text[m.start():end].strip(), m.start(), end))
-    return {"amounts": numbers, "times": sorted(times, key=lambda v: v[2]), "temps": temps}
-
-
 def step_facts(step: dict) -> dict:
     text = easy.plain_step(step.get("text") or "")[0]
-    found = values(checks._clean(text))
     return {"text": text, "raw": step.get("text") or "",
-            **{kind: [[list(v[0]) if isinstance(v[0], tuple) else v[0], v[1]] for v in rows]
-               for kind, rows in found.items()}}
-
-
-def _numbers_of(step: dict, kind: str) -> list:
-    return sorted(v[0] for v in step[kind])
+            **{kind: [v.row for v in rows] for kind, rows in values(text).items()}}
 
 
 def _same_facts(a: dict, b: dict) -> bool:
-    return all(_numbers_of(a, kind) == _numbers_of(b, kind) for kind in ("amounts", "times", "temps"))
+    return all(same(a[kind], b[kind]) for kind in KINDS)
 
 
 def _alike(a: dict, b: dict) -> float:
@@ -325,16 +284,10 @@ def _said(line: dict) -> str:
     return line["said"] or "no amount"
 
 
-def _only_in(these: list, those: list) -> list[str]:
-    """As written: the values of ``these`` that ``those`` don't have as often."""
-    left = [v[0] for v in those]
-    out = []
-    for value, said in these:
-        if value in left:
-            left.remove(value)
-        else:
-            out.append(said)
-    return out
+def _sizes_said(line: dict) -> str:
+    """The amount of a line with its second size: "2 pounds (905 g)"."""
+    first = next(iter(values(_line_text(line))["amounts"]), None)
+    return first.said if first and first.second and first.said.startswith(line["said"]) else _said(line)
 
 
 def differences(old: dict, new: dict) -> list[str]:
@@ -350,7 +303,7 @@ def differences(old: dict, new: dict) -> list[str]:
             continue
         name = line["name"][:1].upper() + line["name"][1:]
         if was["food"] == line["food"] and _said(was) != _said(line):
-            out.append(f"{name}: {_said(was)} -> {_said(line)}")
+            out.append(f"{name}: {_sizes_said(was)} -> {_sizes_said(line)}")
         else:
             out.append(f"Ingredient changed: “{was['raw']}” -> “{line['raw']}”")
     out += [f"Ingredient removed: {line['raw']}" for k, line in enumerate(old["lines"]) if k not in found.values()]
@@ -366,9 +319,9 @@ def differences(old: dict, new: dict) -> list[str]:
         was = old["steps"][found[n]]
         if n not in stayed:
             out.append(f"Step {found[n] + 1} moved to place {n + 1}")
-        for kind in ("amounts", "times", "temps"):
-            if _numbers_of(was, kind) != _numbers_of(step, kind):
-                before, after = _only_in(was[kind], step[kind]), _only_in(step[kind], was[kind])
+        for kind in KINDS:
+            if not same(was[kind], step[kind]):
+                before, after = left(was[kind], step[kind]), left(step[kind], was[kind])
                 out.append(f"Step {n + 1}: {', '.join(before) or 'nothing'} -> {', '.join(after) or 'nothing'}")
         if change := _warning_change(was["text"], step["text"]):
             out.append(f"Step {n + 1}: the warning changed: {change}")
@@ -552,6 +505,8 @@ def _new_items(ai: AiClient | None, original: dict, numbers: list[int], style: s
 
 def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, target: dict, style: str) -> dict:
     """``now``: the pair's facts for both recipes as they are (``carried``)."""
+    if why := _own_mismatch(base["original"], now["original"], "original"):
+        raise CleanupRefused(why.removesuffix(f". {BY_HAND}"))
     steps = original.get("recipeInstructions") or []
     lines, refs, changed_lines, gone_lines = _lines_for_copy(base, original, target, now["original"])
     found = match_steps(base["original"]["steps"], now["original"]["steps"])
@@ -619,7 +574,11 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
             if not temp or not texts:
                 return []
             text = entry[0]["text"]
-            text = text.replace(old_temp, temp) if text.count(old_temp) == 1 else texts["preheat"].format(temp)
+            there = [v for v in values(text)["temps"] if v.key == values(old_temp)["temps"][0].key] if old_temp else []
+            if len(there) == 1:  # with its second size
+                text = text[:there[0].start] + temp + text[(there[0].second or there[0]).end:]
+            else:
+                text = texts["preheat"].format(temp)
             return [({**entry[0], "text": text}, oven_step, entry[2])]
         head = [e for x in head for e in move(x)]
         after = {key: [e for x in some for e in move(x)] for key, some in after.items()}
@@ -671,6 +630,10 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     have = {i.get("referenceId") for i in lines}
     for step, _, _ in result:
         step["ingredientReferences"] = [r for r in step.get("ingredientReferences") or [] if r.get("referenceId") in have]
+    had = "\n".join(s.get("text") or "" for s in current)
+    for step, _, _ in result:
+        if (wrong := mismatch("", step["text"])) and wrong not in had:
+            raise CleanupRefused(_no_match(wrong, "a new step of the copy").removesuffix(f". {BY_HAND}"))
     changes = {}
     if [easy._line_key(i) for i in lines] != [easy._line_key(i) for i in target.get("recipeIngredient") or []]:
         changes["recipeIngredient"] = lines
@@ -723,7 +686,84 @@ def _get_ready(head: list, lang: str, gone: list, changed: list, lines: list, to
     return out
 
 
+def _no_match(said: str, where: str) -> str:
+    return f"The two sizes in {where} do not match: “{said}”. {BY_HAND}"
+
+
+def _line_text(line: dict) -> str:
+    """A line with what its note says about the amount right behind the amount: "2 pound (905 g) beef"."""
+    if not line["parsed"]:
+        return line["raw"]
+    notes = [x.strip() for x in re.split(r"[;,](?!\d)|(?=\()|(?<=\))", line["note"]) if x.strip()]
+    sizes = [x if x[0] == "(" else f"({x})" for x in notes if is_size(x)]
+    return " ".join([line["said"], *sizes, line["name"], *(x for x in notes if not is_size(x))])
+
+
+def _wrong_line(was: dict | None, line: dict) -> str:
+    """The two sizes of an ingredient line that do not match, or ""."""
+    foods = [[w for w in x["food"] if w not in UNITS] if x else None for x in (was, line)]  # "2 lb/905 g beef"
+    return mismatch(_line_text(was) if foods[0] == foods[1] else "", _line_text(line))
+
+
+def _wrong_lines(before: list[dict], after: list[dict]) -> str:
+    was = {i.get("referenceId"): line_facts(i) for i in before}
+    lines = [(was.get(i.get("referenceId")), line_facts(i)) for i in after]
+    return next((wrong for old, new in lines if old != new and (wrong := _wrong_line(old, new))), "")
+
+
+def _own_mismatch(old: dict, new: dict, side: str) -> str:
+    """Why an edit can't be handed on: only one of two sizes was changed, "3 pounds (905 g)"."""
+    for n, k in match_steps(old["steps"], new["steps"]).items():
+        was, step = old["steps"][k], new["steps"][n]
+        if not _same_facts(was, step) and (wrong := mismatch(was["text"], step["text"])):
+            return _no_match(wrong, f"step {n + 1} of the {side}")
+    found = match_lines(old["lines"], new["lines"])
+    for n, line in enumerate(new["lines"]):
+        was = old["lines"][found[n]] if n in found else None
+        if not (was and _same_line(was, line)) and (wrong := _wrong_line(was, line)):
+            return _no_match(wrong, f"an ingredient of the {side}")
+    return ""
+
+
 # --- to the original ------------------------------------------------------------------------------
+
+
+def _changed_places(before: list, after: list) -> bool:
+    """It can't be told which value went where."""
+    return any(a != b and (b in before or a in after) for a, b in zip(before, after))
+
+
+def _place_of(value: str, rows: list[Value], base_rows: list[list]) -> Value | None:
+    """Where the original says the value. When the original was edited too, what stands in its place now."""
+    keys, was = [str(v.row[0]) for v in rows], [str(row[0]) for row in base_rows]
+    if keys != was and was.count(value) == 1 and len(keys) == len(was):
+        return None if _changed_places(was, keys) else rows[was.index(value)]
+    return rows[keys.index(value)] if keys.count(value) == 1 else None
+
+
+def _put_in(text: str, here: Value, a: Value, b: Value) -> tuple[list[tuple[int, int, str]] | None, str]:
+    """(what to replace in ``text``, a doubt) so that ``here`` says what became of ``a`` in the copy, ``b``. Both sizes
+    change together; one that only the original has is taken away, since it would be the old one. None: not certain."""
+    out, unsure = [], ""
+    if here.key != b.key:
+        said = b.said[:b.end - b.start]
+        if said.endswith(".") and text[here.end:here.end + 1] == ".":
+            said = said[:-1]
+        out.append((here.start, here.end, said))
+    ours, theirs = here.second, b.second
+    if not ours or (theirs and theirs.key == ours.key) or (not theirs and (here.key == b.key or ours.each)):
+        return out, ""
+    if here.key == a.key and (a.second is None or a.second.key != ours.key):
+        unsure = f"The original gave another second size than the copy: “{here.said}”."
+    if theirs and len(theirs.spans) == len(ours.spans):
+        for (start, end), (x, y) in zip(ours.spans, theirs.spans):
+            out.append((start, end, theirs.text[x - theirs.start:y - theirs.start]))
+    elif not ours.pure:
+        return None, ""
+    else:
+        out.append((ours.start, ours.end, theirs.text if theirs else ""))
+        unsure = unsure if theirs else f"The second size in “{here.said}” would go, since the copy gives no new one."
+    return out, unsure
 
 
 def plan_to_original(base: dict, now: dict, original: dict, copy_recipe: dict) -> dict:
@@ -733,8 +773,11 @@ def plan_to_original(base: dict, now: dict, original: dict, copy_recipe: dict) -
     if len(found) != len(old) or len(found) != len(new) or len(_stayed(found)) != len(found):
         return {"manual": f"Steps were added, removed or moved in the copy. {BY_HAND}"}
 
+    if why := _own_mismatch(base["copy"], now["copy"], "copy"):
+        return {"manual": why}
+
     steps = copy.deepcopy(original.get("recipeInstructions") or [])
-    wanted: dict[tuple, str] = {}  # (step of the original, kind, value) -> as the copy says it now
+    wanted: dict[tuple, tuple[Value, Value]] = {}  # (step of the original, kind, value) -> in the copy: was, is now
     unsure = ""
     for n, k in found.items():
         was, step = old[k], new[n]
@@ -742,41 +785,51 @@ def plan_to_original(base: dict, now: dict, original: dict, copy_recipe: dict) -
             return {"manual": f"A warning changed in step {n + 1} of the copy. {BY_HAND}"}
         if _same_facts(was, step):
             continue
-        for kind in ("amounts", "times", "temps"):
-            if _numbers_of(was, kind) == _numbers_of(step, kind):
+        before, after = values(was["text"]), values(step["text"])
+        for kind in KINDS:
+            if same(was[kind], step[kind]):
                 continue
             number = step.get("from")  # already in the original's numbering of today
-            if not number or len(was[kind]) != len(step[kind]):
+            if not number or len(before[kind]) != len(after[kind]):
                 return {"manual": f"It is not clear where step {n + 1} of the copy belongs in the original. {BY_HAND}"}
-            before, after = [v[0] for v in was[kind]], [v[0] for v in step[kind]]
-            for a, b in zip(before, after):
-                if a != b and (b in before or a in after):  # which went where can't be told
-                    return {"manual": f"Values changed places in step {n + 1} of the copy. {BY_HAND}"}
-            for (a, _), (b, said) in zip(was[kind], step[kind]):
-                if a == b:
+            if _changed_places([v.key for v in before[kind]], [v.key for v in after[kind]]):
+                return {"manual": f"Values changed places in step {n + 1} of the copy. {BY_HAND}"}
+            for a, b in zip(before[kind], after[kind]):
+                if not differ(a, b):
                     continue
-                if any(m != n and s.get("from") == number and a in [v[0] for v in s[kind]] for m, s in enumerate(new)):
+                if any(m != n and s.get("from") == number and a.row[0] in [v[0] for v in s[kind]]
+                       for m, s in enumerate(new)):
                     unsure = f"Another step of the copy still says the old value of step {number}."
-                key = (number - 1, kind, str(a))
-                if wanted.setdefault(key, said) != said:
+                if differ(wanted.setdefault((number - 1, kind, str(a.row[0])), (a, b))[1], b):
                     return {"manual": f"The copy says two different things about step {number}. {BY_HAND}"}
-    spots: dict[int, list[tuple[int, int, str]]] = {}
-    for (n, kind, value), said in wanted.items():
-        here = [v for v in values(steps[n].get("text") or "")[kind]
-                if str(list(v[0]) if isinstance(v[0], tuple) else v[0]) == value]
-        if len(here) != 1:
+    edits: dict[int, list[tuple[int, int, str]]] = {}
+    origin_of = match_steps(base["original"]["steps"], now["original"]["steps"])
+    for (n, kind, value), (a, b) in wanted.items():
+        text = steps[n].get("text") or ""
+        here = _place_of(value, values(text)[kind],
+                         base["original"]["steps"][origin_of[n]][kind] if n in origin_of else [])
+        if not here:
             return {"manual": f"Step {n + 1} of the original does not say the old value exactly once. {BY_HAND}"}
-        spots.setdefault(n, []).append((here[0][2], here[0][3], said))
-    for n, found_here in spots.items():
-        text = steps[n]["text"]
-        for start, end, said in sorted(found_here, reverse=True):
-            space = " " if text[start:end].endswith(" ") else ""
-            text = text[:start] + said.strip() + space + text[end:]
+        made, doubt_about = _put_in(text, here, a, b)
+        if made is None:
+            return {"manual": f"Companion can't tell what to do with “{here.said}” in step {n + 1} of the original. "
+                              f"{BY_HAND}"}
+        unsure = unsure or doubt_about
+        edits.setdefault(n, []).extend(made)
+    for n, made in edits.items():
+        text = was_text = steps[n]["text"]
+        for start, end, said in sorted(made, reverse=True):
+            text = text[:start] + said + text[end:]
+        if wrong := mismatch(was_text, text):
+            return {"manual": _no_match(wrong, f"step {n + 1} of the original")}
         steps[n]["text"] = text
+    spots = [n for n, made in edits.items() if made]
 
     lines, refs = _lines_for_original(base, now["copy"], original, copy_recipe)
     if lines is None:
         return {"manual": f"A changed ingredient of the copy has no partner in the original. {BY_HAND}"}
+    if wrong := _wrong_lines(original.get("recipeIngredient") or [], lines):
+        return {"manual": _no_match(wrong, "an ingredient of the original")}
     changes = {}
     if [easy._line_key(i) for i in lines] != [easy._line_key(i) for i in original.get("recipeIngredient") or []]:
         changes["recipeIngredient"] = lines
@@ -866,16 +919,16 @@ def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: d
         for side_lines in (old["lines"], new["lines"]):
             if one["food"] and sum(x["food"] == one["food"] for x in side_lines) > 1:
                 return f"There is more than one line of {name}, so Companion is not sure which one changed."
-        if line and (line["unit"] not in ("", *_UNIT_WORDS) or (was and bool(was["unit"]) != bool(line["unit"]))):
+        if line and (line["unit"] not in ("", *UNIT_WORDS) or (was and bool(was["unit"]) != bool(line["unit"]))):
             return f"The unit of {name} is not clear."
         if was and (not line or _food_of(was) != food_now) and \
                 not any(_food_of(was) in x["food"] for x in new["lines"]) \
                 and any(_food_of(was) in _food_words(text) for text in steps):
             return f"A step still names {was['name']}, which is no longer an ingredient."
         if was and line:
-            said = {f"{a:g} {was['unit']}".strip() for a in was["amount"]}
-            if any(food in _food_words(text) and said & {v[0] for v in values(checks._clean(text))["amounts"]}
-                   for text in steps):
+            said = {f"{a:g} {was['unit']}".strip() for a in was["amount"]} | set().union(
+                *(v.second.key.split("|") for v in values(_line_text(was))["amounts"] if v.second and not v.second.each))
+            if any(food in _food_words(text) and said & amounts_said(text) for text in steps):
                 return f"A step still says the old amount of {name}."
     if way != TO_COPY:
         return plan.get("unsure") or ""

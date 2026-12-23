@@ -216,9 +216,9 @@ def wait_minutes(text: str) -> float:
     return max((low / 60 for low, _ in _times(text)), default=0)
 
 
-_TEMP = re.compile(r"\d{2,3}(?:\s*(?:-|–|to|bis)\s*\d{2,3})?\s*"
-                   r"(?:[°º](?:\s*[FC](?![a-z]))?|degrees?(?:\s*(?:fahrenheit|celsius|[FC])\b)?|grad(?:\s*celsius)?\b|[FC]\b)"
-                   r"(?:\s*\(\s*\d{2,3}\s*(?:[°º]|degrees?)?\s*[FC]?\s*\))?", re.I)
+_ONE_TEMP = (r"\d{2,3}(?:\s*(?:-|–|to|bis)\s*\d{2,3})?\s*"
+             r"(?:[°º](?:\s*[FC](?![a-z]))?|degrees?(?:\s*(?:fahrenheit|celsius|[FC])\b)?|grad(?:\s*celsius)?\b|[FC]\b)")
+_TEMP = re.compile(_ONE_TEMP + r"(?:\s*\(\s*\d{2,3}\s*(?:[°º]|degrees?)?\s*[FC]?\s*\))?", re.I)
 
 
 # The main things done in a step, with the words that mean them.

@@ -11,7 +11,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   A step that happens at the same time says what with. For new recipes the version is made last, and it is made again
   if Companion itself changes the steps while it waits.
 - **Edits to a recipe or its easy copy** (experimental; `EASY_SYNC`, default `ask`): when ingredients, the order of the
-  steps, times, temperatures or a warning change in one of the two, the same change for the other one waits on the Waiting page. `auto`
+  steps, times, temperatures or a warning change in one of the two, the same change for the other one waits on the Waiting page.
+  An amount in two sizes, "2 pounds (905 g)", goes over as a whole; when only one of the two was changed, a person
+  decides. When both recipes were edited, either one can go over. `auto`
   (`EASY_SYNC_WHERE` says where) writes by itself only with a Mealie backup from the last 24 hours, and asks when it is
   not certain what goes over or a warning changed. Also `easy sync`.
   The status for access keys has `waiting_easy_sync`.
