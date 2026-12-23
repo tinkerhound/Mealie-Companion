@@ -425,8 +425,8 @@ class SyncTest(EasyTest):
     def test_the_original_deleted_is_said_once_and_the_copy_stays(self):
         comp = self.pair_up()
         del self.fake.recipes[self.slug]
-        for _ in range(3):
-            self.later(comp, 2)
+        for minutes in (2, 11, 2):  # "not found" counts the second time, ten minutes later
+            self.later(comp, minutes)
         said = ActivityLog(self.data).recent(kind=EASY_PAIR)
         self.assertEqual(len(said), 1)
         self.assertIn("easy copy stays", said[0]["lines"][0])
@@ -439,6 +439,7 @@ class SyncTest(EasyTest):
         self.look(comp)
         del self.fake.recipes[self.copy_slug]
         self.later(comp, 2)
+        self.later(comp, 11)
         self.assertEqual((self.store.pairs(), self.queue.waiting()), ({}, []))
 
     def test_off_and_without_pairs_nothing_extra_is_asked_of_mealie(self):

@@ -486,7 +486,8 @@ A second copy of a recipe where every step is one thing to do, for reading while
 
 **When you edit one of the two in Mealie** (`EASY_SYNC`, Settings, Easy to follow)
 - **What counts:** an ingredient added, removed or with another amount or unit; a step added, removed or moved; another
-  amount, time or temperature. Wording, names, tags, pictures and Companion's own changes don't.
+  amount, time or temperature. Wording, names, tags, pictures and Companion's own changes don't. A change to a
+  warning or to a way of preparing alone is wording too, so make it in both yourself.
 - `ask` (the default): the change shows on the Waiting page ("Flour: 2 cups -> 3 cups") with what the other recipe would
   look like. Press **Approve** or **Leave them different**; a newer edit replaces the one that waits. `off`: nothing.
 - **To the copy:** the ingredients are taken over, the AI makes only the changed or new steps again, with the same
@@ -500,6 +501,9 @@ A second copy of a recipe where every step is one thing to do, for reading while
   only does so while Companion has a Mealie backup from the last 24 hours that it made and saw (`MEALIE_BACKUP=daily`;
   the web page switches that on with it), and asks otherwise. `EASY_SYNC_WHERE` says where it may write: `to-copy` (the
   default), `to-original` or `both`; the other way still asks. When both were edited, it always asks.
+- `auto` also asks, and says why, when it is not certain what goes over: a step that was rewritten, split or joined, two
+  lines of the same ingredient, a unit it does not know, a step that still names an old or removed ingredient, your own
+  words in a step of the copy that would be made again, or the leave-alone tag on either recipe.
 - Commands: `easy sync [slug]` shows what differs; `easy sync apply <slug>` (`--to copy` or `--to original` when both
   were edited) and `easy sync leave <slug>`.
 

@@ -43,6 +43,10 @@ SOURCE = {TO_COPY: "original", TO_ORIGINAL: "copy"}
 WAY_WORDS = {TO_COPY: "the copy", TO_ORIGINAL: "the original"}
 BY_HAND = "Please make this change by hand in Mealie."
 SIMILAR = 0.35  # of the words, for two steps to be the same step
+CLEAR = 0.6  # below this it may be another step: auto asks
+PART_OF = 0.6  # of a step's words are in another one: it was split off or joined to it
+_ONE_BY_ONE = re.compile(r"\s*(?:[^\W\d_]+\s+)?(?:at a time|by one)\b", re.I)  # "one spoon at a time": no amount
+_FRACTION = re.compile(r"(?:(\d+)\s+)?(\d+)\s*[/⁄]\s*$")
 _PREHEAT_KINDS = ("preheat", "oven")
 
 
@@ -86,6 +90,7 @@ def _one(word: str) -> str:
 def line_facts(ing: dict) -> dict:
     """What a line says, the same whether it is still text or parsed: amounts, unit and the words of the food."""
     food = ((ing.get("food") or {}).get("name") or "").strip()
+    food = food or ((ing.get("referencedRecipe") or {}).get("name") or "").strip()  # a sub-recipe
     unit = ((ing.get("unit") or {}).get("name") or "").strip().casefold()
     quantity = round(float(ing.get("quantity") or 0), 2)
     note = " ".join(str(ing.get("note") or "").split())
@@ -120,19 +125,26 @@ def line_facts(ing: dict) -> dict:
     name = " ".join(words)
     return {"ref": ing.get("referenceId") or "", "amount": amount, "unit": _UNITS.get(unit, unit.rstrip("s")),
             "food": _food_words(name), "name": name, "said": said, "sizes": sizes, "raw": raw,
-            "parsed": parsed, "from": " ".join(str(ing.get("originalText") or "").split())}
+            "parsed": parsed, "note": note, "from": " ".join(str(ing.get("originalText") or "").split())}
 
 
 def _same_line(old: dict, new: dict) -> bool:
     if old["sizes"] and new["sizes"] and not (set(old["sizes"]) <= set(new["sizes"])
                                               or set(new["sizes"]) <= set(old["sizes"])):
         return False
-    if old["amount"] != new["amount"]:
-        return False
     # parsed since: Mealie may call the food or the unit by another name
-    if any(not a["parsed"] and b["parsed"] and b["from"] == a["raw"] for a, b in ((old, new), (new, old))):
-        return True
-    return old["unit"] == new["unit"] and old["food"] == new["food"]
+    since = next(((a, b) for a, b in ((old, new), (new, old))
+                  if not a["parsed"] and b["parsed"] and b["from"] == a["raw"]), None)
+    if old["amount"] != new["amount"]:
+        text, line = since or (None, None)
+        # "2-3 cloves" becomes one of the two, "a pinch" no number
+        if not since or not (len(text["amount"]) == 2 and line["amount"] and set(line["amount"]) <= set(text["amount"])
+                             or text["amount"] == [1.0] and not line["amount"]
+                             and text["said"].split()[:1] in (["a"], ["an"])):
+            return False
+    if old["unit"] != new["unit"] and {old["unit"], new["unit"]} <= set(_UNIT_WORDS):  # two units we know
+        return False
+    return bool(since) or old["unit"] == new["unit"] and old["food"] == new["food"]
 
 
 def match_lines(old: list[dict], new: list[dict]) -> dict[int, int]:
@@ -154,27 +166,43 @@ def match_lines(old: list[dict], new: list[dict]) -> dict[int, int]:
 
 
 def values(text: str) -> dict[str, list[tuple]]:
-    """The amounts, times and temperatures of a text: per kind (value, as written, start, end), in order."""
+    """The amounts, times and temperatures of a text: per kind (value, as written, start, end), in order. An amount
+    goes with its unit, and a fraction of an hour is one time."""
     times, temps, numbers = [], [], []
     for m in easy._WAIT.finditer(text):
-        times.append((easy._times(m.group(0))[0], m.group(0), m.start(), m.end()))
+        value, start = easy._times(m.group(0))[0], m.start()
+        part = _FRACTION.search(text[:start])
+        if part and float(m.group(1).replace(",", ".")):  # "1/2 hour", "1 1/2 hours"
+            each = value[0] / float(m.group(1).replace(",", "."))
+            low = (int(part.group(1) or 0) + int(part.group(2)) / float(m.group(1).replace(",", "."))) * each
+            value, start = (low, value[1] if m.group(2) else low), part.start()
+        times.append((value, text[start:m.end()], start, m.end()))
     for m in easy._NIGHT.finditer(text):
         times.append(((28800.0, 28800.0), m.group(0), m.start(), m.end()))
     for m in easy._TEMP.finditer(text):
-        temps.append((re.sub(r"[^\d-]", "", m.group(0).split("(")[0]), m.group(0).rstrip(), m.start(), m.end()))
+        head = m.group(0).split("(")[0]
+        celsius = " C" if re.search(r"(?:\d\s*|[°º]\s*|degrees?\s*|grad\s*)(?:C\b|celsius)", head, re.I) else ""
+        temps.append((re.sub(r"[^\d-]", "", head) + celsius, m.group(0).rstrip(), m.start(), m.end()))
     taken = [(v[2], v[3]) for v in times + temps] + [m.span() for m in re.finditer(r"\([^)]*\)", text)]
     for m in checks._NUMBER_RE.finditer(text):
         value = checks._value(m.group(1) or m.group(2))
-        if value is not None and not any(a <= m.start() < b for a, b in taken):
-            numbers.append((float(value), m.group(0).strip(), m.start(), m.end()))
+        if value is None or any(a <= m.start() < b for a, b in taken) \
+                or (m.group(2) and _ONE_BY_ONE.match(text, m.end())):
+            continue
+        end, unit = m.end(), ""
+        word = re.compile(r"[ \t-]*([^\W\d_]+)").match(text, end)
+        if word and word.group(1).casefold() in _UNITS:
+            end, unit = word.end(), " " + _UNITS[word.group(1).casefold()]
+        numbers.append((f"{float(value):g}{unit}", text[m.start():end].strip(), m.start(), end))
     return {"amounts": numbers, "times": sorted(times, key=lambda v: v[2]), "temps": temps}
 
 
 def step_facts(step: dict) -> dict:
     text = easy.plain_step(step.get("text") or "")[0]
     found = values(checks._clean(text))
-    return {"text": text, **{kind: [[list(v[0]) if isinstance(v[0], tuple) else v[0], v[1]] for v in rows]
-                             for kind, rows in found.items()}}
+    return {"text": text, "raw": step.get("text") or "",
+            **{kind: [[list(v[0]) if isinstance(v[0], tuple) else v[0], v[1]] for v in rows]
+               for kind, rows in found.items()}}
 
 
 def _numbers_of(step: dict, kind: str) -> list:
@@ -207,6 +235,30 @@ def match_steps(old: list[dict], new: list[dict]) -> dict[int, int]:
         if k is not None:
             found[n] = k
     return found
+
+
+def _said_words(step: dict) -> set[str]:
+    return {w for w in _words(step["text"]) if len(w) >= 3 and w not in easy._STOP | easy._ARTICLES}
+
+
+def _in(part: dict, whole: dict) -> bool:
+    """Most of what ``part`` says is in ``whole``."""
+    words = _said_words(part)
+    return len(words) > 1 and len(words & _said_words(whole)) / len(words) >= PART_OF
+
+
+def reshaped(old: list[dict], new: list[dict], found: dict[int, int]) -> set[int]:
+    """The new positions that a step was split into, or that two were joined to."""
+    out: set[int] = set()
+    for n, step in enumerate(new):  # split off a step that goes on as another one
+        if n not in found:
+            for m, k in found.items():
+                if _in(step, old[k]) and not _in(step, new[m]):
+                    out |= {n, m}
+    for k, step in enumerate(old):  # joined to another one
+        if k not in found.values():
+            out |= {n for n, s in enumerate(new) if _in(step, s) and not (n in found and _in(step, old[found[n]]))}
+    return out
 
 
 def _stayed(found: dict[int, int]) -> set[int]:
@@ -307,7 +359,7 @@ def _moved_to(old: list[dict], new: list[dict]) -> dict[int, int]:
     return found
 
 
-def carried(base: dict, original_snap: dict, copy_snap: dict) -> dict:
+def carried(base: dict, original_snap: dict, copy_snap: dict, *, theirs: bool = True) -> dict:
     """The pair's facts for these two snapshots, keeping which step of the copy came from which."""
     moved = _moved_to(base["original"]["steps"], original_snap["steps"])
     found = match_steps(base["copy"]["steps"], copy_snap["steps"])
@@ -318,6 +370,12 @@ def carried(base: dict, original_snap: dict, copy_snap: dict) -> dict:
         if number:
             number = moved[number - 1] + 1 if number - 1 in moved else None
         origin.append((number, was.get("kind") or ""))
+        step = copy_snap["steps"][n]  # ``own``: the words are a person's, not what Companion put there
+        if was.get("own") or (theirs and (n not in found or was.get("raw", step["raw"]) != step["raw"])):
+            step["own"] = True
+    if theirs and len(found) < min(len(base["copy"]["steps"]), len(copy_snap["steps"])) \
+            or base["copy"].get("lost"):
+        copy_snap["lost"] = True  # a step of the copy was rewritten: where it belongs is not known
     return {"original": original_snap, "copy": _with_origin(copy_snap, origin), "refs": dict(base.get("refs") or {})}
 
 
@@ -336,7 +394,7 @@ def own_write(data_dir: Path, before: dict, after: dict) -> None:
             old, new = snap(before), snap(after)
             if not differences(base[side], old):
                 both = {"original": base["original"], "copy": base["copy"], side: new}
-                pair["sync"] = {**carried(base, both["original"], copy.deepcopy(both["copy"])),
+                pair["sync"] = {**carried(base, both["original"], copy.deepcopy(both["copy"]), theirs=False),
                                 **({"mixed": True} if base.get("mixed") else {})}
             elif differences(old, new):
                 pair["sync"] = {**base, "mixed": True}  # both in one: never by itself
@@ -394,11 +452,18 @@ def _lines_for_copy(pair_base: dict, original: dict, target: dict, now_original:
     """(the copy's new ingredient lines, refs, the original lines that are new or changed, the foods that went)."""
     base = pair_base["original"]["lines"]
     refs = dict(pair_base.get("refs") or {})
-    ours = [i for i in original.get("recipeIngredient") or [] if line_facts(i)["raw"]]
     theirs = {i.get("referenceId"): i for i in target.get("recipeIngredient") or []}
     found = match_lines(base, now_original["lines"])
-    out, changed, new_refs = [], [], {}
-    for n, line in enumerate(ours):
+    out, changed, new_refs, replaced = [], [], {}, []
+    n = -1
+    for line in original.get("recipeIngredient") or []:
+        if not line_facts(line)["raw"]:  # only a heading: the copy's own stays
+            there = refs.get(line.get("referenceId"))
+            if there in theirs:
+                out.append(copy.deepcopy(theirs[there]))
+                new_refs[line["referenceId"]] = there
+            continue
+        n += 1
         was = base[found[n]] if n in found else None
         there = refs.get(was["ref"]) if was else None
         if was and _same_line(was, now_original["lines"][n]):
@@ -406,13 +471,17 @@ def _lines_for_copy(pair_base: dict, original: dict, target: dict, now_original:
                 out.append(copy.deepcopy(theirs[there]))
                 new_refs[line["referenceId"]] = there
             continue
+        if was and not there:  # a second line beside the old one would be wrong
+            raise CleanupRefused("Companion can't tell which ingredient of the copy belongs to a changed one")
         made = {**copy.deepcopy(line), "referenceId": there or str(uuid.uuid4())}
+        if was and _food_of(was) != _food_of(now_original["lines"][n]):
+            replaced.append(was)
         out.append(made)
         new_refs[line["referenceId"]] = made["referenceId"]
         changed.append(line)
     from_original = set(refs.values())
     out += [copy.deepcopy(i) for ref, i in theirs.items() if ref not in from_original]  # the copy's own
-    gone = [base[k] for k in range(len(base)) if k not in found.values()]
+    gone = [base[k] for k in range(len(base)) if k not in found.values()] + replaced
     return out, new_refs, changed, gone
 
 
@@ -437,6 +506,16 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     found = match_steps(base["original"]["steps"], now["original"]["steps"])
     changed = [n + 1 for n, s in enumerate(now["original"]["steps"])
                if n not in found or not _same_facts(base["original"]["steps"][found[n]], s)]
+    changed = sorted(set(changed) | {n + 1 for n in reshaped(base["original"]["steps"], now["original"]["steps"],
+                                                             found)})
+    # the same facts, but a step names another of the ingredients that changed ("the butter" -> "the oil")
+    have = {w for w in map(_food_of, base["original"]["lines"]) if w}
+    swapped = {w for w in map(_food_of, gone_lines + [line_facts(i) for i in changed_lines]) if w
+               if w not in have or w in {_food_of(x) for x in gone_lines}}
+    changed = sorted(set(changed) | {
+        n + 1 for n, k in found.items()
+        if swapped & set(_food_words(base["original"]["steps"][k]["text"]))
+        != swapped & set(_food_words(now["original"]["steps"][n]["text"]))})
     if changed and not any(s.get("from") for s in base["copy"]["steps"]):  # it would double the steps
         raise CleanupRefused("Companion can't tell which steps of the copy belong to which of the original")
     made, tools, model = _new_items(ai, original, changed, style)
@@ -445,6 +524,13 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     number_now = {k + 1: n + 1 for n, k in found.items()}
     was = match_steps(base["copy"]["steps"], now["copy"]["steps"])
     current = target.get("recipeInstructions") or []
+    if changed:  # a step that stays as it is, with nothing in the copy: making others again could lose what it says
+        placed = {number_now.get(base["copy"]["steps"][k].get("from")) for k in was.values()}
+        for n, step in enumerate(steps, 1):
+            text = easy.plain_step(step.get("text") or "")[0].strip()
+            if text and n not in changed and n not in placed and not easy._is_preheat(text):
+                raise CleanupRefused("Companion can't tell which steps of the copy belong to which of the original")
+    own_lost = False  # words of a person in a step that goes or is made again
     titles: dict[int, str] = {}  # of the groups that are made again
     head: list[tuple[dict, int, str]] = []
     groups: dict[int, list] = {}
@@ -462,8 +548,12 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
             last = number_now[number]
             if last not in changed:
                 groups.setdefault(last, []).append(entry)
-            elif step.get("title"):
-                titles.setdefault(last, step["title"])
+            else:
+                own_lost = own_lost or bool(info.get("own"))
+                if step.get("title"):
+                    titles.setdefault(last, step["title"])
+        else:
+            own_lost = own_lost or bool(info.get("own"))
 
     lang = easy.language(original)
     texts = easy.TEXTS.get(lang)
@@ -514,7 +604,17 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
                 ({"title": "", "summary": "", "text": i["text"], "ingredientReferences": [], "noteReferences": [],
                   "durationSeconds": None}, i["from"], i["kind"]) for i in placed]
 
-    head = _get_ready(head, lang, gone_lines, changed_lines, lines, tools, [s["text"] for s, _, _ in body], steps)
+    persons = {s.get("raw") for s in base["copy"]["steps"] + now["copy"]["steps"] if s.get("own")}
+    ours_to_keep = {id(entry[0]) for entry in head if entry[0].get("text") in persons}
+    cook = texts["cook"] if texts and head else ""
+    if cook and not any((s.get("title") or "").strip() == cook for s in steps) \
+            and any(s.get("title") == cook for s, _, _ in body[1:]):
+        for step, _, _ in body:
+            if step.get("title") == cook:
+                step["title"] = ""
+        body[0][0]["title"] = body[0][0].get("title") or cook
+    head = _get_ready(head, lang, gone_lines, changed_lines, lines, tools, [s["text"] for s, _, _ in body], steps,
+                      ours_to_keep)
     result = head + body
     have = {i.get("referenceId") for i in lines}
     for step, _, _ in result:
@@ -526,22 +626,37 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
                                                                    for s in current] or changes:
         changes["recipeInstructions"] = [s for s, _, _ in result]
     return {**({"changes": changes} if changes else {"nothing": True}), "origin": [[n, k] for _, n, k in result],
-            "refs": refs, "model": model}
+            "refs": refs, "model": model, "ownLost": own_lost}
+
+
+def _food_of(line: dict) -> str:
+    """The word that says what it is: "red onion" -> "onion"."""
+    words = _words(line["name"])
+    return _one(words[-1]) if words else ""
 
 
 def _get_ready(head: list, lang: str, gone: list, changed: list, lines: list, tools: list, body: list[str],
-               steps: list[dict]) -> list:
+               steps: list[dict], keep: set[int]) -> list:
     """The "Get ready" lines, by code: preparation of what went leaves, that of what is new comes."""
     texts = easy.TEXTS.get(lang)
     had_title = next((e[0].get("title") for e in head if e[0].get("title")), "")
     still = {w for i in lines for w in line_facts(i)["food"]}
-    lost = {w for line in gone for w in line["food"]} - still
+    lost = {w for w in map(_food_of, gone) if w} - still
     take = texts["take"].split("{")[0] if texts else "\0"
-    out = [e for e in head if e[2] in _PREHEAT_KINDS or e[0]["text"].startswith(take)
-           or not lost & set(_food_words(e[0]["text"]))]
+
+    def stays(entry: tuple, foods: set) -> bool:
+        step, _, kind = entry
+        return (kind in _PREHEAT_KINDS or step["text"].startswith(take) or id(step) in keep
+                or not foods & set(_food_words(step["text"])))
+
+    out = [e for e in head if stays(e, lost)]
     if lang == "en" and changed:
+        new = easy_prep.table_lines(changed, body, [])
+        redone = {w for w in (_food_of(line_facts(i)) for i in changed)
+                  if w and any(w in _food_words(text) for text in new)}
+        out = [e for e in out if e[0]["text"] in new or stays(e, redone)]
         said = [e[0]["text"] for e in out] + body
-        for text in easy_prep.table_lines(changed, said, []):
+        for text in new:
             if text not in said:
                 out.append(({"title": "", "summary": "", "text": text, "ingredientReferences": [],
                              "noteReferences": [], "durationSeconds": None}, 0, ""))
@@ -568,6 +683,7 @@ def plan_to_original(base: dict, now: dict, original: dict, copy_recipe: dict) -
 
     steps = copy.deepcopy(original.get("recipeInstructions") or [])
     wanted: dict[tuple, str] = {}  # (step of the original, kind, value) -> as the copy says it now
+    unsure = ""
     for n, k in found.items():
         was, step = old[k], new[n]
         if _same_facts(was, step):
@@ -578,9 +694,15 @@ def plan_to_original(base: dict, now: dict, original: dict, copy_recipe: dict) -
             number = step.get("from")  # already in the original's numbering of today
             if not number or len(was[kind]) != len(step[kind]):
                 return {"manual": f"It is not clear where step {n + 1} of the copy belongs in the original. {BY_HAND}"}
+            before, after = [v[0] for v in was[kind]], [v[0] for v in step[kind]]
+            for a, b in zip(before, after):
+                if a != b and (b in before or a in after):  # which went where can't be told
+                    return {"manual": f"Values changed places in step {n + 1} of the copy. {BY_HAND}"}
             for (a, _), (b, said) in zip(was[kind], step[kind]):
                 if a == b:
                     continue
+                if any(m != n and s.get("from") == number and a in [v[0] for v in s[kind]] for m, s in enumerate(new)):
+                    unsure = f"Another step of the copy still says the old value of step {number}."
                 key = (number - 1, kind, str(a))
                 if wanted.setdefault(key, said) != said:
                     return {"manual": f"The copy says two different things about step {number}. {BY_HAND}"}
@@ -611,7 +733,8 @@ def plan_to_original(base: dict, now: dict, original: dict, copy_recipe: dict) -
     if spots or changes:
         changes["recipeInstructions"] = steps
     origin = [[s.get("from"), s.get("kind") or ""] for s in new]
-    return {**({"changes": changes} if changes else {"nothing": True}), "origin": origin, "refs": refs}
+    return {**({"changes": changes} if changes else {"nothing": True}), "origin": origin, "refs": refs,
+            "unsure": unsure}
 
 
 def _lines_for_original(base: dict, copy_snap: dict, original: dict, copy_recipe: dict) -> tuple[list | None, dict]:
@@ -632,7 +755,14 @@ def _lines_for_original(base: dict, copy_snap: dict, original: dict, copy_recipe
             ref = back.get(old[found[n]]["ref"])
             if ref not in where:
                 return None, refs
-            lines[where[ref]] = {**copy.deepcopy(line), "referenceId": ref, "title": lines[where[ref]].get("title")}
+            ours = lines[where[ref]]
+            if line.get("food") and ours.get("food") and old[found[n]]["food"] == new[n]["food"]:
+                # the amount and unit; their own note stays unless the copy's was changed
+                lines[where[ref]] = {**ours, "quantity": line.get("quantity"), "unit": copy.deepcopy(line.get("unit")),
+                                     **({"note": line.get("note")} if old[found[n]].get("note") != new[n]["note"]
+                                        else {}), "display": ""}
+            else:
+                lines[where[ref]] = {**copy.deepcopy(line), "referenceId": ref, "title": ours.get("title")}
     for k, line in enumerate(old):
         if k not in found.values():
             ref = back.get(line["ref"])
@@ -641,6 +771,65 @@ def _lines_for_original(base: dict, copy_snap: dict, original: dict, copy_recipe
             drop.add(ref)
             refs.pop(ref, None)
     return [i for i in lines if i.get("referenceId") not in drop] + add, refs
+
+
+# --- is it certain? ---------------------------------------------------------------------------------
+
+
+def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: dict) -> str:
+    """Why Companion is not sure what goes over, for auto to ask. "" when it is certain."""
+    side = SOURCE[way]
+    old, new = base[side], now[side]
+    found = match_steps(old["steps"], new["steps"])
+    if old["steps"] and not new["steps"]:
+        return "All the steps are gone."
+    if reshaped(old["steps"], new["steps"], found):
+        return "A step was split, or two were joined."
+    if len(found) < len(new["steps"]) and len(found) < len(old["steps"]):
+        return "A step was rewritten, so Companion is not sure which step is which."
+    if len(found) < len(old["steps"]) and any(old["steps"][k]["raw"] != new["steps"][n]["raw"]
+                                              for n, k in found.items()):
+        return "A step was removed and another one changed."
+    if any(_alike(old["steps"][k], new["steps"][n]) < CLEAR and not _same_facts(old["steps"][k], new["steps"][n])
+           for n, k in found.items()):
+        return "A step reads very differently now, so it may not be the same step."
+
+    lines = match_lines(old["lines"], new["lines"])
+    pairs = [(old["lines"][k], new["lines"][n]) for n, k in lines.items()
+             if not _same_line(old["lines"][k], new["lines"][n])]
+    added = [(None, line) for n, line in enumerate(new["lines"]) if n not in lines]
+    removed = [(line, None) for k, line in enumerate(old["lines"]) if k not in lines.values()]
+    after = {**target, **(plan.get("changes") or {})}
+    steps = [s.get("text") or "" for s in after.get("recipeInstructions") or []]
+    for was, line in pairs + added + removed:
+        one = line or was
+        food, name = _food_of(one), one["name"] or one["raw"]
+        food_now = food if line else ""
+        for side_lines in (old["lines"], new["lines"]):
+            if one["food"] and sum(x["food"] == one["food"] for x in side_lines) > 1:
+                return f"There is more than one line of {name}, so Companion is not sure which one changed."
+        if line and (line["unit"] not in ("", *_UNIT_WORDS) or (was and bool(was["unit"]) != bool(line["unit"]))):
+            return f"The unit of {name} is not clear."
+        if was and (not line or _food_of(was) != food_now) and \
+                not any(_food_of(was) in x["food"] for x in new["lines"]) \
+                and any(_food_of(was) in _food_words(text) for text in steps):
+            return f"A step still names {was['name']}, which is no longer an ingredient."
+        if was and line:
+            said = {f"{a:g} {was['unit']}".strip() for a in was["amount"]}
+            if any(food in _food_words(text) and said & {v[0] for v in values(checks._clean(text))["amounts"]}
+                   for text in steps):
+                return f"A step still says the old amount of {name}."
+    if way != TO_COPY:
+        return plan.get("unsure") or ""
+    if plan.get("ownLost") or (now["copy"].get("lost") and "recipeInstructions" in (plan.get("changes") or {})):
+        return "You changed the words of a step of the copy that would be made again."
+    theirs = {x["ref"]: x for x in base["copy"]["lines"]}
+    ours = {x["ref"]: x for x in base["original"]["lines"]}
+    for was, line in pairs + removed:
+        there = theirs.get((base.get("refs") or {}).get(was["ref"]))
+        if there and was["ref"] in ours and not (there["raw"] == was["raw"] or _same_line(was, there)):
+            return f"The copy's line for {was['name'] or was['raw']} was different already."
+    return ""
 
 
 # --- looking --------------------------------------------------------------------------------------
@@ -678,7 +867,10 @@ def look(store: easy.EasyStore, queue: SyncStore, original: dict, copy_recipe: d
     if old and old["basis"] == basis and not again:
         pair["checked"] = checked
         store.set_pair(rid, pair)
-        return {**old, "fresh": False}
+        retry = old.pop("retry", False)  # it could not be written last time
+        if retry:
+            queue.save(old)
+        return {**old, "fresh": retry}
 
     ways = {}
     for side in changed:
@@ -704,6 +896,7 @@ def look(store: easy.EasyStore, queue: SyncStore, original: dict, copy_recipe: d
     targets = {"copy": copy_recipe, "original": original}
     for way, plan in ways.items():
         if "changes" in plan:
+            plan["unsure"] = doubt(base, both, way, plan, original, targets[TARGET[way]])
             after = {**targets[TARGET[way]], **plan["changes"]}
             plan.update(old=_shown(targets[TARGET[way]]), new=_shown(after))
     item = {"recipeId": rid, "slug": original["slug"], "name": original.get("name") or original["slug"],
@@ -728,6 +921,15 @@ def forget_change(store: easy.EasyStore, queue: SyncStore, recipe_id: str) -> No
         pair.pop("checked", None)
         store.set_pair(recipe_id, pair)
     queue.remove(recipe_id)
+
+
+def try_again(store: easy.EasyStore, queue: SyncStore, recipe_id: str) -> None:
+    """It could not be written just now: the same suggestion is taken up at the next look."""
+    pair, item = store.pair(recipe_id), queue.get(recipe_id)
+    if pair and item:
+        pair.pop("checked", None)
+        store.set_pair(recipe_id, pair)
+        queue.save({**item, "retry": True})
 
 
 # --- yes and no -----------------------------------------------------------------------------------
@@ -775,7 +977,11 @@ def approve(client: MealieClient, snapshots: SnapshotStore, store: easy.EasyStor
     result = apply_change(client, snapshots, target, copy.deepcopy(plan["changes"]), feature=FEATURE,
                           note={"sync": way, "suggestionModel": plan.get("model")}, now=now)
     snaps = copy.deepcopy(item["snaps"])
+    own = {s["raw"] for s in snaps[side]["steps"] if s.get("own")}
     snaps[side] = snap(result.recipe)
+    for step in snaps[side]["steps"]:
+        if step["raw"] in own:
+            step["own"] = True
     _with_origin(snaps["copy"], plan["origin"])
     snaps["refs"] = plan["refs"]
     checked = list(item["checked"])
@@ -796,6 +1002,8 @@ def card(item: dict) -> dict:
     """What the page and the commands show."""
     ready = ready_ways(item)
     return {"copyName": item["copyName"], "why": item.get("why") or "",
+            "doubts": [item["ways"][w]["unsure"] for w in ready
+                       if item["ways"][w].get("unsure") and item["ways"][w]["unsure"] != item.get("why")],
             "changes": [{"where": "the original" if side == "original" else "the copy", "lines": found}
                         for side, found in item["changes"].items()],
             "ways": [{"way": way, "where": WAY_WORDS[way], **{k: item["ways"][way][k] for k in ("old", "new")}}
@@ -813,5 +1021,5 @@ def describe(item: dict) -> list[str]:
         out += ["", f"Suggested for {way['where']}:"]
         out += [f"  {x}" for x in way["new"]["lines"] if way["new"]["lines"] != way["old"]["lines"]]
         out += [f"  {n}. {s['text']}" for n, s in enumerate(way["new"]["steps"], 1)]
-    out += seen["manual"] + ([seen["why"]] if seen["why"] else [])
+    out += seen["manual"] + seen["doubts"] + ([seen["why"]] if seen["why"] else [])
     return out

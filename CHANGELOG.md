@@ -11,7 +11,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   A step that happens at the same time says what with.
 - **Edits to a recipe or its easy copy** (`EASY_SYNC`, default `ask`): when ingredients, the order of the steps, times or
   temperatures change in one of the two, the same change for the other one waits on the Waiting page. `auto`
-  (`EASY_SYNC_WHERE` says where) writes by itself only with a Mealie backup from the last 24 hours. Also `easy sync`.
+  (`EASY_SYNC_WHERE` says where) writes by itself only with a Mealie backup from the last 24 hours, and asks when it is
+  not certain what goes over. Also `easy sync`.
   The status for access keys has `waiting_easy_sync`.
 - **Title clean-up:** words you list in `TITLE_REMOVE_WORDS` (such as "Recipe" or "Easy") come off the names of new
   recipes, by plain rules and without AI. A new name waits for your OK on the Waiting page (`TITLE_APPLY=auto` changes it

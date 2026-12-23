@@ -62,6 +62,7 @@
 {% elif w.kind == 'easy-sync' %}
 {% for part in w.changes %}<p class="strong">Changed in {{ part.where }}:</p><ul>{% for x in part.lines %}<li>{{ x }}</li>{% endfor %}</ul>{% endfor %}
 {% if w.why %}<p><span class="pill">Why it asks</span> {{ w.why }}</p>{% endif %}
+{% for text in w.doubts %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
 {% for way in w.ways %}<p class="strong">Suggested for {{ way.where }}</p>
 {% if way.old.lines != way.new.lines %}<div class="ba"><div><span class="strong">Ingredients now</span><ul>{% for x in way.old.lines %}<li>{{ x }}</li>{% endfor %}</ul></div><div><span class="strong">Ingredients after</span><ul>{% for x in way.new.lines %}<li>{{ x }}</li>{% endfor %}</ul></div></div>{% endif %}
 <div class="ba">{{ parts.steps('Now', way.old.steps) }}{{ parts.steps('After', way.new.steps) }}</div>{% endfor %}

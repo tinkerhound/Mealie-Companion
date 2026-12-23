@@ -58,7 +58,7 @@ from .people import APPROVE
 from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TAG_QUEUE, SYNC_BACKUP,
                      TOKEN, UNREACHABLE, VERSION,
                      WARNING, WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
-from .gone import GoneRecipes
+from .gone import SURE_AFTER, GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
 from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, follow_recipe,
@@ -74,7 +74,7 @@ from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
-from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone, name_taken
+from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone, name_taken, refuse_left_alone
 from . import ai_pause, easy, easy_sync, mealie_backup, measure_feature, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
@@ -185,6 +185,7 @@ class Companion:
         self.sync = easy_sync.SyncStore(self.data_dir)
         self._sync_seen: dict[str, tuple[list, datetime]] = {}  # id -> (both updatedAt, first seen)
         self._listed: dict[str, str] = {}  # id -> updatedAt of every recipe (only with BACKFILL)
+        self._sync_missing: dict[str, datetime] = {}  # id -> when Mealie first said it is gone
         self.title_suggestions = titles.TitleStore(self.data_dir)
         self.tag_queue = TagQueue(self.data_dir)
         self.previews = PreviewStore(self.data_dir)
@@ -317,6 +318,7 @@ class Companion:
             self.user = self.mealie_version = None
             self._next_self_test = None
             self.gone.reset()
+            self._sync_missing.clear()
         if old.parser != new.parser:
             self._next_self_test = None
         parse_settings, measure = _parse_settings(new), MeasureSettings.of(new)
@@ -855,7 +857,7 @@ class Companion:
         if not c.easy or c.easy_sync == "off":
             return
         try:
-            pairs = {rid: p for rid, p in self.easy.pairs().items() if not p.get("gone") and not p.get("unfinished")}
+            pairs = {rid: p for rid, p in self.easy.pairs().items() if not p.get("unfinished")}
         except (OSError, ValueError) as exc:
             log.warning("Could not read which recipes have an easy copy (%s)", type(exc).__name__)
             return
@@ -866,6 +868,11 @@ class Companion:
         for rid, pair in pairs.items():
             if self.stop.is_set():
                 return
+            if pair.get("gone"):
+                if rid not in listed:
+                    continue
+                pair = {k: v for k, v in pair.items() if k not in ("gone", "checked")}  # it is there again
+                self.easy.set_pair(rid, pair)
             try:
                 self._sync_one(rid, pair, [listed.get(rid), listed.get(pair["copyId"])], now)
             except HttpError as exc:
@@ -879,6 +886,9 @@ class Companion:
                 log.exception("Comparing a recipe and its easy copy failed")
 
     def _sync_one(self, rid: str, pair: dict, stamps: list, now: datetime) -> None:
+        ids = (rid, pair["copyId"])
+        if None in stamps and any(now - self._sync_missing.get(x, now - SURE_AFTER) < SURE_AFTER for x in ids):
+            return  # not found once: asked again in a while (as in gone.py)
         if None not in stamps:
             if pair.get("checked") == stamps:
                 return
@@ -888,12 +898,16 @@ class Companion:
             if (now - seen[1]).total_seconds() < self.config.settle_seconds:
                 return
         recipes = []
-        for recipe_id in (rid, pair["copyId"]):
+        for recipe_id in ids:
             try:
                 recipes.append(self.client.get_recipe(recipe_id))
+                self._sync_missing.pop(recipe_id, None)
             except HttpError as exc:
                 if exc.kind != NOT_FOUND:
                     raise
+                if now - self._sync_missing.setdefault(recipe_id, now) < SURE_AFTER:
+                    return  # one "not found" is not believed
+                del self._sync_missing[recipe_id]
                 if recipe_id == rid:
                     self._original_gone(rid, pair)
                 else:
@@ -916,7 +930,7 @@ class Companion:
         if item["model"]:
             self._ai_answered(now)
         if self.config.easy_sync == "auto":
-            why = self._sync_by_itself(item, now)
+            why = self._sync_by_itself(item, recipes, now)
             if why is None:
                 return
             self.sync.save({**{k: v for k, v in item.items() if k != "fresh"}, "why": why})
@@ -926,7 +940,7 @@ class Companion:
         self._tell(SUGGESTION, recipes[0], f"{name} or its easy copy was changed: {easy_sync.changes_text(item)}. "
                                            "It waits for your OK.")
 
-    def _sync_by_itself(self, item: dict, now: datetime) -> str | None:
+    def _sync_by_itself(self, item: dict, recipes: list[dict], now: datetime) -> str | None:
         """EASY_SYNC=auto: write the change. None when that is dealt with, else why someone is asked instead."""
         if len(item["changes"]) > 1:
             return "Both were edited, so Companion asks which one goes over."
@@ -937,6 +951,13 @@ class Companion:
             return f"Companion may not change {easy_sync.WAY_WORDS[way]} by itself (“Where auto may write”), so it asks."
         if item["mixed"]:
             return "Companion changed this recipe too while the edit waited, so it asks."
+        if item["ways"][way].get("unsure"):
+            return item["ways"][way]["unsure"]
+        try:
+            for recipe in recipes:
+                refuse_left_alone(self.client, recipe)
+        except LeftAlone as exc:
+            return f"Nothing was changed: {exc}."
         if self.config.dry_run:
             return f"Dry run is on: Companion would change {easy_sync.WAY_WORDS[way]} by itself, and writes nothing."
         if WRITES_STOPPED in self.problems or self.state.writes_stopped:
@@ -953,7 +974,10 @@ class Companion:
             if isinstance(exc, LeftAlone):
                 return f"Nothing was changed: {exc}."
             log.info("The change is looked at again later: %s", exc)
-            easy_sync.forget_change(self.easy, self.sync, item["recipeId"])
+            if isinstance(exc, easy_sync.Outdated):
+                easy_sync.forget_change(self.easy, self.sync, item["recipeId"])
+            else:
+                easy_sync.try_again(self.easy, self.sync, item["recipeId"])
             return None
         except VerifyError as exc:
             self.state.stop_writes(str(exc), self.now())
@@ -961,7 +985,7 @@ class Companion:
             return "Something went wrong while writing, and Companion has stopped changing recipes."
         except HttpError as exc:
             if exc.kind in (NETWORK, TIMEOUT, AUTH):
-                easy_sync.forget_change(self.easy, self.sync, item["recipeId"])
+                easy_sync.try_again(self.easy, self.sync, item["recipeId"])
                 raise
             return "Mealie refused the change."
         name, said = item["name"], easy_sync.changes_text(item)
@@ -1351,6 +1375,7 @@ class Companion:
             raise _Abort() from None
 
     def _mealie_failed(self, exc: HttpError) -> None:
+        self._sync_missing.clear()  # what it said while something was wrong does not count
         if exc.kind == AUTH or (exc.kind == FORBIDDEN and exc.path == "/api/users/self"):
             self._raise(TOKEN, HARD, f"Mealie rejected the token ({exc}). Choose Connect again on the web "
                                      "page, or put a new API token in secrets.yml (MEALIE_TOKEN).")
