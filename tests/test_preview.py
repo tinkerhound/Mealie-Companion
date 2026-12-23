@@ -59,6 +59,33 @@ class DryRunPageTests(WebTest):
         for words in ("1 recipe would change.", "2 | cup | flour", "a bit of love", "Stays as it is", "Do this one for real"):
             self.assertIn(words, page)
 
+    def test_some_lines_stay_text(self):
+        b = self.start(CREATE_FOODS="true")
+        slug = self.recipe(lines=["2 cups flour", "1 cup zorbles", "a bit of love"])
+        self.loop.cycle()
+        before = self.fake.recipes[slug]["recipeIngredient"][1].copy()
+        button = self.button(b.get("/dry-run").text)
+        page = self.press(b, do="ask", **button)
+        self.assertEqual(re.findall(r'name="on" value="(\d+)" checked', page), ["0", "1"])  # not the line that stays text anyway
+        for on, words in (([], "every line was switched off"), (["0", "2"], "different now from what you saw")):
+            self.assertIn(words, self.press(b, do="real", choose="yes", on=on, **button))
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        page = self.press(b, do="real", choose="yes", on=["0"], **button)
+        self.assertIn("1 line stays as text", page)
+        lines = self.fake.recipes[slug]["recipeIngredient"]
+        self.assertEqual((lines[0]["food"]["name"], lines[1]), ("flour", before))
+        self.assertNotIn("zorbles", [f["name"] for f in self.fake.foods])
+        self.loop.cycle()  # and it is not asked again
+        self.assertEqual(PreviewStore(self.data).all(), [])
+        self.assertTrue(self.marked(slug))
+
+    def test_all_lines_on_is_the_same_as_before(self):
+        b = self.start(CREATE_FOODS="true")
+        slug = self.recipe(lines=["2 cups flour", "1 cup zorbles"])
+        self.loop.cycle()
+        self.press(b, do="real", choose="yes", on=["0", "1"], **self.button(b.get("/dry-run").text))
+        self.assertEqual([x["food"]["name"] for x in self.fake.recipes[slug]["recipeIngredient"]], ["flour", "zorbles"])
+
     def test_amounts_are_fractions(self):
         b = self.start()
         slug = self.recipe(lines=["1.25 cups flour"])

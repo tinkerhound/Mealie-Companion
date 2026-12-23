@@ -466,6 +466,57 @@ def _other_partners(old: str, new: str, foods: list[str]) -> list[str]:
             for f in foods if before.get(f) and after.get(f) and not before[f] & after[f]]
 
 
+# "Preheat the oven to 350°F." and nothing else, so nothing gets lost without it.
+_HEAT_ONLY = re.compile(rf"\s*(?:pre-?heat|heat)\s+(?:(?:the|your|an)\s+)?oven\s+to\s+{_AMOUNT}"
+                        r"(?:[\s\d°º()/.,-]|degrees?\b|fahrenheit\b|celsius\b|[fc]\b)*", re.I)
+_HEATS_OVEN = re.compile(r"\bpre-?heat|\bheat\w*\s+(?:(?:the|your|an)\s+)?oven\b", re.I)
+
+
+def single_changes(original_steps: list[dict], ingredients: list[dict], new: list[dict]) -> list[list[dict]]:
+    """The smallest parts of a checked suggestion that can be left out. A change is a list of parts that belong
+    together, each {"old": [numbers of original steps], "new": [numbers of new steps]}; both are always steps in a
+    row, so either side can stand in that place. A part without "old" is a line that was added."""
+    old_texts = [s.get("text") or "" for s in original_steps]
+    texts, froms = [s.get("text") or "" for s in new], [set(_sources(s, len(old_texts))) for s in new]
+    extra = [i for i, t in enumerate(texts) if _HEAT_ONLY.fullmatch(t)
+             and froms[i] <= set().union(*(f for j, f in enumerate(froms) if j != i))]
+    if len(extra) != 1 or _HEATS_OVEN.search("\n".join(old_texts)):
+        extra = []
+    parts = _in_a_row([(i, f) for i, f in enumerate(froms) if i not in extra])
+    if extra and any(p["new"][0] <= extra[0] < p["new"][-1] for p in parts):  # in the middle of something else
+        extra, parts = [], _in_a_row(list(enumerate(froms)))
+    parts = sorted([*parts, *({"old": [], "new": [i + 1]} for i in extra)], key=lambda p: p["new"][0])
+    parts = [p for p in parts if len(p["old"]) != 1 or len(p["new"]) != 1
+             or old_texts[p["old"][0] - 1].strip() != texts[p["new"][0] - 1].strip()]
+    foods = ingredient_names(ingredients) or _food_guesses(ingredients)
+    had = [_facts([old_texts[k - 1] for k in p["old"]], foods) for p in parts]
+    has = [_facts([texts[k - 1] for k in p["new"]], foods) for p in parts]
+    # "1 cup sugar" went from step 4 to step 2: with only one of the two it would be there twice, or not at all.
+    out: list[list[int]] = []
+    for n in range(len(parts)):
+        tied = [g for g in out if any((has[a] - had[a]) & (had[b] - has[b]) for m in g for a, b in ((m, n), (n, m)))]
+        out = [g for g in out if g not in tied] + [sorted([n, *(m for g in tied for m in g)])]
+    return [[parts[n] for n in g] for g in sorted(out)]
+
+
+def _in_a_row(froms: list[tuple[int, set[int]]]) -> list[dict]:
+    """Cut both lists of steps wherever everything before the cut only has to do with each other."""
+    parts, used, now, before = [], set(), [], 0
+    for n, (i, sources) in enumerate(froms):
+        used |= sources
+        now.append(i + 1)
+        if used == set(range(len(used))) and not any(used & later for _, later in froms[n + 1:]):
+            parts.append({"old": list(range(before + 1, len(used) + 1)), "new": now})
+            now, before = [], len(used)
+    return parts
+
+
+def _facts(texts: list[str], foods: list[str]) -> set[tuple]:
+    text = "\n".join(texts)
+    return ({("time", *t) for t in _times_in_order(text)} | {("temperature", t) for t in _temps_in_order(text)}
+            | {("amount", *a) for a in _step_amounts(text)} | {("food", f) for f in foods if _mentions(text, f)})
+
+
 def _step_amounts(text: str) -> dict[tuple, str]:
     """Amounts with a unit in one step: key (values, unit) -> the words as written."""
     text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean(text))

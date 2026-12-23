@@ -94,6 +94,8 @@ While the dry run is on, Companion does all its work on new recipes but writes n
   which new foods Mealie would get.
 - **Do this one for real** writes only that recipe; the dry run stays on for all others. Look at it in Mealie, and use
   Undo on the History page if it isn't right. This needs the permission to change settings.
+  Under **Leave some lines as text** you can switch off single lines: they stay exactly as they are, and Companion does not read
+  them again by itself. Other measurements then come later, once the dry run is off.
 - Amounts are shown as fractions, such as 1/4 or 1 1/3. Mealie stores them as decimals (0.25, 1.333) and shows fractions
   too, unless "fraction" is off for that unit in Mealie. Then Companion shows the decimals as well.
 - When you turn the dry run off, Companion says how many recipes it starts with, and which.
@@ -807,9 +809,11 @@ does not look at those.
 
 ## What is waiting, and what was changed
 **On the web page**, open **Waiting** (the number in the menu is how many things need your OK):
-- **Step suggestions:** the steps now and the suggested ones, side by side, and what the AI added.
+- **Step suggestions:** the steps now and the suggested ones, side by side, and what the AI added. Switch off a change to keep that part word
+  for word as it is now; what was split, joined or moved together is one change. The rest goes through the same checks again,
+  and if it doesn't work without a change you switched off, nothing is written and the page says which one.
 - **Easy to follow:** the old steps next to the new ones, with what to check.
-- **Step names:** for each step the old name, the suggested one and the start of the step.
+- **Step names:** for each step the old name, the suggested one and the start of the step. Switch off the names you don't want.
 - **Titles:** the name now and the suggested one.
 - **Tag suggestions:** switch off the tags you don't want, then **Approve** adds the rest.
 - **New names:** choose which recipes get the new tag or category. With none, it only goes on your list.

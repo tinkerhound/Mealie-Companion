@@ -8,13 +8,13 @@
 {% macro choices(w, label) %}
 <input type="hidden" name="choose" value="yes">
 <div class="chips" role="group" aria-label="{{ label }}">
-{% for c in w.choices %}<label><input type="checkbox" name="on" value="{{ c.value }}" checked><span>{{ c.name }}{% if c.category %} <span class="sm">(category)</span>{% endif %}{% if c.new %} <span class="sm">(new)</span>{% endif %}</span></label>
+{% for c in w.choices %}<label><input type="checkbox" name="on" value="{{ c.value }}" checked><span>{{ c.name }}{% if c.category %} <span class="sm">(category)</span>{% endif %}{% if c.new %} <span class="sm">(new)</span>{% endif %}{% if c.note %} <span class="sm">({{ c.note }})</span>{% endif %}</span></label>
 {% endfor %}
 {% if w.choices | length > 1 %}<span class="both" data-all hidden><button type="button" class="aslink" value="on">All</button><button type="button" class="aslink" value="">None</button></span>{% endif %}
 </div>
 {% endmacro %}
 {% block content %}
-<p class="soft">Ideas that wait for your OK. Nothing changes in Mealie until you approve it. For tags, first switch off the ones you don't want.
+<p class="soft">Ideas that wait for your OK. Nothing changes in Mealie until you approve it. First switch off the tags, changes and names you don't want.
 “Leave as is” puts away everything that waits for that recipe, and Companion asks nothing more until the recipe changes in Mealie.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if all and all.running %}
@@ -23,7 +23,7 @@
 <form class="card tint" method="post" action="{{ here }}">{{ hidden(confirm) }}
 <h2>{{ 'Delete' if confirm.kind == 'delete-tag' else 'Approve' }} {{ confirm.what }}?</h2>
 <ul>{% for n in confirm.names %}<li>{{ n }}</li>{% endfor %}</ul>
-<p>{% if dry_run %}Dry run is on, so this only shows what would happen.{% elif confirm.kind == 'delete-tag' %}They are on no recipe. Each one is checked once more before it goes.{% else %}This changes your recipes in Mealie. Tags that are switched off on the page before this one count as on here.{% endif %}</p>
+<p>{% if dry_run %}Dry run is on, so this only shows what would happen.{% elif confirm.kind == 'delete-tag' %}They are on no recipe. Each one is checked once more before it goes.{% else %}This changes your recipes in Mealie. What is switched off on the page before this one counts as on here.{% endif %}</p>
 <input type="hidden" name="all" value="{{ confirm.kind }}"><input type="hidden" name="confirm" value="yes">
 <div class="row end"><a class="b" href="{{ url_for('waiting', kind=kind or none) }}">Cancel</a><button class="b p" name="do" value="all">Yes, {{ 'delete' if confirm.kind == 'delete-tag' else 'approve' }} them</button></div>
 </form>
@@ -50,6 +50,8 @@
 {% if w.outdated %}<p><span class="pill bad">Outdated</span> {% if w.kind == 'titles' %}The recipe has another name by now, so this can't be approved any more. Reject takes it off the list.{% else %}The recipe was edited in Mealie after the AI looked at it, so this can't be approved any more.{% if ai_on %} Let the AI look again, or reject it.{% endif %}{% endif %}</p>{% endif %}
 {% if w.kind == 'steps' %}
 <div class="ba">{{ parts.steps('Now', w.old) }}{{ parts.steps('Suggested', w.new) }}</div>
+{% if w.choices %}<p class="sm">Switch off a change to keep that part as it is now. The numbers are the suggested steps.</p>
+{{ choices(w, 'Changes to make in ' ~ w.name) }}{% endif %}
 {% for text in w.warnings %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
 <p class="soft sm">The AI says it added: {{ w.additions | join('; ') or 'nothing' }}.</p>
 {% if w.words %}<details><summary>Show {{ w.words | length }} word{{ 's' if w.words | length != 1 }} that {{ 'were' if w.words | length != 1 else 'was' }} not in the recipe</summary><p class="sm">{{ w.words | join(', ') }}</p></details>{% endif %}
@@ -73,10 +75,14 @@
 {% if w.both and w.ways %}<p>This was changed in both. Which one goes over?</p><input type="hidden" name="choose" value="yes">
 <div class="chips" role="group" aria-label="Which change goes over">{% for way in w.ways %}<label><input type="radio" name="on" value="{{ way.way }}"{% if w.ways | length == 1 %} checked{% endif %}><span>Change {{ way.where }}</span></label>{% endfor %}</div>{% endif %}
 {% elif w.kind == 'names' %}
-<ul>
-{% for s in w.rows %}<li>{% if s.section %}<span class="strong">Section: {{ s.section }}</span><br>{% endif %}{% if s.new %}Step {{ s.n }}: <span class="soft">{{ s.old or '(no name)' }}</span> &rarr; <span class="strong">{{ s.new }}</span>{% else %}Step {{ s.n }}{% endif %}<div class="soft sm">{{ s.text }}</div></li>
+<input type="hidden" name="choose" value="yes">
+<div class="checks" role="group" aria-label="Step names for {{ w.name }}">
+{% for s in w.rows %}{% if s.section %}<p class="strong">Section: {{ s.section }}</p>{% endif %}
+{% if s.new %}<label class="check"><input type="checkbox" name="on" value="{{ s.n }}" checked><span>Step {{ s.n }}: <span class="soft">{{ s.old or '(no name)' }}</span> &rarr; <span class="strong">{{ s.new }}</span><br><span class="soft sm">{{ s.text }}</span></span></label>
+{% else %}<p>Step {{ s.n }}<br><span class="soft sm">{{ s.text }}</span></p>{% endif %}
 {% endfor %}
-</ul>
+{% if w.sections %}<label class="check"><input type="checkbox" name="on" value="sections" checked><span>Add the section titles</span></label>{% endif %}
+</div>
 <p class="soft sm">The step text stays as it is.</p>
 {% if w.dropped %}<details><summary>Why some were left out</summary><ul class="sm">{% for d in w.dropped %}<li>{{ d }}</li>{% endfor %}</ul></details>{% endif %}
 {% elif w.kind == 'titles' %}

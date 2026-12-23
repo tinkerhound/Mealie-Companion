@@ -18,7 +18,7 @@ from .. import easy, easy_sync, server, step_names, titles
 from ..ai import AiClient
 from ..as_is import AsIsStore
 from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
-                               apply_suggestion as apply_steps, reject_suggestion as reject_steps, suggest)
+                               apply_suggestion as apply_steps, change_words, reject_suggestion as reject_steps, suggest)
 from ..config import Config
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
@@ -148,8 +148,11 @@ def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]
                     new=[{**s, "from": ", ".join(map(str, froms[n])) if n < len(froms) else ""} for n, s in enumerate(new)],
                     warnings=saved.get("warnings") or [], additions=saved.get("additions") or [],
                     words=saved.get("newWords") or [])
+        changes = [change_words(change) for change in saved.get("changes") or []]
+        if len(changes) > 1:  # a single one: Approve or Reject
+            card.update(choices=[{"value": str(n), "name": where, "note": what} for n, (where, what) in enumerate(changes)])
     elif item.kind == NAMES:
-        card.update(rows=step_names.rows(saved), dropped=saved.get("dropped") or [])
+        card.update(rows=step_names.rows(saved), dropped=saved.get("dropped") or [], sections=bool(saved.get("sections")))
     elif item.kind == EASY:
         card.update(easy.card(saved))
     elif item.kind == EASY_SYNC:
@@ -219,8 +222,8 @@ def _changing(config: Config) -> Iterator[None]:
 
 
 def approve(config: Config, client: MealieClient, item_id: str, seen: str, chosen: list[str] | None = None) -> dict:
-    """Do it, and say what happened: {"text", "lines", "bad"}. ``chosen``: the tags to add, or for a
-    new name the ids of the recipes that get it; None = all. Raises CantDo or HttpError."""
+    """Do it, and say what happened: {"text", "lines", "bad"}. ``chosen``: the tags to add, the changes of the
+    steps or the step names to make, or for a new name the ids of the recipes that get it; None = all. Raises CantDo or HttpError."""
     kind, data_dir, dry = item_id.partition(":")[0], config.data_dir, config.dry_run
     if why := server.confirm(data_dir, client):
         raise CantDo(why, stop=True)
@@ -244,12 +247,15 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
             refuse_left_alone(client, recipe)  # first: putting the tag on also looks like "edited since"
         if kind == STEPS:
             result = apply_steps(client, SnapshotStore(data_dir), SuggestionStore(data_dir), recipe, dry_run=dry,
-                                 ai_tag=config.ai_tag)
+                                 ai_tag=config.ai_tag, only=chosen)
+            if chosen is not None and len(set(chosen)) < len(saved["changes"]):
+                return _said(dry, f"{name} has the changes you left on. The rest of its steps stays as it was.",
+                             f"{name} would get only the changes you left on, and then has {len(result.body['recipeInstructions'])} steps.")
             return _said(dry, f"{name} has the new steps.",
                          f"{name} would get {len(result.body['recipeInstructions'])} new steps.")
         if kind == NAMES:
             step_names.apply(client, SnapshotStore(data_dir), NameSuggestionStore(data_dir), recipe, dry_run=dry,
-                             ai_tag=config.ai_tag)
+                             ai_tag=config.ai_tag, only=chosen)
             return _said(dry, f"{name} has the new step names.", f"{name} would get the new step names.")
         if kind == EASY:
             return _approve_easy(config, client, recipe, "replace" in (chosen or []))

@@ -356,11 +356,11 @@ class Site:
         if not self.jobs.start("all", work, what=kind):
             raise Refused(STILL_BUSY, 409)
 
-    def do_for_real(self, config: Config, recipe_id: str, seen: str) -> dict:
+    def do_for_real(self, config: Config, recipe_id: str, seen: str, chosen: list[str] | None = None) -> dict:
         """One recipe of the dry run list, really. Returns what to tell the person."""
         client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
         try:
-            note = preview_page.for_real(config, client, recipe_id, seen)
+            note = preview_page.for_real(config, client, recipe_id, seen, chosen)
         except waiting_page.CantDo as exc:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:

@@ -121,8 +121,8 @@ class PreviewStore:
 
 
 def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str, catalog, settings: ParseSettings,
-                *, measure: MeasureSettings = MeasureSettings(), now: Callable[[], datetime] = utc_now) -> ParseOutcome:
-    """Write one previewed recipe. The caller holds the write lock and has checked that writing is not
+                *, measure: MeasureSettings = MeasureSettings(), leave: frozenset[int] = frozenset(), now: Callable[[], datetime] = utc_now) -> ParseOutcome:
+    """Write one previewed recipe, without the lines in ``leave``. The caller holds the write lock and has checked that writing is not
     stopped. Raises Changed, VerifyError, LeftAlone, EditedMeanwhile or HttpError."""
     previews, store = PreviewStore(data_dir), SnapshotStore(data_dir)
     entry = previews.get(recipe_id)
@@ -145,11 +145,12 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
         previews.save(fresh)
         raise Changed("the result would be different now. Please look at it again")
     real = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=False)
-    outcome = process_recipe(client, store, recipe, catalog, real, now=now)
+    outcome = process_recipe(client, store, recipe, catalog, real, leave=leave, now=now)
     after_real(data_dir, recipe, outcome)
     suggestions = SuggestionStore(data_dir)
     # With new steps waiting for an OK it comes after those: the loop does it, as for any other recipe.
-    if measures and not measure_feature.steps_wait(suggestions, recipe_id, measure):
+    # And with lines left as text it would not be what the page showed.
+    if measures and not leave and not measure_feature.steps_wait(suggestions, recipe_id, measure):
         measure_feature.write(client, store, suggestions, outcome.write.recipe if outcome.write else recipe, measure, now=now)
         previews.remove(recipe_id)
     return outcome

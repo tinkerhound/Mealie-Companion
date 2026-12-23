@@ -419,6 +419,22 @@ class DryRunTests(ServiceTest):
         self.assertEqual(self.now(slug)[:2], LoopTests.DONE[:2])
         self.assertEqual(PreviewStore(self.data).all(), [])
 
+    def test_with_a_line_left_as_text_they_come_later(self):
+        comp = self.companion(dry_run=True)
+        slug = self.add(comp, ["2 cups flour", "1 cup sugar"])
+        self.cycles(comp)
+        entry = PreviewStore(self.data).all()[0]
+        said = for_real(comp.config, self.client, entry["recipeId"], mark(entry), ["0"])
+        self.assertIn("because you left something as text", " ".join(said["lines"]))
+        self.assertEqual(self.now(slug), (["", "1 cup sugar"], ["Bake at 350°F."], []))
+        self.cycles(comp)
+        self.assertEqual(self.now(slug)[1], ["Bake at 350°F."])
+        comp = self.companion()  # the dry run is off
+        self.cycles(comp)
+        lines, steps, _ = self.now(slug)
+        self.assertEqual(steps, ["Bake at 350°F (175°C)."])
+        self.assertEqual(self.client.get_recipe(slug)["recipeIngredient"][1]["quantity"], 0)  # still text
+
     def test_two_sizes_that_do_not_match_are_shown(self):
         comp = self.companion(dry_run=True)
         slug = self.add(comp, steps=("Bake at 350°F.", "Brown 3 pounds (905 g) beef."))

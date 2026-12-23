@@ -262,6 +262,55 @@ class WaitingTests(WebTest):
         self.assertTrue(SuggestionStore(self.data).was_rejected(r["id"], before["updatedAt"]))
         self.assertEqual(list_waiting(self.data), [])
 
+    def changes_wait(self):
+        r = self.recipe("Butter Cookies")
+        self.ai.replies = [json.dumps({"steps": [{"text": f"{s.strip().rstrip('.')}!", "from": [n]} for n, s in enumerate(STEPS, 1)],
+                                       "additions": []})]
+        suggest(AiClient.from_config(self.config), SuggestionStore(self.data), r)
+        return r
+
+    def test_approve_some_changes_of_the_steps(self):
+        b = self.start(DRY_RUN="false")
+        r = self.changes_wait()
+        page = b.get("/waiting").text
+        self.assertIn("Switch off a change to keep that part as it is now", page)
+        self.assertEqual(self.card(b, "Butter Cookies")["on"], [str(n) for n in range(len(STEPS))])  # all on at first
+        for on, words in (([], "every change was switched off"), (["0", "9"], "fit together")):
+            page = html.unescape(self.click(b, "approve", "Butter Cookies", on=on))
+            self.assertIn(words, page)
+        self.assertEqual([s["text"] for s in self.live(r)["recipeInstructions"]], STEPS)
+        page = self.click(b, "approve", "Butter Cookies", on=["1"], newSteps="Throw it away.")
+        self.assertIn("Butter Cookies has the changes you left on.", page)
+        texts = [s["text"] for s in self.live(r)["recipeInstructions"]]
+        self.assertEqual(texts, [STEPS[0], f"{STEPS[1].strip().rstrip('.')}!", *STEPS[2:]])
+        self.assertEqual(list_waiting(self.data), [])
+
+    def test_some_changes_in_a_dry_run_and_a_stale_page(self):
+        b = self.start(DRY_RUN="true")
+        r = self.changes_wait()
+        card = self.card(b, "Butter Cookies")
+        self.assertIn("would get only the changes you left on", self.click(b, "approve", "Butter Cookies", on=["1"]))
+        store = SuggestionStore(self.data)
+        store.save({**store.get(r["id"]), "warnings": ["new"]})
+        b.raw_post("/waiting", {**card, "do": "approve", "on": ["1"]})
+        self.assertIn("different now from what you saw", b.get("/waiting").text)
+        self.assertEqual([s["text"] for s in self.live(r)["recipeInstructions"]], STEPS)
+
+    def test_one_change_has_no_boxes(self):
+        b = self.start(DRY_RUN="false")
+        self.steps_wait()
+        self.assertNotIn("choose", self.card(b, "Butter Cookies"))
+
+    def test_approve_some_step_names(self):
+        b = self.start(DRY_RUN="false")
+        r = self.names_wait()
+        store = step_names.NameSuggestionStore(self.data)
+        store.save({**store.get(r["id"]), "names": {"1": "Mix", "2": "Simmer"}})
+        self.assertEqual(self.card(b, "Butter Cookies")["on"], ["1", "2"])
+        self.assertIn("every name was switched off", self.click(b, "approve", "Butter Cookies", on=[]))
+        self.click(b, "approve", "Butter Cookies", on=["2"])
+        self.assertEqual([s["summary"] for s in self.live(r)["recipeInstructions"]][:2], ["", "Simmer"])
+
     def as_is_form(self, b, name):
         form = next(f for f in re.findall(r'<form class="row".*?</form>', b.get("/waiting").text, re.S) if name in f)
         return dict(re.findall(r'name="([^"]*)" value="([^"]*)"', form))

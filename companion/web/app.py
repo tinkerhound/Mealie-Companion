@@ -291,7 +291,8 @@ def create_app(site: Site) -> Flask:
                 if do == "ask":
                     ask = preview_page.question(config, item, seen, **words)
                 elif do == "real":
-                    g.person.note = site.do_for_real(config, item, seen)
+                    chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
+                    g.person.note = site.do_for_real(config, item, seen, chosen)
             except waiting_page.CantDo as exc:
                 g.person.note = {"text": str(exc), "lines": [], "bad": True}
             if ask is None:
