@@ -552,6 +552,82 @@ def renewed(text: str, pieces: Iterable[str], what: What | str, stale: Callable[
     return text
 
 
+@dataclass(frozen=True)
+class Behind:
+    """A piece that was put in a text, and the amount it stands behind (None: none that is understood)."""
+    piece: str
+    at: int  # in the text without the pieces
+    amount: _Found | None
+
+    @property
+    def says(self) -> tuple | None:
+        """The amount, however it is written: "2 lb" is "2 pounds"."""
+        a = self.amount
+        return (a.kind, a.system, a.other, tuple(round(v, 3) for v in a.values)) if a else None
+
+
+def behind(text: str, pieces: Iterable[str]) -> list[Behind]:
+    bare, were = _taken_out(text, pieces)
+    amounts = {f.match.end(): f for f in _all(bare) if f}
+    return [Behind(piece, at, amounts.get(at) or amounts.get(at - 1)) for at, piece in sorted(were.items())]
+
+
+def followed(was: str, now: str, ours: set[tuple], what: What | str) -> tuple[str, list[str]]:
+    """``now`` with each piece of ours made again where a person changed only the amount in front of it, and all pieces of
+    ours in it. ``was``: the same text as Companion left it. ``ours``: which piece it put behind which amount
+    (``Behind.says``, piece). A piece that is not there just as often as before is nobody's for certain: it stays."""
+    pieces = {piece for _, piece in ours}
+    before, after = behind(was, pieces), behind(now, pieces)
+    text = _taken_out(now, pieces)[0]
+    new, usual = (dict(_additions(text, x)) for x in (_as_what(what), What()))
+    mine: list[str] = []
+    for here in reversed(after):
+        put = here.piece
+        then, there = ([x for x in rows if x.piece == put] for rows in (before, after))
+        first = then[there.index(here)] if len(then) == len(there) else None
+        if first and first.says and (first.says, put) in ours:
+            if here.says and here.says != first.says:
+                again = new.get(here.at) or usual.get(here.at)
+                # "3 tablespoons (240 ml)": a spoon gets no bracket, and this one is wrong
+                wrong = not here.amount.other and not any(x and _alike(here.amount, x, 0.15) for x in _all(put))
+                put = again.strip() if again else "" if wrong else put
+            mine += [put] if put else []
+        text = text[:here.at] + (f" {put}" if put else "") + text[here.at:]
+    return text, mine
+
+
+def taken_back(now: str, sent: str, old: str, pieces: Iterable[str]) -> str | None:
+    """Undo for a text that was edited since: ``pieces`` went into ``old``, which made ``sent``. In ``now`` they become what
+    was there before them, and the rest stays. None: that can't be told."""
+    pieces = set(pieces)
+    bare, were = _taken_out(sent, pieces)
+    first = put_in(bare, old)
+    if first is None:
+        return None
+    same, before = _taken_out(old, first)
+    text, here = _taken_out(now, pieces)
+    if same != bare:
+        return None
+    places = {piece: [sorted(at for at, x in rows.items() if x == piece) for rows in (were, here)] for piece in pieces}
+    if any(there and len(there) != len(then) for then, there in places.values()):
+        return None
+    for at, piece in sorted(here.items(), reverse=True):
+        then, there = places[piece]
+        put = before.get(then[there.index(at)])
+        text = text[:at] + (f" {put}" if put else "") + text[at:]
+    return text
+
+
+def wording(text: str) -> str:
+    """The text without its measurements."""
+    return _ONE.sub(" ", text)
+
+
+def holds(text: str, piece: str) -> int:
+    """How often a piece is in a text."""
+    return len(_where(text, piece))
+
+
 def own_pairs(text: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Two sizes in one system: (those that say the same, "1.4 kg" and "1400 g", those that do not)."""
     found = _all(text)

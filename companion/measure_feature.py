@@ -109,6 +109,7 @@ class Wrote:
     Mealie gives a step a new id on each save."""
     lines: dict[str, set[str]] = field(default_factory=dict)
     steps: dict[str, set[str]] = field(default_factory=dict)
+    texts: dict[str, list[str]] = field(default_factory=dict)  # the steps as they were before that, by the same words
 
 
 def _words(text: str) -> str:
@@ -116,11 +117,12 @@ def _words(text: str) -> str:
     return " ".join(re.sub(r"s\b", "", re.sub(r"[\d.,/¼-¾⅐-⅞]+", " ", text.lower())).split())
 
 
-def wrote(store: SnapshotStore, recipe: dict) -> Wrote:
-    """From the undo data. Without it (too old, thrown away) nothing is known to be ours."""
+def wrote(store: SnapshotStore, recipe: dict, *, undone: bool = False) -> Wrote:
+    """From the undo data. Without it (too old, thrown away) nothing is known to be ours. ``undone``: also when the last
+    one was undone."""
     out = Wrote()
     try:
-        history = store.history(recipe["id"]) if _done_by_us(recipe) else []
+        history = store.history(recipe["id"]) if undone or _done_by_us(recipe) else []
     except (OSError, ValueError) as exc:
         log.warning("Can't see which measurements in %r are from Companion (%s)", recipe.get("name"), exc)
         return out
@@ -129,9 +131,13 @@ def wrote(store: SnapshotStore, recipe: dict) -> Wrote:
             continue
         for kind, name, kept, key in (("recipeIngredient", "note", out.lines, lambda x: x.get("referenceId")),
                                       ("recipeInstructions", "text", out.steps, lambda x: _words(x.get("text") or ""))):
-            for old, new in zip(*((snap.get(side) or {}).get(kind) or [] for side in ("old", "sent"))):
+            again = (snap.get("renewed") or {}).get(kind)  # (measure_again.py: it says itself what is ours)
+            for n, (old, new) in enumerate(zip(*((snap.get(side) or {}).get(kind) or [] for side in ("old", "sent")))):
                 was, now = old.get(name) or "", new.get(name) or ""
-                kept.setdefault(key(new), set()).update(_put_in(was, now, kept.get(key(old), set())))
+                before = kept.get(key(old), set())
+                kept.setdefault(key(new), set()).update(_put_in(was, now, before) if again is None else again[n])
+                if kept is out.steps and again is None:
+                    out.texts.setdefault(key(new), []).append(without(was, before))
     return out
 
 
@@ -313,9 +319,13 @@ def write(client: MealieClient, store: SnapshotStore, suggestions: SuggestionSto
     changes = {**todo.changes, "extras": with_marker(recipe.get("extras"), FEATURE, marker_value(f"{len(todo.said)} added", now()))}
     result = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=dry_run, now=now)
     if not dry_run:
-        # What waits for this recipe still fits: its tags did not change, and neither did what the steps say.
-        from .tagging import TagSuggestionStore  # it imports the clean-up too
-        suggestions.moved(recipe["id"], recipe["updatedAt"], result.recipe["updatedAt"])
-        TagSuggestionStore(suggestions.root.parent).moved(recipe, result.recipe)
+        still_fits(suggestions, recipe, result)
         log.info("Added the other measurements to %r (%d texts; undo with: undo %s)", recipe.get("name"), len(todo.said), recipe["slug"])
     return todo, result
+
+
+def still_fits(suggestions: SuggestionStore, recipe: dict, result: WriteResult) -> None:
+    """What waits for this recipe: its tags did not change, and neither did what the steps say."""
+    from .tagging import TagSuggestionStore  # it imports the clean-up too
+    suggestions.moved(recipe["id"], recipe["updatedAt"], result.recipe["updatedAt"])
+    TagSuggestionStore(suggestions.root.parent).moved(recipe, result.recipe)

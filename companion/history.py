@@ -186,6 +186,8 @@ def _change(path: Path, snap: dict, undo_next: bool = False, slugs: dict | None 
     old, sent = snap.get("old") or {}, snap.get("sent") or {}
     if "name" in sent:
         detail = f"{old.get('name')} -> {sent['name']}"
+    if "renewed" in snap:
+        detail = "right again after an edit"
     if snap.get("syncChange"):  # several of these for one recipe: which one is this?
         detail = str(snap["syncChange"])
     return Change(id=f"{folder}/{path.name}", at=_stamp(path.name), recipe_id=snap.get("recipeId", folder),

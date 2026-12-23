@@ -254,7 +254,8 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
     def check_tag(recipe: dict) -> None:
         if feature != "undo":
             refuse_left_alone(client, recipe)
-        if feature not in ("undo", "easy", "easy-sync") and MARKERS["easy"] in (recipe.get("extras") or {}):
+        # "renewed": only sizes that Companion put there itself (measure_again.py)
+        if feature not in ("undo", "easy", "easy-sync") and "renewed" not in (note or {}) and MARKERS["easy"] in (recipe.get("extras") or {}):
             raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} is an Easy to follow copy, which Companion "
                             "leaves as it is")
 
@@ -377,12 +378,19 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     if snap.get("createdCopyOf"):
         return _remove_copy(client, store, recipe, path, now)
     last = _last_write_time(store, recipe["id"])
-    edited = recipe["updatedAt"] != last or _edited_between(store, recipe["id"], path)
+    edited, around = recipe["updatedAt"] != last, None
+    if not edited:
+        from . import measure_again  # here: it imports this module
+        try:  # the other measurements were renewed after a person's edit: that edit stays
+            around = measure_again.undo_around(store, recipe, path, snap)
+            edited = around is None and _edited_between(store, recipe["id"], path)
+        except measure_again.Unclear:
+            edited = True
     if snap["status"] == WRITTEN and edited and not force:
         raise EditedSince(f"{recipe['name']!r} was changed after Companion's last write; "
                           "use --force to undo anyway (later edits to these fields are lost)")
 
-    changes = copy.deepcopy(snap["old"])
+    changes = copy.deepcopy(snap["old"]) if around is None else around
     _refuse_taken_name(client, recipe, changes)
     gone = _deleted_by_us(client, changes, deleted or {})
     missing = _missing_ids(client, changes, ignore=set(gone))

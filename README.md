@@ -359,6 +359,11 @@ front. Companion does the math itself; no AI is needed. It is off until you say 
   The same size is never there twice: `1 pound (16 ounces)` becomes `1 pound (16 ounces / 455 g)`.
 - When the two sizes do not match, as in `3 pounds (905 g)`, Companion updates only a bracket it wrote itself. Any other
   one stays, without a third size beside it: the dry run, `measure <recipe-slug>` or the log says so.
+- **You change an amount later:** change only the size in front, `350°F (175°C)` to `375°F (175°C)`, and Companion corrects the bracket
+  behind it: `375°F (190°C)`. Only a bracket it wrote itself and nobody changed since; what you typed stays. It works in the steps, the
+  ingredients, the note and an easy copy, with the settings as they are now. The History shows it, and undo leaves your own edit in
+  place. After that undo Companion does not correct brackets in that recipe again. Older recipes that you did with
+  `measure <recipe-slug>` are only looked at when they have an easy copy; for the others, run it again.
 - Left alone too: teaspoons and tablespoons, and what is not certain (`350 degrees`
   without F or C, `9x13 pan` without inches). Cups become millilitres, not grams: that is different for each food.
 - With step clean-up on, the brackets in the steps come after the new steps have your OK.
@@ -553,6 +558,9 @@ A second copy of a recipe where every step is one thing to do, for reading while
   messages, two answers and two entries under History, in any order. One change is one value or one ingredient, with both
   of its sizes and every place that clearly says the same. Steps added, removed, moved or rewritten stay together as one.
   A newer edit of the same thing replaces only its own card. More than 3 changes at once are told in one message.
+- You changed only the first size and the bracket behind it is one Companion wrote (Settings, Measurements)? Companion corrects the
+  bracket first, in the recipe you edited, and then offers the change as one: `350°F (175°C) -> 375°F (190°C)`. In a dry run, or when
+  the bracket is not surely Companion's, you still change the other size by hand.
 - **To the copy:** the ingredients are taken over, and a changed amount, time or temperature is put into the copy's own
   step, so your own wording there stays. Only a new, moved or rewritten step, or a value without a clear place in the
   copy, is made again by the AI, with the same checks.

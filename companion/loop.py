@@ -48,6 +48,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 
 from . import TESTED_MEALIE_VERSIONS, __version__, release
 from .catalog import Catalog, normalize
@@ -75,8 +76,8 @@ from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
-from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone, name_taken, refuse_left_alone
-from . import ai_pause, easy, easy_sync, mealie_backup, measure_feature, server, step_names, tag_cleanup, tagging, titles
+from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
+from . import ai_pause, easy, easy_sync, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -488,7 +489,9 @@ class Companion:
     # --- the other measurements (no AI) ---------------------------------------------------
 
     def _queue_for_measures(self, recipe: dict) -> None:
-        if self.measure.on and not measure_feature.marker(recipe):
+        """New ones; and one that has them and was edited, when a bracket of Companion's own is wrong now."""
+        if self.measure.on and (not measure_feature.marker(recipe) or measure_again.plan(
+                recipe, self.measure, measure_again.known(self.store, recipe)).changes):
             self.state.measure_later(recipe["id"], recipe.get("name") or recipe["slug"])
 
     def _measure_stage(self) -> None:
@@ -517,40 +520,70 @@ class Companion:
 
     def _measure_one(self, rid: str, name: str) -> bool:
         """False: it stays in the queue for the next cycle."""
-        try:
+        def work() -> WriteResult | None:
             recipe = self.client.get_recipe(rid)
-            if (measure_feature.marker(recipe) or self._leave(recipe)
-                    or self._locked_for_us(recipe)):
-                return True
+            if self._leave(recipe) or self._locked_for_us(recipe):
+                return None
+            if measure_feature.marker(recipe):
+                return self._renew(recipe, **self._with_copy(rid))
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
                 _, result = measure_feature.write(self.client, self.store, self.suggestions, recipe, self.measure, now=self.now)
+            if result:
+                self.totals["measured"] += 1
+                self.state.count("measured")
+                self._our_own_edit(recipe, result.recipe)
+            return result
+
+        return self._try_measures(name, work)[0]
+
+    def _with_copy(self, rid: str) -> dict:
+        """For ``_renew``: some brackets of a recipe came from its easy copy."""
+        pair = self.easy.pair(rid) or {}
+        if not pair.get("sync"):
+            return {}
+        try:
+            return {"other": self.client.get_recipe(pair["copyId"]), "pair": easy_sync._upgraded(pair["sync"])}
+        except HttpError as exc:
+            if exc.kind != NOT_FOUND:
+                raise
+            return {}
+
+    def _renew(self, recipe: dict, **pair) -> WriteResult | None:
+        """Companion's own brackets behind an amount that a person changed."""
+        with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+            result = measure_again.renew(self.client, self.store, self.suggestions, recipe, self.measure, now=self.now, **pair)
+        if result:
+            self._our_own_edit(recipe, result.recipe)
+        return result
+
+    def _our_own_edit(self, before: dict, after: dict) -> None:
+        """Not a reason to look at it again."""
+        rid, old, new = before["id"], before["updatedAt"], after["updatedAt"]
+        if self.state.seen_at(rid) == old:
+            self.state.mark_seen(rid, new)
+        if self.state.ai_done_at(rid) == old:
+            self.state.ai_finish(rid, new)
+
+    def _try_measures(self, name: str, work: Callable[[], WriteResult | None]) -> tuple[bool, WriteResult | None]:
+        """(done with it, what was written). Not done: try again at the next cycle."""
+        try:
+            return True, work()
         except LeftAlone:
-            return True
+            return True, None
         except (Busy, EditedMeanwhile) as exc:
             log.info("The other measurements for %r wait for the next cycle: %s", name, exc)
-            return False
+            return False, None
         except VerifyError as exc:
             self.state.stop_writes(str(exc), self.now())
             self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
-            return True
+            return True, None
         except HttpError as exc:
             if exc.kind in (NETWORK, TIMEOUT, AUTH):
                 self._mealie_failed(exc)
                 raise _Abort() from None
             if exc.kind != NOT_FOUND:
                 log.warning("The other measurements for %r: Mealie refused the edit (%s)", name, exc)
-            return True
-        if result is None:
-            return True
-        self.totals["measured"] += 1
-        self.state.count("measured")
-        # Our own edit: not a reason to look at it again.
-        old, new = recipe["updatedAt"], result.recipe["updatedAt"]
-        if self.state.seen_at(rid) == old:
-            self.state.mark_seen(rid, new)
-        if self.state.ai_done_at(rid) == old:
-            self.state.ai_finish(rid, new)
-        return True
+            return True, None
 
     # --- title clean-up (no AI) -----------------------------------------------------------
 
@@ -1017,6 +1050,9 @@ class Companion:
                 return
         wait = ((self.config.dry_run and not self.config.ai_during_dry_run) or bool(ai_pause.current(self.data_dir, now))
                 or bool(self.ai_down_since and self._ai_next_try and now < self._ai_next_try))
+        recipes = self._renew_both(recipes)
+        if recipes is None:
+            return
         seen = easy_sync.look(self.easy, self.sync, *recipes, ai=self._easy_ai(), style=self.config.easy_style,
                               wait=wait, now=self.now)
         if seen.trouble:
@@ -1036,6 +1072,26 @@ class Companion:
                 self.sync.change(item["key"], why=why, told=there["sign"])
             waits.append(there)
         self._say_waiting(waits, recipes[0])
+
+    def _renew_both(self, recipes: list[dict]) -> list[dict] | None:
+        """The recipe and its easy copy, with Companion's own brackets right again, so that the edit goes over as one change.
+        None: not now, look again at the next cycle."""
+        original, copied = recipes
+        if (not self.measure.on or self.config.dry_run or any(p.level == HARD for p in self.problems.values())
+                or measure_feature.steps_wait(self.suggestions, original["id"], self.measure)):
+            return recipes
+        for side in ("original", "copy"):
+            recipe, other = (original, copied) if side == "original" else (copied, original)
+            sync = (self.easy.pair(original["id"]) or {}).get("sync")
+            if not sync or is_left_alone(recipe, self.config.leave_alone_tag) or self._locked_for_us(recipe):
+                continue
+            done, result = self._try_measures(recipe.get("name") or recipe["slug"], lambda: self._renew(
+                recipe, other=other, pair=easy_sync._upgraded(sync), side=side))
+            if not done or WRITES_STOPPED in self.problems:
+                return None
+            if result:
+                original, copied = (result.recipe, copied) if side == "original" else (original, result.recipe)
+        return [original, copied]
 
     def _say_waiting(self, items: list[dict], recipe: dict) -> None:
         """Each change is told on its own; many at once (someone rewrote a recipe) are one message."""

@@ -1912,6 +1912,8 @@ def approve(client: MealieClient, snapshots: SnapshotStore, store: easy.EasyStor
     except Exception:  # it is written; the next look does this too
         log.exception("What still waits could not be worked out again")
         _look_again(store, rid)
+    if "recipeIngredient" in plan["changes"] and target.get("notes"):
+        _look_again(store, rid)  # a note with the measurements may say the old amount: measure_again.py
     return done
 
 
