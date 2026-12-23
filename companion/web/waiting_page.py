@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from .. import easy, step_names, titles
+from .. import easy, easy_sync, step_names, titles
 from ..ai import AiClient
 from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
                                apply_suggestion as apply_steps, reject_suggestion as reject_steps, suggest)
@@ -31,7 +31,7 @@ from ..tagging import (NothingToAdd, Picks, TagsOutdated, TagsRefused, TagSugges
 from ..tagsettings import TagSettingsError, load
 from ..titles import TitleStore
 from ..step_names import NameSuggestionStore
-from ..waiting import DELETE_TAG, EASY, NAMES, NEW_TAG, STEPS, TAGS, TITLES, Item, TagQueue, kinds_for, list_waiting
+from ..waiting import DELETE_TAG, EASY, EASY_SYNC, NAMES, NEW_TAG, STEPS, TAGS, TITLES, Item, TagQueue, kinds_for, list_waiting
 from ..writer import EditedMeanwhile, LeftAlone, VerifyError, refuse_left_alone
 
 SHOWN = 20  # how many at first, and how many more each time
@@ -40,7 +40,8 @@ LOCK_WAIT = 15  # seconds; a page should not hang while Companion writes a recip
 KINDS = {STEPS: ("Steps", "step suggestion", "step suggestions"),
          NAMES: ("Step names", "set of step names", "sets of step names"),
          TITLES: ("Titles", "new title", "new titles"),
-         EASY: ("Easy to follow", "Easy to follow version", "Easy to follow versions"), TAGS: ("Tags", "tag suggestion", "tag suggestions"),
+         EASY: ("Easy to follow", "Easy to follow version", "Easy to follow versions"),
+         EASY_SYNC: ("Easy copies", "change to hand on", "changes to hand on"), TAGS: ("Tags", "tag suggestion", "tag suggestions"),
          NEW_TAG: ("New names", "new name", "new names"), DELETE_TAG: ("Unused tags", "unused tag", "unused tags")}
 
 
@@ -70,6 +71,8 @@ def saved_item(data_dir: Path, item_id: str) -> dict | None:
             return NameSuggestionStore(data_dir).get(key)
         if kind == EASY:
             return easy.EasyStore(data_dir).get(key)
+        if kind == EASY_SYNC:
+            return easy_sync.SyncStore(data_dir).get(key)
         if kind == TAGS:
             return TagSuggestionStore(data_dir).get(key)
         if kind == TITLES:
@@ -119,7 +122,7 @@ def _edited_since(item: Item, saved: dict, versions: dict[str, str]) -> bool:
 
 def all_at_once(config: Config) -> tuple[str, ...]:
     """The kinds with a button for all of them (APPROVE_ALL)."""
-    every = tuple(k for k in KINDS if k != EASY)  # an easy version is read one by one
+    every = tuple(k for k in KINDS if k not in (EASY, EASY_SYNC))  # these are read one by one
     return {"off": (), "unused-tags": (DELETE_TAG,)}.get(config.approve_all, every)
 
 
@@ -129,7 +132,7 @@ def _all_text(kind: str, n: int) -> str:
 
 def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]:
     card: dict[str, Any] = {"id": item.id, "kind": item.kind, "name": saved.get("name") or saved.get("slug") or "?",
-                            "link": link(saved.get("slug") or "") if item.kind in (STEPS, NAMES, TITLES, EASY, TAGS) else "",
+                            "link": link(saved.get("slug") or "") if item.kind in (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS) else "",
                             "model": saved.get("model") or ""}
     if item.kind == STEPS:
         froms = [x.get("from") or [] for x in (saved.get("reply") or {}).get("steps") or []]
@@ -142,6 +145,8 @@ def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]
         card.update(rows=step_names.rows(saved), dropped=saved.get("dropped") or [])
     elif item.kind == EASY:
         card.update(easy.card(saved))
+    elif item.kind == EASY_SYNC:
+        card.update(easy_sync.card(saved))
     elif item.kind == TITLES:
         card.update(old=saved.get("name") or "", new=saved.get("newName") or "")
     elif item.kind == TAGS:
@@ -210,6 +215,12 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
     """Do it, and say what happened: {"text", "lines", "bad"}. ``chosen``: the tags to add, or for a
     new name the ids of the recipes that get it; None = all. Raises CantDo or HttpError."""
     kind, data_dir, dry = item_id.partition(":")[0], config.data_dir, config.dry_run
+    if kind == EASY_SYNC:
+        saved = _look_up(data_dir, item_id, seen)
+        if not easy_sync.ready_ways(saved):  # changed by hand: nothing to write
+            easy_sync.leave(easy.EasyStore(data_dir), easy_sync.SyncStore(data_dir), saved["recipeId"], differs=False)
+            return {"text": f"Done. Companion goes on from how {saved['name']} and its easy copy are now.",
+                    "lines": [], "bad": False}
     with _changing(config):
         saved = _look_up(data_dir, item_id, seen)
         name = saved.get("name") or saved.get("slug")
@@ -227,6 +238,8 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
             return _said(dry, f"{name} has the new step names.", f"{name} would get the new step names.")
         if kind == EASY:
             return _approve_easy(config, client, recipe, "replace" in (chosen or []))
+        if kind == EASY_SYNC:
+            return _approve_sync(config, client, saved, (chosen or [""])[0])
         if kind == TITLES:
             if (recipe.get("name") or "") != saved["name"]:
                 raise CantDo("Nothing was changed: the recipe has another name by now.", outdated=True)
@@ -260,6 +273,19 @@ def _approve_easy(config: Config, client: MealieClient, recipe: dict, replace: b
     said = (f"{done.name} has the new steps." if done.replaced else
             f"{done.name} is in Mealie now.") + " The original is unchanged."
     return _said(config.dry_run, said, would, done.notes)
+
+
+def _approve_sync(config: Config, client: MealieClient, saved: dict, way: str) -> dict:
+    try:
+        done = easy_sync.approve(client, SnapshotStore(config.data_dir), easy.EasyStore(config.data_dir),
+                                 easy_sync.SyncStore(config.data_dir), saved["recipeId"], way=way,
+                                 dry_run=config.dry_run)
+    except Outdated:
+        raise CantDo("Nothing was changed: the recipe or its copy was edited after this suggestion. Companion makes a "
+                     "new one at its next check.") from None
+    name = done["targetName"]
+    return _said(config.dry_run, f"{name} has the change. You can undo that under History.",
+                 f"{name} would get the change.")
 
 
 def _said(dry: bool, done: str, would: str, lines: list[str] | None = None, bad: bool = False) -> dict:
@@ -312,6 +338,9 @@ def reject(config: Config, item_id: str, seen: str) -> dict:
         elif kind == NAMES:
             step_names.reject(NameSuggestionStore(data_dir), {"id": key, "name": name})
             text = f"Rejected. {name} keeps its step names, and the AI is not asked again until the steps change."
+        elif kind == EASY_SYNC:
+            easy_sync.leave(easy.EasyStore(data_dir), easy_sync.SyncStore(data_dir), key)
+            text = f"Left different. Companion does not ask about this change of {name} again."
         elif kind == EASY:
             store = easy.EasyStore(data_dir)
             easy.reject(store, {"id": key, "name": name})
@@ -345,6 +374,8 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
     stays if that fails (CantDo, and what the AI and Mealie clients raise)."""
     kind, _, key = item_id.partition(":")
     data_dir = config.data_dir
+    if kind == EASY_SYNC:
+        return _sync_again(config, ai, client, key)
     stores = {STEPS: SuggestionStore, NAMES: NameSuggestionStore, EASY: easy.EasyStore}
     store: Any = stores.get(kind, TagSuggestionStore)(data_dir)
     try:
@@ -380,6 +411,22 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
         return {"text": f"The AI has nothing to suggest for {recipe['name']} any more, so it is off the list.",
                 "lines": [], "bad": False}
     return {"text": f"There is a new suggestion for {recipe['name']}.", "lines": [], "bad": False}
+
+
+def _sync_again(config: Config, ai: AiClient, client: MealieClient, key: str) -> dict:
+    store, queue = easy.EasyStore(config.data_dir), easy_sync.SyncStore(config.data_dir)
+    pair = store.pair(key)
+    try:
+        recipes = [client.get_recipe(key), client.get_recipe((pair or {}).get("copyId") or key)]
+    except HttpError as exc:
+        if exc.kind == NOT_FOUND:
+            raise CantDo("One of the two is not in Mealie any more. Press “Leave them different” to take this off the "
+                         "list.") from None
+        raise
+    name = recipes[0]["name"]
+    item = pair and easy_sync.look(store, queue, *recipes, ai=ai, style=config.easy_style, again=True)
+    return {"text": f"There is a new suggestion for {name}." if item else
+            f"{name} and its easy copy say the same now, so this is off the list.", "lines": [], "bad": False}
 
 
 def approve_all(config: Config, client: MealieClient, items: list[tuple[str, str]], step: Callable[[], None],

@@ -46,6 +46,9 @@ STEP_NAMES_MODES = ("off", "missing", "all")
 # EASY_FOR and EASY_STYLE: which recipes get an Easy to follow version, and how short its steps are
 EASY_FOR_MODES = ("chosen", "new")
 EASY_STYLES = ("standard", "adhd")
+# EASY_SYNC: what happens when the original or its copy is edited; EASY_SYNC_WHERE: where auto may write by itself
+EASY_SYNC_MODES = ("ask", "off", "auto")
+EASY_SYNC_WHERE_MODES = ("to-copy", "to-original", "both")
 TITLE_WHERE_MODES = ("ends", "anywhere")
 TITLE_APPLY_MODES = ("ask", "auto")
 TITLE_PHRASES_MAX, TITLE_PHRASE_CHARS = 50, 60
@@ -70,7 +73,7 @@ MEALIE, PARSING, CLEANUP, EASY, MEASURES, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED
 # Only Mealie's admins may see and change these on the web page: who gets in, where messages go, and what
 # lets the AI change recipes without anyone's OK.
 ADMIN_GROUPS = (NOTIFICATIONS, WEB)
-ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO", "TITLE_APPLY", "APPROVE_ALL",
+ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO", "TITLE_APPLY", "APPROVE_ALL", "EASY_SYNC", "EASY_SYNC_WHERE",
               "MEALIE_BACKUP", "MEALIE_BACKUP_TIME", "MEALIE_BACKUP_KEEP")
 
 
@@ -198,6 +201,14 @@ OPTIONS: tuple[Option, ...] = (
     Option("EASY_COOKBOOK", EASY, "text", "Easy to follow", "Cookbook",
            "A Mealie cookbook that shows every recipe with that tag. Made once, never changed. Empty = none.",
            empty_is_off=True),
+    Option("EASY_SYNC", EASY, "choice", "ask", "When one of the two is edited",
+           "When the ingredients, the order of the steps, a time or a temperature change in the original or in its copy: "
+           "ask = the same change for the other one waits for your OK; off = do nothing; auto = do it without asking. "
+           "Warning: auto changes recipes that nobody looked at. It only does so while Companion has a Mealie backup "
+           "from the last 24 hours (Back up Mealie), and asks otherwise.", choices=EASY_SYNC_MODES),
+    Option("EASY_SYNC_WHERE", EASY, "choice", "to-copy", "Where auto may write",
+           "to-copy = only the copy; to-original = only the original; both = either one. The other way still asks. "
+           "Only for auto.", choices=EASY_SYNC_WHERE_MODES),
 
     Option("MEASURE_STEPS", MEASURES, "bool", False, "In the steps",
            "Put the other measurement in brackets behind each one in the steps of new recipes: 350°F (175°C), 9x13-inch "

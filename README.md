@@ -479,10 +479,30 @@ A second copy of a recipe where every step is one thing to do, for reading while
 - Ask for a recipe on the page **Easy to follow**, or go through older ones 10 at a time. `EASY_FOR=new` also does every
   new recipe. Or use `easy suggest <slug>`, `easy show`, `easy apply`, `easy reject` and `easy list`.
 - Undo on the History page removes a copy, but only while nobody has edited it.
-- A copy does **not** follow later edits of the original. Make a new version, and approve it to replace the copy's steps
-  (the copy's ingredient list stays as it was).
 - `EASY_STYLE=adhd` ("ADHD Friendly") asks for even shorter steps. It is a style, not something tested to help.
 - `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.
+- Where a step happens at the same time as another thing, it says what with: "At the same time (while the rice cooks):
+  chop the onion."
+
+**When you edit one of the two in Mealie** (`EASY_SYNC`, Settings, Easy to follow)
+- **What counts:** an ingredient added, removed or with another amount or unit; a step added, removed or moved; another
+  amount, time or temperature. Wording, names, tags, pictures and Companion's own changes don't.
+- `ask` (the default): the change shows on the Waiting page ("Flour: 2 cups -> 3 cups") with what the other recipe would
+  look like. Press **Approve** or **Leave them different**; a newer edit replaces the one that waits. `off`: nothing.
+- **To the copy:** the ingredients are taken over, the AI makes only the changed or new steps again, with the same
+  checks, and every other step of the copy stays exactly as it is, your own wording included.
+- **To the original:** there is no AI. A changed amount, time or temperature is replaced in the step it came from, only
+  when the old value is there exactly once. Added, removed or moved steps, and anything unclear, you change by hand, then
+  press **Done, I changed it**.
+- Both edited: you pick which change goes over. Undo on the History page puts a recipe back and does not ask again.
+  If the original is deleted, the copy stays.
+- `auto` (under Advanced options, admins only) writes without asking. **It changes recipes that nobody looked at.** It
+  only does so while Companion has a Mealie backup from the last 24 hours that it made and saw (`MEALIE_BACKUP=daily`;
+  the web page switches that on with it), and asks otherwise. `EASY_SYNC_WHERE` says where it may write: `to-copy` (the
+  default), `to-original` or `both`; the other way still asks. When both were edited, it always asks.
+- Commands: `easy sync [slug]` shows what differs; `easy sync apply <slug>` (`--to copy` or `--to original` when both
+  were edited) and `easy sync leave <slug>`.
+
 ### Title clean-up (beta, no AI needed)
 Imported recipes often carry filler words: "Rhubarb Blueberry Basil Mocktail Recipe". List the words in
 `TITLE_REMOVE_WORDS`, with commas (for example `Recipe, Easy, The Best, Homemade`), and Companion takes them out of the

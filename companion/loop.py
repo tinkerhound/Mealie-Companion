@@ -53,7 +53,9 @@ from . import TESTED_MEALIE_VERSIONS, __version__, release
 from .catalog import Catalog, normalize
 from . import settings as settings_files
 from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
-from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TAG_QUEUE,
+from .history import EASY_PAIR, note_change
+from .people import APPROVE
+from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TAG_QUEUE, SYNC_BACKUP,
                      TOKEN, UNREACHABLE, VERSION,
                      WARNING, WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
 from .gone import GoneRecipes
@@ -73,7 +75,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_r
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone, name_taken
-from . import ai_pause, easy, mealie_backup, measure_feature, step_names, tag_cleanup, tagging, titles
+from . import ai_pause, easy, easy_sync, mealie_backup, measure_feature, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -180,6 +182,9 @@ class Companion:
         self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
         self.name_suggestions = step_names.NameSuggestionStore(self.data_dir)
         self.easy = easy.EasyStore(self.data_dir)
+        self.sync = easy_sync.SyncStore(self.data_dir)
+        self._sync_seen: dict[str, tuple[list, datetime]] = {}  # id -> (both updatedAt, first seen)
+        self._listed: dict[str, str] = {}  # id -> updatedAt of every recipe (only with BACKFILL)
         self.title_suggestions = titles.TitleStore(self.data_dir)
         self.tag_queue = TagQueue(self.data_dir)
         self.previews = PreviewStore(self.data_dir)
@@ -348,6 +353,7 @@ class Companion:
             self._ai_stage(now, report)
         self._measure_stage()
         self._title_stage()
+        self._sync_stage(now)
         self._tidy_stage(now)
         self._check_tag_queue()
         self._drop_deleted(now)
@@ -836,6 +842,143 @@ class Companion:
         self.state.ai_finish(rid, upd)
         return True
 
+    # --- Easy to follow: one of the two was edited ------------------------------------------
+
+    def _sync_stage(self, now: datetime) -> None:
+        """EASY_SYNC: pairs whose recipes were saved since the last look. Without pairs Mealie is not asked."""
+        c = self.config
+        if c.easy and c.easy_sync == "auto" and c.mealie_backup == "off":
+            self._raise(SYNC_BACKUP, WARNING, "EASY_SYNC=auto needs Mealie backups: set MEALIE_BACKUP=daily. Until then "
+                                              "Companion asks on the Waiting page.")
+        else:
+            self._clear(SYNC_BACKUP)
+        if not c.easy or c.easy_sync == "off":
+            return
+        try:
+            pairs = {rid: p for rid, p in self.easy.pairs().items() if not p.get("gone") and not p.get("unfinished")}
+        except (OSError, ValueError) as exc:
+            log.warning("Could not read which recipes have an easy copy (%s)", type(exc).__name__)
+            return
+        if not pairs:
+            return
+        listed = self._listed or self._call(
+            lambda: {r["id"]: r["updatedAt"] for r in self.client.iter_recipes()})
+        for rid, pair in pairs.items():
+            if self.stop.is_set():
+                return
+            try:
+                self._sync_one(rid, pair, [listed.get(rid), listed.get(pair["copyId"])], now)
+            except HttpError as exc:
+                if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                    self._mealie_failed(exc)
+                    raise _Abort() from None
+                log.warning("Could not compare a recipe and its easy copy: %s", exc)
+            except _Abort:
+                raise
+            except Exception:  # a bug: never stop the loop for one pair
+                log.exception("Comparing a recipe and its easy copy failed")
+
+    def _sync_one(self, rid: str, pair: dict, stamps: list, now: datetime) -> None:
+        if None not in stamps:
+            if pair.get("checked") == stamps:
+                return
+            seen = self._sync_seen.get(rid)
+            if seen is None or seen[0] != stamps:  # someone may still be editing
+                seen = self._sync_seen[rid] = (stamps, now)
+            if (now - seen[1]).total_seconds() < self.config.settle_seconds:
+                return
+        recipes = []
+        for recipe_id in (rid, pair["copyId"]):
+            try:
+                recipes.append(self.client.get_recipe(recipe_id))
+            except HttpError as exc:
+                if exc.kind != NOT_FOUND:
+                    raise
+                if recipe_id == rid:
+                    self._original_gone(rid, pair)
+                else:
+                    self.easy.set_pair(rid, None)
+                    self.sync.remove(rid)
+                    log.info("An easy copy was deleted in Mealie: its pair is forgotten")
+                return
+        wait = self.ai is not None and (not self._ai_stage_on or bool(ai_pause.current(self.data_dir, now))
+                                        or bool(self.ai_down_since and now < self._ai_next_try))
+        try:
+            item = easy_sync.look(self.easy, self.sync, *recipes, ai=self.ai, style=self.config.easy_style,
+                                  wait=wait, now=self.now)
+        except easy_sync.Later:
+            return
+        except AiUnavailable as exc:
+            self._ai_failed(str(exc), now)
+            return
+        if not item or not item["fresh"]:
+            return
+        if item["model"]:
+            self._ai_answered(now)
+        if self.config.easy_sync == "auto":
+            why = self._sync_by_itself(item, now)
+            if why is None:
+                return
+            self.sync.save({**{k: v for k, v in item.items() if k != "fresh"}, "why": why})
+        name = item["name"]
+        self._note("suggestion", name, f"{name} or its easy copy was changed: {easy_sync.changes_text(item)}. It waits "
+                                       f"for you (see it with: easy sync {item['slug']})")
+        self._tell(SUGGESTION, recipes[0], f"{name} or its easy copy was changed: {easy_sync.changes_text(item)}. "
+                                           "It waits for your OK.")
+
+    def _sync_by_itself(self, item: dict, now: datetime) -> str | None:
+        """EASY_SYNC=auto: write the change. None when that is dealt with, else why someone is asked instead."""
+        if len(item["changes"]) > 1:
+            return "Both were edited, so Companion asks which one goes over."
+        way = easy_sync.TO_COPY if "original" in item["changes"] else easy_sync.TO_ORIGINAL
+        if way not in easy_sync.ready_ways(item):
+            return ""  # the item says why it is by hand
+        if self.config.easy_sync_where not in (way, "both"):
+            return f"Companion may not change {easy_sync.WAY_WORDS[way]} by itself (“Where auto may write”), so it asks."
+        if item["mixed"]:
+            return "Companion changed this recipe too while the edit waited, so it asks."
+        if self.config.dry_run:
+            return f"Dry run is on: Companion would change {easy_sync.WAY_WORDS[way]} by itself, and writes nothing."
+        if WRITES_STOPPED in self.problems or self.state.writes_stopped:
+            return "Writing is stopped, so nothing was changed."
+        if not mealie_backup.fresh_backup_there(self.data_dir, self.client, now, timedelta(hours=24)):
+            return ("Companion has no Mealie backup from the last 24 hours that it made and saw, so it asks instead of "
+                    "changing anything by itself." + (" Switch on “Back up Mealie”." if self.config.mealie_backup == "off"
+                                                      else ""))
+        try:
+            with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                done = easy_sync.approve(self.client, self.store, self.easy, self.sync, item["recipeId"], way=way,
+                                         now=self.now)
+        except (Busy, easy_sync.Outdated, EditedMeanwhile) as exc:
+            if isinstance(exc, LeftAlone):
+                return f"Nothing was changed: {exc}."
+            log.info("The change is looked at again later: %s", exc)
+            easy_sync.forget_change(self.easy, self.sync, item["recipeId"])
+            return None
+        except VerifyError as exc:
+            self.state.stop_writes(str(exc), self.now())
+            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            return "Something went wrong while writing, and Companion has stopped changing recipes."
+        except HttpError as exc:
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                easy_sync.forget_change(self.easy, self.sync, item["recipeId"])
+                raise
+            return "Mealie refused the change."
+        name, said = item["name"], easy_sync.changes_text(item)
+        what = f"{said}. Companion put this on {done['targetName']}"
+        self._note("processed", name, f"{what} (undo with: undo {done['targetSlug']})")
+        self.people.note(PROCESSED, f"{what}. You can undo that under History.", recipe=done["targetName"])
+        return None
+
+    def _original_gone(self, rid: str, pair: dict) -> None:
+        """The copy stays. Said once, and no more comparing."""
+        self.easy.set_pair(rid, {**pair, "gone": True})
+        self.sync.remove(rid)
+        name = (pair.get("names") or ["A recipe"])[0]
+        line = f"{name} is not in Mealie any more. Its easy copy stays as it is."
+        note_change(self.data_dir, EASY_PAIR, [line], need=APPROVE)
+        log.info("%s", line)
+
     def _apply_steps(self, recipe: dict) -> dict | None:
         """CLEANUP_AUTO: write the suggestion that was just saved, without asking. The recipe after it, or
         None if it was not written: the suggestion then waits for someone, like any other."""
@@ -1301,6 +1444,7 @@ class Companion:
             if self.state.seen_at(rid) == upd or self.state.skipped(rid, upd) or (rid, upd) in self._dry_seen:
                 continue
             out.append(s)
+        self._listed = listed if self.config.backfill else {}
         self.state.keep_skips(set(listed))
         self.state.keep_ai_failed(listed)
         self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
@@ -1555,6 +1699,10 @@ class Companion:
         if easier:
             lines.append(f"Waiting for you: Easy to follow versions of {easier} recipe{'s' if easier != 1 else ''} "
                          "(see: easy list).")
+        synced = len(self.sync.waiting())
+        if synced:
+            lines.append(f"Waiting for you: {synced} change{'s' if synced != 1 else ''} between a recipe and its easy "
+                         "copy (see: easy sync).")
         named = len(self.name_suggestions.waiting())
         if named:
             lines.append(f"Waiting for you: step names for {named} recipe{'s' if named != 1 else ''} (see: names show).")
@@ -1617,7 +1765,8 @@ class Companion:
             "skipList": len(self.state.skip_list),
             "totalsSinceStart": dict(self.totals),
             "suggestionsWaiting": (len(self.suggestions.waiting()) + len(self.name_suggestions.waiting())
-                                   + len(self.title_suggestions.waiting()) + len(self.easy.waiting())),
+                                   + len(self.title_suggestions.waiting()) + len(self.easy.waiting())
+                                   + len(self.sync.waiting())),
             "ai": self._ai_status(),
             "problems": problems_to_json(self.problems),
         }

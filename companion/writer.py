@@ -254,7 +254,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
     def check_tag(recipe: dict) -> None:
         if feature != "undo":
             refuse_left_alone(client, recipe)
-        if feature not in ("undo", "easy") and MARKERS["easy"] in (recipe.get("extras") or {}):
+        if feature not in ("undo", "easy", "easy-sync") and MARKERS["easy"] in (recipe.get("extras") or {}):
             raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} is an Easy to follow copy, which Companion "
                             "leaves as it is")
 
@@ -312,6 +312,8 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         raise
 
     store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"])
+    from .easy_sync import own_write  # here: it imports this module
+    own_write(store.root.parent, fresh, after)
     if "name" in body:
         from .titles import follow_rename  # here: titles imports this module
         follow_rename(store.root.parent, fresh, after)

@@ -4,21 +4,29 @@ import html
 import io
 import json
 import re
+import tempfile
 import time
 import unittest
 from datetime import timedelta
+from pathlib import Path
 from unittest import mock
 
-from companion import commands, easy, titles
+from companion import ai_pause, commands, easy, titles
+from companion.ai import AiClient
 from companion.cleanup_feature import Outdated, SuggestionRejected
 from companion.httpclient import HttpError
+from companion.mealie import MealieClient
+from companion.people import NO_ACCESS, PERMISSIONS, SEE, person_mark
+from companion.state import stop_writes
 from companion.store import SnapshotStore, damaged_copies, utc_now
+from companion.web import easy_page
+from companion.web.jobs import Job
 from companion.titles import TitleStore
 from companion.writer import LeftAlone, UndoRefused, apply_change, undo
 from tests import test_loop_ai
 from tests.fake_ai import FakeAI
 from tests.test_loop_ai import STEPS
-from tests.test_web import WebTest
+from tests.test_web import TOKEN, WebTest, load_saved
 
 PIE = ["Rub the butter into the flour, add cold water and press into a dough. Chill for 30 minutes.",
        "Meanwhile, brown the beef in a large pot. Add the onions and cook until soft, about 8 minutes.",
@@ -191,8 +199,39 @@ class PureTest(unittest.TestCase):
     def test_code_marks_what_happens_at_the_same_time(self):
         step = "While the rice cooks, whisk the soy sauce with the cornstarch. Heat the oil."
         found = easy.tidy_actions(step, ["Whisk the soy sauce with the cornstarch.", "Heat the oil."], "en")
-        self.assertEqual(found, ["At the same time: whisk the soy sauce with the cornstarch.", "Heat the oil."])
+        self.assertEqual(found, ["At the same time (while the rice cooks): whisk the soy sauce with the cornstarch.",
+                                 "Heat the oil."])
         self.assertEqual(easy.tidy_actions("Meanwhile, rest.", ["Heat the oil."], "en"), ["Heat the oil."])
+
+    def test_at_the_same_time_says_what_with(self):
+        step = "Chop the onion while the rice cooks."
+        [found] = easy.tidy_actions(step, ["At the same time: chop the onion."], "en")
+        self.assertEqual(found, "At the same time (while the rice cooks): chop the onion.")
+        self.assertEqual(easy.step_problems(step, [], [found]), [])
+        self.assertEqual(easy._SAME_PREFIX.sub("", found), "chop the onion.")
+        self.assertEqual(easy.tidy_actions(step, ["At the same time: chop the onion while the rice cooks."], "en"), [found])
+        for plain_one, action in (("Meanwhile, chop the onion.", "At the same time: chop the onion."),
+                                  ("While it bakes for 20 minutes, wash up.", "At the same time: wash up.")):
+            self.assertEqual(easy.tidy_actions(plain_one, [action], "en"), [action])
+        self.assertEqual(easy.tidy_actions("Während der Reis kocht, die Zwiebel hacken.",
+                                           ["At the same time: die Zwiebel hacken."], "de"),
+                         ["Gleichzeitig (während der Reis kocht): die Zwiebel hacken."])
+
+    def test_the_card_says_which_pictures_stay(self):
+        old = [{"text": "Mix. ![a](x.jpg)"}, {"text": "Rest."}, {"text": "See [this](http://x) ![b](y.jpg)"}]
+        self.assertEqual(easy.kept_extras(old), "The pictures of steps 1 and 3 stay. The links of step 3 stay.")
+        self.assertEqual(easy.kept_extras(old[1:2]), "")
+
+    def test_an_old_note_about_an_unfinished_copy_stops_counting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = easy.EasyStore(Path(tmp))
+            for rid, days in (("a" * 8, 8), ("b" * 8, 6)):
+                store.set_making(rid, {"name": f"Pie {days}", "after": "",
+                                       "at": (utc_now() - timedelta(days=days)).isoformat()})
+            with self.assertLogs("companion.easy", "INFO") as logged:
+                self.assertEqual(list(store.making()), ["b" * 8])
+            self.assertIn("Pie 8", logged.output[0])
+            self.assertEqual(list(store.making()), ["b" * 8])
 
     def test_a_warning_stays_with_the_action_it_is_about(self):
         step = "Melt the chocolate in a bowl over water, then let it cool. Do not let the bowl touch the water."
@@ -467,6 +506,25 @@ class EasyTest(test_loop_ai.AiStageTest):
             with self.assertRaises(UndoRefused):
                 undo(comp.client, SnapshotStore(self.data), live["id"], force=force)
         self.assertEqual(len(self.fake.recipes), 2)
+
+    def test_a_locked_recipe_of_someone_else_is_left_as_it_is(self):
+        self.fake.user["admin"] = False
+        comp = self.easy_only()
+        comp.cycle()
+        r = self.fake.add_recipe("Locked Cake", ["1 cup butter"], steps=STEPS, owner="someone-else", locked=True)
+        before = json.dumps(self.fake.recipes[r["slug"]], sort_keys=True)
+        comp.cycle()
+        self.later(comp, 2)
+        self.assertEqual((self.store.waiting(), self.chats(), len(self.fake.recipes)), ([], 0, 1))
+        self.assertEqual(json.dumps(self.fake.recipes[r["slug"]], sort_keys=True), before)
+
+    def test_writing_stopped_makes_no_copy(self):
+        comp, r = self.made()
+        stop_writes(self.data, "odd answer", utc_now())
+        out = io.StringIO()
+        self.assertEqual(commands.easy_apply_cmd(comp.config, r["slug"], out, comp.client), commands.REFUSED)
+        self.assertIn("writing is stopped", out.getvalue())
+        self.assertEqual((len(self.fake.recipes), len(self.store.waiting())), (1, 1))
 
     def test_waits_while_new_steps_wait(self):
         comp = self.companion(easy=True, easy_for="new")
@@ -761,6 +819,61 @@ class EasyPageTest(WebTest):
         self.finished(b)
         self.assertIn("would be made", self.click(b, "approve"))
         self.assertEqual(len(self.fake.recipes), 1)
+
+    def test_without_the_approve_permission_there_is_no_page(self):
+        b = self.start()
+        r = self.recipe()
+        robin = self.signed_in("robin")
+        uid = next(u for u, p in self.page.people.load()["people"].items() if p["username"] == "robin")
+        self.page.people.save_person(uid, NO_ACCESS, {k: k == SEE for k in PERMISSIONS},
+                                     person_mark(self.page.people.load(), uid))
+        self.assertEqual(robin.get("/easy").status_code, 403)
+        self.assertNotIn('href="/easy"', robin.get("/").text)
+        robin.raw_post("/easy", {"do": "older"})
+        robin.raw_post("/easy", {"do": "make", "id": r["id"], "name": r["name"]})
+        self.assertFalse(self.page.jobs.busy())
+        self.assertEqual(self.ai.requests, [])
+        self.assertIn("Make an easy version", b.get("/easy?find=butter").text)
+
+    def test_writing_stopped_is_refused_on_the_card(self):
+        b = self.start()
+        r = self.recipe()
+        self.ai.replies.append(answer(GOOD_EASY))
+        b.post("/easy", {"do": "make", "id": r["id"], "name": r["name"]})
+        self.finished(b)
+        stop_writes(self.data, "odd answer", utc_now())
+        self.assertIn("has stopped changing recipes", self.click(b, "approve"))
+        self.assertEqual(len(self.fake.recipes), 1)
+
+    def batch(self, **about):
+        job = Job("easy", about={"stop": False, **about})
+        config = load_saved(self.data)
+        client = MealieClient(self.fake.url, config.token)
+        return job, easy_page.batch(config, AiClient.from_config(config), client, job)
+
+    def test_older_recipes_stop_go_on_after_a_restart_and_wait_while_the_ai_is_paused(self):
+        self.start()
+        self.recipe("One"), self.recipe("Two")
+        self.assertIn("Stopped, as you asked", self.batch(stop=True)[1]["text"])
+        ai_pause.start(self.data, "", "", 30, utc_now())
+        self.assertIn("paused the AI", self.batch()[1]["text"])
+        self.assertEqual(self.ai.requests, [])
+        ai_pause.end(self.data, utc_now())
+        self.ai.replies.append(answer(GOOD_EASY))
+        real = easy.suggest
+
+        def once(*args, **kwargs):  # "Stop" pressed while the first recipe is being done
+            found = real(*args, **kwargs)
+            job.about["stop"] = True
+            return found
+        job = Job("easy", about={"stop": False})
+        config = load_saved(self.data)
+        with mock.patch.object(easy, "suggest", once):
+            easy_page.batch(config, AiClient.from_config(config), MealieClient(self.fake.url, config.token), job)
+        self.assertEqual(len(easy.EasyStore(self.data).waiting()), 1)
+        self.ai.replies.append(answer(GOOD_EASY))  # a new start: only the one that is left
+        job, result = self.batch()
+        self.assertEqual((job.total, len(easy.EasyStore(self.data).waiting())), (1, 2))
 
     def click(self, b, do, **more):
         page = b.get("/waiting").text

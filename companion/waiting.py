@@ -6,6 +6,7 @@ Kinds:
 * ``steps``       a step clean-up suggestion   (stored by cleanup_feature.SuggestionStore)
 * ``names``       suggested step names           (stored by step_names.NameSuggestionStore)
 * ``easy``        an Easy to follow version      (stored by easy.EasyStore)
+* ``easy-sync``   a recipe or its easy copy was edited (stored by easy_sync.SyncStore)
 * ``titles``      a shorter recipe name          (stored by titles.TitleStore)
 * ``tags``        a tag suggestion             (stored by tagging.TagSuggestionStore)
 * ``new-tag``     a tag or category name the AI wants that is not on the list
@@ -32,6 +33,7 @@ from typing import Iterable
 
 from .cleanup_feature import SuggestionStore
 from .easy import EasyStore
+from .easy_sync import SyncStore, changes_text
 from .people import APPROVE, DELETE_TAGS
 from .step_names import NameSuggestionStore
 from .store import damaged_copies, file_lock, read_checked, utc_now, write_json
@@ -41,6 +43,7 @@ from .titles import TitleStore
 STEPS = "steps"
 NAMES = "names"
 EASY = "easy"
+EASY_SYNC = "easy-sync"
 TITLES = "titles"
 TAGS = "tags"
 NEW_TAG = "new-tag"
@@ -246,6 +249,10 @@ def list_waiting(data_dir: Path) -> list[Item]:
                           detail=f"Made by {s.get('model', 'the AI')} ({len(s.get('items') or [])} steps)",
                           since=s.get("createdAt", ""), recipes=(s.get("name") or "",),
                           target=s.get("slug") or ""))
+    for s in SyncStore(data_dir).waiting():
+        items.append(Item(id=f"{EASY_SYNC}:{s['recipeId']}", kind=EASY_SYNC,
+                          title=f"A change for {s.get('name')} and its easy copy", detail=changes_text(s),
+                          since=s.get("createdAt", ""), recipes=(s.get("name") or "",), target=s.get("slug") or ""))
     for s in TitleStore(data_dir).waiting():
         items.append(Item(id=f"{TITLES}:{s['recipeId']}", kind=TITLES, title=f"New title for {s.get('name')}",
                           detail=f"{s.get('name')} -> {s.get('newName')}", since=s.get("createdAt", ""),
@@ -273,10 +280,10 @@ def list_waiting(data_dir: Path) -> list[Item]:
 
 def kinds_for(can: Iterable[str]) -> tuple[str, ...]:
     """The kinds someone with these permissions decides about; the others are not shown to them."""
-    return tuple(k for k in (STEPS, NAMES, TITLES, EASY, TAGS, NEW_TAG, DELETE_TAG) if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
+    return tuple(k for k in (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS, NEW_TAG, DELETE_TAG) if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
 
 
-def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, NAMES, TITLES, EASY, TAGS, NEW_TAG, DELETE_TAG)) -> int:
+def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS, NEW_TAG, DELETE_TAG)) -> int:
     """How many things of these kinds wait, for the number in the menu. A damaged file does not count."""
     from .tagging import TagSuggestionStore
     queue = TagQueue(data_dir)._load()
@@ -284,6 +291,7 @@ def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, NAMES, TITLES, 
              NAMES: lambda: len(NameSuggestionStore(data_dir).waiting()),
              TITLES: lambda: len(TitleStore(data_dir).waiting()),
              EASY: lambda: len(EasyStore(data_dir).waiting()),
+             EASY_SYNC: lambda: len(SyncStore(data_dir).waiting()),
              TAGS: lambda: len(TagSuggestionStore(data_dir).waiting()),
              NEW_TAG: lambda: len(queue["newNames"]), DELETE_TAG: lambda: len(queue["deletes"])}
     return sum(count[k]() for k in kinds)
@@ -294,6 +302,7 @@ COMMANDS = {
     STEPS: ("show", "apply", "reject"),
     NAMES: ("names show", "names apply", "names reject"),
     EASY: ("easy show", "easy apply", "easy reject"),
+    EASY_SYNC: ("easy sync", "easy sync apply", "easy sync leave"),
     TITLES: ("titles check", "titles apply", "titles reject"),
     TAGS: ("tags show", "tags apply", "tags reject"),
     NEW_TAG: ("", "tags approve", "tags reject"),

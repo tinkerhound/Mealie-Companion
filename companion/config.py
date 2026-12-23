@@ -113,6 +113,8 @@ class Config:
     easy_tag: str = default("EASY_TAG")
     easy_cookbook: str = default("EASY_COOKBOOK")
     easy_style: str = default("EASY_STYLE")
+    easy_sync: str = default("EASY_SYNC")
+    easy_sync_where: str = default("EASY_SYNC_WHERE")
     title_remove_words: str = default("TITLE_REMOVE_WORDS")
     title_remove_where: str = default("TITLE_REMOVE_WHERE")
     title_apply: str = default("TITLE_APPLY")
@@ -186,6 +188,8 @@ class Config:
             "EASY_TAG": self.easy_tag,
             "EASY_COOKBOOK": self.easy_cookbook or "(none)",
             "EASY_STYLE": self.easy_style,
+            "EASY_SYNC": self.easy_sync,
+            "EASY_SYNC_WHERE": self.easy_sync_where,
             "TITLE_REMOVE_WORDS": self.title_remove_words or "(off)",
             "TITLE_REMOVE_WHERE": self.title_remove_where,
             "TITLE_APPLY": self.title_apply,

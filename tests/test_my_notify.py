@@ -390,7 +390,7 @@ class Summary(CourierTest):
         with mock.patch.object(my, "count_waiting", lambda _, kinds: len(kinds)):
             self.clock.advance(86400)
             self.check([Problems.AWAY], due=set())
-        self.assertEqual(self.box.to("robin")[0][1], "Waiting for you: 6 things.\n" + my.PLAIN["mealie"][1])
+        self.assertEqual(self.box.to("robin")[0][1], "Waiting for you: 7 things.\n" + my.PLAIN["mealie"][1])
 
 
 class LoopTests(unittest.TestCase):

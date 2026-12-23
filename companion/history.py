@@ -43,10 +43,11 @@ TAG_LIST_CHANGED = "tag-list-changed"
 PEOPLE_CHANGED = "people-changed"
 RESTORED = "restored"
 ACCESS_KEYS = "access-keys"
+EASY_PAIR = "easy-pair"
 MEALIE_BACKUP = "mealie-backup"
 OWN_KINDS = {SETTINGS_CHANGED: "Settings changed", TAG_LIST_CHANGED: "Tag list changed", PEOPLE_CHANGED: "People changed",
              RESTORED: "Backup restored", ACCESS_KEYS: "Access keys",
-             MEALIE_BACKUP: "Mealie backup"}
+             MEALIE_BACKUP: "Mealie backup", EASY_PAIR: "Easy to follow"}
 ADMIN = "admin"
 KINDS = (TAG_CREATED, TAG_DELETED, NAME_APPROVED, NAME_REJECTED, DELETE_APPROVED, DELETE_REJECTED,
          TAGS_SORTED, *OWN_KINDS)
@@ -300,7 +301,8 @@ def _tag_changes(snap: dict) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 
 FEATURE_WORDS = {"parse": "ingredients parsed", "cleanup": "steps made clearer", "tags": "tagged",
                  "tidy": "tags tidied", "measure": "other measurements added",
-                 "names": "steps named", "titles": "title cleaned up", "easy": "easy to follow version"}
+                 "names": "steps named", "titles": "title cleaned up", "easy": "easy to follow version",
+                 "easy-sync": "synced between a recipe and its easy copy"}
 STATUS_WORDS = {UNDONE: "undone since", FAILED: "failed, nothing changed", PENDING: "result unknown"}
 
 

@@ -7,12 +7,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from .. import easy
+from .. import ai_pause, easy, easy_sync
 from ..ai import AiBadReply, AiClient
 from ..cleanup_feature import CleanupRefused, SuggestionRejected
 from ..config import Config
 from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from ..mealie import MealieClient
+from ..store import utc_now
 from ..tagsettings import name_key
 from ..writer import is_left_alone
 from .jobs import Job
@@ -76,9 +77,12 @@ def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
     store = easy.EasyStore(config.data_dir)
     wanted = older(config, client, store)
     job.total = min(BATCH, len(wanted))
-    good, lines = 0, []
+    good, lines, paused = 0, [], False
     for summary in wanted:
         if job.done >= job.total or job.about.get("stop"):
+            break
+        if ai_pause.current(config.data_dir, utc_now()):  # asked between two recipes, as the loop does
+            paused = True
             break
         try:
             recipe = client.get_recipe(summary["id"])
@@ -101,8 +105,20 @@ def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
             lines.append(f"{exc}.")
         job.done += 1
     word = "version waits" if good == 1 else "versions wait"
-    stopped = " Stopped, as you asked." if job.about.get("stop") else ""
+    stopped = (" Stopped, as you asked." if job.about.get("stop") else
+               " Stopped: a program has paused the AI. Try again later." if paused else "")
     return _result(f"{good} {word} for your OK.{stopped}", lines)
+
+
+def copies(store: easy.EasyStore, data_dir) -> list[dict]:
+    """Every recipe with an easy copy, and whether the two say the same. Mealie is not asked."""
+    waiting = {s["recipeId"] for s in easy_sync.SyncStore(data_dir).waiting()}
+    out = []
+    for rid, pair in store.pairs().items():
+        state = ("original gone" if pair.get("gone") else "waiting" if rid in waiting else
+                 "differs" if pair.get("differs") else "same")
+        out.append({"name": (pair.get("names") or ["?"])[0], "state": state})
+    return sorted(out, key=lambda c: (c["state"] == "same", c["name"].casefold()))
 
 
 def counted(config: Config, client: MealieClient, store: easy.EasyStore) -> dict[str, Any]:

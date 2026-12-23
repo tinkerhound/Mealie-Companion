@@ -400,6 +400,7 @@ def create_app(site: Site) -> Flask:
         except HttpError as exc:
             note = {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
         return render_template("easy.html", title="Easy to follow", note=note, find=find, recipes=recipes, count=count,
+                               copies=easy_pages.copies(easy.EasyStore(site.data_dir), site.data_dir),
                                job=job, busy=site.jobs.busy(), ai_on=config.ai_on, may_wait=APPROVE in g.can,
                                find_max=easy_pages.FIND_MAX)
 
@@ -519,9 +520,13 @@ def create_app(site: Site) -> Flask:
                 errors, status = {"PUBLIC_ADDRESS": "You opened this page with this address, so changing it would "
                                   "lock you out. Open Companion with your server's IP address first."}, 400
             else:
+                # changing recipes by itself needs a backup: it is switched on with it
+                backup_too = changes.get("EASY_SYNC") == "auto" and config.mealie_backup == "off"
+                if backup_too:
+                    changes["MEALIE_BACKUP"] = "daily"
                 try:
                     site.save_settings(changes, request.form.get("seen", ""))
-                    return redirect(url_for("settings_group", slug=slug, saved=1), 303)
+                    return redirect(url_for("settings_group", slug=slug, saved=1, backup=1 if backup_too else None), 303)
                 except SettingsChanged:
                     config, typed, status = site.config(), None, 409
                     g.seen = site.mark()
@@ -537,7 +542,7 @@ def create_app(site: Site) -> Flask:
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), problems=problems, seen=g.seen,
             mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(site.data_dir) if confirm else None,
-            saved="saved" in request.args and request.method == "GET"), status
+            saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status
 
     # --- version and release notes ----------------------------------------------------------------------
 

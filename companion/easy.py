@@ -121,7 +121,11 @@ _ARTICLES = {"a", "an", "the", "your", "one", "ein", "eine", "einen", "einer", "
 _NOT_VERBS = {"ripe", "cold", "fresh", "large", "small", "medium", "warm", "hot", "dry", "soft", "room", "optional"}
 _SAME_TIME = re.compile(r"\b(?:meanwhile|in the meantime|at the same time|while\s+(?:the|it|they|this|that|those|these)|"
                         r"währenddessen|inzwischen|in der zwischenzeit|gleichzeitig|während)\b", re.I)
-_SAME_PREFIX = re.compile(r"^(?:at the same time|gleichzeitig)\s*[:,]\s*", re.I)
+_SAME_PREFIX = re.compile(r"^(?:at the same time|gleichzeitig)(?:\s*\([^()]*\))?\s*[:,]\s*", re.I)
+# The words that say what with: "while the rice cooks", "während der Reis kocht"
+_DURING = re.compile(r"\b(?:while\s+(?:the|it|they|this|that|those|these)|während\s+(?:der|die|das|er|sie|es))\b"
+                     r"[^,.;:!?()]*", re.I)
+DURING_WORDS = 8  # a longer clause says too much to stand in front of an action
 _WARNING = re.compile(r"^(?:careful|be careful|caution|warning|do not|don[’']t|vorsicht|achtung)\b", re.I)
 _KEPT_WORDS = (("until", r"\buntil\b"), ("if using", r"\bif using\b"), ("bis", r"\bbis\b"),
                ("nicht / ohne", r"\b(?:nicht|kein\w*|ohne|niemals)\b"),
@@ -294,7 +298,33 @@ def tidy_actions(step_text: str, actions: list[str], lang: str) -> list[str]:
             out.append(text)
     if same_time and not any(_SAME_PREFIX.match(a) for a in out):
         _mark_same_time(step_text, out, lang)
-    return out
+    return [_say_what_with(step_text, a) for a in out]
+
+
+def _say_what_with(step_text: str, action: str) -> str:
+    """"At the same time: chop the onion." -> "At the same time (while the rice cooks): chop the onion.", with the
+    step's own words, when its sentence has them."""
+    prefix = _SAME_PREFIX.match(action)
+    if not prefix or "(" in prefix.group(0):
+        return action
+    body = action[prefix.end():]
+    together = [x for x in re.split(r"(?<=[.!?;])\s+", step_text) if _SAME_TIME.search(x)]
+    if not together:
+        return action
+    words = _content(body)
+    sentence = max(together, key=lambda x: sum(_has_word(w, _words(_DURING.sub(" ", x))) for w in words))
+    found = _DURING.search(sentence)
+    if not found:
+        return action
+    clause = re.split(r"\s+(?:then|until|so that|dann|bis)\b", found.group(0))[0].strip()
+    clause = clause[:1].lower() + clause[1:]
+    rest = re.sub(rf",?\s*\b{re.escape(clause)}\b,?", "", body, flags=re.I).strip()
+    about = _content(clause)
+    if (len(clause.split()) > DURING_WORDS or re.search(r"\d", clause) or len(_words(rest)) < 2
+            or (about and all(_has_word(w, _words(rest)) for w in about))):  # this action is that thing itself
+        return action
+    start = prefix.group(0).rstrip(" :,")
+    return f"{start} ({clause}): {rest}"
 
 
 def _mark_same_time(step_text: str, actions: list[str], lang: str) -> None:
@@ -345,7 +375,7 @@ def step_order(step_text: str, ingredients: list[dict], actions: list[str]) -> t
     a "then" is a problem; across an "and" or a comma, or where the step says "after" or "before", it is a warning."""
     names = _order_names(ingredients)
     old = checks._clean(step_text)
-    new = checks._clean(" ".join(a for a in actions if not _is_preheat(a)))
+    new = checks._clean(" ".join(_SAME_PREFIX.sub("", a) for a in actions if not _is_preheat(a)))
     before, after = _marks(old, names), _marks(new, names)
     shared = sorted((k for k in before if k in after), key=lambda k: before[k])
     problems: list[str] = []
@@ -452,7 +482,7 @@ def place_preheat(items: list[dict], temp: str, step: int, texts: dict) -> list[
         return kept
     first = next(iter(sorted(degrees)), None)
     use = next((k for k, i in enumerate(kept)
-                if _USES_OVEN.search(i["text"]) or (first is not None and _TEMP.search(i["text"])
+                if _USES_OVEN.search(_SAME_PREFIX.sub("", i["text"])) or (first is not None and _TEMP.search(i["text"])
                                                    and first in checks.numbers(i["text"]))), 0)
     at = next((k + 1 for k in range(use - 1, -1, -1) if wait_minutes(kept[k]["text"]) >= LONG_WAIT), 0)
     line = {"text": texts["preheat"].format(temp), "from": step, "kind": "oven" if at else "preheat"}
@@ -551,11 +581,9 @@ def assemble(recipe: dict, per_step: dict[int, list[str]], tools: list[str], pre
     return items
 
 
-def build_steps(original: dict, items: list[dict], target: dict) -> list[dict]:
-    """``recipeInstructions`` for the copy ``target``: the items, with the ingredient links, times and note links of
-    the old steps. Lines are matched by position, or by what they say if the copy's list differs."""
-    new = [{"title": i["title"], "summary": "", "text": i["text"], "ingredientReferences": [], "noteReferences": [],
-            "durationSeconds": None} for i in items]
+def line_pairs(original: dict, target: dict) -> dict[str, tuple[str, dict]]:
+    """Which line of ``target`` is which line of ``original``: reference id -> (the target's id, the line). By position,
+    or by what the line says if the lists differ."""
     ours, theirs = original.get("recipeIngredient") or [], target.get("recipeIngredient") or []
     lines: dict[str, tuple[str, dict]] = {}
     free = list(range(len(theirs)))
@@ -565,6 +593,15 @@ def build_steps(original: dict, items: list[dict], target: dict) -> list[dict]:
         if k is not None:
             free.remove(k)
             lines[line.get("referenceId")] = (theirs[k].get("referenceId"), line)
+    return lines
+
+
+def build_steps(original: dict, items: list[dict], target: dict) -> list[dict]:
+    """``recipeInstructions`` for the copy ``target``: the items, with the ingredient links, times and note links of
+    the old steps. Lines are matched by position, or by what they say if the copy's list differs."""
+    new = [{"title": i["title"], "summary": "", "text": i["text"], "ingredientReferences": [], "noteReferences": [],
+            "durationSeconds": None} for i in items]
+    lines = line_pairs(original, target)
     notes = {a.get("referenceId"): b.get("referenceId")
              for a, b in zip(original.get("notes") or [], target.get("notes") or []) if a.get("referenceId")}
     for n, step in enumerate(original.get("recipeInstructions") or [], 1):
@@ -581,7 +618,7 @@ def build_steps(original: dict, items: list[dict], target: dict) -> list[dict]:
             new_id, line = lines[ref["referenceId"]]
             food = line.get("food") or {}
             names = [x for x in (food.get("name"), food.get("pluralName")) if x] or checks._food_guesses([line])
-            named = [k for k in here if any(checks._mentions(items[k]["text"], x) for x in names)]
+            named = [k for k in here if any(checks._mentions(_SAME_PREFIX.sub("", items[k]["text"]), x) for x in names)]
             for k in named or here[:1]:
                 new[k]["ingredientReferences"].append({"referenceId": new_id})
         duration = step.get("durationSeconds")
@@ -628,10 +665,9 @@ def _ask(ai: AiClient, recipe: dict, numbers: list[int], task: str, fix: dict[in
     return ai.ask(task, data, SCHEMA, schema_name="easy", max_tokens=MAX_REPLY_TOKENS)
 
 
-def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
-    """{"items", "warnings", "newWords", "model"}. Raises SuggestionRejected when a step stays wrong, AiBadReply,
-    AiUnavailable."""
-    recipe = _plain_recipe(recipe)
+def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]], style: str) -> tuple[dict, list, list, str]:
+    """(number -> actions, tools, prepare, model) for these parts of a recipe without HTML. Raises SuggestionRejected
+    when a step stays wrong."""
     steps = recipe.get("recipeInstructions") or []
     ingredients = recipe.get("recipeIngredient") or []
     lang = language(recipe)
@@ -643,7 +679,7 @@ def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
     tools: list[str] = []
     prepare: list[str] = []
     model = ai.model
-    for numbers in parts(steps):
+    for numbers in asked:
         wrong: dict[int, str] = {}
         for attempt in range(RETRIES + 1):
             ask_for = sorted(wrong) or numbers
@@ -682,6 +718,17 @@ def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
             problems = [f"step {n}: {why}" for n, why in sorted(wrong.items())]
             raise SuggestionRejected(f"The AI's version of {recipe.get('name')!r} failed the checks: "
                                      + "; ".join(problems), problems)
+    return per_step, tools, prepare, model
+
+
+def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
+    """{"items", "warnings", "newWords", "model"}. Raises SuggestionRejected when a step stays wrong, AiBadReply,
+    AiUnavailable."""
+    recipe = _plain_recipe(recipe)
+    steps = recipe.get("recipeInstructions") or []
+    ingredients = recipe.get("recipeIngredient") or []
+    lang = language(recipe)
+    per_step, tools, prepare, model = step_actions(ai, recipe, parts(steps), style)
     items = assemble(recipe, per_step, tools, prepare)
     reply = {"steps": [{"text": i["text"], "from": [i["from"]]} for i in items if i["from"]], "additions": []}
     whole = checks.check_suggestion([{"text": _more_last(s.get("text") or "")} for s in steps], ingredients, reply,
@@ -698,6 +745,7 @@ def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
 
 
 LATE = timedelta(minutes=2)  # a duplicate that was not answered may still appear for this long
+FORGET_MAKING = timedelta(days=7)  # after this the note about an unfinished copy stops counting
 
 
 def _stamp(value: object) -> datetime | None:
@@ -715,8 +763,9 @@ def _newer(recipe: dict, after: str) -> bool:
 
 
 class EasyStore:
-    def __init__(self, data_dir: Path):
+    def __init__(self, data_dir: Path, now: Callable[[], datetime] = utc_now):
         self.data_dir = Path(data_dir)
+        self.now = now
         self.root = self.data_dir / "easy-suggestions"
         self.pairs_file = self.data_dir / "easy-pairs.json"
         self.making_file = self.data_dir / "easy-making.json"  # duplicates that were asked for and not yet written
@@ -796,6 +845,22 @@ class EasyStore:
             write_json(self.pairs_file, pairs)
 
     def making(self) -> dict[str, dict]:
+        """The copies that were asked for and not yet written, at most FORGET_MAKING ago."""
+        notes = self._making_notes()
+        if all(not self._too_old(x) for x in notes.values()):
+            return notes
+        with file_lock(self.data_dir / "easy-pairs.lock", timeout=10):
+            notes = self._making_notes()
+            for rid in [r for r, x in notes.items() if self._too_old(x)]:
+                log.info("The unfinished copy %r is more than %d days old, so it no longer counts as one",
+                         notes.pop(rid)["name"], FORGET_MAKING.days)
+            write_json(self.making_file, notes)
+        return notes
+
+    def _too_old(self, note: dict) -> bool:
+        return self.now() - datetime.fromisoformat(note["at"]) > FORGET_MAKING
+
+    def _making_notes(self) -> dict[str, dict]:
         def fits(data: dict) -> None:
             if not all(isinstance(x["name"], str) and datetime.fromisoformat(x["at"]).tzinfo
                        and isinstance(x["after"], str) for x in data.values()):
@@ -804,7 +869,7 @@ class EasyStore:
 
     def set_making(self, recipe_id: str, what: dict | None) -> None:
         with file_lock(self.data_dir / "easy-pairs.lock", timeout=10):
-            making = self.making()
+            making = self._making_notes()
             if what is None and making.pop(recipe_id, None) is None:
                 return
             if what is not None:
@@ -828,6 +893,8 @@ class EasyStore:
             if pair.get("copyId") == copy_id:
                 self.log({"recipeId": rid, "basis": pair.get("basis")}, "removed", now)
                 self.set_pair(rid, None)
+                from .easy_sync import SyncStore  # here: it imports this module
+                SyncStore(self.data_dir).remove(rid)
 
 
 # --- the actions ------------------------------------------------------------------------------------------
@@ -935,8 +1002,7 @@ def apply(client: MealieClient, snapshots: SnapshotStore, store: EasyStore, reci
                 raise
     pair = {"copyId": target["id"], "copySlug": target["slug"], "at": now().isoformat(),
             "names": [name, target.get("name") or new_name], "basis": saved["basis"],
-            "basedOn": {"original": recipe["updatedAt"], "copy": target["updatedAt"]},
-            "fingerprint": {"original": fingerprint(recipe), "copy": fingerprint(target)}}
+            "basedOn": {"original": recipe["updatedAt"], "copy": target["updatedAt"]}}
     if not there:
         pair["unfinished"] = True
         store.set_pair(recipe["id"], pair)  # at once, so that nothing else of Companion works on the copy
@@ -964,8 +1030,11 @@ def apply(client: MealieClient, snapshots: SnapshotStore, store: EasyStore, reci
         raise failed from exc
     pair.pop("unfinished", None)
     pair["basedOn"]["copy"] = result.recipe["updatedAt"]
-    pair["fingerprint"]["copy"] = fingerprint(result.recipe)
+    from . import easy_sync  # here: it imports this module
+    pair["sync"] = easy_sync.first_baseline(recipe, result.recipe, saved["items"])
+    pair["checked"] = [recipe["updatedAt"], result.recipe["updatedAt"]]
     store.set_pair(recipe["id"], pair)
+    easy_sync.SyncStore(store.data_dir).remove(recipe["id"])
     store.log(saved, "applied", now())
     store.remove(recipe["id"])
     done = Applied(result.recipe.get("name") or new_name, len(saved["items"]), result.recipe["slug"], bool(there))
@@ -1062,10 +1131,27 @@ def reject(store: EasyStore, recipe: dict, *, now: Callable[[], datetime] = utc_
 LANGUAGE_NOTE = "This works best in English. This recipe is in another language: read it with extra care."
 
 
+def kept_extras(old_steps: list[dict]) -> str:
+    """"The pictures of step 3 stay.", for the card: the AI never sees them, so the new steps don't show them."""
+    pictures, links = [], []
+    for n, step in enumerate(old_steps or [], 1):
+        for extra in plain_step(step.get("text") or "")[1]:
+            found = pictures if extra.startswith(("![", "<img")) else links
+            if n not in found:
+                found.append(n)
+    out = []
+    for word, steps in (("pictures", pictures), ("links", links)):
+        if steps:
+            said = [str(n) for n in steps]
+            many = f"steps {', '.join(said[:-1])} and {said[-1]}" if len(said) > 1 else f"step {said[0]}"
+            out.append(f"The {word} of {many} stay.")
+    return " ".join(out)
+
+
 def card(saved: dict) -> dict:
     """What the page, the commands and programs show."""
     return {"note": "" if saved.get("language", "en") == "en" else LANGUAGE_NOTE,
-            "old": saved.get("oldSteps") or [],
+            "old": saved.get("oldSteps") or [], "kept": kept_extras(saved.get("oldSteps")),
             "new": [{"title": i.get("title") or "", "text": i["text"]} for i in saved.get("items") or []],
             "warnings": saved.get("warnings") or [], "words": saved.get("newWords") or [],
             "replaces": bool(saved.get("replaces"))}
@@ -1082,6 +1168,8 @@ def describe(saved: dict) -> list[str]:
         if item.get("title"):
             out.append(f"  == {item['title']} ==")
         out.append(f"  {n}. {item['text']}")
+    if card(saved)["kept"]:
+        out += ["", card(saved)["kept"]]
     if saved.get("warnings"):
         out += ["", "Check:"] + [f"  - {w}" for w in saved["warnings"]]
     if saved.get("newWords"):

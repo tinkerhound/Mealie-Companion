@@ -15,7 +15,7 @@ from .catalog import Catalog
 from .cleanup_feature import SuggestionStore
 from .config import Config
 from .health import evaluate, read_status
-from .httpclient import AUTH, NETWORK, TIMEOUT, HttpError
+from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED, Rules
 from .log import get_logger
 from .loop import container_tz, run_self_test
@@ -919,6 +919,111 @@ def easy_list_cmd(config: Config, out: TextIO) -> int:
         print(f"  copy: {p.get('copySlug')}: {(p.get('names') or ['', ''])[1]}", file=out)
     if not waiting and not pairs:
         print("No Easy to follow versions yet.", file=out)
+    return OK
+
+
+def _sync_pair(config: Config, slug: str) -> str:
+    """The original's id for a slug: of the original or of the copy, without asking Mealie."""
+    from .easy import EasyStore
+    from .easy_sync import SyncStore
+    for item in SyncStore(config.data_dir).waiting():
+        if slug in (item.get("slug"), item.get("copySlug")):
+            return item["recipeId"]
+    return next((rid for rid, p in EasyStore(config.data_dir).pairs().items() if p.get("copySlug") == slug), "")
+
+
+def easy_sync_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient | None = None) -> int:
+    """Which recipes and their easy copies differ. Changes nothing."""
+    from . import easy, easy_sync
+    store, queue = easy.EasyStore(config.data_dir), easy_sync.SyncStore(config.data_dir)
+    pairs = store.pairs()
+    client = client or client_for(config)
+    if slug:
+        rid = _sync_pair(config, slug) or client.get_recipe(slug)["id"]
+        if rid not in pairs:
+            print(f"{slug!r} has no Easy to follow copy.", file=out)
+            return REFUSED
+        pairs = {rid: pairs[rid]}
+    found = 0
+    for rid, pair in pairs.items():
+        name = (pair.get("names") or [rid])[0]
+        item = queue.get(rid)
+        if item:
+            found += 1
+            for line in easy_sync.describe(item):
+                print(line, file=out)
+            print(f"Yes: easy sync apply {item['slug']}   No: easy sync leave {item['slug']}\n", file=out)
+            continue
+        if pair.get("gone") or not pair.get("sync"):
+            continue
+        try:
+            original, copied = client.get_recipe(rid), client.get_recipe(pair["copyId"])
+        except HttpError as exc:
+            if exc.kind != NOT_FOUND:
+                raise
+            print(f"  {name}: one of the two is not in Mealie any more.", file=out)
+            continue
+        both = easy_sync.carried(pair["sync"], easy_sync.snap(original), easy_sync.snap(copied))
+        changes = [f"{side}: {x}" for side in ("original", "copy")
+                   for x in easy_sync.differences(pair["sync"][side], both[side])]
+        if changes:
+            found += 1
+            print(f"{original['slug']}: {original.get('name')} was changed: {'; '.join(changes)}. Companion looks at it "
+                  "at its next check.", file=out)
+        elif pair.get("differs"):
+            found += 1
+            print(f"{original['slug']}: {original.get('name')} and its copy were left different.", file=out)
+    if not found:
+        print("No differences to hand on.", file=out)
+    return OK
+
+
+def easy_sync_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, *,
+                        to: str | None = None) -> int:
+    from . import easy, easy_sync
+    from .cleanup_feature import CleanupRefused
+    client = client or client_for(config)
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not config.dry_run:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            done = easy_sync.approve(client, SnapshotStore(config.data_dir), easy.EasyStore(config.data_dir),
+                                     easy_sync.SyncStore(config.data_dir), _sync_pair(config, slug),
+                                     way=f"to-{to}" if to else "", dry_run=config.dry_run)
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    except ValueError:  # no such pair
+        print(f"Refused: nothing is waiting about {slug!r}.", file=out)
+        return REFUSED
+    except (CleanupRefused, EditedMeanwhile) as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe in Mealie.", file=out)
+        return ERROR
+    if not done["way"]:
+        print("Done: Companion goes on from how the two are now.", file=out)
+    elif config.dry_run:
+        print(f"DRY_RUN is on: nothing is changed in Mealie. {done['targetName']!r} would get the change.", file=out)
+    else:
+        print(f"{done['targetName']!r} has the change. Undo with: undo {done['targetSlug']}", file=out)
+    return OK
+
+
+def easy_sync_leave_cmd(config: Config, slug: str, out: TextIO) -> int:
+    from . import easy, easy_sync
+    from .cleanup_feature import CleanupRefused
+    try:
+        item = easy_sync.leave(easy.EasyStore(config.data_dir), easy_sync.SyncStore(config.data_dir),
+                               _sync_pair(config, slug))
+    except (CleanupRefused, ValueError):
+        print(f"Refused: nothing is waiting about {slug!r}.", file=out)
+        return REFUSED
+    print(f"Left different. Companion does not ask about this change of {item['name']!r} again.", file=out)
     return OK
 
 
