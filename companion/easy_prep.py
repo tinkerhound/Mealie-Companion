@@ -60,6 +60,18 @@ def _parts(ingredient: dict) -> tuple[str, str, str]:
     return _food_of(head), head, f"{after} {inside}".strip()
 
 
+_PAST = re.compile(r"^(" + "|".join(_DO) + r")(?=\s+(?:the|your|an?)\s)", re.I)
+
+
+def as_instruction(action: str) -> str:
+    """"Minced the garlic." -> "Mince the garlic." (the small model sometimes writes it as done already)."""
+    def verb(m: re.Match) -> str:
+        said = _DO[m.group(1).lower()]
+        return said.capitalize() if m.group(1)[0].isupper() else said
+
+    return _PAST.sub(verb, action)
+
+
 def _does(action: str, verb: str, food: str) -> bool:
     """The action does this already."""
     words = re.findall(r"[a-z]+", action.lower())

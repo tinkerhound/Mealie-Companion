@@ -54,13 +54,14 @@
 {% if w.words %}<details><summary>Show {{ w.words | length }} word{{ 's' if w.words | length != 1 }} that {{ 'were' if w.words | length != 1 else 'was' }} not in the recipe</summary><p class="sm">{{ w.words | join(', ') }}</p></details>{% endif %}
 {% elif w.kind == 'easy' %}
 {% if w.note %}<p><span class="pill">Language</span> {{ w.note }}</p>{% endif %}
+{% if w.remaking %}<p><span class="pill">Changed</span> {{ w.remaking }}</p>{% endif %}
 <div class="ba">{{ parts.steps('Now', w.old) }}{{ parts.steps('Easy to follow', w.new) }}</div>
 {% for text in w.warnings %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
 {% if w.words %}<details><summary>Show {{ w.words | length }} word{{ 's' if w.words | length != 1 }} that {{ 'were' if w.words | length != 1 else 'was' }} not in the recipe</summary><p class="sm">{{ w.words | join(', ') }}</p></details>{% endif %}
 {% if w.kept %}<p class="soft sm">{{ w.kept }}</p>{% endif %}
 {% if w.replaces %}<p><span class="pill">Copy exists</span> Approving replaces the steps of that copy. Undo puts the old steps back.</p><input type="hidden" name="choose" value="yes"><input type="hidden" name="on" value="replace">{% else %}<p class="soft sm">Approve makes a copy in Mealie. This recipe stays as it is.</p>{% endif %}
 {% elif w.kind == 'easy-sync' %}
-{% for part in w.changes %}<p class="strong">Changed in {{ part.where }}:</p><ul>{% for x in part.lines %}<li>{{ x }}</li>{% endfor %}</ul>{% endfor %}
+{% for part in w.changes %}<p class="strong">Changed in {{ part.where }}:</p><ul>{% for x in part.lines %}<li>{{ x | replace('->', '→') }}</li>{% endfor %}</ul>{% endfor %}
 {% if w.why %}<p><span class="pill">Why it asks</span> {{ w.why }}</p>{% endif %}
 {% for text in w.doubts %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
 {% for way in w.ways %}<p class="strong">Suggested for {{ way.where }}</p>
@@ -93,7 +94,7 @@
 <div class="row end">
 {% if w.kind in ('steps', 'names', 'easy', 'easy-sync', 'tags') and ai_on %}<button class="b{{ ' p' if w.outdated }}" name="do" value="again"{% if again and again.running %} disabled{% endif %}>Suggest again</button>{% endif %}
 <button class="b" name="do" value="reject">{{ 'Keep it' if w.kind == 'delete-tag' else 'Leave them different' if w.kind == 'easy-sync' else 'Reject' }}</button>
-{% if not w.outdated %}<button class="b p" name="do" value="approve">{{ 'Delete it' if w.kind == 'delete-tag' else "Replace the copy's steps" if w.kind == 'easy' and w.replaces else 'Done, I changed it' if w.kind == 'easy-sync' and not w.ways else 'Approve' }}</button>{% endif %}
+{% if not w.outdated and not w.remaking %}<button class="b p" name="do" value="approve">{{ 'Delete it' if w.kind == 'delete-tag' else "Replace the copy's steps" if w.kind == 'easy' and w.replaces else 'Done, I changed it' if w.kind == 'easy-sync' and not w.ways else 'Approve' }}</button>{% endif %}
 </div>
 </form>
 {% else %}

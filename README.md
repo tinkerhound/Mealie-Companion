@@ -505,11 +505,19 @@ A second copy of a recipe where every step is one thing to do, for reading while
 - `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.
 - Where a step happens at the same time as another thing, it says what with: "At the same time (while the rice cooks):
   chop the onion."
+- For a new recipe the version is made last, after clearer steps, step names and the other measurements, so that the
+  copy has them. If Companion itself changes the steps while a version waits, the AI makes it again, and the card says
+  so until then. If you edit the recipe yourself, the version is outdated: press **Suggest again**.
+- A small AI model can still write steps a cook would find clumsy, or fail the checks, and then there is no version.
 
-**When you edit one of the two in Mealie** (`EASY_SYNC`, Settings, Easy to follow)
+**When you edit one of the two in Mealie** (`EASY_SYNC`, Settings, Easy to follow; experimental)
 - **What counts:** an ingredient added, removed or with another amount or unit; a step added, removed or moved; another
-  amount, time or temperature. Wording, names, tags, pictures and Companion's own changes don't. A change to a
-  warning or to a way of preparing alone is wording too, so make it in both yourself.
+  amount, time or temperature, or a changed, added or removed **warning** in a step. Wording, names, tags, pictures and
+  Companion's own changes don't. A change to a way of preparing alone ("chop" to "slice") is wording too, so make it in
+  both yourself.
+- A warning is a sentence with words such as "do not", "never", "careful", "hot", "burn", "gloves", "allergy",
+  "contains", "at least" or "must" (also the German ones). `auto` always asks about it. A warning changed in the copy
+  you put into the original by hand. The list is short: a warning in other words is not noticed.
 - `ask` (the default): the change shows on the Waiting page ("Flour: 2 cups -> 3 cups") with what the other recipe would
   look like. Press **Approve** or **Leave them different**; a newer edit replaces the one that waits. `off`: nothing.
 - **To the copy:** the ingredients are taken over, the AI makes only the changed or new steps again, with the same
@@ -523,6 +531,8 @@ A second copy of a recipe where every step is one thing to do, for reading while
   only does so while Companion has a Mealie backup from the last 24 hours that it made and saw (`MEALIE_BACKUP=daily`;
   the web page switches that on with it), and asks otherwise. `EASY_SYNC_WHERE` says where it may write: `to-copy` (the
   default), `to-original` or `both`; the other way still asks. When both were edited, it always asks.
+- **Start with `ask`.** When its suggestions have been right for a while, try `auto` with `to-copy`, which leaves your
+  original alone.
 - `auto` also asks, and says why, when it is not certain what goes over: a step that was rewritten, split or joined, two
   lines of the same ingredient, a unit it does not know, a step that still names an old or removed ingredient, your own
   words in a step of the copy that would be made again, or the leave-alone tag on either recipe.

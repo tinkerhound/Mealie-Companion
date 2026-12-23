@@ -128,7 +128,8 @@ class CheckResult:
 
 
 def _clean(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text or "")
+    text = re.sub(r"(\d)(?=[¼-¾⅐-⅞])", r"\1 ", text or "")  # "1½" must not become "11/2"
+    text = unicodedata.normalize("NFKC", text)
     for k, v in _VULGAR.items():
         text = text.replace(k, f" {v}")
     text = re.sub(r"(\d)\s*⁄\s*(\d)", r"\1/\2", text)  # fraction slash

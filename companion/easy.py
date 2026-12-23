@@ -178,10 +178,31 @@ _WAIT = re.compile(r"(\d+(?:[.,]\d+)?)(?:\s*(?:-|–|—|to|or|bis)\s*(\d+(?:[.,
 _NIGHT = re.compile(r"\bovernight\b|\bover night\b|\büber nacht\b", re.I)
 
 
+_HOUR_WORDS = (  # said in words -> as a number
+    (r"\b(?:an|one|1) hour and a half\b", "1.5 hours"), (r"\b(\d+) and a half hours?\b", r"\1.5 hours"),
+    (r"\b(?:half an|a half|half a) hour\b", "0.5 hour"), (r"\b(?:a )?quarter of an hour\b", "0.25 hour"),
+    (r"\bthree quarters of an hour\b", "0.75 hour"), (r"\ban hour\b", "1 hour"),
+    (r"\b(?:anderthalb|eineinhalb) stunden\b", "1.5 stunden"), (r"\beine halbe stunde\b", "0.5 stunde"),
+    (r"\beine viertelstunde\b", "0.25 stunde"), (r"\beine stunde\b", "1 stunde"),
+)
+
+
+def _decimal_times(text: str) -> str:
+    """"1 1/2 hours" -> "1.5 hours": else only the last number is read."""
+
+    def number(m: re.Match) -> str:
+        return f"{int(m.group(1) or 0) + int(m.group(2)) / int(m.group(3)):.4g}" if int(m.group(3)) else m.group(0)
+
+    text = re.sub(r"(?:\b(\d+)[ \t]+(?:and[ \t]+)?)?\b(\d+)/(\d+)", number, text)
+    for pattern, plain in _HOUR_WORDS:
+        text = re.sub(pattern, plain, text, flags=re.I)
+    return text
+
+
 def _times(text: str) -> list[tuple[float, float]]:
     """Every time in the text, as (seconds, seconds) from and to, in order."""
     out = []
-    for m in _WAIT.finditer(checks._clean(text)):
+    for m in _WAIT.finditer(_decimal_times(checks._clean(text))):
         unit = m.group(3).lower()
         each = 1 if unit.startswith("se") else 60 if unit.startswith("mi") else 86400 if unit[0] in "dt" else 3600
         low = float(m.group(1).replace(",", ".")) * each
@@ -279,6 +300,8 @@ def tidy_actions(step_text: str, actions: list[str], lang: str) -> list[str]:
     in_run = False  # the one before already started with "At the same time:"
     for action in actions:
         text = _more_last(" ".join(str(action).split()))
+        if lang == "en":
+            text = easy_prep.as_instruction(text)
         said = bool(_SAME_PREFIX.match(text))
         if not same_time or (said and in_run):
             stripped = _SAME_PREFIX.sub("", text)
@@ -731,14 +754,71 @@ def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
     per_step, tools, prepare, model = step_actions(ai, recipe, parts(steps), style)
     items = assemble(recipe, per_step, tools, prepare)
     reply = {"steps": [{"text": i["text"], "from": [i["from"]]} for i in items if i["from"]], "additions": []}
+    warnings, new_words = _check_whole(steps, ingredients, reply, lang)
+    order = [f"Step {n}: {w}" for n, actions in sorted(per_step.items())
+             for w in order_warnings(steps[n - 1].get("text") or "", ingredients, actions)]
+    return {"items": items, "model": model, "language": lang, "warnings": warnings + order, "newWords": new_words,
+            "orderWarnings": order}
+
+
+def _check_whole(steps: list[dict], ingredients: list[dict], reply: dict, lang: str) -> tuple[list, list]:
+    """The checks over the whole recipe: (warnings, words that are new)."""
     whole = checks.check_suggestion([{"text": _more_last(s.get("text") or "")} for s in steps], ingredients, reply,
                                     level="thorough")
     ours = TEXTS.get(lang, TEXTS["en"])
     marker = set(_words(f"{ours['same']} {ours['preheat']}"))  # the code's own words are not news
-    order = [f"Step {n}: {w}" for n, actions in sorted(per_step.items())
-             for w in order_warnings(steps[n - 1].get("text") or "", ingredients, actions)]
-    return {"items": items, "model": model, "language": lang, "warnings": whole.warnings + order,
-            "newWords": [w for w in whole.new_words if w not in marker]}
+    return whole.warnings, [w for w in whole.new_words if w not in marker]
+
+
+# --- Companion's own changes while a version waits --------------------------------------------------------
+
+REMAKING = "Is being made again: Companion changed the recipe"
+NOT_REMADE = "Companion changed the recipe, and the AI could not make this again. Use Suggest again, or reject it."
+
+
+def _old_steps(recipe: dict) -> list[dict]:
+    return [{"title": s.get("title") or "", "summary": s.get("summary") or "", "text": s.get("text") or ""}
+            for s in recipe.get("recipeInstructions") or []]
+
+
+def followed(saved: dict, before: dict, after: dict) -> dict | None:
+    """``saved`` after Companion itself changed the recipe from ``before`` to ``after``: it follows when nothing
+    it was made from says something else, else it is marked to be made again. None: a person had changed the
+    recipe already, so it stays as it is."""
+    if saved.get("basis") != basis(before) or basis(after) == basis(before):
+        return None
+    from . import easy_sync  # here: it imports this module
+    texts = [[s.get("text") or "" for s in r.get("recipeInstructions") or []] for r in (before, after)]
+    lines = [{"lines": easy_sync.snap(r)["lines"], "steps": []} for r in (before, after)]
+    new = {**saved, "basis": basis(after), "basedOnUpdatedAt": after["updatedAt"], "oldSteps": _old_steps(after),
+           "name": after.get("name") or saved.get("name"), "slug": after.get("slug") or saved.get("slug")}
+    if texts[0] != texts[1] or easy_sync.differences(lines[0], lines[1]):
+        return {**new, "remake": True}
+    if saved.get("remake") or saved.get("remakeFailed"):
+        return new
+    plain = _plain_recipe(after)
+    reply = {"steps": [{"text": i["text"], "from": [i["from"]]} for i in saved["items"] if i["from"]], "additions": []}
+    try:
+        warnings, words = _check_whole(plain.get("recipeInstructions") or [], after.get("recipeIngredient") or [],
+                                       reply, saved.get("language") or language(plain))
+    except SuggestionRejected:
+        return {**new, "remake": True}
+    return {**new, "warnings": warnings + (saved.get("orderWarnings") or []), "newWords": words}
+
+
+def follow_own_write(data_dir: Path, before: dict, after: dict) -> None:
+    """Called after each of Companion's writes. Never a reason for the write to fail."""
+    try:
+        if not (data_dir / "easy-suggestions").is_dir():
+            return
+        store = EasyStore(data_dir)
+        saved = store.get(before["id"])
+        new = followed(saved, before, after) if saved else None
+        if new:
+            store.save(new)
+        store.note_write(before, after)
+    except Exception:
+        log.exception("Could not note Companion's own change for a waiting easy version")
 
 
 # --- suggestions and pairs on disk ----------------------------------------------------------------------
@@ -805,6 +885,16 @@ class EasyStore:
             return []
         return [data for p in sorted(self.root.glob("*.json")) if (data := self._read(p))]
 
+    def _busy(self, recipe_id: str) -> Path:
+        return self.root / "busy" / self.path(recipe_id).name
+
+    def note_write(self, before: dict, after: dict) -> None:
+        """A write while the AI is making a version of this recipe: kept for when its answer is saved."""
+        p = self._busy(before["id"])
+        if p.exists():
+            writes = (read_checked(p, aside=False) or {}).get("writes") or []
+            write_json(p, {"writes": writes[-9:] + [[before, after]]})  # (a killed process can leave the file behind)
+
     def was_rejected(self, recipe_id: str, made_from: dict) -> bool:
         """A person said no to a version of exactly this recipe, or removed the copy."""
         folder = self.root / "log"
@@ -812,6 +902,10 @@ class EasyStore:
             return False
         return any((read_checked(p, aside=False) or {}).get("basis") == made_from
                    for kind in ("rejected", "removed") for p in folder.glob(f"*-{recipe_id}-{kind}.json"))
+
+    def was_removed(self, recipe_id: str) -> bool:
+        """Its copy was undone."""
+        return any((self.root / "log").glob(f"*-{self.path(recipe_id).stem}-removed.json"))
 
     def turned_down(self) -> set[str]:
         """The ids that "older recipes" skips: rejected, removed, or the AI's version did not pass."""
@@ -914,6 +1008,8 @@ def suggest(ai: AiClient, store: EasyStore, recipe: dict, *, style: str = "stand
         raise NothingToEase(f"{name!r} is itself an Easy to follow copy")
     base = {"recipeId": recipe["id"], "slug": recipe["slug"], "name": name, "basedOnUpdatedAt": recipe["updatedAt"],
             "basis": basis(recipe)}
+    busy = store._busy(recipe["id"])
+    write_json(busy, {"writes": []})
     try:
         made = make(ai, recipe, style)
     except AiBadReply as exc:
@@ -922,11 +1018,16 @@ def suggest(ai: AiClient, store: EasyStore, recipe: dict, *, style: str = "stand
     except SuggestionRejected as exc:
         store.log({**base, "problems": exc.problems}, "failed", now())
         raise
+    finally:
+        writes = (read_checked(busy, aside=False) or {}).get("writes") or []
+        busy.unlink(missing_ok=True)
     pair = store.pair(recipe["id"])
     data = {**base, "createdAt": now().isoformat(), "style": style,
             "replaces": bool(pair) and not pair.get("unfinished"),
             "oldSteps": [{"title": s.get("title") or "", "summary": s.get("summary") or "", "text": s.get("text") or ""}
                          for s in steps], **made}
+    for before, after in writes:  # Companion changed the recipe while the AI was answering
+        data = followed(data, before, after) or data
     store.save(data)
     log.info("Easy to follow version saved for %r (%d steps)", name, len(made["items"]))
     return data
@@ -968,6 +1069,8 @@ def apply(client: MealieClient, snapshots: SnapshotStore, store: EasyStore, reci
     saved = store.get(recipe["id"])
     if not saved:
         raise CleanupRefused(f"No Easy to follow version waiting for {name!r}; run easy suggest first")
+    if saved.get("remake") or saved.get("remakeFailed"):
+        raise CleanupRefused(REMAKING if saved.get("remake") else NOT_REMADE)
     if basis(recipe) != saved["basis"]:
         raise Outdated(f"{name!r} was changed after this version was made; run easy suggest again "
                        "(easy reject removes the old one)")
@@ -1154,7 +1257,8 @@ def card(saved: dict) -> dict:
             "old": saved.get("oldSteps") or [], "kept": kept_extras(saved.get("oldSteps")),
             "new": [{"title": i.get("title") or "", "text": i["text"]} for i in saved.get("items") or []],
             "warnings": saved.get("warnings") or [], "words": saved.get("newWords") or [],
-            "replaces": bool(saved.get("replaces"))}
+            "replaces": bool(saved.get("replaces")),
+            "remaking": REMAKING if saved.get("remake") else NOT_REMADE if saved.get("remakeFailed") else ""}
 
 
 def describe(saved: dict) -> list[str]:
@@ -1163,6 +1267,8 @@ def describe(saved: dict) -> list[str]:
     if card(saved)["note"]:
         out.insert(2, card(saved)["note"])
     out += [f"  {n}. {s.get('text')}" for n, s in enumerate(saved.get("oldSteps") or [], 1)]
+    if card(saved)["remaking"]:
+        out[2:2] = [card(saved)["remaking"]]
     out += ["", "Easy to follow:"]
     for n, item in enumerate(saved.get("items") or [], 1):
         if item.get("title"):

@@ -38,10 +38,11 @@
 {% set split = ' (amount | unit | food)' %}
 
 {# Two lists beside each other: before and after. #}
-{% macro steps(title, list) %}<div><span class="strong">{{ title }}</span><ol>
-{% for s in list %}<li>{% if s.title %}<span class="strong">{{ s.title }}</span><br>{% endif %}{% if s.summary %}<span class="soft sm">{{ s.summary }}</span><br>{% endif %}{{ s.text }}{% if s.from %} <span class="soft sm">(was step {{ s.from }})</span>{% endif %}</li>
+{% macro steps(title, list) %}<div><span class="strong">{{ title }}</span>
+{% for s in list %}{% if s.title %}{% if not loop.first %}</ol>{% endif %}<p class="group">{{ s.title }}</p><ol start="{{ loop.index }}">{% elif loop.first %}<ol>{% endif %}
+<li>{% if s.summary %}<span class="soft sm">{{ s.summary }}</span><br>{% endif %}{% if s.mark %}<span class="pill">{{ s.mark }}</span> <span class="strong">{{ s.text }}</span>{% else %}{{ s.text }}{% endif %}{% if s.from %} <span class="soft sm">(was step {{ s.from }})</span>{% endif %}</li>
 {% endfor %}
-</ol></div>{% endmacro %}
+{% if list %}</ol>{% endif %}</div>{% endmacro %}
 
 {# On a phone the side menu does not unfold, so People and its groups have tabs. #}
 {% macro people_tabs() %}<div class="filters phone" role="navigation" aria-label="People">{% for m in people_menu %}<a href="{{ url_for(m.page) }}"{% if page == m.page %} class="on" aria-current="page"{% endif %}>{{ m.name }}</a>{% endfor %}</div>{% endmacro %}

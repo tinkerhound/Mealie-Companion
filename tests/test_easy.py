@@ -11,7 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
-from companion import ai_pause, commands, easy, titles
+from companion import ai_pause, cleanup_checks as checks, commands, easy, titles
 from companion.ai import AiClient
 from companion.cleanup_feature import Outdated, SuggestionRejected
 from companion.httpclient import HttpError
@@ -91,6 +91,40 @@ class PureTest(unittest.TestCase):
         self.assertEqual([(i["text"], i["title"]) for i in items],
                          [("Preheat the oven to 350°F.", "Get ready"), ("Mix the flour.", "Cook"),
                           ("Bake for 20 minutes.", "")])
+
+    def test_fractions_of_an_hour_are_read_as_such(self):
+        for text, minutes in (("Chill 1/2 hour.", 30), ("Simmer 1 1/2 hours.", 90), ("Simmer 1½ hours.", 90),
+                              ("Rest ½ hour.", 30), ("Simmer for an hour and a half.", 90), ("Rest half an hour.", 30),
+                              ("Simmer an hour.", 60), ("Cook 1 and a half hours.", 90), ("Rest 1/4 hour.", 15),
+                              ("Rest a quarter of an hour.", 15), ("Eine halbe Stunde ruhen lassen.", 30),
+                              ("Anderthalb Stunden köcheln.", 90), ("Simmer 2 hours.", 120)):
+            self.assertEqual(easy.wait_minutes(text), minutes, text)
+        r = recipe(["Make the dough and chill it 1/2 hour.", "Bake at 350°F for 20 minutes."])
+        items = easy.assemble(r, {1: ["Make the dough.", "Chill it 1/2 hour."], 2: ["Bake at 350°F for 20 minutes."]},
+                              [], [])
+        texts = [i["text"] for i in items]
+        self.assertEqual(texts.index("Preheat the oven to 350°F."), texts.index("Chill it 1/2 hour.") + 1)
+
+    def test_a_fraction_sign_after_a_number_is_not_read_as_one_number(self):
+        for text in ("1½ cups flour", "1 ½ cups flour"):
+            self.assertEqual(checks.numbers(text), checks.numbers("1 1/2 cups flour"), text)
+
+    def test_the_measurements_in_brackets_stay_with_their_facts(self):
+        step = "Pour into a 9x13-inch (23x33 cm) pan. Bake at 350°F (175°C) for 30 minutes."
+        kept = ["Pour into a 9x13-inch (23x33 cm) pan.", "Bake at 350°F (175°C) for 30 minutes."]
+        self.assertEqual(easy.step_problems(step, [], kept), [])
+        self.assertTrue(easy.step_problems(step, [], ["Pour into a 9x13-inch pan.", "Bake at 350°F for 30 minutes."]))
+
+    def test_no_line_twice_because_of_another_tense(self):
+        r = recipe(["Fry the garlic. Add the onion."], ["2 cloves garlic, minced", "1 onion, chopped"])
+        actions = easy.tidy_actions("Mince the garlic. Chop the onion. Fry.",
+                                    ["Minced the garlic.", "Chopped the onion.", "Fry the garlic."], "en")
+        texts = [i["text"] for i in easy.assemble(r, {1: actions}, [], ["Mince the garlic."])]
+        self.assertEqual(sorted(t.lower() for t in texts if t.lower().startswith(("minc", "chop"))),
+                         ["chop the onion.", "mince the garlic."])
+        # what is added is not a preparation
+        made = [i["text"] for i in easy.assemble(r, {1: ["Add butter and chopped onion."]}, [], [])]
+        self.assertIn("Chop the onion.", made)
 
     def test_no_oven_temperature_no_line(self):
         self.assertEqual(easy.oven_temperature(recipe(["Fry the chicken until it reaches 165°F inside."])

@@ -108,3 +108,4 @@ a,button,.b,.av{transition:background-color .15s,border-color .15s,box-shadow .1
 [popover]:popover-open{opacity:1;transform:none}
 @starting-style{[popover]:popover-open{opacity:0;transform:translateY(8px) scale(.98)}}
 }
+.group{font-weight:600;margin:10px 0 2px}

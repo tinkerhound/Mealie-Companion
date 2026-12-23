@@ -314,6 +314,9 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
     store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"])
     from .easy_sync import own_write  # here: it imports this module
     own_write(store.root.parent, fresh, after)
+    from . import easy, step_names  # here: they import this module
+    easy.follow_own_write(store.root.parent, fresh, after)
+    step_names.follow_own_write(store.root.parent, fresh, after)
     if "name" in body:
         from .titles import follow_rename  # here: titles imports this module
         follow_rename(store.root.parent, fresh, after)
@@ -386,6 +389,11 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
         raise UndoRefused(f"Cannot undo {recipe['name']!r}: it would refer to {', '.join(missing)} "
                           "that no longer exist (Mealie would create new ones)")
     _bring_back(client, changes, gone)
+    # An older copy of the extras must not forget what was undone since: that would be done again.
+    if "extras" in changes:
+        kept = {k: v for k, v in (recipe.get("extras") or {}).items()
+                if k in MARKERS.values() and str(v).endswith(" undone")}
+        changes["extras"] = {**(changes["extras"] or {}), **kept}
     # Keep a marker so the recipe is not processed again straight away.
     feature_key = MARKERS.get(snap["feature"])
     if feature_key and snap["feature"] != "easy":  # there the marker says which recipe this is a copy of

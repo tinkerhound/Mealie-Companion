@@ -407,6 +407,7 @@ class Companion:
         self._release_easy()
         if self._ai_stage_on:
             self._ai_stage(now, report)
+        self._remake_easy(now)
         self._measure_stage()
         self._title_stage()
         self._sync_stage(now)
@@ -861,17 +862,60 @@ class Companion:
         if not self._ai_stage_on:
             return
         for rid, name in self.state.to_ease.items():
-            if not self.state.ai_queued(rid) and not self._names_must_wait(rid):
+            if not self.state.ai_queued(rid) and not self._easy_must_wait(rid):
                 self.state.ai_wait(rid, name=name, now=self.now())
+
+    def _easy_must_wait(self, rid: str) -> bool:
+        """The easy version is made last: after the clearer steps, the step names and the other measurements."""
+        return (self._names_must_wait(rid)
+                or (self.measure.on and not self.config.dry_run and rid in self.state.to_measure))
+
+    def _easy_ai(self) -> AiClient | None:
+        """For Easy to follow with only chosen recipes, the loop has no AI of its own: nothing else asks it."""
+        return self.ai or (AiClient.from_config(self.config) if self.config.easy else None)
+
+    def _remake_easy(self, now: datetime) -> None:
+        """Companion changed the steps of a recipe whose easy version waits: it is made again, once per change."""
+        if not self.config.easy or (self.config.dry_run and not self.config.ai_during_dry_run):
+            return
+        done = 0
+        for saved in self.easy.waiting():
+            rid = saved.get("recipeId")
+            if not saved.get("remake") or self.state.ai_queued(rid) or self._easy_must_wait(rid):
+                continue
+            if (done >= AI_PER_CYCLE or self.stop.is_set() or ai_pause.current(self.data_dir, self.now())
+                    or (self.ai_down_since is not None and self._ai_next_try and now < self._ai_next_try)):
+                return
+            done += 1
+            try:
+                recipe = self.client.get_recipe(rid)
+                if easy.basis(recipe) != saved["basis"]:  # a person changed it since: it is outdated, as usual
+                    self.easy.save({k: v for k, v in saved.items() if k != "remake"})
+                    continue
+                easy.suggest(self._easy_ai(), self.easy, recipe, style=saved.get("style") or self.config.easy_style,
+                             now=self.now)
+            except HttpError as exc:
+                if exc.kind == NOT_FOUND:
+                    self.easy.remove(rid)
+                    continue
+                self._mealie_failed(exc)
+                raise _Abort() from None
+            except AiUnavailable as exc:
+                self._ai_failed(str(exc), now)
+                return
+            except Exception as exc:  # the AI's version did not pass, or a bug: not again and again
+                log.info("Easy to follow version of %r could not be made again: %s", saved.get("name"), exc)
+                self.easy.save({**{k: v for k, v in saved.items() if k != "remake"}, "remakeFailed": True})
+            self._ai_answered(now)
 
     def _make_easy(self, recipe: dict, now: datetime) -> bool:
         """The very end of a recipe's AI pass (EASY_FOR=new). False if the AI did not answer."""
         rid, name, upd = recipe["id"], recipe.get("name") or recipe["slug"], recipe["updatedAt"]
         older = self.state.cutoff is not None and recipe["createdAt"] <= self.state.cutoff
         if (not self._easy_new or older or not recipe.get("recipeInstructions") or self.easy.get(rid)
-                or self.easy.pair(rid) or self.easy.was_rejected(rid, easy.basis(recipe))):
+                or self.easy.pair(rid) or self.easy.was_rejected(rid, easy.basis(recipe)) or self.easy.was_removed(rid)):
             self.state.eased(rid)
-        elif self._names_must_wait(rid):
+        elif self._easy_must_wait(rid):
             self.state.ease_later(rid, name)
         else:
             try:
@@ -969,10 +1013,10 @@ class Companion:
                     self.sync.remove(rid)
                     log.info("An easy copy was deleted in Mealie: its pair is forgotten")
                 return
-        wait = self.ai is not None and (not self._ai_stage_on or bool(ai_pause.current(self.data_dir, now))
-                                        or bool(self.ai_down_since and now < self._ai_next_try))
+        wait = ((self.config.dry_run and not self.config.ai_during_dry_run) or bool(ai_pause.current(self.data_dir, now))
+                or bool(self.ai_down_since and self._ai_next_try and now < self._ai_next_try))
         try:
-            item = easy_sync.look(self.easy, self.sync, *recipes, ai=self.ai, style=self.config.easy_style,
+            item = easy_sync.look(self.easy, self.sync, *recipes, ai=self._easy_ai(), style=self.config.easy_style,
                                   wait=wait, now=self.now)
         except easy_sync.Later:
             return

@@ -162,6 +162,49 @@ def match_lines(old: list[dict], new: list[dict]) -> dict[int, int]:
     return found
 
 
+# --- warnings -------------------------------------------------------------------------------------
+
+# A sentence of a step with one of these words is a warning: any change to it goes to a person.
+_WARN = re.compile(r"\b(?:do not|don[’']t|never|careful\w*|caution|warning|hot|burn(?:s|t|ed|ing)?|gloves?|allerg\w*|"
+                   r"contains?|at least|must|safe(?:ly|ty)?|raw|nicht|nie|niemals|vorsicht(?:ig)?|achtung|hei(?:ß|ss)\w*|"
+                   r"verbrenn\w*|anbrenn\w*|handschuh\w*|enthält|mindestens|muss|müssen|keinesfalls|kerntemperatur)\b",
+                   re.I)
+# Here the number is the warning itself. Elsewhere a changed number is an amount or a time, not the warning.
+_LIMIT = re.compile(r"\b(?:at least|must|safe|mindestens|muss|müssen|kerntemperatur)\b", re.I)
+
+
+def warnings_of(text: str, *, numbers: bool = False) -> list[tuple[str, str]]:
+    """(what is compared, the sentence) for each warning. ``numbers``: every number counts."""
+    out = []
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", text or ""):
+        if not _WARN.search(sentence):
+            continue
+        key = re.sub(r"\([^()]*\d[^()]*\)", " ", sentence).casefold().replace("’", "'")  # "(240 ml)"
+        if not (numbers or _LIMIT.search(sentence)):
+            key = re.sub(r"(?:\d+(?:[.,/]\d+)*|[¼½¾⅓⅔⅛])(?:\s*(?:\d+/\d+|[¼½¾⅓⅔⅛]))?", "#", key)
+            key = re.sub(r"(#\s*[^\W\d_]+?)s\b", r"\1", key)  # "1 cup", "2 cups"
+        out.append((" ".join(re.findall(r"[\w#°']+", key)), sentence.strip()))
+    return out
+
+
+def _warning_change(old: str, new: str) -> str:
+    """"“before” -> “after”" for the warnings that are not the same, or ""."""
+    a, b = warnings_of(old), warnings_of(new)
+    if sorted(k for k, _ in a) == sorted(k for k, _ in b):
+        return ""
+
+    def said(these: list, those: list) -> str:
+        left, out = [k for k, _ in those], []
+        for key, sentence in these:
+            if key in left:
+                left.remove(key)
+            else:
+                out.append(f"“{sentence}”")
+        return " ".join(out) or "none"
+
+    return f"{said(a, b)} -> {said(b, a)}"
+
+
 # --- the facts of one step ------------------------------------------------------------------------
 
 
@@ -317,6 +360,8 @@ def differences(old: dict, new: dict) -> list[str]:
     for n, step in enumerate(new["steps"]):
         if n not in found:
             out.append(f"New step after step {n}" if n else "New first step")
+            if change := _warning_change("", step["text"]):
+                out.append(f"Step {n + 1}: the warning changed: {change}")
             continue
         was = old["steps"][found[n]]
         if n not in stayed:
@@ -325,7 +370,13 @@ def differences(old: dict, new: dict) -> list[str]:
             if _numbers_of(was, kind) != _numbers_of(step, kind):
                 before, after = _only_in(was[kind], step[kind]), _only_in(step[kind], was[kind])
                 out.append(f"Step {n + 1}: {', '.join(before) or 'nothing'} -> {', '.join(after) or 'nothing'}")
-    out += [f"Step {k + 1} removed" for k in range(len(old["steps"])) if k not in found.values()]
+        if change := _warning_change(was["text"], step["text"]):
+            out.append(f"Step {n + 1}: the warning changed: {change}")
+    for k, was in enumerate(old["steps"]):
+        if k not in found.values():
+            out.append(f"Step {k + 1} removed")
+            if change := _warning_change(was["text"], ""):
+                out.append(f"Step {k + 1}: the warning changed: {change}")
     return out
 
 
@@ -505,7 +556,8 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     lines, refs, changed_lines, gone_lines = _lines_for_copy(base, original, target, now["original"])
     found = match_steps(base["original"]["steps"], now["original"]["steps"])
     changed = [n + 1 for n, s in enumerate(now["original"]["steps"])
-               if n not in found or not _same_facts(base["original"]["steps"][found[n]], s)]
+               if n not in found or not _same_facts(base["original"]["steps"][found[n]], s)
+               or _warning_change(base["original"]["steps"][found[n]]["text"], s["text"])]
     changed = sorted(set(changed) | {n + 1 for n in reshaped(base["original"]["steps"], now["original"]["steps"],
                                                              found)})
     # the same facts, but a step names another of the ingredients that changed ("the butter" -> "the oil")
@@ -686,6 +738,8 @@ def plan_to_original(base: dict, now: dict, original: dict, copy_recipe: dict) -
     unsure = ""
     for n, k in found.items():
         was, step = old[k], new[n]
+        if _warning_change(was["text"], step["text"]):  # words can't be carried over by code
+            return {"manual": f"A warning changed in step {n + 1} of the copy. {BY_HAND}"}
         if _same_facts(was, step):
             continue
         for kind in ("amounts", "times", "temps"):
@@ -793,6 +847,10 @@ def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: d
     if any(_alike(old["steps"][k], new["steps"][n]) < CLEAR and not _same_facts(old["steps"][k], new["steps"][n])
            for n, k in found.items()):
         return "A step reads very differently now, so it may not be the same step."
+    every = [sorted(k for s in part["steps"] for k, _ in warnings_of(s["text"], numbers=True))
+             for part in (old, new)]
+    if every[0] != every[1]:
+        return "A warning changed. Companion never does that by itself."
 
     lines = match_lines(old["lines"], new["lines"])
     pairs = [(old["lines"][k], new["lines"][n]) for n, k in lines.items()
@@ -998,6 +1056,21 @@ def changes_text(item: dict) -> str:
     return "; ".join(x for found in item["changes"].values() for x in found)
 
 
+def _marked(plan: dict) -> dict:
+    """"old" and "new" of a plan, each step that differs with its "mark"."""
+    old, new = [[dict(s) for s in plan[k]["steps"]] for k in ("old", "new")]
+    found = match_steps([step_facts(s) for s in old], [step_facts(s) for s in new])
+    for n, step in enumerate(new):
+        if n not in found:
+            step["mark"] = "new"
+        elif (step["title"], step["text"]) != (old[found[n]]["title"], old[found[n]]["text"]):
+            step["mark"] = old[found[n]]["mark"] = "changed"
+    for k, step in enumerate(old):
+        if k not in found.values():
+            step["mark"] = "goes away"
+    return {"old": {**plan["old"], "steps": old}, "new": {**plan["new"], "steps": new}}
+
+
 def card(item: dict) -> dict:
     """What the page and the commands show."""
     ready = ready_ways(item)
@@ -1006,8 +1079,7 @@ def card(item: dict) -> dict:
                        if item["ways"][w].get("unsure") and item["ways"][w]["unsure"] != item.get("why")],
             "changes": [{"where": "the original" if side == "original" else "the copy", "lines": found}
                         for side, found in item["changes"].items()],
-            "ways": [{"way": way, "where": WAY_WORDS[way], **{k: item["ways"][way][k] for k in ("old", "new")}}
-                     for way in ready],
+            "ways": [{"way": way, "where": WAY_WORDS[way], **_marked(item["ways"][way])} for way in ready],
             "manual": [plan["manual"] for plan in item["ways"].values() if "manual" in plan],
             "both": len(item["changes"]) > 1}
 

@@ -8,11 +8,12 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   every amount, time and temperature step by step. You approve it, then Mealie gets a second copy with its own tag and
   cookbook; the original is not changed. On the new page Easy to follow (one recipe, or older ones 10 at a time), for
   new recipes, or with `easy suggest`. Undo removes a copy that nobody edited. `EASY` is off unless you switch it on.
-  A step that happens at the same time says what with.
-- **Edits to a recipe or its easy copy** (`EASY_SYNC`, default `ask`): when ingredients, the order of the steps, times or
-  temperatures change in one of the two, the same change for the other one waits on the Waiting page. `auto`
+  A step that happens at the same time says what with. For new recipes the version is made last, and it is made again
+  if Companion itself changes the steps while it waits.
+- **Edits to a recipe or its easy copy** (experimental; `EASY_SYNC`, default `ask`): when ingredients, the order of the
+  steps, times, temperatures or a warning change in one of the two, the same change for the other one waits on the Waiting page. `auto`
   (`EASY_SYNC_WHERE` says where) writes by itself only with a Mealie backup from the last 24 hours, and asks when it is
-  not certain what goes over. Also `easy sync`.
+  not certain what goes over or a warning changed. Also `easy sync`.
   The status for access keys has `waiting_easy_sync`.
 - **Mealie at a new address:** Companion knows its Mealie by an id, not by the address. The same Mealie at a new
   address keeps everything. If it looks like another one, Companion asks first ("the same" or "another"), and writes
@@ -88,6 +89,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - An undo names the new foods that stay in Mealie.
 - The image uses fixed versions of Python and its libraries.
 ### Fixed (safer first use)
+- A fraction sign right after a number ("1½ cups") was read as 11/2 by the checks.
+- "1/2 hour" was read as 2 hours.
+- After several undos, a later undo could make Companion forget an earlier one and do that work again.
+- Measurements added by Companion no longer make waiting step names or an Easy to follow version outdated.
 - What waits for a recipe that you deleted in Mealie goes off the Waiting list by itself, after Mealie said twice that
   the recipe is gone. When Mealie does not answer, everything stays.
 - The Dry run page no longer says that nothing was changed in Mealie right after you did a recipe for real.

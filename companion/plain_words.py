@@ -125,6 +125,8 @@ HELP = {
     "EASY_SYNC": "Counts: ingredients, the order of the steps, times and temperatures. Not wording. Without asking is a "
                  "risk: Companion then changes recipes nobody looked at. It needs a Mealie backup from the last 24 hours "
                  "that it made itself, and turning this on switches on a daily backup.",
+    "EASY_FOR": "Which recipes get an easy version. You approve each one.",
+    "EASY_STYLE": "How short each step of the copy is.",
     "EASY_SYNC_WHERE": "Only for “Without asking”. The other way still asks.",
     "TITLE_APPLY": "Mealie makes a new web address from a new name, so old links and bookmarks to that recipe stop working.",
     "STEP_NAMES": "A short name for a step, like Bake. The step text stays as it is.",

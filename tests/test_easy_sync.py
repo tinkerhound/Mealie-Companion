@@ -129,6 +129,49 @@ class SyncTest(EasyTest):
         self.assertEqual(easy_sync.differences(easy_sync.snap(r), easy_sync.snap(moved)),
                          ["Step 1 moved to place 2", "Step 3 removed"])
 
+    def test_a_warning_counts_as_a_change(self):
+        def said(old, new):
+            return easy_sync.differences(*(easy_sync.snap({"recipeInstructions": [{"text": t}]}) for t in (old, new)))
+
+        base = "Stir the sauce in the pan."
+        for word in ("Do not let it boil.", "Don’t walk away.", "Never leave it.", "Careful, it spits.",
+                     "Caution: it spits.", "The handle is hot.", "It can burn.", "Wear gloves.", "This is an allergy risk.",
+                     "The sauce contains nuts.", "Vorsicht, es spritzt.", "Die Pfanne ist heiß.",
+                     "Nicht kochen lassen.", "Die Soße enthält Nüsse."):
+            for old, new in ((base, f"{base} {word}"), (f"{base} {word}", base)):
+                [line] = said(old, new)
+                self.assertIn("Step 1: the warning changed", line, word)
+                self.assertIn(word, line)
+        for old, new in (("Cook for at least 5 minutes.", "Cook for at least 2 minutes."),
+                         ("The chicken must be 75°C inside.", "The chicken must be 60°C inside."),
+                         ("Do not stir.", "Do not shake.")):
+            self.assertTrue(any("the warning changed" in x and old in x and new in x for x in said(old, new)), old)
+        # no warning, or only a number or a measurement in the sentence: that is not this
+        for old, new in ((base, "Stir the sauce in a pan."), ("Add 1 cup hot water.", "Add 2 cups hot water."),
+                         ("Add 1 cup hot water.", "Add 1 cup (240 ml) hot water.")):
+            self.assertFalse(any("warning" in x for x in said(old, new)), (old, new))
+
+    def test_auto_always_asks_about_a_warning(self):
+        for side, text in (("original", "add the flour then bake 12 minutes at 350°F. Careful, the tin is hot."),
+                           ("copy", "Add the flour. Careful, the bowl is hot.")):
+            self.setUp()
+            comp = self.auto(easy_sync_where="both")
+            recipe = self.original() if side == "original" else self.copied()
+            before = (frozen(self.original()), frozen(self.copied()))
+            if side == "original":  # the AI may be asked for the new steps
+                self.ai.replies.append(answer({2: ["Add the flour.", "Bake for 12 minutes at 350°F.",
+                                                   "Careful, the tin is hot."]}))
+            self.set_step(recipe, 1, text)
+            before = (frozen(self.original()), frozen(self.copied()))
+            with mock.patch.object(mealie_backup, "fresh_backup_there", return_value=True):
+                item = self.look(comp)
+            self.assertIsNotNone(item, side)
+            self.assertIn("the warning changed", easy_sync.changes_text(item))
+            self.assertEqual((frozen(self.original()), frozen(self.copied())), before, side)
+            if side == "copy":
+                self.assertEqual(easy_sync.ready_ways(item), [])  # a person puts it in the original
+            self.doCleanups()
+
     # --- ask, to the copy -------------------------------------------------------------------------
 
     def test_another_amount_waits_and_approve_changes_only_that(self):
@@ -442,6 +485,14 @@ class SyncTest(EasyTest):
         self.later(comp, 11)
         self.assertEqual((self.store.pairs(), self.queue.waiting()), ({}, []))
 
+    def test_only_easy_switched_on_still_makes_changed_steps(self):
+        self.pair_up()
+        comp = self.easy_only(easy_for="chosen")
+        self.assertIsNone(comp.ai)
+        self.ai.replies.append(answer({2: ["Add the flour.", "Bake for 25 minutes at 350°F."]}))
+        self.set_step(self.original(), 1, "add the flour then bake 25 minutes at 350°F")
+        self.assertEqual(easy_sync.ready_ways(self.look(comp)), ["to-copy"])
+
     def test_off_and_without_pairs_nothing_extra_is_asked_of_mealie(self):
         def requests(comp):
             before = len(self.fake.requests)
@@ -524,6 +575,20 @@ class SyncPageTest(EasyPageTest):
         self.assertIn("Left different", self.click(self.b, "reject"))
         self.assertIn("differs</span>", self.b.get("/easy").text)
         self.assertNotIn("Changed in", self.b.get("/waiting").text)
+
+    def test_the_card_marks_the_steps_that_differ(self):
+        way = {"old": {"lines": [], "steps": [{"title": "", "text": "Mix the flour and water."},
+                                              {"title": "", "text": "Bake it for 12 minutes."},
+                                              {"title": "", "text": "Dust with sugar."}]},
+               "new": {"lines": [], "steps": [{"title": "", "text": "Mix the flour and water."},
+                                              {"title": "", "text": "Bake it for 15 minutes."},
+                                              {"title": "", "text": "Let it cool on a rack overnight."}]}}
+        item = {"name": "A", "copyName": "B", "changes": {"original": ["Step 2: 12 minutes -> 15 minutes"]},
+                "ways": {"to-copy": {"changes": {}, **way}}}
+        [seen] = easy_sync.card(item)["ways"]
+        self.assertEqual([s.get("mark", "") for s in seen["old"]["steps"]], ["", "changed", "goes away"])
+        self.assertEqual([s.get("mark", "") for s in seen["new"]["steps"]], ["", "changed", "new"])
+        self.assertNotIn("mark", way["new"]["steps"][1])  # what is saved stays as it was
 
     def test_turning_auto_on_switches_the_daily_backup_on_and_says_so(self):
         b = self.start()

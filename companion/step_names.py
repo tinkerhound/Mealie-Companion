@@ -338,6 +338,24 @@ def suggest(ai: AiClient, store: NameSuggestionStore, recipe: dict, *, mode: str
     return data
 
 
+def follow_own_write(data_dir: Path, before: dict, after: dict) -> None:
+    """Companion changed only what stands in brackets (the other measurements) or nothing in the step texts:
+    waiting names still fit. Never a reason for the write to fail."""
+    def words(steps: list[dict]) -> list[str]:
+        return [re.sub(r"\s*\([^()]*\)", "", s.get("text") or "").strip() for s in steps or []]
+
+    try:
+        if not (data_dir / "name-suggestions").is_dir():
+            return
+        store = NameSuggestionStore(data_dir)
+        saved = store.get(before["id"])
+        old, new = before.get("recipeInstructions") or [], after.get("recipeInstructions") or []
+        if saved and _state(old) == saved["oldSteps"] and _state(new) != saved["oldSteps"] and words(old) == words(new):
+            store.save({**saved, "oldSteps": _state(new), "basedOnUpdatedAt": after["updatedAt"]})
+    except Exception:
+        log.exception("Could not note Companion's own change for waiting step names")
+
+
 def apply(client: MealieClient, store: SnapshotStore, suggestions: NameSuggestionStore, recipe: dict, *,
           dry_run: bool = False, ai_tag: str = "", now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Write a saved suggestion. Only the names and new section titles change; undo works."""
