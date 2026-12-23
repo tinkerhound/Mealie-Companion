@@ -41,6 +41,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   button "Back up Mealie now"; also `mealie-backup now` and `mealie-backup list`. Off by default.
 
 ### Added (safer first use)
+- **Older recipes, 10 at a time:** a page for the recipes from before Companion's first start, linked on Home and on the Dry run
+  page. In a dry run the 10 go on the Dry run list; otherwise you see the names, say yes, and they are done the same way as
+  new recipes, each with its own undo. The service itself still leaves older recipes alone.
 - **A backup of Mealie before a big run:** when you turn the dry run off, or switch on older recipes while it is off, the
   question says when Companion last made a backup of Mealie and has a button to make one. You can always go on without it, and nothing starts by
   itself after the backup. Switching on older recipes with the dry run off now asks first.

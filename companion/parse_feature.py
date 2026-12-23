@@ -67,6 +67,13 @@ def is_marked(recipe: dict) -> bool:
     return MARKERS[FEATURE] in (recipe.get("extras") or {})
 
 
+def is_locked_for(client_user: dict | None, recipe: dict) -> bool:
+    """Only its owner (or an admin) may edit it, and that is not Companion's own user."""
+    user = client_user or {}
+    locked = bool((recipe.get("settings") or {}).get("locked"))
+    return locked and not user.get("admin") and recipe.get("userId") != user.get("id")
+
+
 def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, catalog: Catalog,
                    settings: ParseSettings, *, force: bool = False,
                    now: Callable[[], datetime] = utc_now) -> ParseOutcome:

@@ -39,11 +39,13 @@ def _some(names: list[str], limit: int) -> str:
 
 
 def summary(data_dir: Path) -> dict[str, Any]:
-    """For Home and for the question "Turn the dry run off?"."""
-    entries = PreviewStore(data_dir).all()
+    """For Home and for the question "Turn the dry run off?": what the service would do by itself, so without the older ones."""
+    found = PreviewStore(data_dir).all()
+    entries = [e for e in found if not e.get("older")]
     foods = sorted({f for e in entries for f in e.get("foods") or []}, key=str.casefold)
     return {"count": len(entries), "text": recipes(len(entries)), "names": _some([e["name"] for e in entries], SHOWN_NAMES),
-            "review": sum(1 for e in entries if e.get("review")), "foods": _some(foods, SHOWN_FOODS), "food_count": len(foods)}
+            "review": sum(1 for e in entries if e.get("review")), "foods": _some(foods, SHOWN_FOODS), "food_count": len(foods),
+            "older": len(found) - len(entries)}
 
 
 def safe_summary(data_dir: Path) -> dict[str, Any] | None:
@@ -59,14 +61,14 @@ def build(data_dir: Path, *, shown: int, at: Callable[[str], str], link: Callabl
     renamed = Renames(data_dir).all()  # a new title since gives a new address
     return {"rows": [card({**e, "slug": Renames.now_at(renamed, e["recipeId"], e["slug"])}, at, link)
                      for e in entries[:shown]], "total": len(entries), "left": max(0, len(entries) - shown),
-            **{k: v for k, v in summary(data_dir).items() if k in ("text", "foods", "review")}}
+            **{k: v for k, v in summary(data_dir).items() if k in ("count", "text", "foods", "review", "older")}}
 
 
 def card(e: dict, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
     lines = e.get("lines") or []
     return {"id": e["recipeId"], "seen": mark(e), "name": e["name"], "link": link(e["slug"]), "at": at(e["at"]),
             "about": f"Companion understood {e['linked']} of {e['of']} ingredient lines" if e["of"] else
-                     "Its ingredients are fine already", "measures": e.get("measures") or [], "review": e.get("review") or "",
+                     "Its ingredients are fine already", "measures": e.get("measures") or [], "older": bool(e.get("older")), "review": e.get("review") or "",
             "foods": ", ".join(e.get("foods") or []),
             "old": [{"text": x["text"] or "(empty or a title)"} for x in lines],
             "new": [{"text": x["result"] if x["status"] == ACCEPTED else f"Stays as it is: {x['result']}"} for x in lines]}
@@ -96,6 +98,14 @@ def question(config: Config, recipe_id: str, seen: str, at: Callable[[str], str]
     return {**card(entry, at, link), "later": later}
 
 
+def problem_first(config: Config) -> str:
+    """"" or what has to be put right before anything is changed. (Stopped writing is not in here: see ``_changing``.)"""
+    for p in (read_status(Path(config.data_dir) / STATUS_FILE) or {}).get("problems") or []:
+        if isinstance(p, dict) and p.get("level") == HARD and p.get("code") != WRITES_STOPPED:
+            return f"something is wrong first: {p.get('message')}"
+    return ""
+
+
 def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str) -> dict[str, Any]:
     """Write this one recipe while the dry run stays on: {"text", "lines", "bad"}. Raises CantDo or HttpError."""
     if not config.dry_run:
@@ -107,10 +117,8 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str) ->
     later = measures_wait(config, entry)
     if later and not entry["of"]:
         raise CantDo(ONLY_LATER)
-    status = read_status(Path(config.data_dir) / STATUS_FILE) or {}
-    for p in status.get("problems") or []:
-        if isinstance(p, dict) and p.get("level") == HARD and p.get("code") != WRITES_STOPPED:  # that one: _changing
-            raise CantDo(f"Nothing was changed, because something is wrong first: {p.get('message')}")
+    if why := problem_first(config):
+        raise CantDo(f"Nothing was changed, because {why}")
     with _changing(dataclasses.replace(config, dry_run=False)):
         try:
             outcome = do_for_real(client, config.data_dir, recipe_id, seen,
@@ -134,6 +142,6 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str) ->
         lines.append(f"Mealie did not take these new foods, so they stay in the note: {', '.join(outcome.failed_foods)}.")
     if later:
         lines.append("The other measurements are not in it yet: new steps for this recipe wait for your OK first. They come "
-                     "after that, once the dry run is off.")
+                     + ("when you do the older recipes again after that." if entry.get("older") else "after that, once the dry run is off."))
     lines.append("Look at it in Mealie. If it isn't right: History, Undo. The dry run is still on for all other recipes.")
     return {"text": f"{name} is changed in Mealie now.", "lines": lines, "bad": bool(outcome.failed_foods)}

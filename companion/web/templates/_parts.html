@@ -55,8 +55,8 @@ same question again, so the person goes on by themselves. #}
 {% macro backup_offer(o) %}<p><span class="strong">A backup of Mealie first?</span> {% if o.fresh %}Companion made one in the last 24 hours: {{ o.last }}.{% else %}Companion made none in the last 24 hours.{% if o.last %} The last one: {{ o.last }}.{% endif %}{% endif %} It is a good idea, but you can also go on without a new one.</p>
 {% if o.running %}<p role="status">A backup is being made now. This can take a few minutes.</p>
 {% elif o.problem %}<p class="error" role="alert">{{ o.problem }}</p>{% endif %}
-{% if o.running %}<div class="row"><button class="b" name="backup" value="look">See if the backup is done</button></div>
-{% elif person.admin %}<div class="row"><button class="b" name="backup" value="now">{{ 'Make another backup' if o.fresh else 'Back up Mealie now' }}</button></div>
+{% if o.running %}<p><button class="b" name="backup" value="look">See if the backup is done</button></p>
+{% elif person.admin %}<p><button class="b" name="backup" value="now">{{ 'Make another backup' if o.fresh else 'Back up Mealie now' }}</button></p>
 {% else %}<p class="soft sm">A household admin can make one under Settings, Backup.</p>{% endif %}
 {% endmacro %}
 

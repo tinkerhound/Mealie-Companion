@@ -1,0 +1,314 @@
+"""The Older recipes page: recipes from before Companion's start, 10 at a time, only when a person asks.
+
+What is done to them is what the service does to a new recipe by the present settings: read the ingredients and add the
+other measurements, on the same write path. In a dry run nothing is written: they go on the Dry run list, marked as
+older, so the service neither throws them away nor counts them as its own. The service itself never touches them.
+
+``<data>/older-recipes.json`` only saves reading the same recipes again (Mealie's list does not say which are done):
+
+    {"work": the settings it was for, "done": {id: updatedAt}, "later": {id: updatedAt}, "left": number}
+
+``later`` did not work the last time: those are tried after all others.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+from .. import easy, measure_feature, server
+from ..catalog import Catalog
+from ..cleanup_feature import SuggestionStore
+from ..commands import settings_for
+from ..config import Config
+from ..history import when
+from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
+from ..lines import select_lines
+from ..log import get_logger
+from ..mealie import MealieClient
+from ..measure_feature import MeasureSettings, steps_wait
+from ..parse_feature import DONE, NOTHING_TO_DO, ParseOutcome, SaveFailed, is_locked_for, is_marked, process_recipe
+from ..preview import MAX_RECIPES, PreviewStore, after_real, entry_of, measures_of
+from ..state import State
+from ..store import SnapshotStore, read_checked, write_json
+from ..writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone
+from .jobs import Job
+from .preview_page import problem_first, recipes as count_of
+from .waiting_page import CantDo, _changing
+
+log = get_logger("web")
+JOB = "older"
+BATCH = 10
+SHOWN_LINES = 25
+FILE = "older-recipes.json"
+ONLY_LATER = "its other measurements wait until you have said yes or no to its new steps, on the Waiting page"
+
+
+def work_mark(config: Config) -> str:
+    """With other settings a recipe that was fine can have something to do."""
+    return _hash([settings_for(config, dry_run=False), MeasureSettings.of(config)])
+
+
+def settings_mark(config: Config) -> str:
+    """Everything that decides what happens to a recipe here."""
+    return _hash([work_mark(config), config.dry_run, config.backfill, config.mealie_url, config.leave_alone_tag])
+
+
+def _hash(what: Any) -> str:
+    return hashlib.sha256(repr(what).encode()).hexdigest()[:24]
+
+
+class Book:
+    def __init__(self, config: Config):
+        self.path, self.work = Path(config.data_dir) / FILE, work_mark(config)
+        data = read_checked(self.path) or {}
+        same = data.get("work") == self.work
+        self.done, self.later = ({**data[k]} if same and isinstance(data.get(k), dict) else {} for k in ("done", "later"))
+        self.left = data.get("left") if same and isinstance(data.get("left"), int) else None
+
+    def save(self) -> None:
+        write_json(self.path, {"work": self.work, "done": self.done, "later": self.later, "left": self.left})
+
+
+def why_not(config: Config) -> str:
+    """"" if there can be older recipes that the service leaves alone."""
+    state = State.load(config.data_dir)
+    if not state.usable or not state.has_cutoff:
+        return "Companion does not know yet which recipes are older. Its first check has to work first; Home says more."
+    if config.backfill:
+        return "“Include older recipes” is on, so Companion does the older ones by itself, a few at each check."
+    if state.cutoff is None:
+        return "Companion counts every recipe as new, so it does them all by itself."
+    return ""
+
+
+def _on_list(previews: PreviewStore) -> list[dict]:
+    try:
+        return previews.all()
+    except ValueError:  # damaged: the next one that is saved starts it again
+        return []
+
+
+def wanted(config: Config, client: MealieClient, book: Book) -> list[dict]:
+    """Summaries, oldest first. Older = what the service does not get from Mealie when it asks for the new ones."""
+    everything = list(client.iter_recipes())
+    skip = {r["id"] for r in client.iter_recipes(created_after=State.load(config.data_dir).cutoff)}
+    skip |= easy.EasyStore(config.data_dir).copy_ids()
+    listed: dict[str, str] = {}
+    if config.dry_run:
+        previews = PreviewStore(config.data_dir)
+        previews.keep({r["id"]: r["updatedAt"] for r in everything}, older=True)
+        listed = {e["recipeId"]: e["updatedAt"] for e in _on_list(previews)}
+    left = [r for r in everything if r["id"] not in skip and not is_left_alone(r, config.leave_alone_tag)
+            and r["updatedAt"] not in (book.done.get(r["id"]), listed.get(r["id"]))]
+    return sorted(left, key=lambda r: book.later.get(r["id"]) == r["updatedAt"])
+
+
+def count(config: Config, client: MealieClient) -> int:
+    book = Book(config)
+    book.left = len(wanted(config, client, book))
+    book.save()
+    return book.left
+
+
+def left_before(config: Config) -> int | None:
+    """What the last count said; None if nobody counted. Mealie is not asked."""
+    return Book(config).left
+
+
+def _next(config: Config, client: MealieClient, job: Job, book: Book, todo: list[dict], units: dict, now: datetime, lines: list[str]) -> Iterator[dict]:
+    """The next recipes that have something to do, as read from Mealie. Writes down the others in ``book``."""
+    measure, suggestions, copies = MeasureSettings.of(config), SuggestionStore(config.data_dir), easy.EasyStore(config.data_dir)
+    user = client.current_user()
+    for summary in todo:
+        rid, upd, name = summary["id"], summary["updatedAt"], summary.get("name") or summary["slug"]
+        if job.about.get("stop"):
+            return
+        saved = when(upd)
+        if saved and abs((now - saved).total_seconds()) < config.settle_seconds:
+            lines.append(f"{name}: someone edited it a moment ago, so not yet.")
+            continue
+        try:
+            recipe = client.get_recipe(rid)
+        except HttpError as exc:
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                raise
+            if exc.kind != NOT_FOUND:
+                book.later[rid] = upd
+                lines.append(f"{name}: Mealie could not give this recipe.")
+            continue
+        if recipe["updatedAt"] != upd or is_left_alone(recipe, config.leave_alone_tag):
+            continue
+        measures = measures_of(recipe, ParseOutcome(name, NOTHING_TO_DO), measure, units)
+        reads = not is_marked(recipe) and bool(select_lines(recipe["recipeIngredient"])[0])
+        if copies.is_copy(recipe) or not reads and not measures:
+            book.done[rid] = upd
+        elif is_locked_for(client_user=user, recipe=recipe):
+            book.later[rid] = upd
+            lines.append(f"{name}: locked by its owner, so Companion may not edit it.")
+        elif not reads and steps_wait(suggestions, rid, measure):
+            book.later[rid] = upd
+            lines.append(f"{name}: {ONLY_LATER}.")
+        else:
+            yield recipe
+
+
+def _start(config: Config, client: MealieClient) -> None:
+    if why := server.confirm(config.data_dir, client) or why_not(config):
+        raise CantDo(why)
+
+
+def _finish(config: Config, client: MealieClient, job: Job, book: Book, text: str, lines: list[str], **more: Any) -> dict:
+    book.left = len(wanted(config, client, book))
+    if len(lines) > SHOWN_LINES:
+        lines = [*lines[:SHOWN_LINES], f"And {len(lines) - SHOWN_LINES} more."]
+    if job.about.get("stop"):
+        text += " Stopped, as you asked."
+    return {"text": text, "lines": lines, "bad": False, "left": book.left, **more}
+
+
+def look(config: Config, client: MealieClient, job: Job, same: Callable[[], bool], now: Callable[[], datetime]) -> dict:
+    """The job for the next 10. In a dry run: put on the Dry run list what would change. Otherwise only find them, for
+    the question; ``change`` does them. Nothing here changes Mealie."""
+    _start(config, client)
+    book, lines, found = Book(config), [], []
+    previews, fresh = PreviewStore(config.data_dir), server.fresh_mark(config.data_dir)
+    try:
+        todo = wanted(config, client, book)
+        job.total = min(BATCH, len(todo))
+        if config.dry_run and job.total:
+            job.total = min(job.total, MAX_RECIPES - len(_on_list(previews)))
+            if job.total <= 0:
+                raise CantDo(f"The Dry run list is full ({count_of(MAX_RECIPES)}). Do some of them for real first, or turn the dry run off.")
+        catalog = Catalog(client.list_foods(), client.list_units())
+        for recipe in _next(config, client, job, book, todo, catalog.units, now(), lines):
+            if config.dry_run:
+                try:
+                    outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, catalog, settings_for(config, dry_run=True), now=now)
+                except HttpError as exc:
+                    if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                        raise
+                    book.later[recipe["id"]] = recipe["updatedAt"]
+                    lines.append(f"{recipe['name']}: Mealie could not read its ingredients.")
+                    job.done += 1
+                    if job.done >= job.total:
+                        break
+                    continue
+                if not same() or server.fresh_mark(config.data_dir) != fresh:
+                    raise CantDo("Stopped: the settings were changed in the meantime. What was found before that is on the Dry run list.")
+                previews.save({**entry_of(recipe, outcome, now(), measures_of(recipe, outcome, MeasureSettings.of(config), catalog.units)), "older": True})
+            found.append({"id": recipe["id"], "name": recipe["name"], "updatedAt": recipe["updatedAt"]})
+            job.done += 1
+            if job.done >= job.total:
+                break
+        if config.dry_run:
+            return _finish(config, client, job, book, f"{count_of(len(found))} added to the Dry run list. Nothing is changed in Mealie." if found else
+                           "Nothing was added to the Dry run list.", lines, listed=len(found))
+        settings = settings_mark(config)
+        ask = {"items": found, "settings": settings, "seen": _hash([found, settings])} if found and not job.about.get("stop") else None
+        return _finish(config, client, job, book, "" if ask else "Nothing was changed." if found else "Companion found no older recipe with something to do.",
+                       lines, ask=ask)
+    finally:
+        if server.fresh_mark(config.data_dir) == fresh:
+            book.save()
+
+
+def question(job: Job | None, config: Config) -> dict | None:
+    """The question that is open now. With other settings it is not the same one any more."""
+    ask = (job.result or {}).get("ask") if job and not job.running else None
+    return ask if ask and ask["settings"] == settings_mark(config) else None
+
+
+def change(config: Config, client: MealieClient, job: Job, items: list[dict], same: Callable[[], bool], trouble: Callable[[HttpError], str],
+           now: Callable[[], datetime]) -> dict:
+    """The job that really changes the recipes someone said yes to. Stops at the first one that went wrong."""
+    _start(config, client)
+    book, fresh = Book(config), server.fresh_mark(config.data_dir)
+    catalog, user = Catalog(client.list_foods(), client.list_units()), client.current_user()
+    changed, look_at, lines, ended, bad = [], [], [], "", False
+    job.total = len(items)
+    for item in items:
+        if job.about.get("stop"):
+            break
+        try:
+            if not same():
+                raise CantDo("the settings were changed in the meantime", stop=True)
+            if why := problem_first(config):
+                raise CantDo(why, stop=True)
+            with _changing(config):
+                if server.question(config.data_dir) or server.fresh_mark(config.data_dir) != fresh:
+                    raise CantDo("Companion was connected to another Mealie in the meantime", stop=True)
+                done, said = _one(config, client, item, catalog, user, book, look_at, trouble, now)
+            lines += [f"{item['name']}: {text}" for text in said]
+            if done:
+                changed.append(item["name"])
+        except CantDo as exc:
+            if exc.stop:
+                ended, bad = f" It stopped at {item['name']}: {str(exc).rstrip('.')}.", True
+                break
+            book.later[item["id"]] = item["updatedAt"]
+            lines.append(f"{item['name']}: {exc}")
+        job.done += 1
+    if changed:
+        lines[:0] = [f"Changed: {', '.join(changed)}.", "Look at them in Mealie. If one isn't right: History, Undo.",
+                     *([f"With the tag “{config.review_tag}”, to check: {', '.join(look_at)}."] if look_at else [])]
+    text = f"{count_of(len(changed))} {'is' if len(changed) == 1 else 'are'} changed in Mealie now.{ended}"
+    if server.fresh_mark(config.data_dir) != fresh:
+        return {"text": text, "lines": lines, "bad": bad, "left": None}
+    try:
+        return {**_finish(config, client, job, book, text, lines), "bad": bad}
+    except HttpError:  # what was done has to be said all the same
+        book.left = None
+        return {"text": text, "lines": lines, "bad": bad, "left": None}
+    finally:
+        book.save()
+
+
+def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, user: dict, book: Book, look_at: list[str],
+         trouble: Callable[[HttpError], str], now: Callable[[], datetime]) -> tuple[bool, list[str]]:
+    """One recipe, as the service does a new one. The caller holds the write lock. (was it changed, what to say about it)"""
+    rid, measure = item["id"], MeasureSettings.of(config)
+    store, suggestions = SnapshotStore(config.data_dir), SuggestionStore(config.data_dir)
+    written, said = None, []
+    try:
+        recipe = client.get_recipe(rid)
+        if recipe["updatedAt"] != item["updatedAt"]:
+            return False, ["not changed, because someone edited it in the meantime."]
+        if is_locked_for(client_user=user, recipe=recipe):
+            book.later[rid] = recipe["updatedAt"]
+            return False, ["not changed, because its owner locked it."]
+        outcome = process_recipe(client, store, recipe, catalog, settings_for(config, dry_run=False), now=now)
+        if outcome.outcome == DONE:
+            written = outcome.write.recipe
+        after_real(config.data_dir, recipe, outcome)
+        if outcome.review and config.review_tag:
+            look_at.append(item["name"])
+        if outcome.created_foods:
+            said.append(f"new foods in Mealie: {', '.join(outcome.created_foods)}.")
+        if outcome.failed_foods:
+            said.append(f"Mealie did not take these new foods, so they stay in the note: {', '.join(outcome.failed_foods)}.")
+        if measures_of(recipe, outcome, measure, catalog.units):
+            if steps_wait(suggestions, rid, measure):
+                book.later[rid] = (written or recipe)["updatedAt"]
+                return written is not None, [*said, f"{ONLY_LATER}. After that, do the older recipes again."]
+            _, result = measure_feature.write(client, store, suggestions, written or recipe, measure, now=now)
+            written = result.recipe if result else written
+        book.done[rid] = (written or recipe)["updatedAt"]
+        return written is not None, said
+    except (EditedMeanwhile, LeftAlone, HttpError) as exc:
+        if isinstance(exc, HttpError) and exc.kind in (NETWORK, TIMEOUT, AUTH):
+            raise CantDo(trouble(exc) + (" Its ingredients were done, the other measurements were not" if written else ""), stop=True) from None
+        why = ("someone edited it at the same moment" if isinstance(exc, EditedMeanwhile) else
+               f"it has the tag “{config.leave_alone_tag}”" if isinstance(exc, LeftAlone) else
+               "it is not in Mealie any more" if exc.kind == NOT_FOUND else "Mealie did not take the change")
+        if isinstance(exc, SaveFailed):
+            why += f". New foods made for it stay in Mealie: {', '.join(exc.foods)}"
+    except VerifyError:
+        raise
+    except Exception:  # a bug or an unexpected recipe: the others still go on, as in the service
+        log.exception("Doing the older recipe %r failed", item["name"])
+        why = "something went wrong, the log of the container says more"
+    book.later[rid] = (written or item)["updatedAt"]
+    return written is not None, [*said, f"{'the other measurements were not added' if written else 'not changed'}, because {why}."]

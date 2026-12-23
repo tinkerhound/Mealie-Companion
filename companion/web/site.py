@@ -30,7 +30,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import easy_page, history_page, preview_page, tags_page, waiting_page
+from . import easy_page, history_page, older_page, preview_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -319,6 +319,39 @@ class Site:
 
     def stop_easy(self) -> None:
         job = self.jobs.of(easy_page.JOB)
+        if job and job.running:
+            job.about["stop"] = True
+
+    # --- older recipes ------------------------------------------------------------------------
+
+    def _older(self, config: Config, work: Callable[[Job, MealieClient, Callable[[], bool]], Any], what: str) -> None:
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        mark = older_page.settings_mark(config)
+
+        def same() -> bool:
+            return older_page.settings_mark(self.config()) == mark
+
+        def run(job: Job) -> Any:
+            with self.in_words():
+                return work(job, client, same)
+
+        if not self.jobs.start(older_page.JOB, run, what=what, stop=False):
+            raise Refused(STILL_BUSY, 409)
+
+    def look_at_older(self, config: Config) -> None:
+        """The next 10: on the Dry run list, or for the question."""
+        self._older(config, lambda job, client, same: older_page.look(config, client, job, same, self.now), "look")
+
+    def do_older(self, config: Config, seen: str) -> None:
+        """Yes to the question: really change those 10."""
+        ask = older_page.question(self.jobs.of(older_page.JOB), config)
+        if config.dry_run or not ask or ask["seen"] != seen:
+            raise Refused("Nothing was changed: this is not the question you saw any more. Please look again.", 409)
+        self._older(config, lambda job, client, same: older_page.change(config, client, job, ask["items"], same, self._mealie_trouble, self.now), "change")
+        log.info("On the web page%s: do %d older recipes", self._by(), len(ask["items"]))
+
+    def stop_older(self) -> None:
+        job = self.jobs.of(older_page.JOB)
         if job and job.running:
             job.about["stop"] = True
 

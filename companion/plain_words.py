@@ -113,6 +113,8 @@ HELP = {
     "MEALIE_BACKUP_TIME": "24-hour time, for example 03:30.",
     "PARSER": "What reads the ingredient lines.",
     "RANGES": "The range itself is kept in the note.",
+    "BACKFILL": "Also work on recipes that were in Mealie before Companion, by itself and all of them. To do them 10 at a time when "
+                "you ask: the page Older recipes, linked on Home.",
     "MIN_CONFIDENCE": "From 0 to 1. A line Mealie is less sure about than this stays as text, and the recipe gets the review tag.",
     "REVIEW_TAG": "Put on recipes with a line you should look at. Make this tag in Mealie first, unless Companion's user "
                   "may manage group data. Empty = no tag.",

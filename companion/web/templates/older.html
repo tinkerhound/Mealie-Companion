@@ -1,0 +1,44 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro n(count) %}{{ count }} recipe{{ 's' if count != 1 }}{% endmacro %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('home_page') }}">Home</a></p>{% endblock %}
+{% block content %}
+<p class="soft">Recipes that were in Mealie before Companion. Companion leaves those alone, unless you do them here: {{ batch }} at a time, the same way as new recipes.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if job and job.running %}
+{{ parts.progress(job, 'Stopping after this recipe' if job.about.stop else 'Changing older recipes' if job.about.what == 'change' else 'Looking at older recipes') }}
+<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b" name="do" value="stop"{% if job.about.stop %} disabled{% endif %}>Stop</button></div></form>
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% elif result and result.text %}{{ parts.outcome(result) }}
+{% if result.listed %}<p><a class="b" href="{{ url_for('dry_run_page') }}">See the dry run</a></p>{% elif job.about.what == 'change' %}<p><a class="b" href="{{ url_for('history') }}">Open History</a></p>{% endif %}
+{% endif %}
+{% if ask %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="seen" value="{{ ask.seen }}">
+<h2>Change {{ 'this recipe' if ask['items'] | length == 1 else 'these ' ~ n(ask['items'] | length) }}?</h2>
+<ul>{% for r in ask['items'] %}<li>{{ r.name }}</li>{% endfor %}</ul>
+<p>The dry run is off, so Companion really changes them in Mealie: it reads the ingredients{% if measures %} and adds the other measurements{% endif %}, by your settings. You can undo each one on the History page{% if foods %}, but new foods stay in Mealie{% endif %}. To see every line first, turn the dry run on and do them here.</p>
+{% if result.lines %}<p class="strong">Not now:</p><ul>{% for line in result.lines %}<li class="sm">{{ line }}</li>{% endfor %}</ul>{% endif %}
+{{ parts.backup_offer(offer) }}
+<div class="row end"><button class="b" name="do" value="cancel">Cancel</button><button class="b p" name="do" value="change">Yes, change {{ 'it' if ask['items'] | length == 1 else 'these ' ~ (ask['items'] | length) }}</button></div>
+</form>
+{% elif why %}
+<div class="card">{{ why }}</div>
+{% else %}
+<div class="card">
+<h2>Do older recipes</h2>
+{% if left is none %}
+<p>Companion counts them first. That changes nothing.</p>
+<div class="row end"><a class="b" href="{{ url_for('older_recipes', count=1) }}">Count them</a></div>
+{% elif left %}
+<p><span class="strong">{{ n(left) }} left to look at.</span> Some may turn out to have nothing to do. Those are passed over and don't count for the {{ batch }}.</p>
+<p>{% if dry_run %}The dry run is on: what would change goes on the Dry run list, and nothing is changed in Mealie.{% else %}You see the names first, and nothing is changed before you say yes.{% endif %}</p>
+<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b p" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Add the next' if dry_run else 'Find the next' }} {{ [left, batch] | min }}</button></div></form>
+{% else %}
+<p>No older recipe is left{% if dry_run %} that is not on the Dry run list{% endif %}. If someone edits one, or you change the settings, count again.</p>
+<div class="row end"><a class="b" href="{{ url_for('older_recipes', count=1) }}">Count again</a></div>
+{% endif %}
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

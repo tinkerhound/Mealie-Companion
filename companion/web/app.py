@@ -17,6 +17,7 @@ from ..history import may_read
 from ..httpclient import HttpError
 from ..log import get_logger
 from ..mealie import MealieClient
+from ..measure_feature import MeasureSettings
 from ..options import TAGS
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
                       PeopleError)
@@ -25,7 +26,7 @@ from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import api, history_page, home, my_page, people_page, preview_page, settings_page, tags_page, version_view, waiting_page
+from . import api, history_page, home, my_page, older_page, people_page, preview_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -40,7 +41,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,),
+         "easy_page": (APPROVE,), "older_recipes": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -276,6 +277,7 @@ def create_app(site: Site) -> Flask:
                                asked=site.server_question(config) if g.person.admin else None,
                                may_open={m["slug"] for m in settings_page.menu_for(g.person.admin)} if SETTINGS in g.can else set(),
                                may_decide=bool(waiting_page.kinds_for(g.can)),
+                               older=SETTINGS in g.can and not older_page.why_not(config) and older_page.left_before(config) != 0,
                                update=SETTINGS in g.can and bool(site.update_found(config).newer), **view)
 
     @app.route("/dry-run", methods=["GET", "POST"])
@@ -305,6 +307,39 @@ def create_app(site: Site) -> Flask:
             view = None
         return render_template("dry_run.html", title="Dry run", view=view, ask=ask, note=note, dry_run=config.dry_run,
                                more=shown + waiting_page.SHOWN)
+
+    @app.route("/older-recipes", methods=["GET", "POST"])
+    def older_recipes():
+        config = g.config
+        if request.method == "POST":
+            do = request.form.get("do")
+            try:
+                if backup_wanted("Before older recipes"):
+                    pass
+                elif do == "stop":
+                    site.stop_older()
+                elif do == "look":
+                    site.look_at_older(config)
+                elif do == "change":
+                    site.do_older(config, request.form.get("seen", ""))
+                elif do == "cancel":
+                    site.jobs.forget(older_page.JOB)
+            except Refused as exc:
+                g.person.note = {"text": str(exc), "lines": [], "bad": True}
+            return redirect(url_for("older_recipes"), 303)
+        note, g.person.note = g.person.note, None
+        job, why = site.jobs.of(older_page.JOB), older_page.why_not(config)
+        ask = older_page.question(job, config)
+        if "count" in request.args and not why and not (job and job.running):
+            try:
+                older_page.count(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag))
+            except HttpError as exc:
+                note = {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
+        return render_template("older.html", title="Older recipes", note=note, job=job, ask=ask, why=why, busy=site.jobs.busy(),
+                               result=job.result if job and not job.running and (ask or not (job.result or {}).get("ask")) else None,
+                               left=older_page.left_before(config), batch=older_page.BATCH, dry_run=config.dry_run,
+                               measures=MeasureSettings.of(config).on, foods=config.create_foods,
+                               offer=site.backup_offer(config, day_and_time) if ask else None)
 
     @app.route("/connect", methods=["GET", "POST"])
     def connect():

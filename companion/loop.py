@@ -73,7 +73,7 @@ from .measure_feature import MeasureSettings
 from .my_notify import (AI as AI_EVENT, FOODS, PROCESSED, REVIEW, SKIPPED, SUGGESTION, TAGS as TAGS_WAIT, UNUSED, Courier)
 from .notify import notify_policy
 from .preview import PreviewStore, entry_of, measures_of
-from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_recipe
+from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
@@ -1745,9 +1745,7 @@ class Companion:
                     self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures)))
 
     def _locked_for_us(self, recipe: dict) -> bool:
-        user = self.user or {}
-        locked = bool((recipe.get("settings") or {}).get("locked"))
-        return locked and not user.get("admin") and recipe.get("userId") != user.get("id")
+        return is_locked_for(self.user, recipe)
 
     def _done(self, rid: str, updated_at: str) -> None:
         self.state.mark_seen(rid, updated_at)

@@ -45,6 +45,7 @@
 <div class="card row"><div class="grow"><div class="strong">{{ waiting.text }}</div><div class="soft sm">{{ waiting.kinds | join(', ') }}</div></div><a class="b p" href="{{ url_for('waiting') }}">Look at {{ 'it' if waiting.count == 1 else 'them' }}</a></div>
 {% endif %}
 {% endif %}
+{% if older %}<p class="soft sm">Companion leaves older recipes alone. <a href="{{ url_for('older_recipes') }}">Do older recipes</a></p>{% endif %}
 <h2>Latest changes</h2>
 {% if changes %}
 <div class="card list">

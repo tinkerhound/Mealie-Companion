@@ -55,7 +55,7 @@ def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime, measures: list[
 
 def mark(entry: dict) -> str:
     """Stands for what the person saw."""
-    seen = {k: v for k, v in entry.items() if k != "at"}
+    seen = {k: v for k, v in entry.items() if k not in ("at", "older")}
     return hashlib.sha256(json.dumps(seen, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 
@@ -110,11 +110,12 @@ class PreviewStore:
         if names and self.path.exists():
             self._change(lambda recipes: {rid: known(e) for rid, e in recipes.items()})
 
-    def keep(self, versions: dict[str, str]) -> None:
-        """``versions``: id -> updatedAt of the recipes there are now. The others and the edited ones go."""
+    def keep(self, versions: dict[str, str], *, older: bool = False) -> None:
+        """``versions``: id -> updatedAt of the recipes there are now. The others and the edited ones go. ``older``: look only at
+        those a person asked for on the Older recipes page; without it they stay, because the service does not list them."""
         if self.path.exists():
             self._change(lambda recipes: {rid: e for rid, e in recipes.items()
-                                          if versions.get(rid) == e.get("updatedAt")})
+                                          if bool(e.get("older")) != older or versions.get(rid) == e.get("updatedAt")})
 
     def clear(self) -> None:
         self.path.unlink(missing_ok=True)
@@ -131,9 +132,11 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
     if mark(entry) != seen:
         raise Changed("it is different now from what you saw. Please look at it again")
     recipe = client.get_recipe(recipe_id)
-    if recipe["updatedAt"] != entry["updatedAt"] or is_marked(recipe):
+    # (An older one can have its ingredients done already, and only the measurements to do.)
+    if recipe["updatedAt"] != entry["updatedAt"] or is_marked(recipe) and not (entry.get("older") and not entry["of"]):
         previews.remove(recipe_id)
-        raise Changed("the recipe was edited in Mealie in the meantime. Companion looks at it again by itself")
+        raise Changed("the recipe was edited in Mealie in the meantime. " + (
+            "Older recipes, next 10, finds it again" if entry.get("older") else "Companion looks at it again by itself"))
     dry = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=True)
     again = process_recipe(client, store, recipe, catalog, dry, now=now)
     measures = measures_of(recipe, again, measure, catalog.units)
@@ -142,7 +145,7 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
         raise Changed("there is nothing to do for it any more")
     fresh = entry_of(recipe, again, now(), measures)
     if mark(fresh) != seen:
-        previews.save(fresh)
+        previews.save({**fresh, "older": True} if entry.get("older") else fresh)
         raise Changed("the result would be different now. Please look at it again")
     real = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=False)
     outcome = process_recipe(client, store, recipe, catalog, real, now=now)
