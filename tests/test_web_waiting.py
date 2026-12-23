@@ -135,6 +135,21 @@ class WaitingTests(WebTest):
             time.sleep(0.05)
         self.assertEqual(saved["names"], {"1": "Something"})
 
+    def test_step_names_all_at_once_escaped_and_twice(self):
+        b = self.start(DRY_RUN="false", APPROVE_ALL="everything")
+        good, edited = self.names_wait("Pie <i>"), self.names_wait("Jam")
+        self.fake.recipes[edited["slug"]]["recipeInstructions"][0]["text"] = "Something else."
+        page = b.get("/waiting").text
+        self.assertIn("Approve all 2 sets of step names", page)
+        self.assertNotIn("Pie <i>", page)
+        card = self.card(b, "Pie &lt;i&gt;")
+        self.all_of(b, "names")
+        self.wait()
+        self.assertIn("Approved 1 of 2 sets of step names", b.get("/waiting").text)
+        self.assertEqual((self.live(good)["recipeInstructions"][0]["summary"], count_waiting(self.data)), ("Mix", 1))
+        b.raw_post("/waiting", {**card, "do": "approve"})  # the same button again
+        self.assertIn("not waiting any more", b.get("/waiting").text)
+
     def unused_wait(self, *names):
         ts.save(self.data, ts.parse({"remove": list(names), "sorting": "reviewed"}))
         for n in names:
@@ -209,12 +224,13 @@ class WaitingTests(WebTest):
         self.assertIn("Show more (5 left)", page)
         self.assertEqual(b.get("/waiting?show=40").text.count('class="card wait"'), 25)
 
-    def test_a_damaged_file_is_said(self):
+    def test_a_damaged_file_is_put_aside(self):
         b = self.start(ai=False)
         (self.data / "suggestions").mkdir()
         (self.data / "suggestions" / "r1.json").write_text("{oops")
-        self.assertIn("The waiting list can't be read", b.get("/waiting").text)
+        self.assertIn("Nothing is waiting for you.", b.get("/waiting").text)
         self.assertEqual(b.get("/").status_code, 200)
+        self.assertEqual((self.data / "suggestions" / "r1.json.damaged").read_text(), "{oops")
 
     # --- steps ---
 

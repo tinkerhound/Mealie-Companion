@@ -17,7 +17,9 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+from .log import get_logger
 
 # snapshot states
 PENDING = "pending"  # saved before the PATCH; the PATCH may or may not have happened
@@ -108,6 +110,54 @@ def write_text(path: Path, text: str, mode: int = 0o640) -> None:
 def read_json(path: Path) -> Any:
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def read_checked(path: Path, check: Callable[[dict], object] | None = None, *, aside: bool = True,
+                 strict: bool = False) -> dict | None:
+    """The JSON object in ``path``, or None if it is missing or damaged; ``check`` raises for the wrong shape.
+
+    A damaged file is put aside as ``*.damaged`` (``aside``), never deleted, so that it stops nothing else.
+    ``strict``: a file that can't be read at all raises OSError, so that nobody writes over it.
+    """
+    log = get_logger("files")
+    try:
+        data = read_json(path)
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        if check:
+            check(data)
+        return data
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        if strict:
+            raise
+        log.warning("Cannot read %s (%s)", path.name, exc)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        if not aside:
+            log.warning("%s is damaged and skipped (%s: %s)", path.name, type(exc).__name__, exc)
+            return None
+        target, n = path.with_name(f"{path.name}.damaged"), 1
+        while target.exists():
+            n += 1
+            target = path.with_name(f"{path.name}.{n}.damaged")
+        try:
+            path.replace(target)
+        except FileNotFoundError:  # someone else was first
+            return None
+        log.warning("%s is damaged (%s: %s): put aside as %s", path.name, type(exc).__name__, exc, target.name)
+    return None
+
+
+def damaged_copies(path: Path) -> list[Path]:
+    """What was put aside for this file."""
+    return sorted(path.parent.glob(f"{path.name}*.damaged"))
+
+
+def check_rows(value: object) -> None:
+    """For ``read_checked``: a list of objects."""
+    if not isinstance(value, list) or not all(isinstance(x, dict) for x in value):
+        raise ValueError("not a list of objects")
 
 
 TRIMMED = "trimmed"  # in a snapshot: when its undo data was thrown away (UNDO_DAYS)

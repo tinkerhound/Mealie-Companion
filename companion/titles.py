@@ -21,7 +21,7 @@ from .cleanup_feature import CleanupRefused, Outdated, SuggestionStore
 from .httpclient import NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from .log import get_logger
 from .mealie import MealieClient
-from .store import _SAFE_ID, Renames, SnapshotStore, read_json, utc_now, write_json
+from .store import _SAFE_ID, Renames, SnapshotStore, read_checked, utc_now, write_json
 from .writer import MARKERS, WriteResult, apply_change, marker_value, name_taken, with_marker
 
 log = get_logger("titles")
@@ -217,7 +217,15 @@ class TitleStore:
 
     def get(self, recipe_id: str) -> dict | None:
         p = self.path(recipe_id)
-        return read_json(p) if p.exists() else None
+        return self._read(p)
+
+    @staticmethod
+    def _read(p: Path) -> dict | None:
+        """A damaged file is put aside, so that it stops nothing else."""
+        def fits(data: dict) -> None:
+            if data["recipeId"] != p.stem or not all(isinstance(data[k], str) for k in ("name", "newName")):
+                raise ValueError("the names do not fit")
+        return read_checked(p, fits)
 
     def save(self, data: dict) -> Path:
         p = self.path(data["recipeId"])
@@ -235,12 +243,12 @@ class TitleStore:
     def waiting(self) -> list[dict]:
         if not self.root.is_dir():
             return []
-        return [read_json(p) for p in sorted(self.root.glob("*.json"))]
+        return [data for p in sorted(self.root.glob("*.json")) if (data := self._read(p))]
 
     def was_rejected(self, recipe_id: str, name: str) -> bool:
         """A person rejected a new title for this very name."""
         folder = self.root / "log"
-        return folder.is_dir() and any(read_json(p).get("name") == name
+        return folder.is_dir() and any((read_checked(p, aside=False) or {}).get("name") == name
                                        for p in folder.glob(f"*-{recipe_id}-rejected.json"))
 
 

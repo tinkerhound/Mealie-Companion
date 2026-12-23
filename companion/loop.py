@@ -53,7 +53,8 @@ from . import TESTED_MEALIE_VERSIONS, __version__, release
 from .catalog import Catalog, normalize
 from . import settings as settings_files
 from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
-from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TOKEN, UNREACHABLE, VERSION,
+from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TAG_QUEUE,
+                     TOKEN, UNREACHABLE, VERSION,
                      WARNING, WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
 from .gone import GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
@@ -346,6 +347,7 @@ class Companion:
         self._measure_stage()
         self._title_stage()
         self._tidy_stage(now)
+        self._check_tag_queue()
         self._drop_deleted(now)
         self._forget_undo_data(now)
         self._backup_stage()
@@ -665,6 +667,8 @@ class Companion:
             self.state.named(rid)
             self.state.ai_finish(rid, recipe["updatedAt"])
             return True
+        if rid in self.state.to_name:  # it came back only for its step names: nothing else is asked again
+            return self._name_steps(recipe, now)
         if self.config.ai_tags:
             try:
                 recipe = self._tidy_one(recipe)
@@ -675,8 +679,6 @@ class Companion:
             if recipe is None:
                 return False  # the AI is down
         upd = recipe["updatedAt"]
-        if rid in self.state.to_name:  # it came back only for its step names
-            return self._name_steps(recipe, now)
         if not self.config.cleanup:
             if self.config.ai_tags:
                 self._ai_answered(now)
@@ -726,6 +728,7 @@ class Companion:
         if self.config.step_names == "off":
             for rid in self.state.to_name:
                 self.state.named(rid)
+                self.state.ai_finish(rid, None)  # queued only for the names: the other passes are done
             return
         if not self._ai_stage_on:
             return
@@ -878,6 +881,15 @@ class Companion:
         elif self.tag_queue.deletes():
             self.tag_queue.set_deletes([])  # the mode was changed to: never delete
 
+    def _check_tag_queue(self) -> None:
+        aside = self.tag_queue.put_aside()
+        if not aside:
+            self._clear(TAG_QUEUE)
+            return
+        self._raise(TAG_QUEUE, WARNING, f"The list of waiting tags was damaged and is put aside as waiting/{aside[-1].name} "
+                    "in the data folder. The tags you chose to keep may be only in there, so Companion deletes no tags "
+                    "by itself. Keep the ones you want on the Waiting page, then delete or rename that file.")
+
     def _tidy_existing(self, recipes: list[dict], settings) -> bool:
         """Tidy a few older recipes. True if any was written (or has to wait for the next cycle)."""
         done = 0
@@ -931,7 +943,8 @@ class Companion:
                 unused = self._call(lambda: tag_cleanup.look_for_unused(self.client, settings, own_tags=self._own_tags))
                 self.tag_queue.set_deletes(unused, now=self.now())
                 waiting = self.tag_queue.deletes()
-                if self.config.tag_cleanup == "auto":
+                # A damaged queue file may have held tags to keep: ask until someone looked.
+                if self.config.tag_cleanup == "auto" and not self.tag_queue.put_aside():
                     self._delete_tags([u for u in unused if u.id in waiting])
                     return
         except Busy as exc:

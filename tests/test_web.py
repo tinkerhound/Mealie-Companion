@@ -673,7 +673,8 @@ class HomeTests(WebTest):
         folder = self.data / "snapshots" / "r1"
         folder.mkdir(parents=True)
         (folder / "20261215T170000.000000Z-parse.json").write_text("[]")
-        self.assertIn("waiting list can&#39;t be read", self.home().replace("can't", "can&#39;t"))
+        self.assertIn("Waiting", self.home())
+        self.assertEqual((self.data / "waiting" / "tags.json.damaged").read_text(), "{broken")
 
     def test_other_events(self):
         self.status()

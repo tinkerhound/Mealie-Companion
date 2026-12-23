@@ -40,6 +40,7 @@ SETTINGS = "settings_not_used"
 RIGHTS = "mealie_rights"
 BACKUP_RIGHTS = "mealie_backup_rights"
 BACKUP = "mealie_backup"
+TAG_QUEUE = "tag_queue_damaged"
 
 # The notification event of a problem (see NOTIFY_EVENTS); all others are "errors".
 PROBLEM_EVENTS = {VERSION: "version"}

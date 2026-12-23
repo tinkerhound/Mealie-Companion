@@ -45,7 +45,7 @@ from .diets import diet_problem
 from .history import TAG_CREATED, ActivityLog
 from .log import get_logger
 from .mealie import MealieClient
-from .store import _SAFE_ID, SnapshotStore, read_json, utc_now, write_json
+from .store import _SAFE_ID, SnapshotStore, check_rows, read_checked, utc_now, write_json
 from .tag_cleanup import avoid_old, find_item
 from .tagsettings import TagSettings, TagSettingsError, claims_diet, load, locked, name_key, save
 from .timing import (TIME_SCHEMA, Times, decided_tags, is_decided_here, make_ahead_problem, read_times,
@@ -448,8 +448,19 @@ class TagSuggestionStore:
         return self.root / f"{recipe_id}.json"
 
     def get(self, recipe_id: str) -> dict | None:
-        p = self.path(recipe_id)
-        return read_json(p) if p.exists() else None
+        return self._read(self.path(recipe_id))
+
+    def _read(self, p: Path) -> dict | None:
+        def fits(data: dict) -> None:
+            if data["recipeId"] != p.stem:
+                raise ValueError("another recipe's id")
+            check_rows(data.get("newNames") or [])
+            check_rows(data.get("auto") or [])
+            picks = Picks.from_data(data)
+            ", ".join(picks.categories + picks.tags + [a["name"] for a in picks.auto])  # names are text
+            [a["kind"] for a in picks.auto]
+
+        return read_checked(p, fits)
 
     def save(self, data: dict) -> Path:
         p = self.path(data["recipeId"])
@@ -467,7 +478,7 @@ class TagSuggestionStore:
     def waiting(self) -> list[dict]:
         if not self.root.is_dir():
             return []
-        return [read_json(p) for p in sorted(self.root.glob("*.json"))]
+        return [data for p in sorted(self.root.glob("*.json")) if (data := self._read(p))]
 
     def moved(self, before: dict, after: dict) -> None:
         """Tag clean-up changed the recipe: a suggestion made for its old tags still fits (names

@@ -21,6 +21,7 @@ from companion.tagging import (MAX_STEP_CHARS, NothingToAdd, Picks, TagsRefused,
                                save_suggestion, write_picks)
 from companion.waiting import TAGS, TagQueue, list_waiting
 from companion.writer import undo
+from companion.waiting import count_waiting
 from tests.fake_ai import FakeAI
 from tests.fake_mealie import TOKEN, FakeMealie
 from tests.test_loop import Clock, Recorder
@@ -315,6 +316,39 @@ class Commands(unittest.TestCase):
         code, out = self.cli("undo", self.slug)
         self.assertEqual(code, 0, out)
         self.assertEqual(self.fake.recipes[self.slug]["tags"], [])
+
+    def test_damaged_files_stop_nothing(self):
+        self.ai.replies.append(json.dumps(reply(["Drink"], ["Cocktail"])))
+        self.cli("tags", "suggest", self.slug)
+        store = TagSuggestionStore(self.data)
+        [good] = store.waiting()
+        rid = good["recipeId"]
+        for damaged in ("{broken", "[]", '{"name": "x"}', json.dumps({**good, "tags": 5}),
+                        json.dumps({**good, "auto": [{}]})):
+            with self.subTest(damaged=damaged[:30]):
+                store.path(rid).write_text(damaged)
+                self.assertEqual(count_waiting(self.data), 0)
+                self.assertEqual(list_waiting(self.data), [])
+                code, out = self.cli("tags", "show")
+                self.assertEqual(code, 0, out)
+        self.assertEqual(len(list(store.root.glob("*.damaged*"))), 5)
+
+    def test_edit_during_tags_apply_is_refused_in_words(self):
+        self.ai.replies.append(json.dumps(reply(["Drink"], ["Cocktail"])))
+        self.cli("tags", "suggest", self.slug)
+        real = MealieClient.get_recipe
+
+        def edited_right_after(client, slug):
+            out = real(client, slug)
+            MealieClient.get_recipe = real
+            self.fake.recipes[self.slug]["updatedAt"] = "2030-01-01T00:00:00+00:00"
+            return out
+
+        with mock.patch.object(MealieClient, "get_recipe", edited_right_after):
+            code, out = self.cli("tags", "apply", self.slug)
+        self.assertEqual((code, self.fake.count("PATCH")), (3, 0), out)
+        self.assertIn("Refused", out)
+        self.assertEqual(len(TagSuggestionStore(self.data).waiting()), 1)
 
     def test_reject_nothing_and_missing_slug(self):
         self.ai.replies.append(json.dumps(reply([], ["Nope"])))  # only a new name: nothing to add

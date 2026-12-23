@@ -557,6 +557,11 @@ def apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | Non
     except CleanupRefused as exc:
         print(f"Refused: {exc}", file=out)
         return REFUSED
+    except LeftAlone:
+        raise  # main() says what to do about the tag
+    except EditedMeanwhile as exc:
+        print(f"Refused: {exc}. Try again.", file=out)
+        return REFUSED
     except VerifyError as exc:
         stop_writes(config.data_dir, str(exc), utc_now())
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
@@ -942,6 +947,11 @@ def names_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient
     except CleanupRefused as exc:
         print(f"Refused: {exc}", file=out)
         return REFUSED
+    except LeftAlone:
+        raise  # main() says what to do about the tag
+    except EditedMeanwhile as exc:
+        print(f"Refused: {exc}. Try again.", file=out)
+        return REFUSED
     except VerifyError as exc:
         stop_writes(config.data_dir, str(exc), utc_now())
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
@@ -1093,6 +1103,11 @@ def tags_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient 
         return REFUSED
     except TagsRefused as exc:
         print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except LeftAlone:
+        raise  # main() says what to do about the tag
+    except EditedMeanwhile as exc:
+        print(f"Refused: {exc}. Try again.", file=out)
         return REFUSED
     except VerifyError as exc:
         stop_writes(config.data_dir, str(exc), utc_now())

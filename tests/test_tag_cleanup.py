@@ -385,6 +385,23 @@ class Service(Base):
         self.companion(tag_cleanup="auto").cycle()
         self.assertEqual(self.mealie_tags(), ["Coal"])
 
+    def test_a_damaged_keep_list_stops_auto_deleting_until_someone_looked(self):
+        coal = self.tag("Coal")
+        self.queue.keep_tag(coal["id"], "Coal")
+        self.queue.path.write_text(self.queue.path.read_text()[:25])  # half a file
+        comp = self.companion(tag_cleanup="auto")
+        for _ in range(2):
+            comp.cycle()
+            self.clock.advance(3700)
+        self.assertEqual(self.mealie_tags(), ["Coal"])
+        self.assertEqual([d["name"] for d in self.queue.deletes().values()], ["Coal"])  # asked, not done
+        self.assertIn("tag_queue_damaged", comp.problems)
+        [aside] = self.queue.put_aside()
+        aside.unlink()  # someone looked
+        self.clock.advance(3700)
+        comp.cycle()
+        self.assertEqual((self.mealie_tags(), "tag_queue_damaged" in comp.problems), ([], False))
+
     def test_recipes_mode_never_lists_or_deletes(self):
         coal = self.tag("Coal")
         self.queue.want_delete(coal, reason="left from another mode")

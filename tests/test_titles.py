@@ -5,8 +5,10 @@ import io
 import json
 import random
 import re
+import tempfile
 import time
 import unittest
+from pathlib import Path
 
 from companion import commands, titles
 from companion.cleanup_feature import CleanupRefused, Outdated, SuggestionStore, apply_suggestion, suggest
@@ -426,6 +428,22 @@ for _name in [n for n in dir(LoopTest) if n.startswith("test_")]:
     if _name not in TitleTest.__dict__:
         setattr(TitleTest, _name, None)
 del LoopTest
+
+
+class DamagedFiles(unittest.TestCase):
+    def test_a_damaged_title_is_put_aside_and_the_rest_stays(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = titles.TitleStore(Path(tmp))
+            good = {"recipeId": "good-id", "name": "Easy Pie", "newName": "Pie"}
+            store.save(good)
+            for name, text in (("half.json", "{half"), ("list.json", "[]"), ("empty.json", "{}")):
+                (store.root / name).write_text(text)
+            (store.root / "log").mkdir()
+            (store.root / "log" / "x-good-id-rejected.json").write_text("{half")
+            self.assertEqual(store.waiting(), [good])
+            self.assertFalse(store.was_rejected("good-id", "Easy Pie"))
+            self.assertEqual(len(list(store.root.glob("*.damaged"))), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

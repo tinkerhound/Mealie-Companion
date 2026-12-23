@@ -33,6 +33,17 @@ class Waiting(unittest.TestCase):
         self.assertEqual(self.q.drop_name("BRUNCH")["name"], "Brunch")
         self.assertEqual(w.list_waiting(self.data), [])
 
+    def test_damaged_tags_json_is_put_aside_and_kept(self):
+        for n, damaged in enumerate(("{broken", "[]", '{"keepTags": []}', '{"deletes": {"t": {}}}',
+                                     '{"newNames": {"x": {"name": "X", "wantedBy": 3}}}'), 1):
+            with self.subTest(damaged=damaged):
+                self.q.path.parent.mkdir(exist_ok=True)
+                self.q.path.write_text(damaged)
+                self.assertEqual(w.count_waiting(self.data), 0)
+                self.assertEqual(w.list_waiting(self.data), [])
+                self.assertEqual(len(self.q.put_aside()), n)
+        self.assertEqual(sorted(p.read_text() for p in self.q.put_aside())[0], "[]")
+
     def test_bad_kind(self):
         with self.assertRaises(ValueError):
             self.q.want_name("X", kind="food", recipe_id=RID, recipe_name="R")
