@@ -438,6 +438,13 @@ def create_app(site: Site) -> Flask:
                                busy=site.jobs.busy(), ai_on=config.ai_on, may_wait=APPROVE in g.can,
                                find_max=easy_pages.FIND_MAX)
 
+    def backup_wanted(label: str) -> bool:
+        """Was it a button of parts.backup_offer? Then the question is asked again: a backup never starts what comes after it."""
+        if request.form.get("backup") == "now":
+            need(g.person.admin)
+            site.backup_mealie_now(g.config, label)  # (one that is being made already is fine too)
+        return "backup" in request.form
+
     def may_read_event(event: dict) -> bool:
         return may_read(event, g.can, g.person.admin)
 
@@ -543,13 +550,16 @@ def create_app(site: Site) -> Flask:
         if group is None:
             abort(404)
         need(g.person.admin or group not in settings_page.ADMIN_GROUPS)
-        config, typed, errors, problems, status, confirm = g.config, None, {}, [], 200, False
+        config, typed, errors, problems, status, confirm = g.config, None, {}, [], 200, ""
         if request.method == "POST":
             typed, changes = settings_page.read_form(group, request.form, config, g.person.admin)
             if not changes:
                 return redirect(url_for("settings_group", slug=slug), 303)
-            if changes.get("DRY_RUN") == "false" and request.form.get("confirm") != "yes":
-                confirm = True
+            asks = ("dry-run" if changes.get("DRY_RUN") == "false" else
+                    "older" if changes.get("BACKFILL") == "true" and not config.dry_run else "")  # from here on it changes many recipes
+            if asks and (backup_wanted("Before turning the dry run off" if asks == "dry-run" else "Before older recipes")
+                         or request.form.get("confirm") != "yes"):
+                confirm = asks
             elif "PUBLIC_ADDRESS" in changes and not host_allowed(request.host, changes["PUBLIC_ADDRESS"]):
                 errors, status = {"PUBLIC_ADDRESS": "You opened this page with this address, so changing it would "
                                   "lock you out. Open Companion with your server's IP address first."}, 400
@@ -575,7 +585,8 @@ def create_app(site: Site) -> Flask:
             "settings.html", title=settings_page.NAMES.get(group, group), slug=slug, about=settings_page.ABOUT[group],
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
-            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(site.data_dir) if confirm else None,
+            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(site.data_dir) if confirm == "dry-run" else None,
+            offer=site.backup_offer(config, day_and_time) if confirm else None,
             saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status
 
     # --- version and release notes ----------------------------------------------------------------------

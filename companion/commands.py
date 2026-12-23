@@ -221,6 +221,8 @@ def set_cutoff(config: Config, at: str | None, all_recipes: bool, out: TextIO,
     else:
         value = (client or client_for(config)).newest_created_at()
     shown = value or "the start (all recipes)"
+    if value is None and not config.dry_run:
+        print("This can change many recipes. To make a backup of Mealie first: mealie-backup now", file=out)
     state = State.load(config.data_dir)
     if state.usable and service_running(config.data_dir):
         # The service owns state.json while it runs: hand it the request.

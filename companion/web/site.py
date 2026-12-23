@@ -523,6 +523,18 @@ class Site:
         log.info("A backup of Mealie was asked for on the web page%s", self._by())
         return self.backup_jobs.start("mealie", work)
 
+    def backup_offer(self, config: Config, at: Callable[[str], str]) -> dict[str, Any]:
+        """For a question about many recipes at once: is there a backup of Mealie from the last 24 hours? Only an offer:
+        whatever it says, a person may go on without one."""
+        job, card = self.backup_jobs.of("mealie"), self.mealie_backups(config)
+        fresh = mealie_backup.fresh_backup_there(self.data_dir, self._client(config.mealie_url, config.token), self.now())
+        last = card["made"][0]["at"] if fresh and card["made"] else card["last"]
+        problem = card["problem"]
+        if job and not job.running:
+            problem = job.error or problem
+            self.backup_jobs.forget("mealie")
+        return {"fresh": fresh, "running": card["running"], "problem": "" if card["running"] else problem, "last": at(last) if last else ""}
+
     # --- everyone's own messages ------------------------------------------------------------------
 
     def mine(self, user_id: str, *, strict: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:

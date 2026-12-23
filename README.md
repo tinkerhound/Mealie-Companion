@@ -124,6 +124,8 @@ Mealie), at `MEALIE_BACKUP_TIME` (03:30, in the container's time zone). Off by d
   either: delete it in Mealie.
 - A backup made by hand can have a label. Mealie names the files itself, so the label is only in Companion's list.
 - The dry run does not stop backups: a backup changes no recipe.
+- Before many recipes are changed at once, Companion **offers** a backup: in the question when you turn the dry run off, and
+  when you switch on "Include older recipes" while it is off. It says when it last made one. You can go on without.
 - The files are on the same server as Mealie, so copy them somewhere else now and then. Restoring is done in Mealie.
 - **Settings, Backup** shows the last and next one and has "Back up Mealie now". Commands: `mealie-backup now`,
   `mealie-backup list`; `mealie-backup now --label "Before a big change"`.

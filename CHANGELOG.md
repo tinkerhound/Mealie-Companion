@@ -41,6 +41,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   button "Back up Mealie now"; also `mealie-backup now` and `mealie-backup list`. Off by default.
 
 ### Added (safer first use)
+- **A backup of Mealie before a big run:** when you turn the dry run off, or switch on older recipes while it is off, the
+  question says when Companion last made a backup of Mealie and has a button to make one. You can always go on without it, and nothing starts by
+  itself after the backup. Switching on older recipes with the dry run off now asks first.
 - **Dry run page:** each new recipe line by line, what it is and what it would become, and which new foods Mealie would
   get. "Do this one for real" writes only that recipe while the dry run stays on (also `process <slug> --for-real`).
   The question "Turn the dry run off?" says how many recipes come next, which ones, and which new foods.
