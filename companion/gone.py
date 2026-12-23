@@ -18,6 +18,7 @@ from .log import get_logger
 from .mealie import MealieClient
 from .step_names import NameSuggestionStore
 from .tagging import TagSuggestionStore
+from .titles import TitleStore
 from .waiting import TagQueue
 
 log = get_logger("waiting")
@@ -32,7 +33,7 @@ class GoneRecipes:
 
     def __init__(self, data_dir: Path):
         self.steps, self.tags, self.queue = SuggestionStore(data_dir), TagSuggestionStore(data_dir), TagQueue(data_dir)
-        self.names = NameSuggestionStore(data_dir)
+        self.names, self.titles = NameSuggestionStore(data_dir), TitleStore(data_dir)
         self._next: dict[str, datetime] = {}  # id -> when to ask Mealie (again)
         self._missing: dict[str, datetime] = {}  # id -> when Mealie first said it is gone
 
@@ -44,7 +45,8 @@ class GoneRecipes:
     def _names(self) -> dict[str, str]:
         """id -> name of every recipe that something waits for."""
         names = {rid: name for n in self.queue.new_names().values() for rid, name in (n.get("wantedBy") or {}).items()}
-        names.update({s["recipeId"]: s.get("name") or "" for s in self.steps.waiting() + self.names.waiting() + self.tags.waiting()})
+        waiting = self.steps.waiting() + self.names.waiting() + self.titles.waiting() + self.tags.waiting()
+        names.update({s["recipeId"]: s.get("name") or "" for s in waiting})
         return names
 
     def check(self, client: MealieClient, now: datetime) -> list[str]:
@@ -79,7 +81,7 @@ class GoneRecipes:
         return dropped
 
     def _drop(self, recipe_id: str, now: datetime) -> None:
-        for store in (self.steps, self.names, self.tags):
+        for store in (self.steps, self.names, self.titles, self.tags):
             saved = store.get(recipe_id)
             if saved:
                 store.log(saved, OUTCOME, now)

@@ -14,7 +14,7 @@
 </div>
 {% endmacro %}
 {% block content %}
-<p class="soft">Ideas from the AI. Nothing changes in Mealie until you approve it. For tags, first switch off the ones you don't want.</p>
+<p class="soft">Ideas that wait for your OK. Nothing changes in Mealie until you approve it. For tags, first switch off the ones you don't want.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if all and all.running %}
 {{ parts.progress(all, 'Approving all of them', 'of them' if not all.total else 'items') }}
@@ -45,8 +45,8 @@
 {% endfor %}
 {% for w in view.cards %}
 <form class="card wait" method="post" action="{{ here }}">{{ hidden(w) }}
-<div class="row top"><h2 class="grow">{% if w.kind == 'steps' %}Clearer steps for {{ recipe(w) }}{% elif w.kind == 'names' %}Step names for {{ recipe(w) }}{% elif w.kind == 'tags' %}Tags for {{ recipe(w) }}{% elif w.kind == 'new-tag' %}New {{ w.what }}: {{ w.name }}{% else %}Delete the {{ w.what }} {{ w.name }}{% endif %}</h2><span class="soft sm">{{ w.at }}</span></div>
-{% if w.outdated %}<p><span class="pill bad">Outdated</span> The recipe was edited in Mealie after the AI looked at it, so this can't be approved any more.{% if ai_on %} Let the AI look again, or reject it.{% endif %}</p>{% endif %}
+<div class="row top"><h2 class="grow">{% if w.kind == 'steps' %}Clearer steps for {{ recipe(w) }}{% elif w.kind == 'names' %}Step names for {{ recipe(w) }}{% elif w.kind == 'titles' %}New title for {{ recipe(w) }}{% elif w.kind == 'tags' %}Tags for {{ recipe(w) }}{% elif w.kind == 'new-tag' %}New {{ w.what }}: {{ w.name }}{% else %}Delete the {{ w.what }} {{ w.name }}{% endif %}</h2><span class="soft sm">{{ w.at }}</span></div>
+{% if w.outdated %}<p><span class="pill bad">Outdated</span> {% if w.kind == 'titles' %}The recipe has another name by now, so this can't be approved any more. Reject takes it off the list.{% else %}The recipe was edited in Mealie after the AI looked at it, so this can't be approved any more.{% if ai_on %} Let the AI look again, or reject it.{% endif %}{% endif %}</p>{% endif %}
 {% if w.kind == 'steps' %}
 <div class="ba">{{ parts.steps('Now', w.old) }}{{ parts.steps('Suggested', w.new) }}</div>
 {% for text in w.warnings %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
@@ -59,6 +59,9 @@
 </ul>
 <p class="soft sm">The step text stays as it is.</p>
 {% if w.dropped %}<details><summary>Why some were left out</summary><ul class="sm">{% for d in w.dropped %}<li>{{ d }}</li>{% endfor %}</ul></details>{% endif %}
+{% elif w.kind == 'titles' %}
+<p>Now: {{ w.old }}<br>Suggested: <span class="strong">{{ w.new }}</span></p>
+<p class="soft sm">The recipe gets a new web address, so old links to it stop working.</p>
 {% elif w.kind == 'tags' %}
 {{ choices(w, 'Tags to add to ' ~ w.name) }}
 {% if w.time %}<p class="soft sm">The AI thinks this recipe takes {{ w.time }}.</p>{% endif %}

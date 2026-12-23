@@ -271,9 +271,20 @@ class EndToEnd(unittest.TestCase):
     def test_only_writable_fields(self):
         recipe = self.client.get_recipe(self.add("X", ["1 cup flour"]))
         with self.assertRaises(ValueError):
-            apply_change(self.client, self.store, recipe, {"name": "Y"}, feature="parse")
+            apply_change(self.client, self.store, recipe, {"description": "Y"}, feature="parse")
         with self.assertRaises(ValueError):
             apply_change(self.client, self.store, recipe, {}, feature="parse")
+
+    def test_only_a_new_name_may_change_the_address(self):
+        before = {"id": "1", "name": "A Recipe", "slug": "a-recipe"}
+        renamed = {"id": "1", "name": "A", "slug": "a"}
+        self.assertEqual(verify_answer({"name": "A"}, before, renamed), [])
+        self.assertEqual(verify_answer({"name": "A"}, before, {**renamed, "slug": ""}), ["slug is missing"])
+        self.assertIn("name differs", verify_answer({"name": "A"}, before, before))
+        same = {"name": "A Recipe"}
+        self.assertEqual(verify_answer(same, before, {**before, "slug": "b"}), ["slug changed although it was not sent"])
+        self.assertIn("slug changed although it was not sent",
+                      verify_answer({"extras": {}}, before, {**before, "slug": "b", "extras": {}}))
 
     def test_verify_answer_details(self):
         before = {"id": "1", "name": "A", "tags": [], "extras": {}, "recipeIngredient": []}

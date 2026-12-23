@@ -43,6 +43,12 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "off": ("Off", "Steps keep the names they have."),
         "missing": ("Only missing names", "Steps without a name, or with one like Step 1."),
         "all": ("All steps", "Also suggests a new name for steps that have one.")},
+    "TITLE_REMOVE_WHERE": {
+        "ends": ("Start and end", "Only words the name begins or ends with."),
+        "anywhere": ("Anywhere", "Also words in the middle of the name.")},
+    "TITLE_APPLY": {
+        "ask": ("Ask me first", "The new name waits for your OK."),
+        "auto": ("Without asking", "New recipes get the new name by themselves. Undo works.")},
     "TAG_CLEANUP": {
         "off": ("Off", "Tags already in Mealie are left alone."),
         "recipes": ("Tidy recipes only", "Takes junk and double tags off recipes. Never deletes a tag."),
@@ -93,6 +99,10 @@ HELP = {
     "CREATE_FOODS": "Add a food to Mealie when a recipe has one that Mealie does not know. Companion's Mealie user needs "
                     "the right “manage group data”.",
     "CLEANUP_LEVEL": "",
+    "TITLE_REMOVE_WORDS": "With commas, for example: Recipe, Easy, The Best. Empty = names stay. Mealie makes a new web "
+                          "address from a new name, so old links and bookmarks to that recipe stop working.",
+    "TITLE_REMOVE_WHERE": "",
+    "TITLE_APPLY": "Mealie makes a new web address from a new name, so old links and bookmarks to that recipe stop working.",
     "STEP_NAMES": "A short name for a step, like Bake. The step text stays as it is.",
     "MEASURE_STEPS": "350°F (175°C), 9x13-inch (23x33 cm), 1 cup (240 ml). While a suggestion for clearer steps waits for your "
                      "OK, this waits too.",

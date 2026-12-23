@@ -446,6 +446,26 @@ docker exec mealie-companion companion names apply <recipe-slug>     # write the
 docker exec mealie-companion companion names reject <recipe-slug>    # drop them
 ```
 
+### Title clean-up (beta, no AI needed)
+Imported recipes often carry filler words: "Rhubarb Blueberry Basil Mocktail Recipe". List the words in
+`TITLE_REMOVE_WORDS`, with commas (for example `Recipe, Easy, The Best, Homemade`), and Companion takes them out of the
+names of new recipes. Plain rules, no AI. Empty (the default) = off.
+
+**Mealie makes a new web address from a new name, so old links and bookmarks to that recipe stop working.**
+
+- Whole words only; capitals don't matter. "Easy-Peel Eggs" and "Best-Ever Brownies" stay.
+- `TITLE_REMOVE_WHERE`: `ends` (default) = only at the start or the end of the name; `anywhere` = also in the middle.
+- "Recipe" at the start only goes in "Recipe: ...", "Recipe - ..." or "Recipe for ...", so "Recipe Box Cookies" stays.
+- A name is left as it is when too little would remain, or another recipe already has the new name.
+- `TITLE_APPLY`: `ask` (default) = the new name waits on the Waiting page; `auto` = new recipes get it without asking
+  (never in a dry run). Undo puts the old name back, and with it the old address.
+
+```bash
+docker exec mealie-companion companion titles check                  # what would change, older recipes too
+docker exec mealie-companion companion titles apply <recipe-slug>    # change one (undo works)
+docker exec mealie-companion companion titles reject <recipe-slug>   # keep its name
+```
+
 ### AI tags and categories (beta, AI on)
 With `AI_TAGS=true`, the AI gives each new recipe a category (the course: Main, Dessert,
 Drink ...) and a few tags (holiday, season, cuisine, diet, effort, main ingredient,
@@ -624,6 +644,7 @@ does not look at those.
 **On the web page**, open **Waiting** (the number in the menu is how many things need your OK):
 - **Step suggestions:** the steps now and the suggested ones, side by side, and what the AI added.
 - **Step names:** for each step the old name, the suggested one and the start of the step.
+- **Titles:** the name now and the suggested one.
 - **Tag suggestions:** switch off the tags you don't want, then **Approve** adds the rest.
 - **New names:** choose which recipes get the new tag or category. With none, it only goes on your list.
 - **Unused tags:** delete them from Mealie, or keep them.

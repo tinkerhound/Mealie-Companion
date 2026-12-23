@@ -15,7 +15,7 @@ from companion.tag_cleanup import look_for_unused
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
 from companion.waiting import TagQueue, count_waiting, list_waiting
 from companion.web import waiting_page
-from companion import step_names
+from companion import step_names, titles
 from tests.fake_ai import FakeAI
 from tests.test_tagging import reply
 from tests.test_web import NOW, WebTest, load_saved
@@ -61,6 +61,31 @@ class WaitingTests(WebTest):
         self.ai.replies = [json.dumps({"names": [{"step": 1, "name": "Mix"}, {"step": 2, "name": "Simmer"}]})]
         step_names.suggest(AiClient.from_config(self.config), step_names.NameSuggestionStore(self.data), r)
         return r
+
+    def titles_wait(self, name="Cake Recipe", new="Cake"):
+        r = self.recipe(name)
+        titles.TitleStore(self.data).save(titles.suggestion(r, new, NOW))
+        return r
+
+    def test_title_card_approve_reject_and_outdated(self):
+        b = self.start(ai=False, DRY_RUN="false")
+        r = self.titles_wait()
+        page = b.get("/waiting").text
+        for words in ("New title for", "Now: Cake Recipe", "Suggested:", "old links to it stop working", "kind=titles"):
+            self.assertIn(words, page)
+        self.assertNotIn("Suggest again", page)
+        self.assertEqual(count_waiting(self.data), 1)
+        self.assertIn("is now called Cake", self.click(b, "approve", "Cake Recipe"))
+        self.assertEqual(self.live(r)["slug"], "cake")
+        history = b.get("/history?kind=titles").text
+        for words in ("Title cleaned up", "Was: Cake Recipe", "Now: Cake", "/r/cake"):
+            self.assertIn(words, history)
+        self.titles_wait("Pie Recipe", "Pie")
+        self.assertIn("keeps its name", self.click(b, "reject", "Pie Recipe"))
+        other = self.titles_wait("Tart Recipe", "Tart")
+        self.fake.recipes[other["slug"]]["name"] = "Lemon Tart Recipe"
+        self.assertIn("has another name by now", self.click(b, "approve", "Tart Recipe"))
+        self.assertEqual(count_waiting(self.data), 1)
 
     def test_step_names_card_approve_reject_and_again(self):
         b = self.start(DRY_RUN="false")

@@ -4,6 +4,11 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ## Unreleased (dev branch)
 ### Added
+- **Title clean-up:** words you list in `TITLE_REMOVE_WORDS` (such as "Recipe" or "Easy") come off the names of new
+  recipes, by plain rules and without AI. A new name waits for your OK on the Waiting page (`TITLE_APPLY=auto` changes it
+  by itself; undo works), and `titles check` / `titles apply <slug>` also work for older recipes. Mealie makes a new web
+  address from a new name, so old links to that recipe stop working. Off until you list words. The status for access
+  keys has `waiting_titles`.
 - **Step names:** the AI can suggest a short name for each step ("Bake"), which Mealie shows instead of "Step: 8", and
   section titles ("Dough") for longer recipes. You approve them on the Waiting page or with `names apply`; undo works and
   the step text never changes. `STEP_NAMES` is `off` unless you switch it on; `STEP_SECTIONS` adds the titles. The

@@ -28,6 +28,8 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from companion.writer import slugify
+
 TOKEN = "fake-good-token"
 SUMMARY_FIELDS = ("id", "userId", "householdId", "groupId", "name", "slug", "image", "recipeServings",
                   "recipeYieldQuantity", "recipeYield", "description", "recipeCategory", "tags", "tools",
@@ -350,6 +352,14 @@ class FakeMealie:
         locked = recipe["settings"].get("locked")
         if not self.user["admin"] and recipe["userId"] != self.user["id"] and locked:
             return 403, {"detail": "You do not have permission to edit this recipe."}
+        if "name" in body and body["name"] != recipe["name"]:  # like Mealie: a new name is a new address
+            old = recipe["slug"]
+            new = slugify(body["name"]) or old
+            if any(slug == new and r is not recipe for slug, r in self.recipes.items()):
+                return 400, {"detail": "Recipe already exists"}
+            del self.recipes[old]
+            self.recipes[new] = recipe
+            recipe["slug"] = new
         for key, value in body.items():
             if key in ("id", "groupId", "createdAt", "updatedAt", "update_at"):
                 continue

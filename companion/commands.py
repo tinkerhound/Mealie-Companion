@@ -968,6 +968,85 @@ def names_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
     return OK
 
 
+def titles_check_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient | None = None) -> int:
+    """Show which names the rules would change. Changes and saves nothing."""
+    from .titles import TAKEN, clean_title
+    from .writer import is_left_alone, name_taken
+    if not config.title_phrases:
+        print("Nothing to check: TITLE_REMOVE_WORDS is empty.", file=out)
+        return REFUSED
+    client = client or client_for(config)
+    found = 0
+    for r in [client.get_recipe(slug)] if slug else client.iter_recipes():
+        name = r.get("name") or ""
+        new = clean_title(name, config.title_phrases, config.title_remove_where)
+        if new == name:
+            if slug:
+                print(f"{name!r} stays as it is.", file=out)
+            continue
+        found += 1
+        note = "  (left alone: it has your leave alone tag)" if slug and is_left_alone(r, config.leave_alone_tag) else ""
+        if not note and name_taken(client, r, new):
+            note = f"  ({TAKEN.lower()})"
+        print(f"  {r['slug']}: {name} -> {new}{note}", file=out)
+    if not slug:
+        print(f"{found} name{'s' if found != 1 else ''} would change. Change one with: titles apply <slug>", file=out)
+    return OK
+
+
+def titles_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    """Also for older recipes, which the service does not look at."""
+    from . import titles
+    from .cleanup_feature import CleanupRefused
+    client = client or client_for(config)
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not config.dry_run:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    store = titles.TitleStore(config.data_dir)
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            recipe = client.get_recipe(slug)
+            name = recipe.get("name") or ""
+            saved = store.get(recipe["id"])
+            if not saved or saved.get("name") != name:
+                new = titles.clean_title(name, config.title_phrases, config.title_remove_where)
+                if new == name:
+                    print(f"Nothing to change: the words in TITLE_REMOVE_WORDS take nothing out of {name!r}.", file=out)
+                    return REFUSED
+                saved = titles.suggestion(recipe, new, utc_now())
+            result = titles.apply(client, SnapshotStore(config.data_dir), store, recipe, saved, dry_run=config.dry_run)
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
+        return ERROR
+    if config.dry_run:
+        print(f"DRY_RUN is on: nothing is changed in Mealie. {name!r} would be called {saved['newName']!r}.", file=out)
+        return OK
+    print(f"Applied: {name} is now called {saved['newName']}. Undo with: undo {result.recipe['slug']}", file=out)
+    return OK
+
+
+def titles_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    from . import titles
+    from .cleanup_feature import CleanupRefused
+    recipe = (client or client_for(config)).get_recipe(slug)
+    try:
+        titles.reject(titles.TitleStore(config.data_dir), recipe)
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    print(f"Rejected: the new title for {recipe['name']!r} is removed; the service will not ask again until the name "
+          "changes. Nothing was changed in Mealie.", file=out)
+    return OK
+
+
 def tags_show_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient | None = None) -> int:
     from .tagging import Picks, TagSuggestionStore, describe
     store = TagSuggestionStore(config.data_dir)

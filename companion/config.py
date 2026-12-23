@@ -104,6 +104,14 @@ class Config:
     cleanup_auto: bool = default("CLEANUP_AUTO")
     step_names: str = default("STEP_NAMES")
     step_sections: bool = default("STEP_SECTIONS")
+    title_remove_words: str = default("TITLE_REMOVE_WORDS")
+    title_remove_where: str = default("TITLE_REMOVE_WHERE")
+    title_apply: str = default("TITLE_APPLY")
+
+    @property
+    def title_phrases(self) -> list[str]:
+        """The words to take out of recipe names; empty = title clean-up is off."""
+        return [p for p in self.title_remove_words.split(", ") if p]
 
     @property
     def own_tags(self) -> tuple[str, str, str]:
@@ -162,6 +170,9 @@ class Config:
             "CLEANUP_AUTO": str(self.cleanup_auto).lower(),
             "STEP_NAMES": self.step_names,
             "STEP_SECTIONS": str(self.step_sections).lower(),
+            "TITLE_REMOVE_WORDS": self.title_remove_words or "(off)",
+            "TITLE_REMOVE_WHERE": self.title_remove_where,
+            "TITLE_APPLY": self.title_apply,
             "AI_TAG": self.ai_tag or "(off)",
             "AI_UNAVAILABLE": self.ai_unavailable,
             "AI_WAIT_HOURS": str(self.ai_wait_hours),

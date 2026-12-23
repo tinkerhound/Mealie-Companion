@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from .. import step_names
+from .. import step_names, titles
 from ..ai import AiClient
 from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
                                apply_suggestion as apply_steps, reject_suggestion as reject_steps, suggest)
@@ -29,8 +29,9 @@ from ..tagging import (NothingToAdd, Picks, TagsOutdated, TagsRefused, TagSugges
                        apply_suggestion as apply_tags, make_picks, queue_new_names, reject_suggestion as reject_tags,
                        remember_auto_names, save_suggestion)
 from ..tagsettings import TagSettingsError, load
+from ..titles import TitleStore
 from ..step_names import NameSuggestionStore
-from ..waiting import DELETE_TAG, NAMES, NEW_TAG, STEPS, TAGS, Item, TagQueue, kinds_for, list_waiting
+from ..waiting import DELETE_TAG, NAMES, NEW_TAG, STEPS, TAGS, TITLES, Item, TagQueue, kinds_for, list_waiting
 from ..writer import EditedMeanwhile, LeftAlone, VerifyError, refuse_left_alone
 
 SHOWN = 20  # how many at first, and how many more each time
@@ -38,6 +39,7 @@ LOCK_WAIT = 15  # seconds; a page should not hang while Companion writes a recip
 # kind: (the filter, one, several)
 KINDS = {STEPS: ("Steps", "step suggestion", "step suggestions"),
          NAMES: ("Step names", "set of step names", "sets of step names"), TAGS: ("Tags", "tag suggestion", "tag suggestions"),
+         TITLES: ("Titles", "new title", "new titles"),
          NEW_TAG: ("New names", "new name", "new names"), DELETE_TAG: ("Unused tags", "unused tag", "unused tags")}
 
 
@@ -67,6 +69,8 @@ def saved_item(data_dir: Path, item_id: str) -> dict | None:
             return NameSuggestionStore(data_dir).get(key)
         if kind == TAGS:
             return TagSuggestionStore(data_dir).get(key)
+        if kind == TITLES:
+            return TitleStore(data_dir).get(key)
     except ValueError:  # not a recipe id
         return None
     if kind == NEW_TAG:
@@ -121,7 +125,7 @@ def _all_text(kind: str, n: int) -> str:
 
 def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]:
     card: dict[str, Any] = {"id": item.id, "kind": item.kind, "name": saved.get("name") or saved.get("slug") or "?",
-                            "link": link(saved.get("slug") or "") if item.kind in (STEPS, NAMES, TAGS) else "",
+                            "link": link(saved.get("slug") or "") if item.kind in (STEPS, NAMES, TITLES, TAGS) else "",
                             "model": saved.get("model") or ""}
     if item.kind == STEPS:
         froms = [x.get("from") or [] for x in (saved.get("reply") or {}).get("steps") or []]
@@ -132,6 +136,8 @@ def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]
                     words=saved.get("newWords") or [])
     elif item.kind == NAMES:
         card.update(rows=step_names.rows(saved), dropped=saved.get("dropped") or [])
+    elif item.kind == TITLES:
+        card.update(old=saved.get("name") or "", new=saved.get("newName") or "")
     elif item.kind == TAGS:
         picks = Picks.from_data(saved)
         card.update(choices=[{"value": n, "name": n, "category": True} for n in picks.categories]
@@ -201,7 +207,7 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
     with _changing(config):
         saved = _look_up(data_dir, item_id, seen)
         name = saved.get("name") or saved.get("slug")
-        if kind in (STEPS, NAMES, TAGS):
+        if kind in (STEPS, NAMES, TITLES, TAGS):
             recipe = client.get_recipe(saved["recipeId"])
             refuse_left_alone(client, recipe)  # first: putting the tag on also looks like "edited since"
         if kind == STEPS:
@@ -213,6 +219,12 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
             step_names.apply(client, SnapshotStore(data_dir), NameSuggestionStore(data_dir), recipe, dry_run=dry,
                              ai_tag=config.ai_tag)
             return _said(dry, f"{name} has the new step names.", f"{name} would get the new step names.")
+        if kind == TITLES:
+            if (recipe.get("name") or "") != saved["name"]:
+                raise CantDo("Nothing was changed: the recipe has another name by now.", outdated=True)
+            titles.apply(client, SnapshotStore(data_dir), TitleStore(data_dir), recipe, saved, dry_run=dry)
+            return _said(dry, f"{name} is now called {saved['newName']}.",
+                         f"{name} would be called {saved['newName']}.")
         if kind == TAGS:
             if chosen is not None and not chosen:
                 raise CantDo("Nothing was changed: every tag was switched off. Switch on at least one, or press Reject.")
@@ -278,6 +290,9 @@ def reject(config: Config, item_id: str, seen: str) -> dict:
         elif kind == NAMES:
             step_names.reject(NameSuggestionStore(data_dir), {"id": key, "name": name})
             text = f"Rejected. {name} keeps its step names, and the AI is not asked again until the steps change."
+        elif kind == TITLES:
+            titles.reject(TitleStore(data_dir), {"id": key, "name": name})
+            text = f"Rejected. {name} keeps its name, and Companion does not ask again until the name changes."
         elif kind == TAGS:
             reject_tags(TagSuggestionStore(data_dir), {"id": key, "name": name})
             text = f"Rejected. {name} keeps its tags, and the AI is not asked again for this recipe."

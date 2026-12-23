@@ -14,23 +14,25 @@
 from __future__ import annotations
 
 import copy
+import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 from . import __version__, actor
-from .httpclient import FORBIDDEN, HttpError
+from .httpclient import FORBIDDEN, NOT_FOUND, HttpError
 from .log import get_logger
 from .mealie import MealieClient
-from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, read_json, utc_now, trimmed
+from .store import FAILED, PENDING, UNDONE, WRITTEN, Renames, SnapshotStore, read_json, utc_now, trimmed
 
 log = get_logger("writer")
 
 MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup", "tags": "mealieCompanionTags",
            "tidy": "mealieCompanionTidy", "measure": "mealieCompanionMeasure",
-           "names": "mealieCompanionNames"}
-WRITABLE = ("recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes")
+           "names": "mealieCompanionNames", "titles": "mealieCompanionTitle"}
+WRITABLE = ("name", "recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes")
 
 # Fields that a PATCH of other fields must leave exactly as they were.
 STABLE_FIELDS = ("id", "slug", "name", "description", "recipeServings", "recipeYield", "recipeYieldQuantity",
@@ -184,8 +186,13 @@ def verify_answer(sent: dict, before: dict, after: dict) -> list[str]:
             problems += _compare_notes(value, got or [])
         elif got != value:
             problems.append(f"{key} differs")
+    renamed = "name" in sent and sent["name"] != before.get("name")
     for key in STABLE_FIELDS:
         if key in sent:
+            continue
+        if key == "slug" and renamed:  # Mealie makes the address from the name
+            if not (isinstance(after.get(key), str) and after[key]):
+                problems.append("slug is missing")
             continue
         if key == "recipeInstructions":
             # Mealie gives every step a new id on each save; only the content must stay.
@@ -199,6 +206,35 @@ def verify_answer(sent: dict, before: dict, after: dict) -> list[str]:
     if after.get("id") != before.get("id"):
         problems.append("answer is a different recipe")
     return problems
+
+
+# --- names and addresses -------------------------------------------------------------
+
+_LETTERS = str.maketrans({"ß": "ss", "æ": "ae", "Æ": "ae", "œ": "oe", "Œ": "oe", "ø": "o", "Ø": "o", "đ": "d",
+                          "Đ": "d", "ł": "l", "Ł": "l", "þ": "th", "Þ": "th"})
+
+
+def slugify(name: str) -> str:
+    """The address Mealie makes from a name, near enough to look it up. "" when it can't be told (other scripts)."""
+    text = re.sub(r"'+", "-", name or "").translate(_LETTERS)
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    if any(c.isalpha() and not c.isascii() for c in text):
+        return ""
+    text = re.sub(r"(?<=\d),(?=\d)", "", text.replace("’", "").lower())
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+
+
+def name_taken(client: MealieClient, recipe: dict, name: str) -> bool:
+    """Another recipe already has the address this name would get, so Mealie would refuse the save."""
+    slug = slugify(name)
+    if not slug:
+        return False
+    try:
+        return client.get_recipe(slug)["id"] != recipe["id"]
+    except HttpError as exc:
+        if exc.kind == NOT_FOUND:
+            return False
+        raise
 
 
 # --- the write path ------------------------------------------------------------------
@@ -271,6 +307,9 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         raise
 
     store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"])
+    if "name" in body:
+        from .titles import follow_rename  # here: titles imports this module
+        follow_rename(store.root.parent, fresh, after)
     problems = verify_answer(body, fresh, after)
     if problems:
         store.update(path, verifyProblems=problems)
@@ -318,7 +357,7 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     and categories Companion itself deleted from Mealie; those the recipe had are made again.
     ``only``: the snapshot file name of the change someone looked at; nothing else is undone.
     """
-    recipe = client.get_recipe(slug_or_id)
+    recipe = _recipe_for_undo(client, store, slug_or_id)
     found = _latest_undoable(store, recipe)
     if only and (found is None or found[0].name != only):
         raise NotTheLatest(f"That is not the latest change by Companion to {recipe['name']!r}")
@@ -331,6 +370,7 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
                           "use --force to undo anyway (later edits to these fields are lost)")
 
     changes = copy.deepcopy(snap["old"])
+    _refuse_taken_name(client, recipe, changes)
     gone = _deleted_by_us(client, changes, deleted or {})
     missing = _missing_ids(client, changes, ignore=set(gone))
     if missing:
@@ -354,6 +394,24 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     return result
 
 
+def _recipe_for_undo(client: MealieClient, store: SnapshotStore, slug_or_id: str) -> dict:
+    """Also by an address the recipe had before Companion changed its name."""
+    try:
+        return client.get_recipe(slug_or_id)
+    except HttpError as exc:
+        ids = Renames(store.root.parent).ids_for(slug_or_id) if exc.kind == NOT_FOUND else []
+        if not ids:
+            raise
+        return client.get_recipe(ids[-1])
+
+
+def _refuse_taken_name(client: MealieClient, recipe: dict, changes: dict) -> None:
+    name = changes.get("name")
+    if name and name != recipe.get("name") and name_taken(client, recipe, name):
+        raise UndoRefused(f"Cannot put the old name back on {recipe['name']!r}: there is already a recipe with "
+                          "that name")
+
+
 def undo_to_take_back(history: list[tuple[Path, dict]]) -> tuple[Path, dict] | None:
     """The undo that can be taken back: only the very last thing Companion did to the recipe."""
     for path, snap in reversed(history):
@@ -368,7 +426,7 @@ def undo_to_take_back(history: list[tuple[Path, dict]]) -> tuple[Path, dict] | N
 def take_back_undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, only: str | None = None,
                    now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Put back what the last undo changed, edits that a forced undo overwrote included."""
-    recipe = client.get_recipe(slug_or_id)
+    recipe = _recipe_for_undo(client, store, slug_or_id)
     found = undo_to_take_back(store.history(recipe["id"]))
     if only and (found is None or found[0].name != only):
         raise NotTheLatest(f"That undo is not the last thing Companion did to {recipe['name']!r}")
@@ -378,6 +436,7 @@ def take_back_undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, 
     if recipe["updatedAt"] != snap.get("updatedAtAfter"):
         raise UndoRefused(f"{recipe['name']!r} was edited after the undo, and taking it back would lose that edit")
     changes = copy.deepcopy(snap["old"])
+    _refuse_taken_name(client, recipe, changes)
     missing = _missing_ids(client, changes)
     if missing:
         raise UndoRefused(f"Cannot take back the undo of {recipe['name']!r}: it would refer to {', '.join(missing)} "

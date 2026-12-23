@@ -75,6 +75,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("names", help="AI step names: suggest <slug>, show [slug], apply <slug>, reject <slug>")
     sp.add_argument("action", choices=["suggest", "show", "apply", "reject"])
     sp.add_argument("slug", nargs="?")
+    sp = sub.add_parser("titles", help="take listed words out of recipe names: check [slug], apply <slug>, reject <slug>")
+    sp.add_argument("action", choices=["check", "apply", "reject"])
+    sp.add_argument("slug", nargs="?")
     sub.add_parser("waiting", help="everything that waits for your OK, with the commands to say yes or no")
     sp = sub.add_parser("history", help="what Companion changed, newest first (all recipes, or one)")
     sp.add_argument("slug", nargs="?")
@@ -392,6 +395,12 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             names_cmd = {"suggest": c.names_suggest_cmd, "show": c.names_show_cmd, "apply": c.names_apply_cmd,
                    "reject": c.names_reject_cmd}[args.action]
             return names_cmd(config, args.slug, out)
+        if command == "titles":
+            if args.action != "check" and not args.slug:
+                print(f"titles {args.action} needs a recipe slug, like: titles {args.action} my-recipe", file=sys.stderr)
+                return 2
+            titles_cmd = {"check": c.titles_check_cmd, "apply": c.titles_apply_cmd, "reject": c.titles_reject_cmd}
+            return titles_cmd[args.action](config, args.slug, out)
         if command == "tags" and args.action == "sort":
             return c.tags_sort_cmd(config, args.again, out)
         target = " ".join(args.slug).strip() if command == "tags" else ""

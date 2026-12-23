@@ -118,6 +118,34 @@ def trimmed(snap: dict) -> bool:
     return bool(snap.get(TRIMMED))
 
 
+class Renames:
+    """The addresses recipes had before Companion changed their names: ``<data>/renames.json``."""
+
+    def __init__(self, data_dir: Path):
+        self.path = Path(data_dir) / "renames.json"
+
+    def all(self) -> dict:
+        try:
+            return read_json(self.path) if self.path.exists() else {}
+        except (OSError, ValueError):
+            return {}
+
+    def add(self, recipe_id: str, old_slug: str, new_slug: str) -> None:
+        with file_lock(self.path):
+            data = self.all()
+            old = data.get(recipe_id, {}).get("old", [])
+            data[recipe_id] = {"slug": new_slug, "old": [s for s in [*old, old_slug] if s and s != new_slug]}
+            write_json(self.path, data)
+
+    def current(self) -> dict[str, str]:
+        """id -> the address now, for recipes that were renamed."""
+        return {rid: x.get("slug") or "" for rid, x in self.all().items()}
+
+    def ids_for(self, slug: str) -> list[str]:
+        """The recipes that had this address before."""
+        return [rid for rid, x in self.all().items() if slug in x.get("old", [])]
+
+
 class SnapshotStore:
     def __init__(self, data_dir: Path):
         self.root = Path(data_dir) / "snapshots"
