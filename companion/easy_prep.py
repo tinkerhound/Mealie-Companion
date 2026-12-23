@@ -72,6 +72,26 @@ def as_instruction(action: str) -> str:
     return _PAST.sub(verb, action)
 
 
+_ABOUT = re.compile(r"(?<!\w)(about |approximately |approx\.? |roughly |around |~ ?)"
+                    r"(\d[\d./]*(?: \d+/\d+)?(?: ?(?:-|–|to) ?\d[\d./]*(?: \d+/\d+)?)? ?[a-z]+)\b", re.I)
+
+
+def keep_about(text: str, actions: list[str]) -> list[str]:
+    """Put back an "about" that the AI left out: "about 8 minutes" in the step, "for 8 minutes" in the action.
+
+    Only for exactly the same amount, and only if the step never says that amount without it."""
+    for said, amount in dict.fromkeys(m.groups() for m in _ABOUT.finditer(text)):
+        same = r"(?<![\w./-])" + re.escape(amount) + r"\b"
+        if len(re.findall(same, text, re.I)) != len(re.findall(re.escape(said) + re.escape(amount) + r"\b", text, re.I)):
+            continue
+        bare = re.compile(r"((?:\b(?:for|until|with|in|to|add|cook|bake|simmer|boil|fry|roast|stir|rest|chill) |, ))("
+                          + same + ")", re.I)
+        if any(re.search(r"\d ?(?:-|–|to|or) ?" + re.escape(amount), a, re.I) for a in actions):
+            continue  # part of a range there
+        actions = [bare.sub(lambda m: m.group(1) + said.lower() + m.group(2), a) for a in actions]
+    return actions
+
+
 def _does(action: str, verb: str, food: str) -> bool:
     """The action does this already."""
     words = re.findall(r"[a-z]+", action.lower())

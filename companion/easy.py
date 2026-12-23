@@ -715,7 +715,7 @@ def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]], style: str)
             wrong = {}
             for n in ask_for:
                 text = steps[n - 1].get("text") or ""
-                actions = tidy_actions(text, got.get(n) or [], lang)
+                actions = easy_prep.keep_about(text, tidy_actions(text, got.get(n) or [], lang))
                 problems = step_problems(text, ingredients, actions)
                 if problems:
                     wrong[n] = "; ".join(problems[:4])
@@ -734,7 +734,7 @@ def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]], style: str)
             got = {row["number"]: row["actions"] for row in reply.data["steps"]} if long else {}
             for n in long:
                 text = steps[n - 1].get("text") or ""
-                actions = tidy_actions(text, got.get(n) or [], lang)
+                actions = easy_prep.keep_about(text, tidy_actions(text, got.get(n) or [], lang))
                 if not step_problems(text, ingredients, actions) and _long(actions) < _long(per_step[n]):
                     per_step[n] = actions
         if wrong:

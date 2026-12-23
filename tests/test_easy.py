@@ -370,6 +370,28 @@ GOOD_EASY = {1: ["Mix butter and sugar good until creamy."],
              3: ["Preheat nothing.", "Grease the pan first."]}
 
 
+class KeepAboutTests(unittest.TestCase):
+    def test_it_comes_back(self):
+        for text, action, want in (
+                ("Simmer for about 8 minutes.", "Simmer for 8 minutes.", "Simmer for about 8 minutes."),
+                ("Cook until soft, about 8 minutes.", "Cook until soft, 8 minutes.", "Cook until soft, about 8 minutes."),
+                ("Bake for approximately 1 1/2 hours.", "Bake for 1 1/2 hours.", "Bake for approximately 1 1/2 hours."),
+                ("Fry for around 5-7 minutes.", "Fry for 5-7 minutes.", "Fry for around 5-7 minutes."),
+                ("Add about 2 cups water.", "Add 2 cups water.", "Add about 2 cups water.")):
+            self.assertEqual(easy.easy_prep.keep_about(text, [action]), [want])
+
+    def test_it_is_not_put_where_it_does_not_belong(self):
+        for text, action in (
+                ("Simmer for about 8 minutes.", "Simmer for about 8 minutes."),
+                ("Simmer for about 8 minutes.", "Simmer for 18 minutes."),
+                ("Simmer for about 8 minutes.", "Simmer for 5 to 8 minutes."),
+                ("Simmer for about 8 minutes.", "Simmer for 80 minutes."),
+                ("Fry for 8 minutes. Rest for about 8 minutes.", "Fry for 8 minutes."),
+                ("Fry for exactly 8 minutes.", "Fry for 8 minutes."),
+                ("Bake about 1 1/2 hours.", "Rest for 1/2 hours.")):
+            self.assertEqual(easy.easy_prep.keep_about(text, [action]), [action])
+
+
 class EasyTest(test_loop_ai.AiStageTest):
     def setUp(self):
         super().setUp()
