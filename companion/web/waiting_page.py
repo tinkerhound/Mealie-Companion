@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from .. import step_names
+from .. import easy, step_names
 from ..ai import AiClient
 from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
                                apply_suggestion as apply_steps, reject_suggestion as reject_steps, suggest)
@@ -30,14 +30,15 @@ from ..tagging import (NothingToAdd, Picks, TagsOutdated, TagsRefused, TagSugges
                        remember_auto_names, save_suggestion)
 from ..tagsettings import TagSettingsError, load
 from ..step_names import NameSuggestionStore
-from ..waiting import DELETE_TAG, NAMES, NEW_TAG, STEPS, TAGS, Item, TagQueue, kinds_for, list_waiting
+from ..waiting import DELETE_TAG, EASY, NAMES, NEW_TAG, STEPS, TAGS, Item, TagQueue, kinds_for, list_waiting
 from ..writer import EditedMeanwhile, LeftAlone, VerifyError, refuse_left_alone
 
 SHOWN = 20  # how many at first, and how many more each time
 LOCK_WAIT = 15  # seconds; a page should not hang while Companion writes a recipe
 # kind: (the filter, one, several)
 KINDS = {STEPS: ("Steps", "step suggestion", "step suggestions"),
-         NAMES: ("Step names", "set of step names", "sets of step names"), TAGS: ("Tags", "tag suggestion", "tag suggestions"),
+         NAMES: ("Step names", "set of step names", "sets of step names"),
+         EASY: ("Easy to follow", "Easy to follow version", "Easy to follow versions"), TAGS: ("Tags", "tag suggestion", "tag suggestions"),
          NEW_TAG: ("New names", "new name", "new names"), DELETE_TAG: ("Unused tags", "unused tag", "unused tags")}
 
 
@@ -65,6 +66,8 @@ def saved_item(data_dir: Path, item_id: str) -> dict | None:
             return SuggestionStore(data_dir).get(key)
         if kind == NAMES:
             return NameSuggestionStore(data_dir).get(key)
+        if kind == EASY:
+            return easy.EasyStore(data_dir).get(key)
         if kind == TAGS:
             return TagSuggestionStore(data_dir).get(key)
     except ValueError:  # not a recipe id
@@ -112,7 +115,8 @@ def _edited_since(item: Item, saved: dict, versions: dict[str, str]) -> bool:
 
 def all_at_once(config: Config) -> tuple[str, ...]:
     """The kinds with a button for all of them (APPROVE_ALL)."""
-    return {"off": (), "unused-tags": (DELETE_TAG,)}.get(config.approve_all, tuple(KINDS))
+    every = tuple(k for k in KINDS if k != EASY)  # an easy version is read one by one
+    return {"off": (), "unused-tags": (DELETE_TAG,)}.get(config.approve_all, every)
 
 
 def _all_text(kind: str, n: int) -> str:
@@ -121,7 +125,7 @@ def _all_text(kind: str, n: int) -> str:
 
 def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]:
     card: dict[str, Any] = {"id": item.id, "kind": item.kind, "name": saved.get("name") or saved.get("slug") or "?",
-                            "link": link(saved.get("slug") or "") if item.kind in (STEPS, NAMES, TAGS) else "",
+                            "link": link(saved.get("slug") or "") if item.kind in (STEPS, NAMES, EASY, TAGS) else "",
                             "model": saved.get("model") or ""}
     if item.kind == STEPS:
         froms = [x.get("from") or [] for x in (saved.get("reply") or {}).get("steps") or []]
@@ -132,6 +136,8 @@ def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]
                     words=saved.get("newWords") or [])
     elif item.kind == NAMES:
         card.update(rows=step_names.rows(saved), dropped=saved.get("dropped") or [])
+    elif item.kind == EASY:
+        card.update(easy.card(saved))
     elif item.kind == TAGS:
         picks = Picks.from_data(saved)
         card.update(choices=[{"value": n, "name": n, "category": True} for n in picks.categories]
@@ -201,7 +207,7 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
     with _changing(config):
         saved = _look_up(data_dir, item_id, seen)
         name = saved.get("name") or saved.get("slug")
-        if kind in (STEPS, NAMES, TAGS):
+        if kind in (STEPS, NAMES, EASY, TAGS):
             recipe = client.get_recipe(saved["recipeId"])
             refuse_left_alone(client, recipe)  # first: putting the tag on also looks like "edited since"
         if kind == STEPS:
@@ -213,6 +219,8 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
             step_names.apply(client, SnapshotStore(data_dir), NameSuggestionStore(data_dir), recipe, dry_run=dry,
                              ai_tag=config.ai_tag)
             return _said(dry, f"{name} has the new step names.", f"{name} would get the new step names.")
+        if kind == EASY:
+            return _approve_easy(config, client, recipe, "replace" in (chosen or []))
         if kind == TAGS:
             if chosen is not None and not chosen:
                 raise CantDo("Nothing was changed: every tag was switched off. Switch on at least one, or press Reject.")
@@ -226,6 +234,20 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
         if kind == NEW_TAG:
             return _approve_name(config, client, saved, chosen)
         return _delete(config, client, [item_id.partition(":")[2]])
+
+
+def _approve_easy(config: Config, client: MealieClient, recipe: dict, replace: bool) -> dict:
+    try:
+        done = easy.apply(client, SnapshotStore(config.data_dir), easy.EasyStore(config.data_dir), recipe,
+                          dry_run=config.dry_run, replace=replace, suffix=config.easy_name, tag=config.easy_tag,
+                          cookbook=config.easy_cookbook, ai_tag=config.ai_tag)
+    except easy.CopyUnfinished as exc:
+        raise CantDo(str(exc)) from None
+    would = (f"The steps of {done.name} would be replaced, with {done.steps} steps." if done.replaced else
+             f"A copy called {done.name} would be made, with {done.steps} steps.")
+    said = (f"{done.name} has the new steps." if done.replaced else
+            f"{done.name} is in Mealie now.") + " The original is unchanged."
+    return _said(config.dry_run, said, would, done.notes)
 
 
 def _said(dry: bool, done: str, would: str, lines: list[str] | None = None, bad: bool = False) -> dict:
@@ -278,6 +300,9 @@ def reject(config: Config, item_id: str, seen: str) -> dict:
         elif kind == NAMES:
             step_names.reject(NameSuggestionStore(data_dir), {"id": key, "name": name})
             text = f"Rejected. {name} keeps its step names, and the AI is not asked again until the steps change."
+        elif kind == EASY:
+            easy.reject(easy.EasyStore(data_dir), {"id": key, "name": name})
+            text = f"Rejected. No copy of {name} is made."
         elif kind == TAGS:
             reject_tags(TagSuggestionStore(data_dir), {"id": key, "name": name})
             text = f"Rejected. {name} keeps its tags, and the AI is not asked again for this recipe."
@@ -301,7 +326,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
     stays if that fails (CantDo, and what the AI and Mealie clients raise)."""
     kind, _, key = item_id.partition(":")
     data_dir = config.data_dir
-    stores = {STEPS: SuggestionStore, NAMES: NameSuggestionStore}
+    stores = {STEPS: SuggestionStore, NAMES: NameSuggestionStore, EASY: easy.EasyStore}
     store: Any = stores.get(kind, TagSuggestionStore)(data_dir)
     try:
         recipe = client.get_recipe(key)
@@ -316,6 +341,8 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
     try:
         if kind == STEPS:
             suggest(ai, store, recipe, level=config.cleanup_level)
+        elif kind == EASY:
+            easy.suggest(ai, store, recipe, style=config.easy_style)
         elif kind == NAMES:
             on = config.step_names != "off"
             step_names.suggest(ai, store, recipe, mode=config.step_names if on else "missing",

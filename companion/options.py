@@ -43,6 +43,9 @@ TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
 # CLEANUP_LEVEL: how much a suggestion for clearer steps may change. The same checks for all three.
 CLEANUP_LEVELS = ("light", "normal", "thorough")
 STEP_NAMES_MODES = ("off", "missing", "all")
+# EASY_FOR and EASY_STYLE: which recipes get an Easy to follow version, and how short its steps are
+EASY_FOR_MODES = ("chosen", "new")
+EASY_STYLES = ("standard", "adhd")
 # MEASURE_LINES: what goes behind an ingredient line: nothing | what it comes to ("905 g") | the rule ("1 lb = 454 g")
 MEASURE_LINES_MODES = ("off", "amount", "rule")
 NOTIFY_GROUPINGS = ("per-check", "per-recipe")
@@ -55,8 +58,8 @@ _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
 # Groups, in the order they are shown.
-MEALIE, PARSING, CLEANUP, MEASURES, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GROUPS = (
-    "Mealie", "Parsing", "Clean-up", "Measurements", "Tags", "AI", "Notifications", "Web page", "Running")
+MEALIE, PARSING, CLEANUP, EASY, MEASURES, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GROUPS = (
+    "Mealie", "Parsing", "Clean-up", "Easy to follow", "Measurements", "Tags", "AI", "Notifications", "Web page", "Running")
 
 
 # Only Mealie's admins may see and change these on the web page: who gets in, where messages go, and what
@@ -157,6 +160,20 @@ OPTIONS: tuple[Option, ...] = (
            choices=STEP_NAMES_MODES),
     Option("STEP_SECTIONS", CLEANUP, "bool", False, "Also suggest section titles",
            "For recipes with 6 or more steps and clear parts, such as Dough and Filling. Only while step names are on."),
+
+    Option("EASY", EASY, "bool", False, "Easy to follow copies",
+           "Make a second copy of a recipe with one thing to do in every step. You approve each one; the original is not "
+           "changed. Experimental: read a version before you cook from it. Needs the AI."),
+    Option("EASY_FOR", EASY, "choice", "chosen", "For which recipes",
+           "chosen = only the ones you ask for on the page Easy to follow; new = also every new recipe.",
+           choices=EASY_FOR_MODES),
+    Option("EASY_STYLE", EASY, "choice", "standard", "How short",
+           "standard = single actions; adhd = also at most about 12 words per step.", choices=EASY_STYLES),
+    Option("EASY_NAME", EASY, "text", "(Easy to follow)", "Added to the name", "Put behind the recipe's name in the copy."),
+    Option("EASY_TAG", EASY, "text", "Easy to follow", "Tag of the copies", "Put on every copy."),
+    Option("EASY_COOKBOOK", EASY, "text", "Easy to follow", "Cookbook",
+           "A Mealie cookbook that shows every recipe with that tag. Made once, never changed. Empty = none.",
+           empty_is_off=True),
 
     Option("MEASURE_STEPS", MEASURES, "bool", False, "In the steps",
            "Put the other measurement in brackets behind each one in the steps of new recipes: 350°F (175°C), 9x13-inch "

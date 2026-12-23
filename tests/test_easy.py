@@ -1,0 +1,486 @@
+"""Easy to follow: what the code does with the AI's answer, the copy, undo, the loop and the commands."""
+
+import html
+import io
+import json
+import re
+import time
+import unittest
+
+from companion import commands, easy
+from companion.cleanup_feature import Outdated, SuggestionRejected
+from companion.store import SnapshotStore
+from companion.writer import LeftAlone, UndoRefused, apply_change, undo
+from tests import test_loop_ai
+from tests.fake_ai import FakeAI
+from tests.test_loop_ai import STEPS
+from tests.test_web import WebTest
+
+PIE = ["Rub the butter into the flour, add cold water and press into a dough. Chill for 30 minutes.",
+       "Meanwhile, brown the beef in a large pot. Add the onions and cook until soft, about 8 minutes.",
+       "Return the beef, pour in the stock and simmer for 2 hours until tender. Let the filling cool.",
+       "Fill a pie dish, brush with egg and bake in an oven preheated to 400°F (200°C) for 35 minutes until golden. "
+       "Careful, the filling is very hot."]
+PIE_ACTIONS = [
+    ["Rub the butter into the flour.", "Add cold water.", "Press the butter and flour into a dough.",
+     "Chill the dough for 30 minutes."],
+    ["At the same time: brown the beef in a large pot.", "Add the onions.", "Cook the onions until soft, about 8 minutes."],
+    ["Return the beef to the pot.", "Pour in the stock.", "Simmer for 2 hours until tender.", "Let the filling cool."],
+    ["Preheat the oven to 400°F (200°C).", "Fill a pie dish.", "Brush with egg.",
+     "Bake for 35 minutes until golden.", "Careful, the filling is very hot."],
+]
+
+
+def recipe(texts, lines=(), name="Pie", **more):
+    steps = [{"title": "", "summary": "", "text": t, "ingredientReferences": [], "noteReferences": [],
+              "durationSeconds": None} for t in texts]
+    ingredients = [{"quantity": 0, "unit": None, "food": None, "note": t, "display": t, "referenceId": f"r{n}"}
+                   for n, t in enumerate(lines)]
+    return {"id": "a" * 8, "slug": "pie", "name": name, "recipeInstructions": steps, "recipeIngredient": ingredients,
+            "extras": {}, **more}
+
+
+def answer(per_step: dict, tools=(), prepare=()):
+    return json.dumps({"steps": [{"number": n, "actions": a} for n, a in per_step.items()], "tools": list(tools),
+                       "prepare": list(prepare)})
+
+
+class PureTest(unittest.TestCase):
+    def pie(self, **more):
+        found = easy.assemble(recipe(PIE, ["1 cup butter, cubed", "1 onion, chopped", "1 egg, beaten"]),
+                              {n: easy.tidy_actions(PIE[n - 1], a, "en") for n, a in enumerate(PIE_ACTIONS, 1)},
+                              ["large pot", "a pie dish", "blender", "oven"],
+                              ["Chop the onion.", "Beat the egg.", "Cube the butter.", "Melt the chocolate."])
+        return [i["text"] for i in found], found
+
+    def test_a_pie_with_a_long_simmer_does_not_preheat_first(self):
+        texts, items = self.pie()
+        at = texts.index("Preheat the oven to 400°F (200°C).")
+        self.assertEqual(texts.count("Preheat the oven to 400°F (200°C)."), 1)
+        self.assertEqual(texts[at - 1], "Simmer for 2 hours until tender.")
+        self.assertLess(at, texts.index("Bake for 35 minutes until golden. Careful, the filling is very hot."))
+
+    def test_the_times_of_more_minutes_are_kept(self):
+        self.assertEqual(easy.step_problems("Add the peas and cook 30 more minutes.", [],
+                                            ["Add the peas.", "Cook for 30 minutes more."]), [])
+        self.assertEqual(easy.tools_line(["a pan of simmering water"], ["Melt it over a pan of water."], [], "en"),
+                         "Take out: a pan.")
+
+    def test_get_ready_cook_tools_and_prepare(self):
+        texts, items = self.pie()
+        self.assertEqual(texts[:4], ["Take out: a large pot, a pie dish.", "Chop the onion.", "Beat the egg.",
+                                     "Cube the butter."])
+        self.assertEqual([(i["text"], i["title"]) for i in items if i["title"]],
+                         [(texts[0], "Get ready"), ("Rub the butter into the flour.", "Cook")])
+
+    def test_the_oven_is_first_when_nothing_long_comes_before(self):
+        r = recipe(["Heat the oven to 350°F. Mix the flour.", "Bake 20 minutes."])
+        items = easy.assemble(r, {1: ["Heat the oven to 350°F.", "Mix the flour."], 2: ["Bake for 20 minutes."]}, [], [])
+        self.assertEqual([(i["text"], i["title"]) for i in items],
+                         [("Preheat the oven to 350°F.", "Get ready"), ("Mix the flour.", "Cook"),
+                          ("Bake for 20 minutes.", "")])
+
+    def test_no_oven_temperature_no_line(self):
+        self.assertEqual(easy.oven_temperature(recipe(["Fry the chicken until it reaches 165°F inside."])
+                                               ["recipeInstructions"]), ("", 0))
+        self.assertEqual(easy.oven_temperature(recipe(["Bake until the middle reaches 200°F."])
+                                               ["recipeInstructions"]), ("", 0))
+        self.assertEqual(easy.oven_temperature(recipe(["Den Backofen auf 180 °C vorheizen."])["recipeInstructions"]),
+                         ("180 °C", 1))
+
+    def test_an_ai_line_that_does_more_than_preheating_stays(self):
+        r = recipe(["Preheat the oven to 350°F and line a tin.", "Bake 20 minutes."])
+        items = easy.assemble(r, {1: ["Preheat the oven to 350°F and line a tin."], 2: ["Bake for 20 minutes."]}, [], [])
+        self.assertEqual(len([i for i in items if "Preheat" in i["text"]]), 1)
+
+    def test_recipe_section_titles_stay(self):
+        r = recipe(["Mix the flour.", "Stir the jam.", "Bake at 350°F."])
+        r["recipeInstructions"][1]["title"] = "Filling"
+        items = easy.assemble(r, {1: ["Mix the flour."], 2: ["Stir the jam."], 3: ["Bake at 350°F."]}, [], [])
+        self.assertEqual([i["title"] for i in items], ["Get ready", "Cook", "Filling", ""])
+
+    def test_more_minutes_warnings_and_at_the_same_time(self):
+        self.assertEqual(easy.tidy_actions("Cook 10 more minutes. Careful, hot.", ["Cook 10 more minutes.", "Careful, hot."],
+                                           "en"), ["Cook 10 minutes more. Careful, hot."])
+        self.assertEqual(easy.tidy_actions("Stir.", ["At the same time: stir."], "en"), ["Stir."])
+        self.assertEqual(easy.tidy_actions("Meanwhile, chop and stir.",
+                                           ["At the same time: chop.", "At the same time: stir."], "en"),
+                         ["At the same time: chop.", "Stir."])
+        lost = easy.step_problems("While the chicken cooks, boil the rice.", [], ["Boil the rice."])
+        self.assertTrue(any("same time" in p for p in lost), lost)
+        self.assertEqual(easy.step_problems("While the chicken cooks, boil the rice.", [],
+                                            ["At the same time: boil the rice while the chicken cooks."]), [])
+        wrong = easy.step_problems("Meanwhile, do not open the tin. Cool the cake.", [],
+                                   ["Do not open the tin.", "At the same time: cool the cake."])
+        self.assertTrue(any("wrong action" in p for p in wrong), wrong)
+        self.assertEqual(easy.step_problems("Pour in the milk while whisking.", [], ["Pour in the milk while whisking."]), [])
+
+    def test_step_problems(self):
+        good = [("Cook for 8 minutes, until soft.", ["Cook for 8 minutes, until soft."]),
+                ("Bake 20 to 25 minutes. Cool 5 minutes.", ["Bake for 20 to 25 minutes.", "Cool for 5 minutes."]),
+                ("Do not overmix the batter.", ["Do not overmix the batter."])]
+        for step, actions in good:
+            self.assertEqual(easy.step_problems(step, [], actions), [], step)
+        bad = [("Cook for 8 minutes, until soft.", ["Cook until soft."]),
+               ("Cook until soft.", ["Cook."]),
+               ("Fold in the nuts if using.", ["Fold in the nuts."]),
+               ("Simmer. Leave the lid on.", ["Simmer."]),
+               ("Stir in the flour.", ["Stir in the flour over medium heat for 2 minutes."]),
+               ("Den Teig nicht kneten.", ["Den Teig kneten."]),
+               ("Mix.", [])]
+        for step, actions in bad:
+            self.assertTrue(easy.step_problems(step, [], actions), step)
+
+    def test_german_lines(self):
+        r = recipe(["Den Backofen auf 180 °C vorheizen und die Äpfel schälen.", "Den Kuchen 40 Minuten backen."],
+                   ["2 Äpfel, gewürfelt"], name="Apfelkuchen mit Zimt")
+        self.assertEqual(easy.language(r), "de")
+        items = easy.assemble(r, {1: ["Die Äpfel schälen."], 2: ["Den Kuchen 40 Minuten backen."]}, [],
+                              ["Die Äpfel würfeln."])
+        self.assertEqual([(i["text"], i["title"]) for i in items],
+                         [("Den Ofen auf 180 °C vorheizen.", "Vorbereiten"), ("Die Äpfel würfeln.", ""),
+                          ("Die Äpfel schälen.", "Kochen"), ("Den Kuchen 40 Minuten backen.", "")])
+
+    def test_another_language_gets_no_lines_of_its_own(self):
+        r = recipe(["Préchauffez le four à 180 °C et mélangez la farine avec les oeufs."], name="Gâteau")
+        items = easy.assemble(r, {1: ["Préchauffez le four à 180 °C."]}, ["un moule"], [])
+        self.assertEqual([(i["text"], i["title"]) for i in items], [("Préchauffez le four à 180 °C.", "")])
+
+    def test_links_times_and_notes_go_to_the_right_action(self):
+        r = recipe(["Melt the butter, add the flour and cook 2 minutes."], ["1 cup butter", "2 cups flour", "salt"])
+        step = r["recipeInstructions"][0]
+        step["ingredientReferences"] = [{"referenceId": "r0"}, {"referenceId": "r1"}, {"referenceId": "r2"}]
+        step["durationSeconds"] = 120
+        step["noteReferences"] = [{"noteId": "n1"}]
+        for line, food in zip(r["recipeIngredient"], ("butter", "flour", "salt")):
+            line["food"] = {"name": food}
+        r["notes"] = [{"referenceId": "n1", "title": "", "text": "x"}]
+        target = json.loads(json.dumps(r))
+        for n, line in enumerate(target["recipeIngredient"]):
+            line["referenceId"] = f"c{n}"
+        target["notes"][0]["referenceId"] = "m1"
+        items = [{"title": "", "text": t, "from": 1} for t in
+                 ("Melt the butter.", "Add the flour.", "Cook the flour for 2 minutes.")]
+        new = easy.build_steps(r, items, target)
+        refs = [[x["referenceId"] for x in s["ingredientReferences"]] for s in new]
+        self.assertEqual(refs, [["c0", "c2"], ["c1"], ["c1"]])  # salt is not named: the first action
+        self.assertEqual([s["durationSeconds"] for s in new], [None, None, 120])
+        self.assertEqual(new[2]["noteReferences"], [{"noteId": "m1"}])
+
+    def test_fingerprint_counts_facts_not_wording(self):
+        a = recipe(["Bake at 350°F for 20 minutes."], ["1 cup flour"])
+        b = recipe(["In the oven at 350°F, bake it for 20 minutes, please."], ["1 cup flour"])
+        self.assertEqual(easy.fingerprint(a), easy.fingerprint(b))
+        for other in (recipe(["Bake at 375°F for 20 minutes."], ["1 cup flour"]),
+                      recipe(["Bake at 350°F for 25 minutes."], ["1 cup flour"]),
+                      recipe(["Bake at 350°F for 20 minutes.", "Cool."], ["1 cup flour"]),
+                      recipe(["Bake at 350°F for 20 minutes."], ["2 cups flour"]),
+                      recipe(["Bake at 350°F for 20 minutes."], ["1 cup flour", "1 egg"])):
+            self.assertNotEqual(easy.fingerprint(a), easy.fingerprint(other))
+
+    def test_long_recipes_are_asked_in_parts(self):
+        steps = recipe([f"Stir {n}." for n in range(12)])["recipeInstructions"]
+        self.assertEqual([len(p) for p in easy.parts(steps)], [5, 5, 2])
+        self.assertEqual(easy.parts(recipe(["x" * 1000, "y" * 1000])["recipeInstructions"]), [[1], [2]])
+
+
+GOOD_EASY = {1: ["Mix butter and sugar good until creamy."],
+             2: ["Add the flour.", "Bake for 12 minutes at 350°F."],
+             3: ["Preheat nothing.", "Grease the pan first."]}
+
+
+class EasyTest(test_loop_ai.AiStageTest):
+    def setUp(self):
+        super().setUp()
+        self.store = easy.EasyStore(self.data)
+
+    def easy_only(self, **changes):
+        return self.companion(**{"cleanup": False, "easy": True, "easy_for": "new", **changes})
+
+    def made(self, **changes):
+        """A new recipe with a version waiting."""
+        comp = self.easy_only(**changes)
+        r = self.new_recipe(comp)
+        live = self.fake.recipes[r["slug"]]
+        live["recipeInstructions"][1]["ingredientReferences"] = [
+            {"referenceId": live["recipeIngredient"][2]["referenceId"]}]
+        live["image"] = "abc"
+        self.ai.replies.append(answer(GOOD_EASY))
+        comp.cycle()
+        return comp, comp.client.get_recipe(r["id"])
+
+    def apply(self, comp, r, **more):
+        return easy.apply(comp.client, SnapshotStore(self.data), self.store, comp.client.get_recipe(r["id"]), **more)
+
+    def the_copy(self):
+        [found] = [r for r in self.fake.recipes.values() if r["name"].endswith("(Easy to follow)")]
+        return found
+
+    def test_approve_makes_a_copy_and_leaves_the_original_alone(self):
+        comp, r = self.made()
+        [saved] = self.store.waiting()
+        before = json.dumps(self.fake.recipes[r["slug"]], sort_keys=True)
+        done = self.apply(comp, r, cookbook="Easy to follow", ai_tag="AI enhanced")
+        self.assertEqual(json.dumps(self.fake.recipes[r["slug"]], sort_keys=True), before)
+        made = self.the_copy()
+        self.assertEqual((done.name, made["image"]), (f"{r['name']} (Easy to follow)", "abc"))
+        self.assertEqual([s["text"] for s in made["recipeInstructions"]], [i["text"] for i in saved["items"]])
+        self.assertIn("Easy to follow", [t["name"] for t in made["tags"]])
+        self.assertEqual(made["extras"]["mealieCompanionEasyOf"], r["id"])
+        flour = made["recipeIngredient"][2]["referenceId"]
+        [linked] = [s for s in made["recipeInstructions"] if s["ingredientReferences"]]
+        self.assertEqual((linked["text"], linked["ingredientReferences"]), ("Add the flour.", [{"referenceId": flour}]))
+        [book] = self.fake.cookbooks
+        self.assertIn(self.fake.tags[0]["id"], book["queryFilterString"])
+        self.assertFalse(book["public"])
+        pair = self.store.pair(r["id"])
+        self.assertEqual(pair["copyId"], made["id"])
+        self.assertEqual(pair["basedOn"]["copy"], made["updatedAt"])
+        self.assertEqual(self.store.waiting(), [])
+
+    def test_companion_skips_its_copy_everywhere(self):
+        comp, r = self.made()
+        self.apply(comp, r)
+        copy_id, before = self.the_copy()["id"], json.dumps(self.the_copy(), sort_keys=True)
+        hand = self.fake.add_recipe("Copy by hand", ["1 cup butter"], steps=STEPS,
+                                    extras={"mealieCompanionEasyOf": r["id"]})
+        asked = len(self.ai.requests)
+        everything = self.companion(cleanup=True, ai_tags=True, step_names="all", easy=True, easy_for="new",
+                                    measure_steps=True, backfill=True)
+        self.ai.down = True
+        for _ in range(3):
+            self.later(everything, 2)
+        state = everything.state
+        for rid in (copy_id, hand["id"]):
+            for queue in (state.ai_waiting, state.to_name, state.to_ease, state.to_measure):
+                self.assertNotIn(rid, queue)
+        sent = json.dumps([x.get("body") for x in self.ai.requests[asked:]])
+        self.assertNotIn("(Easy to follow)", sent)
+        self.assertNotIn("Copy by hand", sent)
+        self.assertEqual(json.dumps(self.the_copy(), sort_keys=True), before)
+        with self.assertRaises(LeftAlone):  # also what a command tries to write
+            apply_change(everything.client, SnapshotStore(self.data), everything.client.get_recipe(copy_id),
+                         {"tags": []}, feature="tags")
+
+    def test_off_makes_no_extra_request(self):
+        comp = self.companion(cleanup=False)
+        self.new_recipe(comp)
+        comp.cycle()
+        self.assertIsNone(comp.ai)
+        self.assertEqual((self.chats(), self.fake.count("GET", "/api/households"),
+                          [x for x in self.fake.requests if "duplicate" in x["path"]]), (0, 0, []))
+
+    def test_chosen_only_asks_nothing_by_itself(self):
+        comp = self.easy_only(easy_for="chosen")
+        self.new_recipe(comp)
+        comp.cycle()
+        self.assertEqual((self.chats(), self.store.waiting()), (0, []))
+
+    def test_retry_only_for_the_failing_step_and_then_give_up(self):
+        comp = self.easy_only()
+        r = self.fake.add_recipe("Butter Cake", ["1 cup butter"], steps=STEPS)
+        wrong = {**GOOD_EASY, 2: ["Add the flour.", "Bake."]}
+        self.ai.replies += [answer(wrong), answer({2: GOOD_EASY[2]})]
+        saved = easy.suggest(comp.ai, self.store, comp.client.get_recipe(r["id"]))
+        second = json.loads(self.ai.requests[-1]["body"]["messages"][1]["content"])["data"]
+        self.assertEqual([s["number"] for s in second["steps"]], [2])
+        self.assertIn("time lost", second["fix"]["2"])
+        self.assertIn("Bake for 12 minutes at 350°F.", [i["text"] for i in saved["items"]])
+        self.store.remove(r["id"])
+        self.ai.replies += [answer(wrong), answer({2: wrong[2]}), answer({2: wrong[2]})]
+        with self.assertRaises(SuggestionRejected):
+            easy.suggest(comp.ai, self.store, comp.client.get_recipe(r["id"]))
+        self.assertEqual((self.store.waiting(), self.chats()), ([], 5))
+        self.assertIn(r["id"], self.store.turned_down())
+
+    def test_edited_recipe_is_refused_and_rejected_is_remembered(self):
+        comp, r = self.made()
+        self.fake.recipes[r["slug"]]["recipeInstructions"][0]["text"] = "Something else."
+        with self.assertRaises(Outdated):
+            self.apply(comp, r)
+        easy.reject(self.store, r)
+        self.assertTrue(self.store.was_rejected(r["id"], easy.basis(r)))
+        self.assertEqual(self.store.waiting(), [])
+
+    def test_dry_run_makes_nothing(self):
+        comp, r = self.made()
+        done = self.apply(comp, r, dry_run=True)
+        self.assertTrue(done.dry_run)
+        self.assertEqual((len(self.fake.recipes), len(self.store.waiting()), self.fake.cookbooks, self.fake.tags), (1, 1, [], []))
+
+    def test_a_failed_write_deletes_the_half_made_copy(self):
+        comp, r = self.made()
+        self.fake.fail_next("PATCH", "/api/recipes/", 500, times=5)
+        with self.assertRaises(easy.CopyUnfinished) as caught:
+            self.apply(comp, r)
+        self.assertIn("deleted again", str(caught.exception))
+        self.assertEqual((len(self.fake.recipes), self.store.pairs(), len(self.store.waiting())), (1, {}, 1))
+
+    def test_a_copy_that_cannot_be_deleted_is_named(self):
+        comp, r = self.made()
+        self.fake.fail_next("PATCH", "/api/recipes/", 500, times=5)
+        self.fake.fail_next("DELETE", "/api/recipes/", 500)
+        with self.assertRaises(easy.CopyUnfinished) as caught:
+            self.apply(comp, r)
+        self.assertIn("unfinished copy", str(caught.exception))
+        self.assertTrue(self.store.is_copy(self.the_copy()))
+
+    def again(self, comp, r):
+        self.ai.replies.append(answer(GOOD_EASY))
+        return easy.suggest(comp.ai, self.store, comp.client.get_recipe(r["id"]))
+
+    def test_a_second_approve_replaces_the_steps_and_never_makes_a_second_copy(self):
+        comp, r = self.made()
+        self.apply(comp, r)
+        first = self.the_copy()["id"]
+        self.assertTrue(self.again(comp, r)["replaces"])
+        with self.assertRaises(easy.NeedsReplace):
+            self.apply(comp, r)
+        self.assertTrue(self.apply(comp, r, replace=True).replaced)
+        self.assertEqual((len(self.fake.recipes), self.the_copy()["id"]), (2, first))
+        undo(comp.client, SnapshotStore(self.data), first)  # the new steps go back
+        self.assertEqual(self.the_copy()["extras"]["mealieCompanionEasyOf"], r["id"])
+        self.assertTrue(undo(comp.client, SnapshotStore(self.data), first).removed)  # and then the copy goes
+        self.assertEqual((len(self.fake.recipes), self.store.pairs()), (1, {}))
+
+    def test_a_copy_deleted_in_mealie_is_forgotten(self):
+        comp, r = self.made()
+        self.apply(comp, r)
+        del self.fake.recipes[self.the_copy()["slug"]]
+        self.again(comp, r)
+        self.assertFalse(self.apply(comp, r).replaced)
+
+    def test_undo_removes_the_copy_only_if_nobody_edited_it(self):
+        comp, r = self.made()
+        self.apply(comp, r)
+        live = self.the_copy()
+        live["updatedAt"] = self.fake.now()
+        for force in (False, True):
+            with self.assertRaises(UndoRefused):
+                undo(comp.client, SnapshotStore(self.data), live["id"], force=force)
+        self.assertEqual(len(self.fake.recipes), 2)
+
+    def test_waits_while_new_steps_wait(self):
+        comp = self.companion(easy=True, easy_for="new")
+        r = self.new_recipe(comp)
+        self.ai.replies.append(json.dumps(test_loop_ai.GOOD))
+        comp.cycle()
+        self.later(comp, 2)
+        self.assertEqual((self.chats(), self.store.waiting()), (1, []))
+        self.assertIn(r["id"], self.state()["easy"])
+
+    def test_ai_down_keeps_it_waiting(self):
+        comp = self.easy_only()
+        r = self.new_recipe(comp)
+        self.ai.down = True
+        comp.cycle()
+        self.ai.down = False
+        self.ai.replies.append(answer(GOOD_EASY))
+        self.later(comp, 11)
+        self.assertEqual(len(self.store.waiting()), 1)
+        self.assertEqual((self.state()["aiWaiting"], self.state()["easy"]), ({}, {}))
+
+    def test_commands(self):
+        comp = self.easy_only()
+        r = self.fake.add_recipe("Butter Cake", steps=STEPS)
+        config, out = comp.config, io.StringIO()
+        self.ai.replies.append(answer(GOOD_EASY))
+        self.assertEqual(commands.easy_suggest_cmd(config, r["slug"], out, comp.client, comp.ai), commands.OK)
+        self.assertEqual(commands.easy_show_cmd(config, r["slug"], out, comp.client), commands.OK)
+        commands.easy_list_cmd(config, out)
+        self.assertEqual(commands.easy_apply_cmd(config, r["slug"], out, comp.client), commands.OK)
+        self.assertIn("The original is unchanged", out.getvalue())
+        made = self.the_copy()
+        self.assertEqual(commands.undo_cmd(config, made["slug"], False, out, comp.client), commands.OK)
+        self.assertIn("Removed the copy", out.getvalue())
+        self.assertEqual(commands.easy_reject_cmd(config, r["slug"], out, comp.client), commands.REFUSED)
+
+
+class EasyPageTest(WebTest):
+    def setUp(self):
+        super().setUp()
+        self.ai = FakeAI().__enter__()
+        self.addCleanup(self.ai.__exit__)
+
+    def start(self, **env):
+        self.connected(AI_BASE_URL=self.ai.url, AI_MODEL="fake-model", **{"EASY": "true", **env})
+        return self.signed_in()
+
+    def finished(self, b):
+        for _ in range(200):
+            page = b.get("/easy").text
+            if not self.page.jobs.busy():
+                return page
+            time.sleep(0.05)
+        self.fail("the job did not end")
+
+    def recipe(self, name="Butter Cake"):
+        return self.fake.add_recipe(name, ["1 cup butter"], steps=STEPS)
+
+    def test_off_has_no_page_and_no_menu_item(self):
+        b = self.start(EASY="false")
+        self.assertEqual(b.get("/easy").status_code, 404)
+        self.assertNotIn('href="/easy"', b.get("/waiting").text)
+
+    def test_find_make_approve_on_the_card_and_remove_on_history(self):
+        b = self.start()
+        r = self.recipe()
+        self.assertIn('href="/easy"', b.get("/").text)
+        self.assertIn("Make an easy version", b.get("/easy?find=butter").text)
+        self.ai.replies.append(answer(GOOD_EASY))
+        b.post("/easy", {"do": "make", "id": r["id"], "name": r["name"]})
+        self.assertIn("waits for your OK", self.finished(b))
+        page = b.get("/waiting").text
+        for words in ("Easy to follow version of", "Grease the pan first.", "Approve makes a copy", "Suggest again"):
+            self.assertIn(words, page)
+        done = html.unescape(self.click(b, "approve"))
+        self.assertIn("is in Mealie now. The original is unchanged.", done)
+        self.assertEqual(len(self.fake.recipes), 2)
+
+        self.ai.replies.append(answer(GOOD_EASY))  # a second one: the card asks before it replaces
+        b.post("/easy", {"do": "make", "id": r["id"], "name": r["name"]})
+        self.finished(b)
+        self.assertIn("Replace the copy&#39;s steps", b.get("/waiting").text)
+        self.assertIn("has the new steps", self.click(b, "approve", choose="yes", on="replace"))
+        self.assertEqual(len(self.fake.recipes), 2)
+
+        for words in ("Undo this change to", "Remove the copy"):  # back to the first steps, then away with it
+            change = re.search(r'name="id" value="([^"]+)"><button[^>]*aria-label="Undo for', b.get("/history").text).group(1)
+            self.assertIn(words, b.post("/history", {"do": "ask", "id": change}).text)
+            b.post("/history", {"do": "undo", "id": change})
+        self.assertEqual(list(self.fake.recipes), [r["slug"]])
+
+    def test_older_recipes_are_counted_first_and_done(self):
+        b = self.start()
+        self.recipe("One"), self.recipe("Two")
+        self.assertIn("Count them", b.get("/easy").text)
+        self.assertEqual(self.ai.requests, [])
+        self.assertIn("2 recipes have no easy version", b.get("/easy?count=1").text)
+        self.ai.replies += [answer(GOOD_EASY), "not json"]
+        b.post("/easy", {"do": "older"}, page="/easy?count=1")
+        self.assertIn("1 version waits for your OK", self.finished(b))
+        self.assertIn("Every recipe has an easy version", b.get("/easy?count=1").text)
+
+    def test_dry_run_says_what_would_happen(self):
+        b = self.start(DRY_RUN="true")
+        r = self.recipe()
+        self.ai.replies.append(answer(GOOD_EASY))
+        b.post("/easy", {"do": "make", "id": r["id"], "name": r["name"]})
+        self.finished(b)
+        self.assertIn("would be made", self.click(b, "approve"))
+        self.assertEqual(len(self.fake.recipes), 1)
+
+    def click(self, b, do, **more):
+        page = b.get("/waiting").text
+        found = dict(re.findall(r'name="(id|seen)" value="([^"]+)"', page))
+        b.post("/waiting", {"do": do, **found, **more})
+        return b.get("/waiting").text
+
+
+# the tests of the clean-up loop are not run a second time from here
+for _name in [n for n in dir(test_loop_ai.AiStageTest) if n.startswith("test_")]:
+    if _name not in EasyTest.__dict__:
+        setattr(EasyTest, _name, None)
+
+if __name__ == "__main__":
+    unittest.main()

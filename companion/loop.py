@@ -69,7 +69,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_r
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone
-from . import ai_pause, measure_feature, step_names, tag_cleanup, tagging
+from . import ai_pause, easy, measure_feature, step_names, tag_cleanup, tagging
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -169,11 +169,12 @@ class Companion:
         self.mealie_version: str | None = None
         self.totals = {"updated": 0, "reviewTagged": 0, "nothingToDo": 0, "skipped": 0, "failed": 0,
                        "suggestions": 0, "stepsApplied": 0, "tagged": 0, "tagSuggestions": 0, "tidied": 0, "tagsDeleted": 0,
-                       "measured": 0, "nameSuggestions": 0}
+                       "measured": 0, "nameSuggestions": 0, "easySuggestions": 0}
         self.ai = (ai or AiClient.from_config(config)) if config.uses_ai else None
         self.suggestions = SuggestionStore(self.data_dir)
         self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
         self.name_suggestions = step_names.NameSuggestionStore(self.data_dir)
+        self.easy = easy.EasyStore(self.data_dir)
         self.tag_queue = TagQueue(self.data_dir)
         self.previews = PreviewStore(self.data_dir)
         self.gone = GoneRecipes(self.data_dir)
@@ -335,6 +336,7 @@ class Companion:
 
         self._parse_stage(now, report)
         self._release_names()
+        self._release_easy()
         if self._ai_stage_on:
             self._ai_stage(now, report)
         self._measure_stage()
@@ -433,7 +435,7 @@ class Companion:
         """False: it stays in the queue for the next cycle."""
         try:
             recipe = self.client.get_recipe(rid)
-            if (measure_feature.marker(recipe) or is_left_alone(recipe, self.config.leave_alone_tag)
+            if (measure_feature.marker(recipe) or self._leave(recipe)
                     or self._locked_for_us(recipe)):
                 return True
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
@@ -473,6 +475,7 @@ class Companion:
         if not self._ai_stage_on or self.state.ai_queued(rid) or self.state.ai_done_at(rid) == updated_at:
             return
         self.state.named(rid)  # a full pass comes now, and it looks at the names too
+        self.state.eased(rid)
         self.state.ai_wait(rid, name=name, now=self.now())
 
     @property
@@ -530,12 +533,14 @@ class Companion:
         except HttpError as exc:
             if exc.kind == NOT_FOUND:
                 self.state.named(rid)
+                self.state.eased(rid)
                 self.state.ai_finish(rid, None)  # deleted meanwhile
                 return True
             self._mealie_failed(exc)
             raise _Abort() from None
-        if is_left_alone(recipe, self.config.leave_alone_tag):
+        if self._leave(recipe):
             self.state.named(rid)
+            self.state.eased(rid)
             self.state.ai_finish(rid, recipe["updatedAt"])
             return True
         if self.config.ai_tags:
@@ -550,6 +555,8 @@ class Companion:
         upd = recipe["updatedAt"]
         if rid in self.state.to_name:  # it came back only for its step names
             return self._name_steps(recipe, now)
+        if rid in self.state.to_ease:  # it came back only for its Easy to follow version
+            return self._make_easy(recipe, now)
         if not self.config.cleanup:
             if self.config.ai_tags:
                 self._ai_answered(now)
@@ -637,6 +644,61 @@ class Companion:
                 log.info("Step names waiting for %r: see them with `names show %s`", name, recipe["slug"])
             self._ai_answered(now)
             self.state.named(rid)
+        return self._make_easy(recipe, now)
+
+    # --- Easy to follow ---------------------------------------------------------------------
+
+    def _leave(self, recipe: dict) -> bool:
+        """The owner said so (LEAVE_ALONE_TAG), or it is one of Companion's own Easy to follow copies."""
+        return is_left_alone(recipe, self.config.leave_alone_tag) or self.easy.is_copy(recipe)
+
+    @property
+    def _easy_new(self) -> bool:
+        return self.config.easy and self.config.easy_for == "new"
+
+    def _release_easy(self) -> None:
+        """Recipes whose steps are settled now go back to the AI stage for their easy version."""
+        if not self._easy_new:
+            for rid in self.state.to_ease:
+                self.state.eased(rid)
+            return
+        if not self._ai_stage_on:
+            return
+        for rid, name in self.state.to_ease.items():
+            if not self.state.ai_queued(rid) and not self._names_must_wait(rid):
+                self.state.ai_wait(rid, name=name, now=self.now())
+
+    def _make_easy(self, recipe: dict, now: datetime) -> bool:
+        """The very end of a recipe's AI pass (EASY_FOR=new). False if the AI did not answer."""
+        rid, name, upd = recipe["id"], recipe.get("name") or recipe["slug"], recipe["updatedAt"]
+        older = self.state.cutoff is not None and recipe["createdAt"] <= self.state.cutoff
+        if (not self._easy_new or older or not recipe.get("recipeInstructions") or self.easy.get(rid)
+                or self.easy.pair(rid) or self.easy.was_rejected(rid, easy.basis(recipe))):
+            self.state.eased(rid)
+        elif self._names_must_wait(rid):
+            self.state.ease_later(rid, name)
+        else:
+            try:
+                easy.suggest(self.ai, self.easy, recipe, style=self.config.easy_style, now=self.now)
+            except AiUnavailable as exc:
+                self.state.ease_later(rid, name)
+                self._ai_failed(str(exc), now)
+                return False
+            except (CleanupRefused, SuggestionRejected, AiBadReply) as exc:
+                log.info("Easy to follow version of %r: %s", name, exc)
+                if isinstance(exc, AiBadReply):
+                    self._ai_unusable(recipe, "the easy version", exc)
+            except Exception:  # a bug: never stop the loop for one recipe
+                log.exception("The easy version of %r failed", name)
+            else:
+                self.totals["easySuggestions"] += 1
+                self.state.count("easySuggestions")
+                self._note("suggestion", name,
+                           f"Easy to follow version waiting: {name} (see it with: easy show {recipe['slug']})")
+                self._tell(SUGGESTION, recipe, f"An Easy to follow version of {name} waits for your OK.")
+                log.info("Easy to follow version waiting for %r: see it with `easy show %s`", name, recipe["slug"])
+            self._ai_answered(now)
+            self.state.eased(rid)
         self.state.ai_finish(rid, upd)
         return True
 
@@ -757,7 +819,7 @@ class Companion:
         for s in recipes:
             rid, upd = s["id"], s["updatedAt"]
             if ((rid, upd) in self._tidy_left_alone or self._still_new(s)
-                    or is_left_alone(s, self.config.leave_alone_tag)):
+                    or self._leave(s)):
                 continue
             if tag_cleanup.plan_recipe(s, settings, own_tags=self._own_tags).empty:
                 continue
@@ -770,7 +832,7 @@ class Companion:
                     continue
                 self._mealie_failed(exc)
                 raise _Abort() from None
-            if self._locked_for_us(before):
+            if self._locked_for_us(before) or self.easy.is_copy(before):
                 self._tidy_left_alone.add((rid, upd))
                 continue
             try:
@@ -969,6 +1031,7 @@ class Companion:
                              entry.get("name"))
                 else:
                     self.state.named(rid)
+                    self.state.eased(rid)
                     self.state.ai_finish(rid, None)
                     self.state.data["aiDone"][rid] = "skipped (AI down, AI_CATCH_UP=false)"
                     log.info("%r goes on without the AI (AI_CATCH_UP is off)", entry.get("name"))
@@ -1128,6 +1191,9 @@ class Companion:
             if is_left_alone(recipe, self.config.leave_alone_tag):
                 log.info("Leaving %r alone: it has the tag %r", name, self.config.leave_alone_tag)
                 self._done(rid, upd)  # without the tag it is a newer version: then it is looked at again
+                return
+            if self.easy.is_copy(recipe):
+                self._done(rid, upd)
                 return
             if is_marked(recipe):
                 self._done(rid, upd)
@@ -1319,6 +1385,8 @@ class Companion:
                  f"{c.get('skipped', 0)} skipped."]
         if c.get("nameSuggestions"):
             lines.append(f"Step names: suggested for {c['nameSuggestions']} recipes.")
+        if c.get("easySuggestions"):
+            lines.append(f"Easy to follow: versions made for {c['easySuggestions']} recipes.")
         if c.get("stepsApplied"):
             lines.append(f"Steps: {c['stepsApplied']} recipes got clearer steps without asking.")
         if c.get("measured"):
@@ -1332,6 +1400,10 @@ class Companion:
         waiting = len(self.suggestions.waiting())
         if waiting:
             lines.append(f"Waiting for you: {waiting} clean-up suggestion{'s' if waiting != 1 else ''} (see: show).")
+        easier = len(self.easy.waiting())
+        if easier:
+            lines.append(f"Waiting for you: Easy to follow versions of {easier} recipe{'s' if easier != 1 else ''} "
+                         "(see: easy list).")
         named = len(self.name_suggestions.waiting())
         if named:
             lines.append(f"Waiting for you: step names for {named} recipe{'s' if named != 1 else ''} (see: names show).")
@@ -1390,7 +1462,8 @@ class Companion:
             "waiting": len(self._observed),
             "skipList": len(self.state.skip_list),
             "totalsSinceStart": dict(self.totals),
-            "suggestionsWaiting": len(self.suggestions.waiting()) + len(self.name_suggestions.waiting()),
+            "suggestionsWaiting": len(self.suggestions.waiting()) + len(self.name_suggestions.waiting())
+                                  + len(self.easy.waiting()),
             "ai": self._ai_status(),
             "problems": problems_to_json(self.problems),
         }

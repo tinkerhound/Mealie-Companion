@@ -74,6 +74,8 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
     name = recipe.get("name") or recipe["slug"]
     if is_marked(recipe) and not force:
         return ParseOutcome(name, ALREADY_DONE)
+    if MARKERS["easy"] in (recipe.get("extras") or {}):
+        return ParseOutcome(name, ALREADY_DONE)
     refuse_left_alone(client, recipe)  # before anything is made in Mealie, such as a new food
 
     old_lines = recipe["recipeIngredient"]

@@ -8,6 +8,7 @@ It copies the behaviours of Mealie v3.33.0 that matter to Companion (see BRIEF.m
   the recipe list (seen on v3.33.0).
 - A non-owner cannot edit a locked recipe (403).
 - Recipe lists are summaries without ingredients or extras.
+- Duplicating a recipe gives new ids, delete removes it, ``search`` matches names, cookbooks are kept as sent.
 - A wrong token gets 401 on everything except /api/app/about.
 - Signing in: 5 wrong passwords lock an account (423), and only a good sign-in sets the count
   back. Username or email, capitals don't matter. Accounts with single sign-on get 401.
@@ -62,6 +63,7 @@ class FakeMealie:
         self.units: list[dict] = []
         self.tags: list[dict] = []
         self.categories: list[dict] = []
+        self.cookbooks: list[dict] = []
         self.faults: list[tuple[str, str, object]] = []  # (method, path prefix, action)
         self.requests: list[dict] = []
         self.pictures: dict[str, bytes] = {}  # user id -> profile.webp; no sign-in needed, as in Mealie
@@ -263,6 +265,18 @@ class FakeMealie:
             return 401, {"detail": "Unauthorized"}
         q = {k: v[0] for k, v in query.items()}
 
+        m = re.fullmatch(r"/api/recipes/([^/]+)/duplicate", path)
+        if m and method == "POST":
+            recipe = self._find_recipe(unquote(m.group(1)))
+            return (404, {"detail": "not found"}) if recipe is None else (201, self._duplicate(recipe, body or {}))
+        if path == "/api/households/cookbooks":
+            if method == "GET":
+                return 200, self._page(copy.deepcopy(self.cookbooks), q)
+            if method == "POST":
+                book = {"id": new_id(), "householdId": self.household_id, **body}
+                self.cookbooks.append(book)
+                return 201, copy.deepcopy(book)
+
         if method == "GET" and path == "/api/users/self":
             return 200, copy.deepcopy(user)
         if method == "POST" and path == "/api/auth/refresh":  # the old one keeps working until its end, as in Mealie
@@ -288,6 +302,8 @@ class FakeMealie:
                 items = [r for r in items if r["createdAt"] > re.sub(r"(\+00:00|Z)?$", "Z", m.group(1), count=1)]
             elif q.get("queryFilter"):
                 return 400, {"detail": "unsupported filter in fake"}
+            if q.get("search"):
+                items = [r for r in items if q["search"].casefold() in r["name"].casefold()]
             return 200, self._page([_summary(r) for r in items], q)
         m = re.fullmatch(r"/api/recipes/([^/]+)", path)
         if m:
@@ -298,6 +314,9 @@ class FakeMealie:
                 return 200, copy.deepcopy(recipe)
             if method == "PATCH":
                 return self._patch(recipe, body or {})
+            if method == "DELETE":
+                del self.recipes[recipe["slug"]]
+                return 200, copy.deepcopy(recipe)
         if method == "POST" and path == "/api/parser/ingredients":
             return 200, [self._parse(line) for line in body["ingredients"]]
         if path == "/api/foods":
@@ -332,6 +351,28 @@ class FakeMealie:
                 r[key] = [x for x in r[key] if x["id"] != found["id"]]
             return 200, copy.deepcopy(found)
         return 404, {"detail": f"fake has no route for {method} {path}"}
+
+    def _duplicate(self, recipe, body):
+        """Like Mealie: new recipe, step and ingredient ids; links follow; the picture is copied, comments are not."""
+        made = copy.deepcopy(recipe)
+        name = body.get("name") or recipe["name"]
+        base = slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        n = 1
+        while slug in self.recipes:
+            n += 1
+            slug = f"{base}-{n}"
+        refs = {line["referenceId"]: new_id() for line in made["recipeIngredient"]}
+        for line in made["recipeIngredient"]:
+            line["referenceId"] = refs[line["referenceId"]]
+        for step in made["recipeInstructions"]:
+            step["id"] = new_id()
+            step["ingredientReferences"] = [{"referenceId": refs.get(r["referenceId"], r["referenceId"])}
+                                            for r in step.get("ingredientReferences") or []]
+        stamp = self.now()
+        made.update(id=new_id(), slug=slug, name=name, userId=self.user["id"], comments=[], dateAdded=stamp[:10],
+                    dateUpdated=stamp, createdAt=stamp, updatedAt=stamp)
+        self.recipes[slug] = made
+        return copy.deepcopy(made)
 
     def _find_recipe(self, key):
         if key in self.recipes:

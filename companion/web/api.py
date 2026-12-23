@@ -35,7 +35,7 @@ from ..mealie import MealieClient
 from ..options import CLEANUP_LEVELS, OPTIONS, PARSERS, as_text
 from ..state import STATUS_FILE
 from ..store import Busy
-from ..waiting import DELETE_TAG, NAMES, NEW_TAG, STEPS, TAGS, list_waiting
+from ..waiting import DELETE_TAG, EASY, NAMES, NEW_TAG, STEPS, TAGS, list_waiting
 from . import home, waiting_page
 from .history_page import what
 from .jobs import JobFailed
@@ -208,6 +208,7 @@ def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
         "waiting": None if waits is None else len(waits),
         "waiting_steps": None if waits is None else waits.count(STEPS),
         "waiting_names": None if waits is None else waits.count(NAMES),
+        "waiting_easy": None if waits is None else waits.count(EASY),
         "waiting_tags": None if waits is None else waits.count(TAGS),
         "waiting_new_names": None if waits is None else waits.count(NEW_TAG),
         "waiting_deletes": None if waits is None else waits.count(DELETE_TAG),
@@ -247,7 +248,7 @@ def waiting(site: Site, limit: int) -> dict[str, Any]:
             continue
         card = waiting_page._card(item, saved, lambda slug: "")
         out.append({"id": item.id, "kind": item.kind, "title": item.title, "detail": item.detail, "since": item.since,
-                    "recipe": item.target if item.kind in (STEPS, NAMES, TAGS) else None, "recipes": list(item.recipes),
+                    "recipe": item.target if item.kind in (STEPS, NAMES, EASY, TAGS) else None, "recipes": list(item.recipes),
                     "suggestion": {k: v for k, v in card.items() if k not in ("id", "kind", "link")}})
     return {"total": len(items), "items": out}
 
@@ -516,7 +517,7 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
     def api_suggest():
         allowed(SUGGEST)
         data = body(recipe=True, what=True)
-        kind, recipe, config = one_of(data, "what", (STEPS, NAMES, TAGS)), slug(data["recipe"]), g.config
+        kind, recipe, config = one_of(data, "what", (STEPS, NAMES, EASY, TAGS)), slug(data["recipe"]), g.config
         need_ai()
 
         def work(job: KeyJob) -> None:

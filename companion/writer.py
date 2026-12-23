@@ -29,7 +29,8 @@ log = get_logger("writer")
 
 MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup", "tags": "mealieCompanionTags",
            "tidy": "mealieCompanionTidy", "measure": "mealieCompanionMeasure",
-           "names": "mealieCompanionNames"}
+           "names": "mealieCompanionNames",
+           "easy": "mealieCompanionEasyOf"}  # in an Easy to follow copy: the id of the original
 WRITABLE = ("recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes")
 
 # Fields that a PATCH of other fields must leave exactly as they were.
@@ -81,6 +82,7 @@ class WriteResult:
     snapshot: Path | None
     dry_run: bool = False
     foods_left: tuple[str, ...] = ()  # undo: foods made for the change that stay in Mealie
+    removed: bool = False  # undo of an Easy to follow copy: the copy was deleted
 
 
 def marker_value(summary: str, now: datetime | None = None) -> str:
@@ -216,6 +218,9 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
     def check_tag(recipe: dict) -> None:
         if feature != "undo":
             refuse_left_alone(client, recipe)
+        if feature not in ("undo", "easy") and MARKERS["easy"] in (recipe.get("extras") or {}):
+            raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} is an Easy to follow copy, which Companion "
+                            "leaves as it is")
 
     check_tag(base)
     if dry_run:
@@ -325,6 +330,8 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     if not found:
         raise UndoRefused(f"No change by Companion to undo for {recipe['name']!r}")
     path, snap = found
+    if snap.get("createdCopyOf"):
+        return _remove_copy(client, store, recipe, path, now)
     last = _last_write_time(store, recipe["id"])
     if snap["status"] == WRITTEN and recipe["updatedAt"] != last and not force:
         raise EditedSince(f"{recipe['name']!r} was changed after Companion's last write; "
@@ -339,7 +346,7 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     _bring_back(client, changes, gone)
     # Keep a marker so the recipe is not processed again straight away.
     feature_key = MARKERS.get(snap["feature"])
-    if feature_key:
+    if feature_key and snap["feature"] != "easy":  # there the marker says which recipe this is a copy of
         extras = changes.get("extras", recipe.get("extras") or {})
         changes["extras"] = {**(extras or {}), feature_key: marker_value("undone", now())}
 
@@ -352,6 +359,29 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
         log.info("Undo of %r does not remove foods Companion created: %s", recipe["name"], ", ".join(created))
         result.foods_left = tuple(created)
     return result
+
+
+def _remove_copy(client: MealieClient, store: SnapshotStore, recipe: dict, made: Path,
+                 now: Callable[[], datetime]) -> WriteResult:
+    """Undoing the making of a copy deletes it, but only while nobody has edited it since."""
+    expected = None
+    for path, snap in store.history(recipe["id"]):
+        if path.name < made.name or snap["status"] == FAILED:
+            continue
+        if expected is not None and snap.get("updatedAtBefore") != expected:
+            expected = None  # someone edited it between two of Companion's changes
+            break
+        expected = snap.get("updatedAtAfter")
+        if expected is None:
+            break
+    if expected is None or recipe["updatedAt"] != expected:
+        raise UndoRefused(f"{recipe['name']!r} was edited after Companion made it, so Companion won't delete it. "
+                          "Delete it in Mealie yourself if you don't want it")
+    client.delete_recipe(recipe["slug"])
+    store.update(made, status=UNDONE, undoneAt=now().isoformat())
+    from .easy import EasyStore
+    EasyStore(store.root.parent).removed_copy(recipe["id"], now())
+    return WriteResult(recipe, {}, made, removed=True)
 
 
 def undo_to_take_back(history: list[tuple[Path, dict]]) -> tuple[Path, dict] | None:

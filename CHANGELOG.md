@@ -4,6 +4,11 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ## Unreleased (dev branch)
 ### Added
+- **Easy to follow copies (experimental):** the AI cuts each step of a recipe into single actions, and Companion checks
+  every amount, time and temperature step by step. You approve it, then Mealie gets a second copy with its own tag and
+  cookbook; the original is not changed. On the new page Easy to follow (one recipe, or older ones 10 at a time), for
+  new recipes, or with `easy suggest`. Undo removes a copy that nobody edited. `EASY` is off unless you switch it on.
+  Changes to one of the two are not carried to the other yet.
 - **Step names:** the AI can suggest a short name for each step ("Bake"), which Mealie shows instead of "Step: 8", and
   section titles ("Dough") for longer recipes. You approve them on the Waiting page or with `names apply`; undo works and
   the step text never changes. `STEP_NAMES` is `off` unless you switch it on; `STEP_SECTIONS` adds the titles. The

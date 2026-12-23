@@ -104,6 +104,12 @@ class Config:
     cleanup_auto: bool = default("CLEANUP_AUTO")
     step_names: str = default("STEP_NAMES")
     step_sections: bool = default("STEP_SECTIONS")
+    easy: bool = default("EASY")
+    easy_for: str = default("EASY_FOR")
+    easy_name: str = default("EASY_NAME")
+    easy_tag: str = default("EASY_TAG")
+    easy_cookbook: str = default("EASY_COOKBOOK")
+    easy_style: str = default("EASY_STYLE")
 
     @property
     def own_tags(self) -> tuple[str, str, str]:
@@ -118,7 +124,8 @@ class Config:
     @property
     def uses_ai(self) -> bool:
         """True when something is switched on that asks the AI about new recipes."""
-        return self.cleanup or self.ai_tags or self.step_names != "off"
+        return (self.cleanup or self.ai_tags or self.step_names != "off"
+                or (self.easy and self.easy_for == "new"))
 
     def value(self, key: str) -> Any:
         """The value of one option, by its name in settings.yml."""
@@ -162,6 +169,12 @@ class Config:
             "CLEANUP_AUTO": str(self.cleanup_auto).lower(),
             "STEP_NAMES": self.step_names,
             "STEP_SECTIONS": str(self.step_sections).lower(),
+            "EASY": str(self.easy).lower(),
+            "EASY_FOR": self.easy_for,
+            "EASY_NAME": self.easy_name,
+            "EASY_TAG": self.easy_tag,
+            "EASY_COOKBOOK": self.easy_cookbook or "(none)",
+            "EASY_STYLE": self.easy_style,
             "AI_TAG": self.ai_tag or "(off)",
             "AI_UNAVAILABLE": self.ai_unavailable,
             "AI_WAIT_HOURS": str(self.ai_wait_hours),
@@ -293,7 +306,7 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
             problems.append("AI_BASE_URL is required when AI_MODEL is set (for example http://192.168.1.20:11434/v1)")
         if ai_key and not ai_url:
             problems.append("AI_API_KEY is set but AI_BASE_URL is not; set up the AI or remove the key")
-        for key in ("AI_TAGS", "CLEANUP"):
+        for key in ("AI_TAGS", "CLEANUP", "EASY"):
             if v[key] and not (ai_url and ai_model):
                 problems.append(f"{key}=true needs the AI: set AI_BASE_URL and AI_MODEL, or set {key}=false")
         if v["STEP_NAMES"] != "off" and not (ai_url and ai_model):

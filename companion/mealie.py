@@ -153,6 +153,30 @@ class MealieClient:
                                  retry=before_retry is not None, before_retry=before_retry)
         return check_recipe(data, "patched recipe")
 
+    # --- copies and cookbooks (Easy to follow) ----------------------------------------
+
+    def duplicate_recipe(self, slug: str, name: str) -> dict:
+        """A copy made by Mealie: new ids, the picture comes along. Never retried: it would make two."""
+        data = self.http.request("POST", f"/api/recipes/{path_part(slug)}/duplicate", body={"name": name}, retry=False)
+        return check_recipe(data, "duplicated recipe")
+
+    def delete_recipe(self, slug: str) -> None:
+        self.http.request("DELETE", f"/api/recipes/{path_part(slug)}", retry=False)
+
+    def search_recipes(self, text: str, limit: int = 20) -> list[dict]:
+        data = self.http.request("GET", "/api/recipes", params={"search": text, "perPage": limit, "page": 1})
+        _check(data, dict, ("items",), "recipe search")
+        _check(data["items"], list, (), "recipe search items")
+        return [_check(item, dict, SUMMARY_KEYS, "recipe search item") for item in data["items"]]
+
+    def list_cookbooks(self) -> list[dict]:
+        return list(self._pages("/api/households/cookbooks", {"perPage": PAGE_SIZE}, ("id", "name"), "cookbook list"))
+
+    def create_cookbook(self, name: str, query_filter: str) -> dict:
+        data = self.http.request("POST", "/api/households/cookbooks",
+                                 body={"name": name, "queryFilterString": query_filter, "public": False}, retry=False)
+        return _check(data, dict, ("id", "name"), "created cookbook")
+
     # --- parser ---------------------------------------------------------------------
 
     def parse_ingredients(self, lines: list[str], parser: str) -> list[dict]:

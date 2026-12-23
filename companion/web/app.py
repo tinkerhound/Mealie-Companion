@@ -11,10 +11,12 @@ from pathlib import Path
 from flask import Flask, Response, abort, g, redirect, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
-from .. import access_keys as keys, actor, backup
+from .. import access_keys as keys, actor, backup, easy
 from ..config import ConfigError, SettingsChanged
 from ..history import may_read
+from ..httpclient import HttpError
 from ..log import get_logger
+from ..mealie import MealieClient
 from ..options import TAGS
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
                       PeopleError)
@@ -22,6 +24,7 @@ from ..state import State, iso
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
+from . import easy_page as easy_pages
 from . import api, history_page, home, my_page, people_page, preview_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
@@ -37,6 +40,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
+         "easy_page": (APPROVE,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -167,7 +171,7 @@ def create_app(site: Site) -> Flask:
                 "new_people": new_people(), "people_menu": people_page.MENU,
                 "settings_menu": settings_page.menu_for(bool(g.get("person")) and g.person.admin),
                 "tags_menu": tags_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"),
-                "dry_run_on": bool(config and config.dry_run), "page": request.endpoint,
+                "dry_run_on": bool(config and config.dry_run), "easy_on": bool(config and config.easy), "page": request.endpoint,
                 "elsewhere": site.remembered.others(g.person.user_id, g.sid) if g.get("person") else 0, "my_messages": bool(config and config.notify_people),
                 "mealie_link": site.mealie_link(config, g.near) if config and g.get("person") else "",
                 "asset": lambda name: url_for("static", filename=name, v=marks[name])}
@@ -360,6 +364,44 @@ def create_app(site: Site) -> Flask:
         return render_template("waiting.html", title="Waiting for you", view=view, kind=kind, shown=shown, note=note,
                                more=shown + waiting_page.SHOWN, confirm=confirm, again=again,
                                all=site.jobs.of("all"), ai_on=config.ai_on, dry_run=config.dry_run)
+
+    # --- easy to follow -------------------------------------------------------------------------
+
+    @app.route("/easy", methods=["GET", "POST"])
+    def easy_page():
+        config = g.config
+        need(APPROVE in g.can)
+        if not config.easy:
+            abort(404)
+        if request.method == "POST":
+            do = request.form.get("do")
+            try:
+                if do == "stop":
+                    site.stop_easy()
+                else:
+                    site.jobs.forget(easy_pages.JOB)
+                    if do == "make":
+                        site.make_easy(config, request.form.get("id", ""), request.form.get("name", ""))
+                    elif do == "older":
+                        site.easy_older(config)
+            except Refused as exc:
+                g.person.note = {"text": str(exc), "lines": [], "bad": True}
+            return redirect(url_for("easy_page"), 303)
+        note, g.person.note = g.person.note, None
+        find = request.args.get("find", "").strip()[:easy_pages.FIND_MAX]
+        recipes, count, job = [], None, site.jobs.of(easy_pages.JOB)
+        try:
+            store = easy.EasyStore(site.data_dir)
+            client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+            if find:
+                recipes = easy_pages.found(config, client, store, find)
+            if "count" in request.args and not (job and job.running):
+                count = easy_pages.counted(config, client, store)
+        except HttpError as exc:
+            note = {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
+        return render_template("easy.html", title="Easy to follow", note=note, find=find, recipes=recipes, count=count,
+                               job=job, busy=site.jobs.busy(), ai_on=config.ai_on, may_wait=APPROVE in g.can,
+                               find_max=easy_pages.FIND_MAX)
 
     def may_read_event(event: dict) -> bool:
         return may_read(event, g.can, g.person.admin)

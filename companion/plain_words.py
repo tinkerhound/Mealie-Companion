@@ -43,6 +43,12 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "off": ("Off", "Steps keep the names they have."),
         "missing": ("Only missing names", "Steps without a name, or with one like Step 1."),
         "all": ("All steps", "Also suggests a new name for steps that have one.")},
+    "EASY_FOR": {
+        "chosen": ("Only the ones I pick", "You ask for them on the page Easy to follow."),
+        "new": ("Also every new recipe", "Each one still waits for your OK.")},
+    "EASY_STYLE": {
+        "standard": ("Single actions", "One thing to do in every step."),
+        "adhd": ("ADHD Friendly", "Very short steps: at most about 12 words, one thing each.")},
     "TAG_CLEANUP": {
         "off": ("Off", "Tags already in Mealie are left alone."),
         "recipes": ("Tidy recipes only", "Takes junk and double tags off recipes. Never deletes a tag."),

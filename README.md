@@ -220,7 +220,7 @@ Send it in a header, never in the address: `Authorization: Bearer mck_...`
 | Switch | Address | What it starts |
 |---|---|---|
 | Check for recipes now | `POST /api/v1/check` | The normal check, without waiting for `POLL_SECONDS`. It does what Companion does by itself, so it can change recipes |
-| Ask for suggestions | `POST /api/v1/suggest` with `{"recipe": "tomato-soup", "what": "steps"}` (or `names`, `tags`) | The AI makes a suggestion, which waits for your OK |
+| Ask for suggestions | `POST /api/v1/suggest` with `{"recipe": "tomato-soup", "what": "steps"}` (or `names`, `easy`, `tags`) | The AI makes a suggestion, which waits for your OK |
 | Say that the AI is paused | `POST /api/v1/ai` with `{"state": "paused"}` or `{"state": "back"}` | See [A program that pauses the AI](#a-program-that-pauses-the-ai) |
 | Run tests | `POST /api/v1/tests` with `{"kind": "cleanup", "recipes": ["tomato-soup"]}` (or `tags`, `parse`; at most 10 recipes) | The same as the `eval` commands: a report, nothing is saved or changed. `level` (cleanup) and `parser` (parse) try another setting |
 | Also from outside your home | | Otherwise a key only works on your home network. From outside only with https, through your reverse proxy |
@@ -446,6 +446,26 @@ docker exec mealie-companion companion names apply <recipe-slug>     # write the
 docker exec mealie-companion companion names reject <recipe-slug>    # drop them
 ```
 
+### Easy to follow (experimental, AI on)
+A second copy of a recipe where every step is one thing to do, for reading while you cook. Switch it on with `EASY`.
+**It is experimental: read a version before you approve it, and before you cook from it.**
+
+- The AI cuts each old step into single actions. Companion checks amounts, times, temperatures, ingredients and warnings
+  step by step, asks again up to two times, and throws the version away when a step is still wrong. The checks can't catch
+  everything, for example a step that now says something slightly different.
+- "Preheat the oven", "Take out: ..." and the "Get ready" section are put together by Companion, in English and German.
+  In other languages there are no such lines.
+- Nothing happens in Mealie until you approve. Then Mealie duplicates the recipe (the picture comes along, comments
+  don't), and the new steps, the tag and a marker go on the copy. **The original is not changed.** A cookbook shows all
+  copies. Companion leaves its copies alone: no parsing, tags or clearer steps.
+- Ask for a recipe on the page **Easy to follow**, or go through older ones 10 at a time. `EASY_FOR=new` also does every
+  new recipe. Or use `easy suggest <slug>`, `easy show`, `easy apply`, `easy reject` and `easy list`.
+- Undo on the History page removes a copy, but only while nobody has edited it.
+- A copy does **not** follow later edits of the original. Make a new version, and approve it to replace the copy's steps
+  (the copy's ingredient list stays as it was).
+- `EASY_STYLE=adhd` ("ADHD Friendly") asks for even shorter steps. It is a style, not something tested to help.
+- `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.
+
 ### AI tags and categories (beta, AI on)
 With `AI_TAGS=true`, the AI gives each new recipe a category (the course: Main, Dessert,
 Drink ...) and a few tags (holiday, season, cuisine, diet, effort, main ingredient,
@@ -623,6 +643,7 @@ does not look at those.
 ## What is waiting, and what was changed
 **On the web page**, open **Waiting** (the number in the menu is how many things need your OK):
 - **Step suggestions:** the steps now and the suggested ones, side by side, and what the AI added.
+- **Easy to follow:** the old steps next to the new ones, with what to check.
 - **Step names:** for each step the old name, the suggested one and the start of the step.
 - **Tag suggestions:** switch off the tags you don't want, then **Approve** adds the rest.
 - **New names:** choose which recipes get the new tag or category. With none, it only goes on your list.

@@ -75,6 +75,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("names", help="AI step names: suggest <slug>, show [slug], apply <slug>, reject <slug>")
     sp.add_argument("action", choices=["suggest", "show", "apply", "reject"])
     sp.add_argument("slug", nargs="?")
+    sp = sub.add_parser("easy", help="Easy to follow copies: suggest, show, apply or reject <slug>, or list")
+    sp.add_argument("action", choices=["suggest", "show", "apply", "reject", "list"])
+    sp.add_argument("slug", nargs="?")
+    sp.add_argument("--replace", action="store_true", help="apply: replace the steps of the copy there already is")
     sub.add_parser("waiting", help="everything that waits for your OK, with the commands to say yes or no")
     sp = sub.add_parser("history", help="what Companion changed, newest first (all recipes, or one)")
     sp.add_argument("slug", nargs="?")
@@ -385,6 +389,16 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.apply_cmd(config, args.slug, out)
         if command == "reject":
             return c.reject_cmd(config, args.slug, out)
+        if command == "easy":
+            if args.action == "list":
+                return c.easy_list_cmd(config, out)
+            if not args.slug:
+                print(f"easy {args.action} needs a recipe slug, like: easy {args.action} my-recipe", file=sys.stderr)
+                return 2
+            if args.action == "apply":
+                return c.easy_apply_cmd(config, args.slug, out, replace=args.replace)
+            easy_cmd = {"suggest": c.easy_suggest_cmd, "show": c.easy_show_cmd, "reject": c.easy_reject_cmd}[args.action]
+            return easy_cmd(config, args.slug, out)
         if command == "names":
             if args.action != "show" and not args.slug:
                 print(f"names {args.action} needs a recipe slug, like: names {args.action} my-recipe", file=sys.stderr)

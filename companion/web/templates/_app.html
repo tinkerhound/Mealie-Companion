@@ -8,7 +8,7 @@
 {% set in_settings = page in ('settings', 'settings_group', 'access_keys', 'backup_page', 'version_page') %}
 {% set in_people = page in ('people', 'person', 'people_groups') %}
 {# The phone's bar has room for two pages and More: Home with Waiting, or with History for who has no Waiting. #}
-{% set in_more = in_tags or in_settings or in_people or page in ('my_notifications', 'dry_run_page') or (page == 'history' and may_wait) %}
+{% set in_more = in_tags or in_settings or in_people or page in ('my_notifications', 'dry_run_page', 'easy_page') or (page == 'history' and may_wait) %}
 {# The highlight is a thing of its own, so it glides to the next item when the page changes. #}
 {% macro item(href, icon, name, on, wide=false, count=0, counted='', unfolded=false) %}
 <a{% if wide or on %} class="{{ 'wide' if wide }}{{ ' on' if on }}"{% endif %} href="{{ href }}"{% if on %}{% if unfolded %} aria-expanded="true"{% else %} aria-current="page"{% endif %}{% endif %}>{% if on %}<span class="glow"></span>{% endif %}{{ parts.icon(icon) }}<span class="lb">{{ name }}</span>{{ number(count, counted) }}</a>
@@ -25,6 +25,7 @@
 <nav aria-label="Menu">
 {{ item(url_for('home_page'), 'home', 'Home', page == 'home_page') }}
 {% if may_wait %}{{ item(url_for('waiting'), 'waiting', 'Waiting', page == 'waiting', count=waiting_count, counted='waiting for you') }}{% endif %}
+{% if easy_on and 'approve' in can %}{{ item(url_for('easy_page'), 'easy', 'Easy to follow', page == 'easy_page', wide=true) }}{% endif %}
 {% if dry_run_on or page == 'dry_run_page' %}{{ item(url_for('dry_run_page'), 'look', 'Dry run', page == 'dry_run_page', wide=true) }}{% endif %}
 {{ item(url_for('history'), 'history', 'History', page == 'history', wide=may_wait) }}
 {# On a computer these unfold here; on a phone each is a list of its own. #}
@@ -51,6 +52,7 @@
 {% macro page_link(href, icon, name, on, here, count=0) %}<a href="{{ href }}"{% if on %} class="on"{% if here %} aria-current="page"{% endif %}{% endif %}>{{ parts.icon(icon) }}{{ name }}{{ number(count, 'waiting for access') }}</a>
 {% endmacro %}
 <div class="pages phone" role="navigation" aria-label="More pages">
+{% if easy_on and 'approve' in can %}{{ page_link(url_for('easy_page'), 'easy', 'Easy to follow', page == 'easy_page', true) }}{% endif %}
 {% if dry_run_on or page == 'dry_run_page' %}{{ page_link(url_for('dry_run_page'), 'look', 'Dry run', page == 'dry_run_page', true) }}{% endif %}
 {% if may_wait %}{{ page_link(url_for('history'), 'history', 'History', page == 'history', true) }}{% endif %}
 {% if may_tags or may_set or admin %}<p class="part">Set up</p>{% endif %}

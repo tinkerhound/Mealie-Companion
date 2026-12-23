@@ -175,6 +175,9 @@ def undo_cmd(config: Config, slug: str, force: bool, out: TextIO, client: Mealie
         stop_writes(config.data_dir, str(exc), utc_now())
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe in Mealie.", file=out)
         return ERROR
+    if result.removed:
+        print(f"Removed the copy {result.recipe['name']!r}. The original recipe was not changed.", file=out)
+        return OK
     if back:
         print(f"Put back: {result.recipe['name']} is as it was before the undo.", file=out)
         return OK
@@ -869,6 +872,112 @@ def eval_tags(config: Config, file: Path | None, out: TextIO, *, report_path: Pa
     if each is None:
         print(f"Nothing was changed or saved in Mealie. Full report: {_save_report(config, 'tags', report, report_path)}", file=out)
     return OK if counts["would be tagged"] + counts["nothing to add"] + counts["unusable reply"] else ERROR
+
+
+def easy_suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, ai=None) -> int:
+    """Ask the AI for an Easy to follow version and save it. Changes nothing in Mealie."""
+    from . import easy
+    from .ai import AiBadReply, AiUnavailable
+    from .cleanup_feature import CleanupRefused, SuggestionRejected
+    if ai is None and not config.ai_on:
+        print("Refused: the AI is off. Set AI_BASE_URL and AI_MODEL to use Easy to follow.", file=out)
+        return REFUSED
+    ai = _ai_or_refuse(config, out, ai)
+    client = client or client_for(config)
+    recipe = client.get_recipe(slug)
+    print(f"Asking the AI about {recipe['name']!r} (this can take a minute)...", file=out)
+    try:
+        saved = easy.suggest(ai, easy.EasyStore(config.data_dir), recipe, style=config.easy_style)
+    except AiUnavailable as exc:
+        print(f"Not now: {exc}", file=out)
+        return ERROR
+    except (AiBadReply, SuggestionRejected) as exc:
+        print(f"Thrown away: {exc}. Try again.", file=out)
+        return REFUSED
+    except CleanupRefused as exc:
+        print(f"Nothing to suggest: {exc}. Nothing was changed.", file=out)
+        return OK
+    for line in easy.describe(saved):
+        print(line, file=out)
+    print(f"\nNothing is changed yet. Make the copy with: easy apply {recipe['slug']}   or drop it: "
+          f"easy reject {recipe['slug']}", file=out)
+    return OK
+
+
+def easy_list_cmd(config: Config, out: TextIO) -> int:
+    from .easy import EasyStore
+    store = EasyStore(config.data_dir)
+    waiting, pairs = store.waiting(), store.pairs()
+    for s in waiting:
+        print(f"  waiting: {s.get('slug')}: {s.get('name')} ({len(s.get('items') or [])} steps)", file=out)
+    for p in pairs.values():
+        print(f"  copy: {p.get('copySlug')}: {(p.get('names') or ['', ''])[1]}", file=out)
+    if not waiting and not pairs:
+        print("No Easy to follow versions yet.", file=out)
+    return OK
+
+
+def easy_show_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    from .easy import EasyStore, describe
+    recipe = (client or client_for(config)).get_recipe(slug)
+    saved = EasyStore(config.data_dir).get(recipe["id"])
+    if not saved:
+        print(f"No Easy to follow version waiting for {recipe['name']!r}. Make one with: easy suggest "
+              f"{recipe['slug']}", file=out)
+        return REFUSED
+    for line in describe(saved):
+        print(line, file=out)
+    return OK
+
+
+def easy_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, *,
+                   replace: bool = False) -> int:
+    from . import easy
+    from .cleanup_feature import CleanupRefused
+    client = client or client_for(config)
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not config.dry_run:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            recipe = client.get_recipe(slug)
+            done = easy.apply(client, SnapshotStore(config.data_dir), easy.EasyStore(config.data_dir), recipe,
+                              dry_run=config.dry_run, replace=replace, suffix=config.easy_name, tag=config.easy_tag,
+                              cookbook=config.easy_cookbook, ai_tag=config.ai_tag)
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    except (CleanupRefused, EditedMeanwhile) as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the copy in Mealie.", file=out)
+        return ERROR
+    if done.dry_run:
+        what = f"the steps of {done.name!r} would be replaced" if done.replaced else f"{done.name!r} would be made"
+        print(f"DRY_RUN is on: nothing is changed in Mealie. {what}, with {done.steps} steps. The suggestion is kept.",
+              file=out)
+        return OK
+    print(f"{'Replaced the steps of' if done.replaced else 'Made'} {done.name!r}. The original is unchanged. "
+          f"Undo with: undo {done.slug}", file=out)
+    for line in done.notes:
+        print(line, file=out)
+    return OK
+
+
+def easy_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    from . import easy
+    from .cleanup_feature import CleanupRefused
+    recipe = (client or client_for(config)).get_recipe(slug)
+    try:
+        easy.reject(easy.EasyStore(config.data_dir), recipe)
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    print(f"Rejected: the version of {recipe['name']!r} is removed. Nothing was changed in Mealie.", file=out)
+    return OK
 
 
 def names_suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, ai=None) -> int:

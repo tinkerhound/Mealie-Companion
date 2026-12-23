@@ -4,7 +4,15 @@
 {% block content %}
 <p class="soft">What Companion changed, newest first.{% if 'undo' in can %} Undo puts a recipe back as it was, one change at a time.{% endif %}</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
-{% if ask %}
+{% if ask and ask.removes %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}{{ fields }}
+<h2>Remove the copy {{ ask.name }}?</h2>
+<p>The copy is deleted from Mealie. The original recipe stays as it is. A copy that someone edited is not deleted.</p>
+{% if dry_run %}<p><span class="strong">Dry run is on, but this is real:</span> it deletes this copy in Mealie.</p>{% endif %}
+<input type="hidden" name="id" value="{{ ask.id }}">
+<div class="row end"><a class="b" href="{{ url_for('history', **place) }}">Cancel</a><button class="b p" name="do" value="undo">Yes, remove it</button></div>
+</form>
+{% elif ask %}
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}{{ fields }}
 <h2>{{ 'Take back the undo for' if ask.back else 'Undo this change to' }} {{ ask.name }}?</h2>
 <p class="strong">{{ ask.what }}</p>

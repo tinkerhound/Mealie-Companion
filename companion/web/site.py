@@ -27,7 +27,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import history_page, preview_page, tags_page, waiting_page
+from . import easy_page, history_page, preview_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -291,10 +291,25 @@ class Site:
     def suggest_again(self, config: Config, item_id: str) -> None:
         """Ask the AI again about this recipe, in the background."""
         saved = waiting_page.saved_item(self.data_dir, item_id)
-        if saved is None or item_id.partition(":")[0] not in (waiting_page.STEPS, waiting_page.NAMES, waiting_page.TAGS):
+        if saved is None or item_id.partition(":")[0] not in (waiting_page.STEPS, waiting_page.NAMES, waiting_page.EASY, waiting_page.TAGS):
             raise Refused("That one is not waiting any more.", 409)
         self._ask_ai("again", config, lambda job, ai, client: waiting_page.suggest_again(config, ai, client, item_id),
                      id=item_id, name=saved.get("name") or saved.get("slug") or "?")
+
+    # --- Easy to follow -----------------------------------------------------------------------
+
+    def make_easy(self, config: Config, recipe_id: str, name: str) -> None:
+        self._ask_ai(easy_page.JOB, config, lambda job, ai, client: easy_page.one(config, ai, client, recipe_id),
+                     what="one", name=name or "the recipe")
+
+    def easy_older(self, config: Config) -> None:
+        self._ask_ai(easy_page.JOB, config, lambda job, ai, client: easy_page.batch(config, ai, client, job),
+                     what="older", stop=False)
+
+    def stop_easy(self) -> None:
+        job = self.jobs.of(easy_page.JOB)
+        if job and job.running:
+            job.about["stop"] = True
 
     def waiting_of(self, config: Config, kind: str) -> tuple[list, str]:
         """(the items of a kind that may be approved all at once, what stands for this list)."""

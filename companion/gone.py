@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .cleanup_feature import SuggestionStore
+from .easy import EasyStore
 from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from .log import get_logger
 from .mealie import MealieClient
@@ -33,6 +34,7 @@ class GoneRecipes:
     def __init__(self, data_dir: Path):
         self.steps, self.tags, self.queue = SuggestionStore(data_dir), TagSuggestionStore(data_dir), TagQueue(data_dir)
         self.names = NameSuggestionStore(data_dir)
+        self.easy = EasyStore(data_dir)
         self._next: dict[str, datetime] = {}  # id -> when to ask Mealie (again)
         self._missing: dict[str, datetime] = {}  # id -> when Mealie first said it is gone
 
@@ -44,7 +46,8 @@ class GoneRecipes:
     def _names(self) -> dict[str, str]:
         """id -> name of every recipe that something waits for."""
         names = {rid: name for n in self.queue.new_names().values() for rid, name in (n.get("wantedBy") or {}).items()}
-        names.update({s["recipeId"]: s.get("name") or "" for s in self.steps.waiting() + self.names.waiting() + self.tags.waiting()})
+        names.update({s["recipeId"]: s.get("name") or "" for s in self.steps.waiting() + self.names.waiting() + self.tags.waiting()
+                      + self.easy.waiting()})
         return names
 
     def check(self, client: MealieClient, now: datetime) -> list[str]:
@@ -79,7 +82,7 @@ class GoneRecipes:
         return dropped
 
     def _drop(self, recipe_id: str, now: datetime) -> None:
-        for store in (self.steps, self.names, self.tags):
+        for store in (self.steps, self.names, self.easy, self.tags):
             saved = store.get(recipe_id)
             if saved:
                 store.log(saved, OUTCOME, now)

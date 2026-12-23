@@ -1,0 +1,106 @@
+"""The Easy to follow page: find a recipe and ask for an easy version, or go through older recipes in batches.
+
+The versions then wait on the Waiting page like every other suggestion. Nothing here changes Mealie.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .. import easy
+from ..ai import AiBadReply, AiClient
+from ..cleanup_feature import CleanupRefused, SuggestionRejected
+from ..config import Config
+from ..httpclient import NOT_FOUND, HttpError
+from ..mealie import MealieClient
+from ..tagsettings import name_key
+from ..writer import is_left_alone
+from .jobs import Job
+
+JOB = "easy"  # one recipe, or one batch of older ones
+BATCH = 10
+FIND_MAX = 100
+FOUND = 20  # how many search results are shown
+
+
+def _result(text: str, lines: list[str] | None = None, bad: bool = False) -> dict:
+    return {"text": text, "lines": lines or [], "bad": bad}
+
+
+def found(config: Config, client: MealieClient, store: easy.EasyStore, text: str) -> list[dict]:
+    """Recipes whose name matches, each with what there is already."""
+    waiting = {s["recipeId"] for s in store.waiting()}
+    pairs, copies = store.pairs(), store.copy_ids()
+    out = []
+    for r in client.search_recipes(text, FOUND):
+        note = ("This is an easy copy." if r["id"] in copies else
+                "A version waits for your OK." if r["id"] in waiting else
+                "Has a copy. A new version can replace its steps." if r["id"] in pairs else "")
+        out.append({"id": r["id"], "name": r.get("name") or r["slug"], "note": note,
+                    "may": r["id"] not in copies and r["id"] not in waiting})
+    return out
+
+
+def older(config: Config, client: MealieClient, store: easy.EasyStore) -> list[dict]:
+    """Recipes without an easy version that were not turned down, oldest first (summaries)."""
+    done = ({s["recipeId"] for s in store.waiting()} | set(store.pairs()) | store.copy_ids() | store.turned_down())
+    tag = name_key(config.easy_tag)  # a copy made by hand from a copy has the tag too
+    return [r for r in client.iter_recipes()
+            if r["id"] not in done and not is_left_alone(r, config.leave_alone_tag)
+            and not any(name_key(t.get("name") or "") == tag for t in r.get("tags") or [])]
+
+
+def one(config: Config, ai: AiClient, client: MealieClient, recipe_id: str) -> dict:
+    """The job for one recipe."""
+    store = easy.EasyStore(config.data_dir)
+    try:
+        recipe = client.get_recipe(recipe_id)
+    except HttpError as exc:
+        if exc.kind == NOT_FOUND:
+            return _result("The recipe is not in Mealie any more.", bad=True)
+        raise
+    if is_left_alone(recipe, config.leave_alone_tag):
+        return _result(f"The AI was not asked: {recipe['name']} has the tag that says to leave it alone.", bad=True)
+    try:
+        easy.suggest(ai, store, recipe, style=config.easy_style)
+    except SuggestionRejected:
+        return _result(f"The AI's version of {recipe['name']} did not pass Companion's checks, so it was thrown away. "
+                       "You can try again.", bad=True)
+    except CleanupRefused as exc:
+        return _result(f"Nothing to do: {exc}.", bad=True)
+    return _result(f"A version of {recipe['name']} waits for your OK.")
+
+
+def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
+    """The job for the next older recipes. Stops between two recipes when ``job.about["stop"]`` is set."""
+    store = easy.EasyStore(config.data_dir)
+    wanted = older(config, client, store)
+    job.total = min(BATCH, len(wanted))
+    good, lines = 0, []
+    for summary in wanted:
+        if job.done >= job.total or job.about.get("stop"):
+            break
+        try:
+            recipe = client.get_recipe(summary["id"])
+        except HttpError as exc:
+            if exc.kind == NOT_FOUND:
+                continue
+            raise
+        if store.is_copy(recipe) or not any((s.get("text") or "").strip() for s in recipe["recipeInstructions"]):
+            continue
+        try:
+            easy.suggest(ai, store, recipe, style=config.easy_style)
+            good += 1
+        except (SuggestionRejected, AiBadReply):
+            lines.append(f"{recipe['name']}: the AI's version did not pass the checks.")
+        except CleanupRefused as exc:
+            lines.append(f"{exc}.")
+        job.done += 1
+    word = "version waits" if good == 1 else "versions wait"
+    stopped = " Stopped, as you asked." if job.about.get("stop") else ""
+    return _result(f"{good} {word} for your OK.{stopped}", lines)
+
+
+def counted(config: Config, client: MealieClient, store: easy.EasyStore) -> dict[str, Any]:
+    n = len(older(config, client, store))
+    return {"count": n, "next": min(n, BATCH)}

@@ -27,7 +27,7 @@ from .waiting_page import LOCK_WAIT, SHOWN, CantDo
 OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and people
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup", "names")),
+    "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup", "names", "easy")),
     "measurements": ("Measurements", ("measure",)),
     "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
@@ -170,6 +170,7 @@ def question(data_dir: Path, change_id: str, *, edited: bool = False) -> dict[st
     change, snap = _look_up(data_dir, change_id)
     parts = [word for key, word in PARTS.items() if key in (snap.get("old") or {})]
     return {"id": change_id, "name": change.name or change.slug or "?", "what": what(change), "edited": edited,
+            "removes": bool(snap.get("createdCopyOf")),
             "back": change.feature == "undo",
             "parts": _in_words(parts) if parts else "", "added": change.added, "removed": change.removed,
             "foods": [str(f) for f in snap.get("createdFoods") or []]}
@@ -207,6 +208,8 @@ def undo_change(config: Config, client: MealieClient, change_id: str, *, force: 
         if exc.kind == NOT_FOUND:
             raise CantDo("The recipe is not in Mealie any more, so there is nothing to undo.") from None
         raise
+    if result.removed:
+        return {"text": f"Removed the copy {name}. The original recipe was not changed.", "lines": [], "bad": False}
     lines = []
     if result.foods_left:
         lines.append(f"These new foods stay in Mealie: {', '.join(result.foods_left)}.")
