@@ -13,6 +13,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   section titles ("Dough") for longer recipes. You approve them on the Waiting page or with `names apply`; undo works and
   the step text never changes. `STEP_NAMES` is `off` unless you switch it on; `STEP_SECTIONS` adds the titles. The
   status for access keys has `waiting_names`.
+- **Backups of Mealie on a schedule** (`MEALIE_BACKUP`: off, daily or weekly; `MEALIE_BACKUP_TIME`, `MEALIE_BACKUP_KEEP`).
+  Companion's Mealie user must be an admin. Only scheduled backups Companion made are ever deleted; ones by hand stay and can have a label. **Settings, Backup** has a
+  button "Back up Mealie now"; also `mealie-backup now` and `mealie-backup list`. Off by default.
 
 ### Added (safer first use)
 - **Dry run page:** each new recipe line by line, what it is and what it would become, and which new foods Mealie would

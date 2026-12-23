@@ -91,6 +91,20 @@ in Mealie. Companion then never changes it: no parsing, no tags, no clearer step
 Approve or runs a command. Only Undo still works. Take the tag off and the recipe counts as any other again. Empty
 (the default) = no such tag.
 
+### Backups of Mealie
+Mealie has no scheduled backups. Companion can ask it for a full one: `MEALIE_BACKUP=daily` or `weekly` (Settings,
+Mealie), at `MEALIE_BACKUP_TIME` (03:30, in the container's time zone). Off by default.
+
+- Companion's Mealie user must be a **Mealie admin**.
+- `MEALIE_BACKUP_KEEP` (7) is how many **scheduled** backups stay; 0 = all. Ones made by hand or another way are never
+  deleted. A backup Mealie never confirmed (no answer in time, or others made at the same moment) is not cleaned up
+  either: delete it in Mealie.
+- A backup made by hand can have a label. Mealie names the files itself, so the label is only in Companion's list.
+- The dry run does not stop backups: a backup changes no recipe.
+- The files are on the same server as Mealie, so copy them somewhere else now and then. Restoring is done in Mealie.
+- **Settings, Backup** shows the last and next one and has "Back up Mealie now". Commands: `mealie-backup now`,
+  `mealie-backup list`; `mealie-backup now --label "Before a big change"`.
+
 ### Backup
 **Settings, Backup** (Mealie admins only) downloads one file with the settings, the tag list, people and groups, and
 everyone's choices for their own messages. Restoring first shows what would change; you choose which parts you want

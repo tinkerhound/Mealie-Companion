@@ -83,6 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("slug", nargs="?")
     sp.add_argument("--limit", type=_positive, default=20, help="how many to show (default 20)")
     sub.add_parser("backup", help="save the settings, tag list, people and their choices in one file (no secrets in it)")
+    sp = sub.add_parser("mealie-backup", help="backups of Mealie itself: now (make one), list (what Mealie has)")
+    sp.add_argument("action", choices=("now", "list"))
+    sp.add_argument("--label", default="", help="now: your own name for it, shown only in Companion")
     sp = sub.add_parser("restore", help="show what a backup would change (changes nothing without --apply)")
     sp.add_argument("file", help="the backup, for example /data/backups/companion-backup-20261220T120000.json")
     sp.add_argument("--only", action="append", choices=("settings", "tags", "people", "messages"),
@@ -363,6 +366,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.history_cmd(config, args.slug, args.limit, out)
         if command == "backup":
             return c.backup_cmd(config, out)
+        if command == "mealie-backup":
+            return c.mealie_backup_cmd(config, args.action, out, label=args.label)
         if command == "restore":
             return c.restore_cmd(config, Path(args.file), args.only, args.apply, out)
         if command == "eval" and args.feature == "tags":

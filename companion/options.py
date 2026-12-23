@@ -57,6 +57,8 @@ APPROVE_ALL_MODES = ("off", "unused-tags", "everything")
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
+BACKUP_MODES = ("off", "daily", "weekly")
+
 # Groups, in the order they are shown.
 MEALIE, PARSING, CLEANUP, MEASURES, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GROUPS = (
     "Mealie", "Parsing", "Clean-up", "Measurements", "Tags", "AI", "Notifications", "Web page", "Running")
@@ -65,7 +67,8 @@ MEALIE, PARSING, CLEANUP, MEASURES, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GRO
 # Only Mealie's admins may see and change these on the web page: who gets in, where messages go, and what
 # lets the AI change recipes without anyone's OK.
 ADMIN_GROUPS = (NOTIFICATIONS, WEB)
-ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO", "TITLE_APPLY", "APPROVE_ALL")
+ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO", "TITLE_APPLY", "APPROVE_ALL",
+              "MEALIE_BACKUP", "MEALIE_BACKUP_TIME", "MEALIE_BACKUP_KEEP")
 
 
 class ConfigError(Exception):
@@ -130,6 +133,14 @@ OPTIONS: tuple[Option, ...] = (
            choices=LINK_MODES),
     Option("MEALIE_LINK_HOME", MEALIE, "url", "", "Home address of Mealie",
            "Only if your browser needs another address at home than Companion does. Empty = the Mealie address."),
+    Option("MEALIE_BACKUP", MEALIE, "choice", "off", "Back up Mealie",
+           "Ask Mealie to make a full backup: off, daily or weekly. Companion's Mealie user must be an admin. The dry run "
+           "does not stop backups: they change no recipe.", choices=BACKUP_MODES),
+    Option("MEALIE_BACKUP_TIME", MEALIE, "time", "03:30", "Time of the backup",
+           "24-hour time, in the container's time zone (TZ)."),
+    Option("MEALIE_BACKUP_KEEP", MEALIE, "int", 7, "Backups to keep",
+           "Of the scheduled backups, this many stay; older ones are deleted. Ones made by hand or another way are never "
+           "deleted. 0 = keep them all.", minimum=0, maximum=1000, unit="backups"),
 
     Option("PARSER", PARSING, "choice", "nlp", "Ingredient parser",
            "The parser Mealie uses: nlp, brute, or openai (Mealie's own AI parser).", choices=PARSERS),

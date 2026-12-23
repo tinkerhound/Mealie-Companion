@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
-from .. import access_keys, actor, backup, people, release, settings as files
+from .. import access_keys, actor, backup, mealie_backup, people, release, settings as files
+from ..loop import container_tz
 from ..ai import AiBadReply, AiClient, AiUnavailable
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
 from ..history import ACCESS_KEYS, ADMIN, PEOPLE_CHANGED, TAG_LIST_CHANGED, note_change
@@ -80,6 +81,7 @@ class Site:
         self.check_now = threading.Event()  # the recipe loop does not wait for its next check when this is set
         self.limit = TryLimit(clock)
         self.jobs = Jobs()
+        self.backup_jobs = Jobs()  # its own: a backup must not wait for the AI, nor the other way round
         self.pictures = Pictures(clock)
         self.updates = release.Updates(self.data_dir, now=now)
         self.outdated: set[tuple[str, str]] = set()  # (item, mark): the recipe changed since
@@ -456,6 +458,44 @@ class Site:
             before = self._whole(config, lambda group: backup.restore(self.data_dir, plan, parts, mealie_group=group, now=self.now))
         log.info("Backup restored on the web page%s: %s", self._by(), ", ".join(sorted(parts)))
         return f"{backup.FOLDER}/{before.name}"
+
+    # --- backups of Mealie -----------------------------------------------------------------------
+
+    def mealie_backups(self, config: Config) -> dict[str, Any]:
+        """For the card on the Backup page. Times are as stored."""
+        card: dict[str, Any] = {"mode": config.mealie_backup, "keep": config.mealie_backup_keep, "problem": "",
+                                "count": 0, "made": [], "last": "", "size": "", "name": "", "next": "",
+                                "running": self.backup_jobs.busy() or mealie_backup.running(self.data_dir)}
+        try:
+            state = mealie_backup.of_server(mealie_backup.load(self.data_dir),
+                                            self._client(config.mealie_url, config.token))
+        except mealie_backup.Damaged:
+            return {**card, "problem": mealie_backup.DAMAGED}
+        now = self.now()
+        coming = mealie_backup.next_due(state, config.mealie_backup, config.mealie_backup_time, now, self.tz or container_tz())
+        if state.get("lastError"):
+            card["problem"] = f"The last try did not work: {state['lastError']}."
+        elif state.get("waiting") and not card["running"]:
+            card["problem"] = "Mealie has not finished the last backup yet. Companion looks for it again."
+        made = sorted(reversed(state["made"]), key=lambda m: m["at"], reverse=True)  # same second: the later one first
+        return {**card, "made": made, "count": sum(m["by"] == mealie_backup.SCHEDULE for m in made), "last": state.get("lastSuccess") or "", "size": state.get("lastSize") or "",
+                "name": state.get("lastName") or "", "next": mealie_backup._iso(coming) if coming else ""}
+
+    def backup_mealie_now(self, config: Config, label: str = "") -> bool:
+        """False: one is being made already."""
+        client = self._client(config.mealie_url, config.token)
+
+        def work(job: Job) -> str:
+            outcome = mealie_backup.backup_now(self.data_dir, client, keep=config.mealie_backup_keep, now=self.now,
+                                               tz=self.tz or container_tz(), label=label)
+            if outcome.result == mealie_backup.FAILED:
+                raise JobFailed(outcome.message)
+            return outcome.message
+
+        if mealie_backup.running(self.data_dir):
+            return False
+        log.info("A backup of Mealie was asked for on the web page%s", self._by())
+        return self.backup_jobs.start("mealie", work)
 
     # --- everyone's own messages ------------------------------------------------------------------
 

@@ -87,6 +87,9 @@ class Config:
     mealie_link: str = default("MEALIE_LINK")
     mealie_link_use: str = default("MEALIE_LINK_USE")
     mealie_link_home: str = default("MEALIE_LINK_HOME")
+    mealie_backup: str = default("MEALIE_BACKUP")
+    mealie_backup_time: str = default("MEALIE_BACKUP_TIME")
+    mealie_backup_keep: int = default("MEALIE_BACKUP_KEEP")
     public_address: str = default("PUBLIC_ADDRESS")
     trusted_proxy: str = default("TRUSTED_PROXY")
     signin_tries: int = default("SIGNIN_TRIES")
@@ -189,6 +192,9 @@ class Config:
             "MEALIE_LINK": self.mealie_link or "(none)",
             "MEALIE_LINK_USE": self.mealie_link_use,
             "MEALIE_LINK_HOME": self.mealie_link_home or "(the Mealie address)",
+            "MEALIE_BACKUP": (self.mealie_backup if self.mealie_backup == "off"
+                              else f"{self.mealie_backup} at {self.mealie_backup_time}"),
+            "MEALIE_BACKUP_KEEP": str(self.mealie_backup_keep) if self.mealie_backup_keep else "0 (all)",
             "PUBLIC_ADDRESS": self.public_address or "(none)",
             "TRUSTED_PROXY": self.trusted_proxy or "(none)",
             "SIGNIN_TRIES": str(self.signin_tries),

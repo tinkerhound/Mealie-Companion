@@ -16,6 +16,10 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "public": ("Public address", "Works at home and away."),
         "home": ("Home address", "Only works at home."),
         "auto": ("Automatic", "The home address while you are at home, otherwise the public one.")},
+    "MEALIE_BACKUP": {
+        "off": ("Off", "Companion makes no backups of Mealie."),
+        "daily": ("Every day", "At the time below."),
+        "weekly": ("Every week", "Seven days after the last one, at the time below.")},
     "PARSER": {
         "nlp": ("Standard", "Mealie's normal parser (nlp). Best for most people."),
         "brute": ("Simple", "Mealie's basic parser (brute). Understands less."),
@@ -91,6 +95,8 @@ _SWITCH = {"auto": ("Automatic", ""), "on": ("Always", ""), "off": ("Never", "")
 # Help that differs from the text for Docker and the files: there it has to explain the values.
 HELP = {
     "MEALIE_LINK_USE": "Where the Mealie button and the recipe links take you.",
+    "MEALIE_BACKUP": "Companion's Mealie user must be a Mealie admin. The dry run does not stop backups: they change no recipe.",
+    "MEALIE_BACKUP_TIME": "24-hour time, for example 03:30.",
     "PARSER": "What reads the ingredient lines.",
     "RANGES": "The range itself is kept in the note.",
     "MIN_CONFIDENCE": "From 0 to 1. A line Mealie is less sure about than this stays as text, and the recipe gets the review tag.",
