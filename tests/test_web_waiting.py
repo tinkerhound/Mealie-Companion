@@ -87,6 +87,24 @@ class WaitingTests(WebTest):
         self.assertIn("has another name by now", self.click(b, "approve", "Tart Recipe"))
         self.assertEqual(count_waiting(self.data), 1)
 
+    def test_two_titles_that_collide_approved_at_once_and_html_in_a_name(self):
+        b = self.start(ai=False, DRY_RUN="false", APPROVE_ALL="everything")
+        self.titles_wait("Easy Stew", "Stew")
+        self.titles_wait("Stew Recipe", "Stew")
+        self.titles_wait("<b>Pie</b> Recipe", "<b>Pie</b>")
+        page = b.get("/waiting").text
+        self.assertNotIn("<b>Pie", page)
+        self.assertIn("&lt;b&gt;Pie&lt;/b&gt; Recipe", page)
+        self.assertEqual(b.raw_post("/waiting", {"do": "approve", "id": "titles:x"}).status_code, 400)  # no form token
+        self.all_of(b, "titles")
+        self.wait()
+        page = b.get("/waiting").text
+        self.assertIn("Approved 2 of 3 new titles", page)
+        self.assertIn("already a recipe with that name", page)
+        names = sorted(r["name"] for r in self.fake.recipes.values())
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(count_waiting(self.data), 1)
+
     def test_step_names_card_approve_reject_and_again(self):
         b = self.start(DRY_RUN="false")
         r = self.names_wait()

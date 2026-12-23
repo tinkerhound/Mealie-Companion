@@ -126,20 +126,32 @@ class Renames:
 
     def all(self) -> dict:
         try:
-            return read_json(self.path) if self.path.exists() else {}
+            data = read_json(self.path) if self.path.exists() else {}
         except (OSError, ValueError):
             return {}
+        if not isinstance(data, dict):
+            return {}
+        return {rid: x for rid, x in data.items() if isinstance(x, dict) and isinstance(x.get("slug"), str)
+                and isinstance(x.get("old"), list)}
 
     def add(self, recipe_id: str, old_slug: str, new_slug: str) -> None:
         with file_lock(self.path):
             data = self.all()
             old = data.get(recipe_id, {}).get("old", [])
-            data[recipe_id] = {"slug": new_slug, "old": [s for s in [*old, old_slug] if s and s != new_slug]}
+            old = dict.fromkeys(s for s in [*old, old_slug] if s and s != new_slug)
+            data[recipe_id] = {"slug": new_slug, "old": list(old)}
             write_json(self.path, data)
 
     def current(self) -> dict[str, str]:
         """id -> the address now, for recipes that were renamed."""
-        return {rid: x.get("slug") or "" for rid, x in self.all().items()}
+        return {rid: x["slug"] for rid, x in self.all().items()}
+
+    @staticmethod
+    def now_at(renamed: dict, recipe_id: str, slug: str) -> str:
+        """``slug`` as written down once, or the newer one if it is one of the recipe's old addresses. (A slug that
+        is not: someone renamed the recipe in Mealie since, and that one is newer.) ``renamed``: ``all()``."""
+        x = renamed.get(recipe_id)
+        return x["slug"] if x and slug in x["old"] else slug
 
     def ids_for(self, slug: str) -> list[str]:
         """The recipes that had this address before."""

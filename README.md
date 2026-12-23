@@ -451,11 +451,28 @@ Imported recipes often carry filler words: "Rhubarb Blueberry Basil Mocktail Rec
 `TITLE_REMOVE_WORDS`, with commas (for example `Recipe, Easy, The Best, Homemade`), and Companion takes them out of the
 names of new recipes. Plain rules, no AI. Empty (the default) = off.
 
-**Mealie makes a new web address from a new name, so old links and bookmarks to that recipe stop working.**
+**A new name also means a new web address.** Mealie makes a recipe's address from its name, also when you change the name
+in Mealie yourself:
+
+| | Name | End of the address |
+|---|---|---|
+| Before | Easy Pancakes Recipe | `/r/easy-pancakes-recipe` |
+| After | Pancakes | `/r/pancakes` |
+
+- Links saved outside Mealie (browser bookmarks, links you sent to someone) still have the old address and stop working.
+- It is still the same recipe in Mealie, so you find and open it there as before.
+- Mealie has no second address or forwarding for a recipe. Companion does remember the old one, so its own history and
+  `undo` keep working.
+- New recipes are renamed soon after they are added (`auto`) or when you approve the new name (`ask`), usually before
+  anyone saved a link. An older recipe only changes when you run `titles apply` for it.
+
+The rules:
 
 - Whole words only; capitals don't matter. "Easy-Peel Eggs" and "Best-Ever Brownies" stay.
 - `TITLE_REMOVE_WHERE`: `ends` (default) = only at the start or the end of the name; `anywhere` = also in the middle.
 - "Recipe" at the start only goes in "Recipe: ...", "Recipe - ..." or "Recipe for ...", so "Recipe Box Cookies" stays.
+- A word that is part of a sentence stays: "Easy as Pie", "So Easy Pancakes", "Grandma's Recipe". When in doubt, the
+  name is not changed.
 - A name is left as it is when too little would remain, or another recipe already has the new name.
 - `TITLE_APPLY`: `ask` (default) = the new name waits on the Waiting page; `auto` = new recipes get it without asking
   (never in a dry run). Undo puts the old name back, and with it the old address.

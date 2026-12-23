@@ -985,7 +985,7 @@ def titles_check_cmd(config: Config, slug: str | None, out: TextIO, client: Meal
                 print(f"{name!r} stays as it is.", file=out)
             continue
         found += 1
-        note = "  (left alone: it has your leave alone tag)" if slug and is_left_alone(r, config.leave_alone_tag) else ""
+        note = "  (left alone: it has your leave alone tag)" if is_left_alone(r, config.leave_alone_tag) else ""
         if not note and name_taken(client, r, new):
             note = f"  ({TAKEN.lower()})"
         print(f"  {r['slug']}: {name} -> {new}{note}", file=out)

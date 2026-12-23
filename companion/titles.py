@@ -62,23 +62,90 @@ def _words(text: str) -> list[tuple[int, int, str]]:
     return out
 
 
-def _find(text: str, phrase: list[str], where: str) -> tuple[int, int] | None:
+# Next to one of these a listed word is part of a sentence, so it stays: "So Easy", "Better Than Homemade", "Easy as Pie".
+_LEANS_ON_PREVIOUS = {
+    "a", "an", "and", "are", "as", "be", "extra", "is", "it", "it's", "like", "made", "me", "not", "or", "over", "really",
+    "simply", "so", "super", "take", "tastes", "than", "that", "that's", "the", "too", "very"}
+_LEANS_ON_NEXT = {
+    "and", "as", "bake", "damn", "dang", "darn", "does", "i", "i've", "is", "of", "or", "over", "part", "peasy", "than",
+    "thing", "to", "way", "you", "you'll"}
+_PREPOSITIONS = {"by", "for", "from", "in", "of", "on", "to", "with"}  # nothing may be left hanging after one
+# "Secret Recipe", "Grandma's Recipe": without the word there is no name
+_OWNERS = {"classic", "family", "favorite", "favourite", "master", "my", "new", "old", "original", "our",
+           "secret", "base", "your"}
+_AFTER_RECIPE = {"and", "by", "for", "from", "on", "or", "step", "using", "with"}  # "Chicken Recipe with Rice"
+_IDIOMS = {"disaster", "happiness", "love", "success", "trouble"}  # "Recipe for Success Bars"
+_SUPERLATIVES = {"best", "ultimate"}
+_BOAST = {"ever", "i've", "town", "universe", "world", "you'll"}  # "The Best Pie in Town"
+_GLUE = "_#@/\\=*~®™©"
+
+
+def _plain(word: str) -> str:
+    return word.replace("’", "'")
+
+
+def _owner(word: str) -> bool:
+    return word in _OWNERS or word.endswith("'s")
+
+
+def _part_of_the_name(text: str, words: list, i: int, size: int, recipe_word: bool) -> bool:
+    """Taking these words out would leave half a sentence behind."""
+    start, end = words[i][0], words[i + size - 1][1]
+    if (start and text[start - 1] in _GLUE) or (end < len(text) and text[end] in _GLUE):
+        return True
+    left, right = text[:start].rstrip(), text[end:].lstrip()
+    if left and right and unicodedata.category(left[-1]) == unicodedata.category(right[0]) == "So":
+        return True  # "★ The Best ★ Cookies"
+    previous = next_ = gap_before = gap_after = None
+    if i:
+        previous, gap_before = _plain(words[i - 1][2]), text[words[i - 1][1]:start].strip()
+    if i + size < len(words):
+        next_, gap_after = _plain(words[i + size][2]), text[end:words[i + size][0]].strip()
+    if gap_before in ("&", "+", "/") or (gap_before == "" and previous in _LEANS_ON_PREVIOUS):
+        return True
+    if recipe_word:
+        if previous is not None and (gap_before in ("'", "’") or (gap_before == "" and _owner(previous))):
+            return True
+        second = _plain(words[i - 2][2]) if i > 1 else ""  # "America's Best Recipe", "An Easy Recipe"
+        if second and (second in ("a", "an") or (previous == "best" and _owner(second))):
+            return True
+        return bool(previous and gap_after == "" and next_ not in _AFTER_RECIPE and not next_.isdigit())
+    if gap_after in ("&", "+", "/") or (gap_after == "" and next_ in _LEANS_ON_NEXT):
+        return True
+    if gap_after == "" and (gap_before == "," or (previous is None and next_ in ("for", "in"))):
+        return True
+    return next_ is None and gap_before == "" and previous in _PREPOSITIONS
+
+
+def _find(text: str, words: list, phrase: list[str], where: str) -> tuple[int, int] | None:
     """The part of ``text`` to cut for this phrase, or None."""
-    words, size = _words(text), len(phrase)
+    size = len(phrase)
     for i in range(len(words) - size, -1, -1):  # from the end: "Recipe" goes off the end before the start is looked at
         part = words[i:i + size]
         if [w for _, _, w in part] != phrase or any(text[a[1]:b[0]].strip() for a, b in zip(part, part[1:])):
             continue
-        start, end = part[0][0], part[-1][1]
-        at_start, at_end = i == 0, i + size == len(words)
+        first, count = i, size
+        if not _SUPERLATIVES.isdisjoint(phrase) and any(_plain(w) in _BOAST for _, _, w in words[i + size + 1:]):
+            continue
+        if phrase[0] in _SUPERLATIVES:
+            if i and words[i - 1][2] == "the" and not text[words[i - 1][1]:part[0][0]].strip():
+                first, count = i - 1, size + 1  # "The Best Ever Brownies": the article goes with it
+        start, end = words[first][0], words[first + count - 1][1]
+        at_start, at_end = first == 0, first + count == len(words)
         if where != "anywhere" and not (at_start or at_end):
             continue
-        if at_start and not at_end and phrase[-1] in _RECIPE_WORDS:
+        recipe_word = phrase[-1] in _RECIPE_WORDS
+        if _part_of_the_name(text, words, first, count, recipe_word):
+            continue
+        if at_start and not at_end and recipe_word:
             # "Recipe Box Cookies" keeps its word; "Recipe: Pancakes" and "Recipe for Pancakes" lose it
             rest = text[end:].lstrip()
-            if len(words) > i + size and words[i + size][2] in ("for", "of") and not text[end:words[i + size][0]].strip():
-                end = words[i + size][1]
-            elif not rest or rest[0] not in _SEPARATORS:
+            after = words[first + count:]
+            if after[0][2] in ("for", "of") and not text[end:after[0][0]].strip():
+                if len(after) > 1 and _plain(after[1][2]) in _IDIOMS:
+                    continue
+                end = after[0][1]
+            elif not rest or rest[0] not in _SEPARATORS or after[0][2] in ("for", "of"):
                 continue
         return start, end
     return None
@@ -87,6 +154,9 @@ def _find(text: str, phrase: list[str], where: str) -> tuple[int, int] | None:
 def _cut(text: str, start: int, end: int) -> str:
     """``text`` without that part, with what is left tidied."""
     before, after = text[:start], text[end:]
+    mark = re.match(r"\s*[!?.…]+(?=\s|$|[)\]}])", after)
+    if mark and (not before.rstrip() or before.rstrip()[-1] in _SEPARATORS + _OPEN + ".!?…"):
+        after = after[mark.end():]  # "Easy! Pancakes": the mark belonged to the word
     left, right = before.rstrip(), after.lstrip()
     while left and right and ((left[-1] in _OPEN and right[0] == _CLOSE[_OPEN.index(left[-1])])
                               or (left[-1], right[0]) in _QUOTES):  # nothing left inside
@@ -114,8 +184,10 @@ def clean_title(name: str, phrases: list[str], where: str = "ends") -> str:
     text, changed = old, True
     while changed:
         changed = False
+        words = _words(text)
+        there = {w for _, _, w in words}
         for phrase in wanted:
-            found = _find(text, phrase, where)
+            found = _find(text, words, phrase, where) if there.issuperset(phrase) else None
             if found:
                 text, changed = _cut(text, *found), True
                 break
@@ -214,6 +286,15 @@ def reject(titles: TitleStore, recipe: dict, *, now: Callable[[], datetime] = ut
     titles.log(saved, "rejected", now())
     titles.remove(recipe["id"])
     return saved
+
+
+def finish_lost(data_dir: Path, recipe: dict, saved: dict, now: datetime) -> None:
+    """The new name was saved but Mealie's answer never came: do now what follows a rename."""
+    follow_rename(data_dir, {"id": recipe["id"], "slug": saved.get("slug"), "updatedAt": saved.get("basedOnUpdatedAt")},
+                  recipe)
+    store = TitleStore(data_dir)
+    store.log(saved, "applied", now)
+    store.remove(recipe["id"])
 
 
 def follow_rename(data_dir: Path, before: dict, after: dict) -> None:

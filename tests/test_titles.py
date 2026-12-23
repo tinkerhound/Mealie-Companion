@@ -3,11 +3,15 @@
 import dataclasses
 import io
 import json
+import random
+import re
+import time
 import unittest
 
 from companion import commands, titles
 from companion.cleanup_feature import CleanupRefused, Outdated, SuggestionStore, apply_suggestion, suggest
 from companion.config import Config
+from companion.httpclient import TIMEOUT, HttpError
 from companion.history import browse, recipe_changes, timeline
 from companion.options import BY_KEY, check
 from companion.step_names import NameSuggestionStore
@@ -16,7 +20,7 @@ from companion.store import Renames, SnapshotStore
 from companion.tagging import Picks, TagSuggestionStore, apply_suggestion as apply_tags, save_suggestion
 from companion.titles import TitleStore, clean_title
 from companion.waiting import TagQueue, list_waiting
-from companion.writer import MARKERS, UndoRefused, slugify, take_back_undo, undo
+from companion.writer import MARKERS, UndoRefused, apply_change, slugify, take_back_undo, undo
 from tests.test_loop import LoopTest
 
 WORDS = ["Recipe", "Recipes", "Easy", "The Best", "Best", "Homemade"]
@@ -84,6 +88,68 @@ class CleanTitleTest(unittest.TestCase):
             ("Easy-Peel Eggs", "Easy-Peel Eggs"),
             ("Soup (Easy) for Two", "Soup for Two"),
         ], where="anywhere")
+
+    def test_when_in_doubt_the_name_stays(self):
+        words = ["Recipe", "Easy", "The Best", "Best Ever", "Homemade"]
+        for where, names in (("ends", [
+                "Easy as Pie", "Easy Does It Stew", "Easy and Delicious Soup", "Easy Peasy Lemon Squares",
+                "Easy Bake Oven Cake", "The Best Way to Cook Rice", "The Best of Both Worlds Cake",
+                "The Best Damn Chili", "The Best Thing I Ever Ate", "The Best Pie You'll Ever Eat",
+                "The Best Chili in the World", "Homemade is Best", "Homemade in 5 Minutes",
+                "Homemade & Store-Bought Sauces", "Easy + Fast Curry", "Mac & Easy", "Delicious and Easy",
+                "Eggs Over Easy", "Pancakes Made Easy", "Pie That Is Easy", "Pie That's the Best", "Bread So Easy",
+                "Make-Ahead and Easy", "Sauce (Better Than Homemade)", "Meals Made Homemade with Easy",
+                "Grandma's Recipe", "The Family Recipe", "Secret Recipe", "America's Best Recipe",
+                "Chili from an Old Recipe", "Chili - Mom's Recipe", "Recipe for Success Bars", "Recipe: for Chili",
+                "Easy/Quick Pancakes", "#Easy Pancakes", "Easy_Pancakes", "Pancakes (So Easy!)",
+                "★ The Best ★ Cookies", "Bread: An Easy Recipe"]),
+                ("anywhere", [
+                "Quick and Easy Pancakes", "Quick, Easy & Tasty", "Super Easy Bread", "Not the Best Cookies",
+                "Simply The Best Cookies", "Take It Easy Stew", "It's Easy Being Green Smoothie",
+                "Bread the Easy Way", "Just Like Homemade Sauce", "Better Than Homemade Sauce",
+                "A Recipe for Disaster Cake", "The Recipe Rebel's Chicken", "Instant Pot Recipe® Stew",
+                "Pancakes Easy/Quick"])):
+            self.check_all([(name, name) for name in names], phrases=words, where=where)
+
+    def test_what_goes_with_a_word(self):
+        words = ["Recipe", "Easy", "The Best", "Best Ever", "Homemade"]
+        self.check_all([
+            ("The Best Ever Brownies", "Brownies"),  # not "The Brownies"
+            ("Pancakes (The Best Ever)", "Pancakes"),
+            ("Pie, the Best Ever", "Pie"),
+            ("Easy! Pancakes", "Pancakes"),
+            ("Pancakes: Easy.", "Pancakes"),
+            ("Pancakes. The Best Recipe.", "Pancakes."),
+            ("Pie - The Best!", "Pie"),
+            ("Pancakes! Easy!", "Pancakes!"),
+            ("Pie (the best ever!!)", "Pie"),
+            ("The Best Easy Pancakes Recipe!", "Pancakes!"),
+        ], phrases=words)
+
+    def test_properties(self):
+        words = ["Recipe", "Easy", "The Best", "Best Ever", "Homemade"]
+        pieces = words + ["Pie", "Mom's", "and", "&", "-", "|", "(", ")", "!", ".", ",", ":", '"', "for", "the", "🍪",
+                          "3", "with", "Box"]
+        random.seed(7)
+        for n in range(3000):
+            name = " ".join(random.choice(pieces) for _ in range(random.randint(1, 8)))
+            for where in ("ends", "anywhere"):
+                new = clean_title(name, words, where)
+                with self.subTest(name=name, where=where, new=new):
+                    self.assertTrue(new.strip())
+                    self.assertLessEqual(len(new), len(name))
+                    self.assertEqual(clean_title(new, words, where), new)
+                    if new != name:
+                        self.assertEqual(new, " ".join(new.split()))
+                        old = iter(re.findall(r"\w+", name.casefold()))  # only words are taken away
+                        self.assertTrue(all(w in old for w in re.findall(r"\w+", new.casefold())))
+
+    def test_a_very_long_name_is_quick(self):
+        words = ["Recipe", "Easy"] + [f"word{n}" for n in range(48)]
+        start = time.monotonic()
+        for name in ("Easy " * 1000 + "Pie", "Pie " + "( - | " * 800, "Easy" + " " * 5000 + "Pie Recipe"):
+            clean_title(name, words, "anywhere")
+        self.assertLess(time.monotonic() - start, 2)
 
     def test_other_languages_and_accents(self):
         words = ["Rezept", "Recette", "Einfaches", "Facile", "Le meilleur", "Crème"]
@@ -261,6 +327,81 @@ class TitleTest(LoopTest):
         rid = self.fake.recipes[slug]["id"]
         self.fake.recipes[slug]["updatedAt"] = self.fake.now()
         self.assertEqual(self.apply(comp, rid).recipe["name"], "Pancakes")
+
+    def lose_the_answer(self, comp, landed=True):
+        real = comp.client.patch_recipe
+
+        def patch(slug, changes, **more):
+            comp.client.patch_recipe = real
+            if landed:
+                real(slug, changes, **more)
+            raise HttpError(TIMEOUT, "lost")
+
+        comp.client.patch_recipe = patch
+
+    def test_a_rename_whose_answer_got_lost_is_finished_later(self):
+        for n, apply_by in enumerate(("auto", "ask")):
+            with self.subTest(apply_by):
+                self.titles = TitleStore(self.data / apply_by)
+                comp = self.companion(title_apply=apply_by, data_dir=self.data / apply_by)
+                comp.cycle()
+                slug = self.recipe(f"Dish{n} Recipe", lines=())
+                if apply_by == "auto":
+                    self.lose_the_answer(comp)
+                    self.settle(comp, 3)
+                else:
+                    self.settle(comp)
+                    rid = self.fake.recipes[slug]["id"]
+                    self.lose_the_answer(comp)
+                    with self.assertRaises(HttpError):
+                        self.apply_in(comp, rid)
+                    self.settle(comp, 3)
+                self.assertIn(f"dish{n}", self.fake.recipes)
+                self.assertEqual(self.titles.waiting(), [])
+                back = undo(comp.client, SnapshotStore(self.data / apply_by), slug)
+                self.assertEqual(back.recipe["slug"], slug)
+
+    def apply_in(self, comp, rid):
+        return titles.apply(comp.client, SnapshotStore(comp.data_dir), self.titles, self.live(comp, rid),
+                            self.titles.get(rid))
+
+    def test_auto_tries_again_after_a_dropped_save(self):
+        comp = self.companion(title_apply="auto")
+        comp.cycle()
+        self.recipe("Pancakes Recipe", lines=())
+        self.lose_the_answer(comp, landed=False)
+        self.settle(comp, 3)
+        self.assertIn("pancakes", self.fake.recipes)
+        self.assertEqual(self.titles.waiting(), [])
+
+    def test_history_follows_a_recipe_renamed_in_mealie_later(self):
+        comp, slug = self.made(title_apply="auto")
+        recipe = self.fake.recipes.pop("pancakes")
+        recipe.update(name="Flapjacks", slug="flapjacks", updatedAt=self.fake.now())
+        self.fake.recipes["flapjacks"] = recipe
+        apply_change(comp.client, self.snapshots, self.live(comp, "flapjacks"), {"extras": {"x": "1"}}, feature="parse")
+        self.assertEqual(recipe_changes(self.data)[0].slug, "flapjacks")
+        self.assertTrue(timeline(self.data, slug="flapjacks")[0])
+
+    def test_a_damaged_list_of_old_addresses_is_no_trouble(self):
+        path = self.data / "renames.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for bad in ("{", "[1]", '{"a": 1}', '{"a": {"old": "x"}}', '{"a": {"old": [], "slug": 2}}'):
+            with self.subTest(bad):
+                path.write_text(bad)
+                self.assertEqual((Renames(self.data).current(), Renames(self.data).ids_for("x")), ({}, []))
+        renames = Renames(self.data)
+        for old, new in (("one", "two"), ("two", "three"), ("three", "two"), ("two", "three")):
+            renames.add("a", old, new)
+        self.assertEqual(sorted(renames.all()["a"]["old"]), ["one", "two"])  # each once, never the one it has now
+
+    def test_check_says_which_are_left_alone(self):
+        comp = self.companion(leave_alone_tag="Hands off")
+        slug = self.recipe("Old Stew Recipe")
+        self.fake.recipes[slug]["tags"] = [self.fake.add_tag("Hands off")]
+        out = io.StringIO()
+        commands.titles_check_cmd(comp.config, None, out, comp.client)
+        self.assertIn("left alone", out.getvalue())
 
     def test_commands(self):
         comp = self.companion()

@@ -475,7 +475,8 @@ class Companion:
     # --- title clean-up (no AI) -----------------------------------------------------------
 
     def _queue_for_titles(self, recipe: dict) -> None:
-        if self.config.title_phrases and not titles.is_cleaned(recipe):
+        # (one that has its new name already is looked at again if a suggestion was left behind)
+        if self.config.title_phrases and (not titles.is_cleaned(recipe) or self.title_suggestions.get(recipe["id"])):
             self.state.title_later(recipe["id"], recipe.get("name") or recipe["slug"])
 
     def _title_must_wait(self, rid: str) -> bool:
@@ -511,11 +512,15 @@ class Companion:
         try:
             recipe = self.client.get_recipe(rid)
             name = recipe.get("name") or ""
-            if (titles.is_cleaned(recipe) or is_left_alone(recipe, self.config.leave_alone_tag)
-                    or self._locked_for_us(recipe)):
-                return
             waiting = store.get(rid)
-            if (waiting and waiting.get("name") == name) or store.was_rejected(rid, name):
+            if titles.is_cleaned(recipe):
+                if waiting and waiting.get("newName") == name:
+                    titles.finish_lost(self.data_dir, recipe, waiting, self.now())
+                return
+            if is_left_alone(recipe, self.config.leave_alone_tag) or self._locked_for_us(recipe):
+                return
+            unasked = self.config.title_apply == "auto" and not self.config.dry_run  # a save that failed: again
+            if (waiting and waiting.get("name") == name and not unasked) or store.was_rejected(rid, name):
                 return
             new = titles.clean_title(name, self.config.title_phrases, self.config.title_remove_where)
             if new == name:

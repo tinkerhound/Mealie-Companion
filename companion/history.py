@@ -155,7 +155,7 @@ def recipe_changes(data_dir: Path, limit: int | None = 100) -> list[Change]:
     if not store.root.is_dir():
         return []
     changes: list[Change] = []
-    slugs = Renames(data_dir).current()
+    slugs = Renames(data_dir).all()
     for folder in store.root.iterdir():
         if not folder.is_dir():
             continue
@@ -175,15 +175,16 @@ def recipe_changes(data_dir: Path, limit: int | None = 100) -> list[Change]:
     return changes[:limit]
 
 
-def _change(path: Path, snap: dict, undo_next: bool = False, slugs: dict[str, str] | None = None) -> Change:
-    """``slugs``: the address now of renamed recipes (Renames.current)."""
+def _change(path: Path, snap: dict, undo_next: bool = False, slugs: dict | None = None) -> Change:
+    """``slugs``: the renamed recipes (Renames.all)."""
     folder = path.parent.name
     detail, added, removed = _tag_changes(snap)
     old, sent = snap.get("old") or {}, snap.get("sent") or {}
     if "name" in sent:
         detail = f"{old.get('name')} -> {sent['name']}"
     return Change(id=f"{folder}/{path.name}", at=_stamp(path.name), recipe_id=snap.get("recipeId", folder),
-                  slug=(slugs or {}).get(folder) or snap.get("slug", ""), name=snap.get("name") or "", feature=snap.get("feature", ""),
+                  slug=Renames.now_at(slugs or {}, folder, snap.get("slug", "")),
+                  name=snap.get("name") or "", feature=snap.get("feature", ""),
                   status=snap.get("status", ""), undo_next=undo_next, detail=detail,
                   undoes=_feature_of(snap.get("undoes") or ""), added=added, removed=removed,
                   by=str(snap.get("by") or ""), who=str(snap.get("who") or ""),
@@ -195,7 +196,7 @@ def latest_changes(data_dir: Path, limit: int, *, since: datetime | None = None)
     those files (their names hold the time), so it stays quick with thousands of recipes.
     ``undo_next`` is not filled in."""
     out: list[Change] = []
-    slugs = Renames(data_dir).current()
+    slugs = Renames(data_dir).all()
     for path in sorted(SnapshotStore(data_dir).root.glob("*/*.json"), key=lambda p: p.name, reverse=True):
         if len(out) >= limit:
             at = when(_stamp(path.name))
@@ -218,7 +219,7 @@ def browse(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "",
     The file names hold the time and the feature, so without ``find`` only what is shown is read."""
     out: list[tuple[Change, dict]] = []
     wanted = find.casefold()
-    slugs = Renames(data_dir).current()
+    slugs = Renames(data_dir).all()
     for path in sorted(SnapshotStore(data_dir).root.glob("*/*.json"), key=lambda p: p.name, reverse=True):
         if len(out) >= limit:
             break
@@ -394,7 +395,7 @@ def snapshot(data_dir: Path, change_id: str) -> dict:
 
 def change_and_snapshot(data_dir: Path, change_id: str) -> tuple[Change, dict]:
     snap = snapshot(data_dir, change_id)
-    return _change(Path(change_id), snap, slugs=Renames(data_dir).current()), snap
+    return _change(Path(change_id), snap, slugs=Renames(data_dir).all()), snap
 
 
 __all__ = ["ActivityLog", "Change", "browse", "change_and_snapshot", "recipe_changes", "snapshot", "undoable", "timeline", "describe_change", "describe_event", "by_words",
