@@ -153,6 +153,12 @@ class CleanTitleTest(unittest.TestCase):
             clean_title(name, words, "anywhere")
         self.assertLess(time.monotonic() - start, 2)
 
+    def test_a_long_name_is_cleaned_and_an_absurd_one_left_alone(self):
+        long = "Pie with " + "very " * 90 + "ripe apples"
+        self.assertEqual(clean_title(long + " Recipe", ["Recipe"]), long)
+        absurd = "Pie with " + "very " * 200 + "ripe apples Recipe"
+        self.assertEqual(clean_title(absurd, ["Recipe"]), absurd)
+
     def test_other_languages_and_accents(self):
         words = ["Rezept", "Recette", "Einfaches", "Facile", "Le meilleur", "Crème"]
         self.check_all([

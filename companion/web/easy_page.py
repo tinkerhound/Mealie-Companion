@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .. import ai_pause, easy, easy_sync
+from .. import ai_pause, easy, easy_sync, server
 from ..ai import AiBadReply, AiClient
 from ..cleanup_feature import CleanupRefused, SuggestionRejected
 from ..config import Config
@@ -53,6 +53,8 @@ def older(config: Config, client: MealieClient, store: easy.EasyStore) -> list[d
 
 def one(config: Config, ai: AiClient, client: MealieClient, recipe_id: str) -> dict:
     """The job for one recipe."""
+    if why := server.confirm(config.data_dir, client):
+        return _result(why, bad=True)
     store = easy.EasyStore(config.data_dir)
     try:
         recipe = client.get_recipe(recipe_id)
@@ -74,6 +76,8 @@ def one(config: Config, ai: AiClient, client: MealieClient, recipe_id: str) -> d
 
 def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
     """The job for the next older recipes. Stops between two recipes when ``job.about["stop"]`` is set."""
+    if why := server.confirm(config.data_dir, client):
+        return _result(why, bad=True)
     store = easy.EasyStore(config.data_dir)
     wanted = older(config, client, store)
     job.total = min(BATCH, len(wanted))

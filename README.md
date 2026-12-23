@@ -45,6 +45,28 @@ curl -o /boot/config/plugins/dockerMan/templates-user/my-mealie-companion.xml ht
 ```
 A Community Applications listing is planned.
 
+### Give Mealie a fixed address
+Mealie needs a **static local IP address** (a DHCP reservation in your router is enough), or a name that always points
+to it: a container name on the same Docker network (`http://mealie:9000`), or your own domain
+(`https://mealie.example.com`). The machine Companion runs on needs the same for its own web address. When Mealie's
+address changes, Companion can't find it until you change the address too: on the web page under **Settings, Mealie,
+Connect again**, or where you set `MEALIE_URL`.
+
+When you change it, Companion checks whether it is the same Mealie (by the id of its group, never by the address).
+
+- **The same one:** nothing else changes. After a restore of Mealie's own backup on another machine it is also the same.
+- **It looks like another one:** Companion asks, and changes nothing until you answer. **The same Mealie** (set up
+  again, or another group) keeps the history, the waiting list and the list of backups it made. **Another Mealie**
+  starts fresh: what belongs to the old one moves to `old-servers/` in the data folder (nothing is deleted), only
+  recipes added from then on are new, and people get access again. Settings, the tag list and access keys stay, except
+  that nothing changes the other Mealie's older recipes without asking: `BACKFILL` is switched off, `TAG_CLEANUP=auto`
+  becomes `approve`, and `existing_recipes: auto` in the tag list becomes `command`. If the power or the disk fails
+  half way, Companion finishes the move at its next check and changes nothing before that.
+
+On the Connect page the question comes before anything is saved. If you changed the address by hand, Companion stops
+writing and making or deleting backups, and asks on Home (admins), or run `companion server` in the container, then
+`companion server same` or `companion server new`.
+
 ## Settings
 At its first start, Companion copies the settings you gave Docker into two files in the data
 folder. From then on it reads only those files:
@@ -774,6 +796,7 @@ Run them in the container: `docker exec mealie-companion companion <command>` (u
 | `eval parse /data/list.txt` | Tries a list of recipes (one slug per line) and writes a report. Changes nothing |
 | `set-cutoff` | Chooses which recipes count as new. `set-cutoff --help` shows how |
 | `resume` | Lets Companion write again after it stopped itself. Check the recipe it names first |
+| `server` | Which Mealie Companion works for. `server same` or `server new` answers the question after a changed address |
 | `history`, `waiting`, `config`, `backup`, `test-notify` | See `companion <command> --help` |
 
 **When writing stops:** after each save, Companion compares Mealie's answer with what it sent. If they differ, it stops

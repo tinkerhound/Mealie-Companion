@@ -103,9 +103,14 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
     }
 
 
+ASK_AGAIN = {"step names": "names suggest", "tags": "tags suggest"}  # the start of the reason -> the command
+
+
 def _left_over(state: State) -> tuple[list[dict], list[dict]]:
     """Recipes that were skipped, and those the AI gave no usable answer for; newest first."""
-    return tuple(sorted(x, key=lambda s: s["at"], reverse=True) for x in (state.skip_list.values(), state.ai_failed_list))
+    failed = [{**x, "again": f"{next((c for what, c in ASK_AGAIN.items() if x['reason'].startswith(what)), 'suggest')} {x['slug']}"}
+              for x in state.ai_failed_list]
+    return tuple(sorted(x, key=lambda s: s["at"], reverse=True) for x in (state.skip_list.values(), failed))
 
 
 def _done_today(changes: list[Change], today: datetime) -> int:

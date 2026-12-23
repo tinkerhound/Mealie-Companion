@@ -57,6 +57,11 @@ HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 
+MOVED = {"same": "This is the same Mealie at a new address. Nothing else changes.",
+         "kept": "Saved. Companion keeps the history, the waiting list and the list of backups.",
+         "fresh": "Saved. Companion starts fresh with this Mealie. What belonged to the old one is in the folder "
+                  "old-servers in its data folder, nothing was deleted."}
+
 
 def create_app(site: Site) -> Flask:
     here = Path(__file__).parent
@@ -225,7 +230,8 @@ def create_app(site: Site) -> Flask:
                 set_cookie(response, SESSION_COOKIE, sid, max_age=site.seconds_left(sid))
                 return response
         return render_template("sign_in.html", error=error, name=name, finishing="done" in request.args,
-                               remember=remember, remember_days=g.config.remember_days), status
+                               remember=remember, remember_days=g.config.remember_days,
+                               moved=MOVED.get(request.args.get("moved", ""), "")), status
 
     @app.post("/sign-out")
     def sign_out():
@@ -266,6 +272,8 @@ def create_app(site: Site) -> Flask:
                           mealie=site.mealie_link(config, g.near), group=site.connection(config).get("groupSlug") or "",
                           kinds=waiting_page.kinds_for(g.can), may_undo=UNDO in g.can, sees=may_read_event)
         return render_template("home.html", title="Home", connected="connected" in request.args,
+                               moved=MOVED.get(request.args.get("moved", ""), ""),
+                               asked=site.server_question(config) if g.person.admin else None,
                                may_open={m["slug"] for m in settings_page.menu_for(g.person.admin)} if SETTINGS in g.can else set(),
                                may_decide=bool(waiting_page.kinds_for(g.can)),
                                update=SETTINGS in g.can and bool(site.update_found(config).newer), **view)
@@ -300,17 +308,42 @@ def create_app(site: Site) -> Flask:
 
     @app.route("/connect", methods=["GET", "POST"])
     def connect():
-        error, status = "", 200
+        error, status, config = "", 200, g.config
         if request.method == "POST":
+            do = request.form.get("do")
             try:
-                site.connect_again(g.config, request.form, g.visitor.address)
+                if do == "cancel":
+                    site.cancel_move(g.sid)
+                    return redirect(url_for("connect"), 303)
+                if do == "answer":
+                    move, choice = site.waiting_move(g.sid), request.form.get("choice", "")
+                    site.answer_move(config, g.sid, choice, g.person.user_id)
+                    return moved(config, move["url"], "kept" if choice == "same" else "fresh")
+                what = site.connect_again(config, request.form, g.visitor.address, g.sid)
+                if what != "ask":
+                    return moved(config, site.config().mealie_url, what)
             except Refused as exc:
                 error, status = str(exc), exc.status
-            else:
-                return redirect(url_for("home_page", connected=1), 303)
+        move = site.waiting_move(g.sid)
         return render_template("connect.html", title="Connect again", error=error,
-                               url=request.form.get("url", g.config.mealie_url),
+                               move=move, asked=None if move else site.server_question(config),
+                               url=request.form.get("url", config.mealie_url),
                                name=request.form.get("name", "")), status
+
+    def moved(config, url: str, what: str):
+        """After connecting. At another address everyone signs in again, so the sign-in page says it."""
+        if url != config.mealie_url:
+            return redirect(url_for("sign_in", moved=what), 303)
+        return redirect(url_for("home_page", connected=1, **({"moved": what} if what else {})), 303)
+
+    @app.post("/server")
+    def server_answer():
+        """Same Mealie or another, after the address was changed by hand. Admins only: not in NEEDS."""
+        try:
+            site.answer_server(g.config, request.form.get("choice", ""), request.form.get("to", ""), g.person.user_id)
+        except Refused as exc:
+            return message("That did not work", str(exc), exc.status)
+        return redirect(url_for("home_page", connected=1, moved="kept" if request.form["choice"] == "same" else "fresh"), 303)
 
     # --- waiting --------------------------------------------------------------------------------
 

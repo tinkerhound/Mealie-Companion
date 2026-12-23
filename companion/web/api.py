@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, g, jsonify, request
 
-from .. import __version__, actor, ai_pause, commands
+from .. import __version__, actor, ai_pause, commands, server
 from ..access_keys import ASK_PER_DAY, CHECK, PAUSE, PREFIX, SUGGEST, TASKS, TEST, AccessKey, KeyProblem, KeysDamaged
 from ..config import Config
 from ..health import ADDRESS, HARD, TOKEN, UNREACHABLE, evaluate, read_status
@@ -278,7 +278,7 @@ def is_api(path: str, endpoint: str | None) -> bool:
 
 def add_to(app: Flask, site: Site) -> Callable[[], Any]:
     """Puts the addresses in the app. Returns the check for each request to them."""
-    jobs = KeyJobs(site.now)
+    jobs = site.key_jobs = KeyJobs(site.now)
     last_check = [float("-inf")]
     last_back = [float("-inf")]
     check_lock = threading.Lock()
@@ -565,6 +565,8 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
             with site.in_words():
                 go_on(job, TEST)
                 client = mealie(config)
+                if why := server.confirm(site.data_dir, client):
+                    raise JobFailed(why)
                 if kind == "parse":
                     commands.eval_parse(config, None, said, client=client, slugs=recipes, each=each)
                 else:

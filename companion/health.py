@@ -42,6 +42,7 @@ BACKUP_RIGHTS = "mealie_backup_rights"
 BACKUP = "mealie_backup"
 TAG_QUEUE = "tag_queue_damaged"
 SYNC_BACKUP = "easy_sync_backup"  # EASY_SYNC=auto without MEALIE_BACKUP
+SERVER = "mealie_server"  # another Mealie than the known one: a question for the owner
 
 # The notification event of a problem (see NOTIFY_EVENTS); all others are "errors".
 PROBLEM_EVENTS = {VERSION: "version"}

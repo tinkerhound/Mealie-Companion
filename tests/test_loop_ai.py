@@ -14,7 +14,9 @@ from companion.config import Config
 from companion.health import read_status
 from companion.loop import Companion
 from companion.mealie import MealieClient
-from companion.store import SnapshotStore
+from companion.state import State
+from companion.store import SnapshotStore, utc_now
+from companion.web.home import _left_over
 from companion.writer import undo
 from tests.fake_ai import FakeAI
 from tests.fake_mealie import TOKEN, FakeMealie
@@ -147,6 +149,14 @@ class AiStageTest(unittest.TestCase):
         self.assertEqual(self.state()["aiWaiting"], {})
         [entry] = self.state()["aiFailed"].values()  # Home shows it
         self.assertIn("clearer steps: the AI reply is not JSON", entry["reason"])
+
+    def test_home_says_how_to_ask_again(self):
+        state = State.load(self.data)
+        for n, (what, command) in enumerate((("clearer steps", "suggest"), ("step names", "names suggest"),
+                                             ("tags", "tags suggest"))):
+            state.ai_failed(f"id{n}", name="Pie", slug="pie", updated_at="", reason=f"{what}: no", now=utc_now())
+            [mine] = [x for x in _left_over(state)[1] if x["id"] == f"id{n}"]
+            self.assertEqual(mine["again"], f"{command} pie")
 
     def test_unusable_answer_is_forgotten_when_the_recipe_is_edited(self):
         comp = self.companion()

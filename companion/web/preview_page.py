@@ -6,6 +6,7 @@ import dataclasses
 from pathlib import Path
 from typing import Any, Callable
 
+from .. import server
 from ..catalog import Catalog
 from ..cleanup_feature import SuggestionStore
 from ..commands import settings_for
@@ -83,6 +84,8 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str) ->
     """Write this one recipe while the dry run stays on: {"text", "lines", "bad"}. Raises CantDo or HttpError."""
     if not config.dry_run:
         raise CantDo("The dry run is off now, so Companion does the new recipes by itself.")
+    if why := server.confirm(config.data_dir, client):
+        raise CantDo(why)
     entry = find(config.data_dir, recipe_id, seen)
     name, measure = entry["name"], MeasureSettings.of(config)
     later = bool(entry.get("measures")) and steps_wait(SuggestionStore(config.data_dir), recipe_id, measure)

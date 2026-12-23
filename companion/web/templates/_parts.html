@@ -117,3 +117,15 @@
 {% if job.total %}<p>{{ job.done }} of {{ job.total }} {{ things }} done.</p><progress max="{{ job.total }}" value="{{ job.done }}"></progress>{% else %}<progress></progress>{% endif %}
 <p class="soft sm">This can take a few minutes. You can leave this page and come back.</p></div>
 {% endmacro %}
+
+{# Asked when Mealie does not look like the one Companion worked for. Nothing is chosen for the person. #}
+{% macro same_mealie(asked, action, cancel=false, wide=false) %}<form class="card{% if not wide %} narrow{% endif %}" method="post" action="{{ action }}">{{ token() }}
+<h2>Is this the same Mealie?</h2>
+<p>{% if asked.damaged %}Companion can't read which Mealie it worked for. {% endif %}The Mealie at {{ asked.address }} does not look like the one Companion worked for, so nothing is changed until you say which it is.</p>
+{% if asked.to is defined and not asked.to %}<p>Companion can't ask Mealie which it is right now. Check the address and Companion's sign-in under Connect again, then reload this page.</p>{% else %}
+<label class="check"><input type="radio" name="choice" value="same" required><span><span class="strong">It is the same Mealie</span><br><span class="soft sm">For example set up again, or Companion's account is in another group now. The history, the waiting list and the list of backups Companion made stay.</span></span></label>
+<label class="check"><input type="radio" name="choice" value="new" required><span><span class="strong">It is another Mealie</span><br><span class="soft sm">Companion starts fresh. Waiting suggestions, the history with its undo data, dry run previews, the list of backups made and the lists of handled recipes are put aside in a folder, not deleted. Settings, the tag list, people and access keys stay; give people access again on the People page. Only recipes added from now on count as new. So that older recipes there are left alone, "Include older recipes" is switched off, and nothing tidies them or deletes unused tags without asking.</span></span></label>
+{% if asked.to is defined %}<input type="hidden" name="to" value="{{ asked.to }}">{% endif %}
+<p><button class="b p" name="do" value="answer">Continue</button>{% if cancel %} <button class="b" name="do" value="cancel" formnovalidate>Cancel, keep the old address</button>{% endif %}</p>
+{% endif %}
+</form>{% endmacro %}

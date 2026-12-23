@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, TextIO
 
+from . import server
 from . import __version__, ai_pause, mealie_backup, release
 from .catalog import Catalog
 from .cleanup_feature import SuggestionStore
@@ -219,6 +220,63 @@ def set_cutoff(config: Config, at: str | None, all_recipes: bool, out: TextIO,
     state.save()
     print(f"Cutoff set: only recipes created after {shown} are processed"
           + (" (BACKFILL is on, so it is ignored)" if config.backfill else "") + ".", file=out)
+    return OK
+
+
+# --- which Mealie ----------------------------------------------------------------------
+
+
+def server_cmd(config: Config, answer: str | None, out: TextIO, client: MealieClient | None = None) -> int:
+    """``server``: which Mealie Companion works for. ``same`` or ``new`` answers the question."""
+    client = client or client_for(config)
+    try:
+        user = client.current_user()
+    except HttpError as exc:
+        print(f"Mealie at {config.mealie_url} can't be asked which it is ({exc}). Nothing was changed.", file=out)
+        return ERROR
+    present = server.identity(user)
+    if not present:
+        print("Companion could not read which Mealie this is. Nothing was changed.", file=out)
+        return ERROR
+    same = server.check(config.data_dir, user, utc_now())
+    try:
+        known = server.read(config.data_dir)
+    except server.Damaged:
+        known = None
+        print(f"{server.SERVER_FILE} is damaged, so it is not known which Mealie Companion worked for.", file=out)
+    if known:
+        print(f"Known:  the Mealie with id {known['id']}, since {known.get('since', 'unknown')}", file=out)
+    print(f"Now:    the Mealie at {config.mealie_url} has id {present}: "
+          f"{'the same one' if same else 'not the known one'}", file=out)
+    if server.unfinished(config.data_dir):  # nothing to choose any more
+        answer = server.NEW
+        print("A fresh start was cut off half way. Finishing it.", file=out)
+    elif same:
+        print("Nothing to answer.", file=out)
+        return OK
+    if answer is None:
+        print("Nothing is changed in Mealie until you say which it is:\n"
+              "  companion server same   the same Mealie (set up again, or another group): everything is kept\n"
+              "  companion server new    another Mealie: what belongs to the old one is put aside, not deleted",
+              file=out)
+        return OK
+    if answer == server.SAME:
+        server.accept(config.data_dir, present, utc_now())
+        print("Saved: it is the same Mealie. The history, the waiting list and the list of backups stay.", file=out)
+        return OK
+    try:
+        with server.still(config.data_dir):
+            folder = server.start_fresh(config.data_dir, present, utc_now())
+    except Busy:
+        print(server.BUSY, file=out)
+        return REFUSED
+    except OSError as exc:
+        print(f"Companion can't write to its data folder: {exc}", file=out)
+        return ERROR
+    if folder is None:
+        print("This was answered in the meantime. Nothing was moved.", file=out)
+        return OK
+    print(f"Saved: Companion starts fresh with this Mealie. What belonged to the old one is in {folder}", file=out)
     return OK
 
 
@@ -1606,7 +1664,8 @@ def mealie_backup_cmd(config: Config, action: str, out: TextIO, client: MealieCl
         print(outcome.message, file=out)
         return REFUSED if outcome.result == mealie_backup.FAILED else OK
     try:
-        ours = {m["name"]: m["label"] for m in mealie_backup.of_server(mealie_backup.load(config.data_dir), client)["made"]}
+        ours = {} if server.confirm(config.data_dir, client) else {
+            m["name"]: m["label"] for m in mealie_backup.load(config.data_dir)["made"]}
     except mealie_backup.Damaged:
         print(mealie_backup.DAMAGED, file=out)
         ours = {}

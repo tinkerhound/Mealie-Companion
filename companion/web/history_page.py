@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from .. import server
 from ..cleanup_feature import ingredient_line
 from ..config import Config
 from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, by_words, change_and_snapshot,
@@ -186,6 +187,8 @@ def undo_change(config: Config, client: MealieClient, change_id: str, *, force: 
     """Undo exactly this change: {"text", "lines", "bad"}. Also works in a dry run and while writing is
     stopped, as the command does: it is the way back. Raises NeedsForce, CantDo or HttpError."""
     data_dir = config.data_dir
+    if why := server.confirm(data_dir, client):
+        raise CantDo(why)
     try:
         with write_lock(data_dir, timeout=LOCK_WAIT):
             change, _ = _look_up(data_dir, change_id)
