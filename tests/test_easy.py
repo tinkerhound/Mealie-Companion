@@ -884,6 +884,35 @@ class EasyPageTest(WebTest):
         self.assertIn("1 version waits for your OK", self.finished(b))
         self.assertIn("Every recipe has an easy version", b.get("/easy?count=1").text)
 
+    def test_what_waited_is_not_said_after_the_answer(self):
+        b = self.start()
+        for do in ("approve", "reject"):
+            r = self.recipe(f"Cake to {do}")
+            self.ai.replies.append(answer(GOOD_EASY))
+            b.post("/easy", {"do": "make", "id": r["id"], "name": r["name"]})
+            self.assertIn(f"A version of Cake to {do} waits for your OK.", self.finished(b))
+            self.click(b, do)
+            page = b.get("/easy").text
+            self.assertNotIn(f"A version of Cake to {do}", page)
+            self.assertNotIn("Open the Waiting page", page)
+
+    def test_a_batch_counts_what_still_waits(self):
+        b = self.start()
+        for name in ("One", "Two", "Three"):
+            self.recipe(name)
+        self.ai.replies += [answer(GOOD_EASY), answer(GOOD_EASY), "not json"]
+        b.post("/easy", {"do": "older"}, page="/easy?count=1")
+        self.assertIn("2 versions wait for your OK.", self.finished(b))
+        self.click(b, "reject")
+        page = b.get("/easy").text
+        self.assertIn("1 version waits for your OK.", page)
+        self.assertIn("Open the Waiting page", page)
+        self.click(b, "approve")
+        page = b.get("/easy").text
+        self.assertNotIn("version waits for your OK.", page.replace("each version waits", ""))
+        self.assertNotIn("Open the Waiting page", page)
+        self.assertIn("did not pass the checks", page)  # what went wrong stays to read
+
     def test_dry_run_says_what_would_happen(self):
         b = self.start(DRY_RUN="true")
         r = self.recipe()

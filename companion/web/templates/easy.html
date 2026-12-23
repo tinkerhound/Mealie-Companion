@@ -11,8 +11,8 @@
 {% else %}
 <p class="card tint" role="status" data-busy>The AI is working on {{ job.about.name }}. This can take a few minutes.</p>
 {% endif %}
-{% elif job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result %}{{ parts.outcome(job.result) }}{% endif %}
-{% if job and not job.running and job.result and may_wait %}<p><a class="b" href="{{ url_for('waiting', kind='easy') }}">Open the Waiting page</a></p>{% endif %}
+{% elif job and job.error %}{{ parts.problem(job.error) }}{% elif outcome %}{{ parts.outcome(outcome) }}{% endif %}
+{% if outcome and outcome.waits and may_wait %}<p><a class="b" href="{{ url_for('waiting', kind='easy') }}">Open the Waiting page</a></p>{% endif %}
 {% if not ai_on %}<div class="card">This needs the AI. Set it up under Settings, AI.</div>{% endif %}
 <form class="find" method="get" action="{{ here }}" role="search"><input type="search" name="find" value="{{ find }}" maxlength="{{ find_max }}" placeholder="Find a recipe by name" aria-label="Find a recipe by name" autocomplete="off"><button class="b">Find</button></form>
 {% if recipes %}

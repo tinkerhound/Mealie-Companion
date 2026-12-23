@@ -434,7 +434,8 @@ def create_app(site: Site) -> Flask:
             note = {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
         return render_template("easy.html", title="Easy to follow", note=note, find=find, recipes=recipes, count=count,
                                copies=easy_pages.copies(easy.EasyStore(site.data_dir), site.data_dir),
-                               job=job, busy=site.jobs.busy(), ai_on=config.ai_on, may_wait=APPROVE in g.can,
+                               job=job, outcome=easy_pages.outcome(job, easy.EasyStore(site.data_dir)),
+                               busy=site.jobs.busy(), ai_on=config.ai_on, may_wait=APPROVE in g.can,
                                find_max=easy_pages.FIND_MAX)
 
     def may_read_event(event: dict) -> bool:

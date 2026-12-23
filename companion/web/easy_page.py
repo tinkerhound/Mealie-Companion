@@ -28,6 +28,24 @@ def _result(text: str, lines: list[str] | None = None, bad: bool = False) -> dic
     return {"text": text, "lines": lines or [], "bad": bad}
 
 
+def _count(n: int) -> str:
+    return f"{n} {'version waits' if n == 1 else 'versions wait'} for your OK."
+
+
+def outcome(job: Job | None, store: easy.EasyStore) -> dict | None:
+    """What the last job has to say now: a version that was approved or refused since does not wait any more."""
+    result = job.result if job and not job.running else None
+    if not result or not result.get("waits"):
+        return result
+    waiting = {s["recipeId"] for s in store.waiting()}
+    left = [rid for rid in result["waits"] if rid in waiting]
+    if len(left) == len(result["waits"]):
+        return result
+    if left:
+        return {**result, "waits": left, "text": _count(len(left))}
+    return {**result, "waits": [], "text": "These recipes got no easy version."} if result["lines"] else None
+
+
 def found(config: Config, client: MealieClient, store: easy.EasyStore, text: str) -> list[dict]:
     """Recipes whose name matches, each with what there is already."""
     waiting = {s["recipeId"] for s in store.waiting()}
@@ -71,7 +89,7 @@ def one(config: Config, ai: AiClient, client: MealieClient, recipe_id: str) -> d
                        "You can try again.", bad=True)
     except CleanupRefused as exc:
         return _result(f"Nothing to do: {exc}.", bad=True)
-    return _result(f"A version of {recipe['name']} waits for your OK.")
+    return {**_result(f"A version of {recipe['name']} waits for your OK."), "waits": [recipe["id"]]}
 
 
 def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
@@ -81,7 +99,7 @@ def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
     store = easy.EasyStore(config.data_dir)
     wanted = older(config, client, store)
     job.total = min(BATCH, len(wanted))
-    good, lines, paused = 0, [], False
+    good, lines, paused = [], [], False
     for summary in wanted:
         if job.done >= job.total or job.about.get("stop"):
             break
@@ -102,16 +120,15 @@ def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
             continue
         try:
             easy.suggest(ai, store, recipe, style=config.easy_style)
-            good += 1
+            good.append(recipe["id"])
         except (SuggestionRejected, AiBadReply):
             lines.append(f"{recipe['name']}: the AI's version did not pass the checks.")
         except CleanupRefused as exc:
             lines.append(f"{exc}.")
         job.done += 1
-    word = "version waits" if good == 1 else "versions wait"
     stopped = (" Stopped, as you asked." if job.about.get("stop") else
                " Stopped: a program has paused the AI. Try again later." if paused else "")
-    return _result(f"{good} {word} for your OK.{stopped}", lines)
+    return {**_result(f"{_count(len(good))}{stopped}", lines), "waits": good}
 
 
 def copies(store: easy.EasyStore, data_dir) -> list[dict]:
