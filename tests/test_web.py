@@ -766,6 +766,25 @@ class SettingsTests(WebTest):
         self.assertIn('value="middle-exact"', page)
         self.assertIn("“4-5 cups” becomes 4 1/2 cups.", page)
 
+    def test_the_measurements_page(self):
+        self.connected()
+        b = self.signed_in()
+        page = b.get("/settings/measurements").text
+        view, more = page.split('<details class="adv"')
+        for words in ("Where to show it", "What to add", "2 pounds (905 g)", "1.4 kg (1400 g)", "1500 g (1.5 kg)", "Nothing is added now: everything under “Where to show it” is off."):
+            self.assertIn(words, view)
+        self.assertEqual([k for k in BY_KEY if f'id="{k}"' in more], ["MEASURE_WEIGHTS", "MEASURE_VOLUMES", "MEASURE_TEMPERATURES", "MEASURE_LENGTHS"])
+        self.assertRegex(view, r'name="MEASURE_OTHER"[^>]* checked')
+        self.assertNotRegex(view, r'name="MEASURE_(?:SMALLER|BIGGER)"[^>]* checked')
+        self.save(b, "measurements", MEASURE_STEPS="true")
+        self.assertNotIn("Nothing is added now", b.get("/settings/measurements").text)
+        self.save(b, "measurements", MEASURE_OTHER=None)
+        self.assertIn("“The other system”, “Smaller units” and “Bigger units” are all off", b.get("/settings/measurements").text)
+        self.save(b, "measurements", MEASURE_SMALLER="true")
+        self.assertNotIn("Nothing is added now", b.get("/settings/measurements").text)
+        self.save(b, "measurements", MEASURE_WEIGHTS=None, MEASURE_VOLUMES=None)
+        self.assertIn("the kinds of measurement this is for are off", b.get("/settings/measurements").text)
+
     def test_only_admins(self):
         self.connected()
         for path in ("/settings", "/settings/ai"):

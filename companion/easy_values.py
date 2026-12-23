@@ -352,11 +352,17 @@ def values(text: str) -> dict[str, list[Value]]:
 # --- compared --------------------------------------------------------------------------------------------
 
 
+def _wording(a: str, b: str) -> bool:
+    """Two second sizes of the same amount, "32 oz|905 g" and "905 g": one only gives more of them. "" is none."""
+    one, two = ({k for k in x.split("|") if k} for x in (a, b))
+    return one <= two or two <= one
+
+
 def left(these: list, those: list) -> list[str]:
     """As written: the saved rows of ``these`` that ``those`` don't have as often. A second size that only one of the
     two gives is wording."""
     rest, others = list(these), list(those)
-    for same in (lambda a, b: a[2] == b[2], lambda a, b: not a[2] or not b[2]):
+    for same in (lambda a, b: a[2] == b[2], lambda a, b: _wording(a[2], b[2])):
         for row in list(rest):
             found = next((x for x in others if x[0] == row[0] and same(row, x)), None)
             if found is not None:
@@ -378,7 +384,7 @@ def _each_key(rows: list[Value]) -> list[str]:
 
 
 def differ(a: Value, b: Value) -> bool:
-    return a.key != b.key or bool(a.second and b.second and a.second.key != b.second.key)
+    return a.key != b.key or bool(a.second and b.second and not _wording(a.second.key, b.second.key))
 
 
 def mismatch(before: str, after: str) -> str:

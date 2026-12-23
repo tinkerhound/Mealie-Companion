@@ -1,7 +1,8 @@
-"""Puts the other system of measurement in a recipe: in the steps, the ingredient lines and a note.
+"""Puts the other measurements in a recipe: in the steps, the ingredient lines and a note.
 
-Each of the three has its own setting. The numbers come from ``measures.py``. Everything goes in one write, on the
-usual way (``writer``), so there is one backup and one undo for it.
+Each of the three has its own setting, and so has what to add: the other system, a smaller unit, a bigger one. The numbers
+come from ``measures.py``. Everything goes in one write, on the usual way (``writer``), so there is one backup and one undo
+for it.
 
 The usual order is "2 pounds (905 g) beef", and that is how it is in the steps and the note. An ingredient line can't
 have it there: Mealie always shows amount, unit, food and then the line's note, on a row of its own under it. So there
@@ -14,24 +15,30 @@ from __future__ import annotations
 
 import copy
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable
 
 from .cleanup_feature import SuggestionStore, ingredient_line
 from .config import Config
+from .easy_values import mismatch
 from .log import get_logger
 from .mealie import MealieClient
-from .measures import BOTH, METRIC, US, add_other, other_amount, rule_for, says_other
-from .store import SnapshotStore, utc_now
+from .measures import (BOTH, KINDS, METRIC, US, What, add_other, is_amount, other_amount, own_pairs, pairs, put_in, renewed, rule_for,
+                       says_other, says_own, without)
+from .store import PENDING, WRITTEN, SnapshotStore, utc_now
 from .writer import MARKERS, WriteResult, apply_change, marker_value, with_marker
 
 log = get_logger("measure")
 FEATURE = "measure"
 TITLES = {METRIC: "Ingredients in metric", US: "Ingredients in US measures", BOTH: "Ingredients in the other measurements"}
 # What this wrote behind a line before: replaced when it is done again, with another setting or other amounts.
-_OURS = re.compile(r"\s*\((?:[\d./ ]+ (?:g|kg|ml|l|oz|lb|fl oz|cups?|tsp|tbsp)|1(?:00)? (?:oz|lb|g|kg|cup|pint|quart|gallon|fl oz|ml|dl|l) = "
-                   r"[\d.]+ (?:g|ml|l|oz|lb|fl oz|cups))\)$")
+_SIZE = r"[\d./ ]+ (?:g|kg|ml|l|oz|lb|fl oz|cups?|pints?|quarts?|gallons?|dl|tsp|tbsp)"
+_OURS = re.compile(rf"\s*\({_SIZE}(?:(?: / {_SIZE})*|(?: = {_SIZE}){{1,2}})\)$")
+
+
+# Someone has to look at it: which of the two is wrong can't be known.
+DOUBT = "the two sizes do not match. Companion leaves them as they are; please correct the wrong one"
 
 
 @dataclass(frozen=True)
@@ -40,20 +47,46 @@ class MeasureSettings:
     lines: str = "off"
     note: bool = False
     add: str = BOTH
+    other: bool = True
+    smaller: bool = False
+    bigger: bool = False
+    kinds: tuple[str, ...] = KINDS
 
     @classmethod
     def of(cls, config: Config) -> "MeasureSettings":
-        return cls(config.measure_steps, config.measure_lines, config.measure_note, config.measure_add)
+        kinds = zip(KINDS, (config.measure_weights, config.measure_volumes, config.measure_temperatures, config.measure_lengths))
+        return cls(config.measure_steps, config.measure_lines, config.measure_note, config.measure_add, config.measure_other,
+                   config.measure_smaller, config.measure_bigger, tuple(kind for kind, on in kinds if on))
+
+    @property
+    def what(self) -> What:
+        return What(self.add, self.other, self.smaller, self.bigger, self.kinds)
+
+    @property
+    def somewhere(self) -> bool:
+        return self.steps or self.lines != "off" or self.note
 
     @property
     def on(self) -> bool:
-        return self.steps or self.lines != "off" or self.note
+        return self.somewhere and not self.what.nothing
+
+    @property
+    def why_nothing(self) -> str:
+        """Which settings are why nothing is added, or ""."""
+        if not self.somewhere:
+            return "MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE are all off"
+        if not (self.other or self.smaller or self.bigger):
+            return "MEASURE_OTHER, MEASURE_SMALLER and MEASURE_BIGGER are all off"
+        if not self.kinds:
+            return "MEASURE_WEIGHTS, MEASURE_VOLUMES, MEASURE_TEMPERATURES and MEASURE_LENGTHS are all off"
+        return "MEASURE_SMALLER and MEASURE_BIGGER are only for weights and volumes, and those are off" if self.what.nothing else ""
 
 
 @dataclass
 class MeasurePlan:
     changes: dict = field(default_factory=dict)  # the fields to send, without the marker
     said: list[str] = field(default_factory=list)  # each new text, for people
+    doubts: list[str] = field(default_factory=list)  # each amount in two sizes that do not match
 
     @property
     def empty(self) -> bool:
@@ -70,28 +103,106 @@ def _done_by_us(recipe: dict) -> bool:
     return bool(marker(recipe)) and "undone" not in marker(recipe)
 
 
-def plan(recipe: dict, settings: MeasureSettings) -> MeasurePlan:
-    out = MeasurePlan()
+@dataclass
+class Wrote:
+    """The brackets this put in the recipe: "(905 g)", "/ 905 g". By the line's id, and by the words of the step, because
+    Mealie gives a step a new id on each save."""
+    lines: dict[str, set[str]] = field(default_factory=dict)
+    steps: dict[str, set[str]] = field(default_factory=dict)
+
+
+def _words(text: str) -> str:
+    """A step without its numbers, "2 pounds" the same as "1 pound"."""
+    return " ".join(re.sub(r"s\b", "", re.sub(r"[\d.,/¼-¾⅐-⅞]+", " ", text.lower())).split())
+
+
+def wrote(store: SnapshotStore, recipe: dict) -> Wrote:
+    """From the undo data. Without it (too old, thrown away) nothing is known to be ours."""
+    out = Wrote()
+    try:
+        history = store.history(recipe["id"]) if _done_by_us(recipe) else []
+    except (OSError, ValueError) as exc:
+        log.warning("Can't see which measurements in %r are from Companion (%s)", recipe.get("name"), exc)
+        return out
+    for _, snap in history:
+        if snap.get("feature") != FEATURE or snap.get("status") not in (WRITTEN, PENDING):
+            continue
+        for kind, name, kept, key in (("recipeIngredient", "note", out.lines, lambda x: x.get("referenceId")),
+                                      ("recipeInstructions", "text", out.steps, lambda x: _words(x.get("text") or ""))):
+            for old, new in zip(*((snap.get(side) or {}).get(kind) or [] for side in ("old", "sent"))):
+                was, now = old.get(name) or "", new.get(name) or ""
+                kept.setdefault(key(new), set()).update(_put_in(was, now, kept.get(key(old), set())))
+    return out
+
+
+def _put_in(was: str, now: str, before: set[str]) -> set[str]:
+    """What this added to a text. ``before``: what it had added to ``was`` already."""
+    was = without(was, before)
+    new = put_in(was, now if was else f" {now}")
+    if new is None:  # should not be: then only what is certain
+        new = [x for x in re.findall(r"\([^()/]*\)", now) if x not in was]
+    return {x for x in new if x not in was}
+
+
+def _step(text: str, known: Wrote | None, what: What) -> str:
+    return _corrected(text, known.steps.get(_words(text), set()), what) if known else text
+
+
+def _corrected(text: str, ours: set[str], what: What) -> str:
+    """A bracket of ours behind an amount that someone changed since, or that was made with other switches."""
+    own = {b for rows in own_pairs(text) for _, b in rows} if ours else set()
+    again = {x for x in ours if what.same or not what.other or " / " in x.lstrip("/ ") or x.strip("(/ )") in own}
+    if again:
+        text = renewed(text, again, what, lambda pair: bool(mismatch("", pair)))
+    for pair in reversed(pairs(text)):
+        end = pair.at + len(pair.second)
+        mine = f"({pair.second})" in ours and text[pair.at - 1:end + 1] == f"({pair.second})" \
+            or f"/ {pair.second}" in ours and text[pair.at - 2:pair.at] == "/ "
+        if mine and pair.other and mismatch("", f"{pair.first} ({pair.second})"):
+            text = text[:pair.at] + pair.other + text[end:]
+    return text
+
+
+def _doubts(text: str, what: What) -> list[str]:
+    wrong = [(p.first, p.second) for p in pairs(text) if mismatch("", f"{p.first} ({p.second})")] + (own_pairs(text)[1] if what.same else [])
+    return [f"“{first} ({second})”: {DOUBT}" for first, second in wrong]
+
+
+def _line_doubts(line: dict, what: What) -> list[str]:
+    if _there_already(line) or what.same and _own_already(line):
+        return [f"“{as_read(line)}”: {DOUBT}"]
+    return _doubts(line.get("note") or "" if line.get("quantity") else as_read(line), what)
+
+
+def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None) -> MeasurePlan:
+    """``known``: see ``wrote``. Without it, what looks like ours in a line is ours."""
+    out, what = MeasurePlan(), settings.what
+    if not settings.on:
+        return out
     ours = _done_by_us(recipe)
     old_steps, old_lines, old_notes = (recipe.get(k) or [] for k in ("recipeInstructions", "recipeIngredient", "notes"))
     if settings.lines != "off":
-        lines = [_line(x, settings, ours) for x in old_lines]
+        lines = [_line(x, settings, ours, known) for x in old_lines]
         changed_lines = [new for old, new in zip(old_lines, lines) if new != old]
         if changed_lines:
             out.changes["recipeIngredient"] = lines
             out.said += [as_read(x) for x in changed_lines]
     if settings.steps:
-        steps = [{**copy.deepcopy(s), "text": add_other(s.get("text") or "", settings.add)} for s in old_steps]
+        steps = [{**copy.deepcopy(s), "text": add_other(_step(s.get("text") or "", known, what), what)} for s in old_steps]
         changed = [(n, new["text"]) for n, (old, new) in enumerate(zip(old_steps, steps), 1) if new["text"] != (old.get("text") or "")]
         if changed:
             out.changes["recipeInstructions"] = steps
             out.said += [f"Step {n}: {text}" for n, text in changed]
     if settings.note:
-        notes = _notes(recipe, old_lines, old_notes, settings.add, ours)
+        notes = _notes(recipe, old_lines, old_notes, what, ours, known)
         if notes != old_notes:
             out.changes["notes"] = notes
             if len(notes) >= len(old_notes):
                 out.said.append(f"Note “{notes[-1]['title']}”: " + "; ".join(notes[-1]["text"].split("\n\n")))
+    if settings.lines != "off" or settings.note:
+        out.doubts += [said for x in old_lines for said in _line_doubts(_bare(x, ours, known), what)]
+    if settings.steps:
+        out.doubts += [f"Step {n}: {said}" for n, s in enumerate(steps, 1) for said in _doubts(s["text"], what)]
     return out
 
 
@@ -118,43 +229,63 @@ def _with_comma(line: dict) -> dict:
     return {**line, "food": {**line["food"], "name": f"{food},"}}
 
 
-def _bare(line: dict, ours: bool) -> dict:
+def _bare(line: dict, ours: bool, known: Wrote | None = None) -> dict:
     """The line without what this put behind it before."""
     if not ours:
         return line
-    return {**line, "note": _OURS.sub("", line.get("note") or ""), "display": _OURS.sub("", line.get("display") or "")}
+    mine = known.lines.get(line.get("referenceId"), set()) if known else set()
+
+    def bare(text: str) -> str:
+        if not known:
+            return _OURS.sub("", text)
+        last = next((x for x in mine if text.endswith(x)), "")
+        return without(text.removesuffix(last).rstrip() if last else text, mine)
+
+    return {**line, "note": bare(line.get("note") or ""), "display": bare(line.get("display") or "")}
 
 
-def _there_already(line: dict) -> bool:
-    """The recipe has it already, in the note or (after an import) in the food's name: "2 pounds (900g) ground beef"."""
+def _there_already(line: dict) -> str | None:
+    """The recipe has it already, in the note or (after an import) in the food's name: "2 pounds (900g) ground beef".
+    See ``says_other``: None = no, text = yes, but it is not the same amount."""
     return says_other(line.get("quantity"), line.get("unit"), (line.get("food") or {}).get("name") or "", line.get("note") or "")
 
 
-def _line(line: dict, settings: MeasureSettings, ours: bool) -> dict:
+def _own_already(line: dict) -> str | None:
+    """The same for another unit of the same system: "32 oz" in the note of 2 pounds."""
+    return says_own(line.get("quantity"), line.get("unit"), (line.get("food") or {}).get("name") or "", line.get("note") or "")
+
+
+def _for_line(line: dict, what: What) -> What:
+    return what if not what.same or _own_already(line) is None else replace(what, smaller=False, bigger=False)
+
+
+def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None = None) -> dict:
     if not line.get("quantity"):
         return line
-    bare = _bare(line, ours)
+    bare = _bare(line, ours, known)
     old = bare.get("note") or ""
-    if _there_already(bare):
+    if _there_already(bare) is not None:
         return line
-    other = other_amount(line["quantity"], line.get("unit"), settings.add)
-    if not other:
-        note = add_other(old, settings.add)  # 1 can, "14 oz": the size of the can stays the same with other servings
+    what = _for_line(bare, settings.what)
+    quantity, unit = line["quantity"], line.get("unit")
+    text = rule_for(unit, what, quantity) if settings.lines == "rule" and is_amount(quantity) else other_amount(quantity, unit, what)
+    if not text:
+        note = add_other(old, what)  # 1 can, "14 oz": the size of the can stays the same with other servings
     else:
-        text = other if settings.lines == "amount" else rule_for(line.get("unit"), settings.add)
         note = f"{old} ({text})".strip()
     return line if note == (line.get("note") or "") else {**copy.deepcopy(line), "note": note, "display": ""}
 
 
-def _notes(recipe: dict, lines: list[dict], notes: list[dict], add: str, ours: bool) -> list[dict]:
+def _notes(recipe: dict, lines: list[dict], notes: list[dict], what: What, ours: bool, known: Wrote | None = None) -> list[dict]:
     rows = []
-    for line in (_bare(x, ours) for x in lines):
-        if _there_already(line):
+    for line in (_bare(x, ours, known) for x in lines):
+        if _there_already(line) is not None:
             continue
-        other = other_amount(line.get("quantity"), line.get("unit"), add)
+        mine = _for_line(line, what)
+        other = other_amount(line.get("quantity"), line.get("unit"), mine)
         line = _with_comma(line)
         text = as_read(line)
-        new = as_read(line, other) if other else add_other(text, add)  # no other: only text, or a unit such as a can
+        new = as_read(line, other) if other else add_other(text, mine)  # no other: only text, or a unit such as a can
         if new != text:
             rows.append(new)
     others = [n for n in notes if not ours or not (n.get("title") or "").startswith(tuple(TITLES.values()))]
@@ -163,7 +294,7 @@ def _notes(recipe: dict, lines: list[dict], notes: list[dict], add: str, ours: b
     servings = recipe.get("recipeServings")
     about = f" (for {servings:g} serving{'' if servings == 1 else 's'})" if isinstance(servings, (int, float)) and servings > 0 else ""
     # An empty line between them: Mealie shows notes as Markdown, where a single new line is only a space.
-    return copy.deepcopy(others) + [{"title": TITLES[add] + about, "text": "\n\n".join(rows)}]
+    return copy.deepcopy(others) + [{"title": TITLES[BOTH if what.same else what.add] + about, "text": "\n\n".join(rows)}]
 
 
 def steps_wait(suggestions: SuggestionStore, recipe_id: str, settings: MeasureSettings) -> bool:
@@ -174,7 +305,9 @@ def steps_wait(suggestions: SuggestionStore, recipe_id: str, settings: MeasureSe
 def write(client: MealieClient, store: SnapshotStore, suggestions: SuggestionStore, recipe: dict, settings: MeasureSettings, *,
           dry_run: bool = False, now: Callable[[], datetime] = utc_now) -> tuple[MeasurePlan, WriteResult | None]:
     """Do it for one recipe: (what it is, the write or None if there was nothing to add)."""
-    todo = plan(recipe, settings)
+    todo = plan(recipe, settings, wrote(store, recipe))
+    if todo.doubts and not dry_run:
+        log.info("%r has amounts in two sizes that do not match: %s", recipe.get("name"), "; ".join(todo.doubts))
     if todo.empty:
         return todo, None
     changes = {**todo.changes, "extras": with_marker(recipe.get("extras"), FEATURE, marker_value(f"{len(todo.said)} added", now()))}

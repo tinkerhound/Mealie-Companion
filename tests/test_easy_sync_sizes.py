@@ -3,9 +3,9 @@
 import unittest
 from unittest import mock
 
-from companion import easy_sync
+from companion import easy_sync, measure_feature
 from companion.cleanup_feature import CleanupRefused
-from companion.measures import add_other
+from companion.measures import What, add_other
 from tests.test_easy import answer
 from tests.test_easy_sync import frozen
 from tests.test_easy_sync_safety import SafetyTest
@@ -33,6 +33,13 @@ WHOLE = (
     ("2 pounds or 905 g", "3 pounds or 1.4 kg"), ("8 oz., 225 g,", "12 oz., 340 g,"), ("3 onions/450 g", "4 onions/600 g"),
     ("1 cup / 2 sticks", "2 cups / 4 sticks"), ("1 hour and 15 minutes (75 minutes)", "1 hour and 30 minutes (90 minutes)"),
     ("1-1/2 cups (360 ml)", "2-1/2 cups (600 ml)"), ("1 kilo (2.2 lb)", "2 kilos (4.4 lb)"))
+
+# an amount before and after: each gets its bracket from the measurements feature, "2 lb (32 oz / 905 g)"
+AMOUNTS = (("2 lb", "3 lb"), ("32 oz", "48 oz"), ("1.4 kg", "2 kg"), ("1500 g", "2000 g"), ("1 quart", "2 quarts"),
+           ("4 cups", "8 cups"), ("2-3 lb", "3-4 lb"), ("1.5 l", "2 l"), ("½ lb", "1½ lb"), ("16 fl oz", "24 fl oz"),
+           ("1 pint", "2 pints"), ("2 lb", "20 oz"), ("2 lb", "1 kg"))
+THREE = What(smaller=True, bigger=True)  # "2 lb (32 oz / 905 g)"
+OWN = What(smaller=True, bigger=True, other=False)  # "2 lb (32 oz)"
 
 
 def recipe(steps, lines=()):
@@ -273,6 +280,89 @@ class PlanTest(unittest.TestCase):
         plan = easy_sync.plan_to_original(base, both, before, after)
         self.assertIn("warning", easy_sync.doubt(base, both, "to-original", plan, before, before))
 
+    # --- more than one size in the bracket: "2 lb (32 oz / 905 g)" --------------------------------------
+
+    def test_a_combined_bracket_goes_over_with_its_amount(self):
+        self.assertEqual(add_other("2 lb", THREE), "2 lb (32 oz / 905 g)")
+        for what in (THREE, OWN):
+            for before, after in ((add_other(a, what), add_other(b, what)) for a, b in AMOUNTS):
+                for way in ("to-original", "to-copy"):
+                    with self.subTest(way=way, before=before, after=after):
+                        said, text, plan = self.step(way, before, after)
+                        self.assertEqual(said, [f"Step 1: {before} -> {after}"])
+                        self.assertEqual(text, f"Use {after} for the dish.", plan)
+                        self.assertEqual(plan["unsure"], "")
+                        said, line, plan = self.line(way, f"{before} beef", f"{after} beef")
+                        self.assertTrue(said)
+                        self.assertEqual(line["note"], f"{after} beef", plan)
+
+    def test_a_combined_bracket_in_the_note_of_an_ingredient(self):
+        old, new = parsed(2, "pound", "beef", "(32 oz / 905 g)"), parsed(3, "pound", "beef", "(48 oz / 1.35 kg)")
+        for way in ("to-original", "to-copy"):
+            said, line, plan = self.line(way, old, new)
+            self.assertEqual(said, ["Beef: 2 pound (32 oz / 905 g) -> 3 pound (48 oz / 1.35 kg)"])
+            self.assertEqual((line["quantity"], line["note"]), (3, "(48 oz / 1.35 kg)"), plan)
+            self.assertEqual(self.line(way, old, old)[0], [])
+            for note in ("(32 oz / 905 g)", "(48 oz / 905 g)", "(32 oz / 1.35 kg)"):  # one or two of the three are old
+                _, line, plan = self.line(way, old, parsed(3, "pound", "beef", note))
+                self.assertIsNone(line, note)
+                self.assertIn("do not match", plan["manual"])
+            rule = "(1 lb = 16 oz = 454 g)"  # true for any amount
+            _, line, plan = self.line(way, parsed(2, "pound", "beef", rule), parsed(3, "pound", "beef", rule))
+            self.assertEqual((line["quantity"], line["note"]), (3, rule), plan)
+
+    def test_only_one_size_of_a_combined_bracket_changed_is_by_hand(self):
+        cases = (("2 lb (32 oz / 905 g)", ("3 lb (32 oz / 905 g)", "2 lb (48 oz / 905 g)", "2 lb (32 oz / 1.35 kg)",
+                                           "3 lb (48 oz / 905 g)", "3 lb (32 oz / 1.35 kg)", "2 lb (48 oz / 1.35 kg)",
+                                           "3 lb (905 g)", "3 lb (32 oz)")),
+                 ("1.4 kg (1400 g / 3.1 lb)", ("2 kg (1400 g / 3.1 lb)", "1.4 kg (2000 g / 3.1 lb)", "1.4 kg (1400 g / 4.4 lb)")),
+                 ("1 quart (4 cups / 945 ml)", ("2 quarts (4 cups / 945 ml)", "1 quart (8 cups / 945 ml)")),
+                 ("2 lb (32 oz)", ("3 lb (32 oz)", "2 lb (48 oz)")))
+        for way in ("to-original", "to-copy"):
+            for before, afters in cases:
+                for after in afters:
+                    for other in (before, before.split(" (")[0]):
+                        with self.subTest(way=way, before=before, after=after, other=other):
+                            _, text, plan = self.step(way, before, after, other)
+                            self.assertIsNone(text)
+                            self.assertIn("do not match", plan["manual"])
+                    _, line, plan = self.line(way, f"{before} beef", f"{after} beef")
+                    self.assertIsNone(line, after)
+                    self.assertIn("do not match", plan["manual"])
+
+    def test_one_size_of_a_combined_bracket_corrected_goes_over(self):
+        """The three still say the same, or do so only now."""
+        for before, after in (("2 lb (32 oz / 905 g)", "2 lb (32 oz / 900 g)"), ("2 lb (32 oz / 1.35 kg)", "2 lb (32 oz / 905 g)"),
+                              ("3 lb (32 oz / 1.35 kg)", "3 lb (48 oz / 1.35 kg)"), ("2 lb (48 oz / 1.35 kg)", "3 lb (48 oz / 1.35 kg)")):
+            for way in ("to-original", "to-copy"):
+                _, text, plan = self.step(way, before, after)
+                self.assertEqual(text, f"Use {after} for the dish.", plan)
+
+    def test_the_same_amount_with_other_sizes_in_the_bracket_is_no_change(self):
+        every = ("2 lb", "2 lb (32 oz / 905 g)", "2 lb (905 g / 32 oz)", "2 pounds (32 ounces, 905 grams)", "2 lb (about 32 oz / 905 g)")
+        pairs = [(a, b) for a in every for b in every]
+        pairs += [(a, b) for one in ("2 lb (32 oz)", "2 lb (905 g)") for x in every for a, b in ((one, x), (x, one))]
+        for way in ("to-original", "to-copy"):
+            for before, after in pairs:
+                with self.subTest(way=way, before=before, after=after):
+                    said, text, plan = self.step(way, before, after)
+                    self.assertEqual((said, text), ([], None))
+                    self.assertTrue(plan.get("nothing"), plan)
+                    self.assertEqual(self.line(way, f"{before} beef", f"{after} beef")[0], [])
+
+    def test_the_other_one_has_fewer_or_more_sizes(self):
+        """The new amount brings its own bracket. Nothing old stays, and auto asks when a bracket of another kind goes."""
+        for way in ("to-original", "to-copy"):
+            for before, after, other in (("2 lb (32 oz / 905 g)", "3 lb (48 oz / 1.35 kg)", "2 lb (905 g)"),
+                                         ("2 lb (905 g)", "3 lb (1.35 kg)", "2 lb (32 oz / 905 g)"),
+                                         ("2 lb (32 oz)", "3 lb (48 oz)", "2 lb (905 g)")):
+                _, text, plan = self.step(way, before, after, other)
+                self.assertEqual(text, f"Use {after} for the dish.", plan)
+                self.assertIn("another second size", plan["unsure"])
+            _, text, plan = self.step(way, "2 lb", "3 lb", "2 lb (32 oz / 905 g)")
+            self.assertEqual(text, "Use 3 lb for the dish.")
+            self.assertIn("32 oz / 905 g", plan["unsure"])
+
     # --- the same value edited in both --------------------------------------------------------------
 
     def test_edited_in_both_can_go_either_way(self):
@@ -312,6 +402,40 @@ class SizesTest(SafetyTest):
         item = self.asked_why(comp)
         self.assertEqual(easy_sync.ready_ways(item), [])
         self.assertIn("do not match", item["ways"]["to-original"]["manual"])
+
+    def test_a_combined_bracket_goes_both_ways_and_dropping_one_size_is_no_offer(self):
+        comp = self.original_step("add 2 pounds (32 oz / 905 g) beef to the flour",
+                                  ["Add 2 pounds (32 oz / 905 g) beef to the flour."], easy_sync="ask")
+        at = self.copy_step_with("beef")
+        self.set_step(self.copied(), at, "Add 2 pounds (905 g) beef to the flour.")
+        self.assertIsNone(self.look(comp))
+        self.set_step(self.copied(), at, "Add 2 pounds (32 oz / 905 g) beef to the flour.")
+        self.assertIsNone(self.look(comp))
+        self.set_step(self.copied(), at, "Add 3 pounds (48 oz / 1.35 kg) beef to the flour.")
+        self.assertIsNotNone(self.look(comp))
+        self.yes(comp)
+        self.assertEqual(self.texts(self.original())[1], "add 3 pounds (48 oz / 1.35 kg) beef to the flour")
+        self.quiet(comp)
+        self.set_step(self.original(), 1, "add 4 pounds (64 oz / 1.8 kg) beef to the flour")
+        self.assertIsNotNone(self.look(comp))
+        self.yes(comp)
+        self.assertEqual(self.texts(self.copied())[at], "Add 4 pounds (64 oz / 1.8 kg) beef to the flour.")
+        self.quiet(comp)
+
+    def test_the_measurements_put_in_by_companion_are_no_offer_and_go_along_later(self):
+        """The original is measured with one size, then again with the smaller unit too. The copy is left alone."""
+        comp = self.original_step("add 2 pounds beef to the flour", ["Add 2 pounds beef to the flour."], easy_sync="ask")
+        at = self.copy_step_with("beef")
+        for settings, bracket in ((measure_feature.MeasureSettings(steps=True), "(905 g)"),
+                                  (measure_feature.MeasureSettings(steps=True, smaller=True, bigger=True), "(32 oz / 905 g)")):
+            measure_feature.write(comp.client, comp.store, comp.suggestions, self.original(), settings)
+            self.assertEqual(self.texts(self.original())[1], f"add 2 pounds {bracket} beef to the flour")
+            self.quiet(comp)
+        self.set_step(self.copied(), at, "Add 3 pounds (48 oz / 1.35 kg) beef to the flour.")
+        self.assertIsNotNone(self.look(comp))
+        self.yes(comp)
+        self.assertEqual(self.texts(self.original())[1], "add 3 pounds (48 oz / 1.35 kg) beef to the flour")
+        self.quiet(comp)
 
     def test_auto_asks_before_it_takes_a_second_size_away(self):
         comp = self.sized(easy_sync="ask")

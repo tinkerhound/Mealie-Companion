@@ -6,6 +6,7 @@
 <p class="soft">{{ about }}</p>
 {% if saved %}<p class="good" role="status">Saved. Companion uses it at its next check.</p>{% endif %}
 {% if saved and backup_on %}<p class="good" role="status">The daily backup of Mealie was switched on too (Settings, Mealie): without one from the last 24 hours, Companion asks instead of changing anything by itself. Companion's Mealie user must be an admin for it.</p>{% endif %}
+{% if idle %}<p class="strong" id="idle">{{ idle }}</p>{% endif %}
 {% for text in problems %}{{ parts.problem(text) }}{% endfor %}
 <form class="card" method="post" data-settings action="{{ here }}">{{ parts.token() }}
 <input type="hidden" name="seen" value="{{ seen }}">

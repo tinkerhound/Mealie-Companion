@@ -10,6 +10,7 @@ import re
 from typing import Any, Mapping
 
 from ..config import Config
+from ..measure_feature import MeasureSettings
 from ..options import (ADMIN_GROUPS, ADMIN_KEYS, ADVANCED, AI, BY_KEY, CLEANUP, EASY, GROUPS, MEALIE, MEASURES, NOTIFICATIONS, NOTIFY_EVENTS, OPTIONS, PARSING,
                        TAGS, WEB, Option, as_text)
 from ..plain_words import HELP, plain
@@ -19,7 +20,8 @@ ABOUT = {
     PARSING: "How Companion turns ingredient lines into amounts, units and foods.",
     CLEANUP: "Steps that are easier to follow (from the AI), and shorter recipe names.",
     EASY: "A second copy of a recipe with one thing to do in every step. Experimental.",
-    MEASURES: "Show the other system too, such as °C with °F and grams with ounces. For new recipes. The original stays in front.",
+    MEASURES: "Show each measurement in other units too, in brackets. Choose where, and what to add. For new recipes; "
+              "finished ones stay as they are. The original stays in front.",
     AI: "The AI that suggests tags and clearer steps. Ingredients work without it.",
     NOTIFICATIONS: "Messages to your phone or another service.",
     WEB: "Wrong passwords, and opening Companion through your own web address.",
@@ -38,9 +40,13 @@ MENU = [{"slug": _SLUG_OF[g], "group": g, "part": part, "name": NAMES.get(g, g),
 # Set by connecting (the Connect page), never typed into a settings form.
 CONNECTION = ("MEALIE_URL", "MEALIE_TOKEN")
 # What most people never touch: in the closed "Advanced options" box. Everything else is always in view.
-MORE = {"MEALIE_LINK_HOME", "PARSER", "TITLE_APPLY", "EASY_SYNC", "EASY_SYNC_WHERE", "POLL_SECONDS", "SETTLE_SECONDS", "NOTIFY_SERVERS", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_UNAVAILABLE", "AI_WAIT_HOURS",
+MORE = {"MEALIE_LINK_HOME", "PARSER", "TITLE_APPLY", "EASY_SYNC", "EASY_SYNC_WHERE", "MEASURE_WEIGHTS", "MEASURE_VOLUMES", "MEASURE_TEMPERATURES", "MEASURE_LENGTHS", "POLL_SECONDS", "SETTLE_SECONDS", "NOTIFY_SERVERS", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_UNAVAILABLE", "AI_WAIT_HOURS",
         "AI_CATCH_UP", "AI_DURING_DRY_RUN", "STALE_SECONDS", "LOG_LEVEL",
         *(f"NOTIFY_{e.upper()}" for e in NOTIFY_EVENTS)}
+
+# Headings between the fields of a page.
+PARTS = {**dict.fromkeys(("MEASURE_STEPS", "MEASURE_LINES", "MEASURE_NOTE"), "Where to show it"),
+         **dict.fromkeys(("MEASURE_OTHER", "MEASURE_ADD", "MEASURE_SMALLER", "MEASURE_BIGGER"), "What to add (any mix, all in one bracket)")}
 
 MANY_DAYS = 180  # UNDO_DAYS above this gets a warning
 
@@ -74,9 +80,21 @@ def fields(group: str, config: Config, *, typed: Mapping[str, str] | None = None
             **plain(o.key, o.choices, o.unit if o.kind == "int" else ""),
             "kind": "secret" if o.secret else o.kind if o.kind in ("bool", "choice") else "text",
             "mode": {"int": "numeric", "float": "decimal", "url": "url"}.get(o.kind, "text"),
-            "saved": bool(saved) if o.secret else False, "more": o.key in MORE,
+            "saved": bool(saved) if o.secret else False, "more": o.key in MORE, "part": PARTS.get(o.key, ""),
             "error": (errors or {}).get(o.key, ""), "note": (notes or {}).get(o.key)})
     return out
+
+
+def nothing_added(config: Config) -> str:
+    """Why the measurements do nothing with the saved settings, or ""."""
+    measure = MeasureSettings.of(config)
+    if measure.on:
+        return ""
+    if not measure.somewhere:
+        return "Nothing is added now: everything under “Where to show it” is off."
+    if not (measure.other or measure.smaller or measure.bigger):
+        return "Nothing is added now: “The other system”, “Smaller units” and “Bigger units” are all off."
+    return "Nothing is added now: the kinds of measurement this is for are off (Advanced options)."
 
 
 def about_undo(days: int, size: int) -> tuple[str, bool]:

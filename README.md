@@ -321,9 +321,11 @@ with a unit round to the nearest quarter (1/4 cup, 1/4 tsp), and to whole number
 **Limits:** when you scale a recipe in Mealie, the amount scales but the note does not.
 
 ## The other measurements in brackets
-Companion can put the other system behind each measurement in a new recipe. It works both ways: a recipe in cups and °F
-gets metric, a recipe in grams and °C gets US. The original always stays, in front. Companion does the math itself; no AI
-is needed. All of it is off by default, and any mix works (Settings, Measurements):
+Companion can put other sizes behind each measurement in a new recipe: the other system, a smaller unit or a bigger one.
+It works both ways: a recipe in cups and °F gets metric, a recipe in grams and °C gets US. The original always stays, in
+front. Companion does the math itself; no AI is needed. It is off until you say where (Settings, Measurements).
+
+**Where to show it** (all off by default, any mix works):
 
 | Setting | What you get |
 |---|---|
@@ -331,14 +333,32 @@ is needed. All of it is off by default, and any mix works (Settings, Measurement
 | `MEASURE_LINES=amount` | Under an ingredient, what it comes to: `(905 g)` under `2 pounds ground beef`, `(1.1 lb)` under `500 g flour` |
 | `MEASURE_LINES=rule` | Under an ingredient, how to work it out: `(1 lb = 454 g)` |
 | `MEASURE_NOTE=true` | One note under the recipe with all ingredients: `2 pounds (905 g) ground beef` |
-| `MEASURE_ADD` | `both` = whichever the recipe does not use; `metric` or `us` = only add that one |
+
+**What to add.** Each switch works on its own, for metric and US, and everything goes in one bracket:
+
+| Setting | Default | What you get |
+|---|---|---|
+| `MEASURE_OTHER` | `true` | The other system: `2 lb (905 g)`, `500 g (1.1 lb)` |
+| `MEASURE_ADD` | `both` | For the other system: `both` = whichever the recipe does not use; `metric` or `us` = only add that one |
+| `MEASURE_SMALLER` | `false` | A smaller unit: `1.4 kg (1400 g)`, `1.5 l (1500 ml)`, `2 lb (32 oz)`, `1 quart (4 cups)` |
+| `MEASURE_BIGGER` | `false` | A bigger unit: `1500 g (1.5 kg)`, `2000 ml (2 l)`, `32 oz (2 lb)`, `4 cups (1 quart)` |
+| all three on | | `2 lb (32 oz / 905 g)`, `1.4 kg (1400 g / 3.1 lb)`, `1500 g (1.5 kg / 3.3 lb)` |
+| `MEASURE_WEIGHTS`, `MEASURE_VOLUMES`, `MEASURE_TEMPERATURES`, `MEASURE_LENGTHS` | `true` | Which measurements it is for |
 
 - **Why under the ingredient, and not right behind the amount?** Mealie always shows amount, unit and food together, and the
   ingredient's note in small letters under it. Putting it in between would mean giving up the link to the food.
 - **With `amount`, watch the servings.** It is in the ingredient's note, and Mealie does not recalculate notes: with twice the
   servings the line says 4 pounds, but still 905 g. Notes also go along to the shopping list. `rule` is always right.
+- **Bigger and smaller only where people say it like that:** not `200 g (0.2 kg)` or `17 oz (1.1 lb)`, and no cups in spoons.
+  Temperatures, lengths and pans only have the other system.
+- With `rule` it is one line too: `(1 lb = 16 oz = 454 g)`.
+- **Other switches later:** recipes that are done stay as they are. `measure <recipe-slug>` makes one again with the
+  switches as they are now.
 - It rounds as in a kitchen: ovens to 5 degrees, meat temperatures to 1 degree, pans to 1 cm.
 - Only what lacks it gets it. `350°F (175°C)`, `1 cup (120 g) flour` or an ingredient with `900 g` in its name or note stays as it is.
+  The same size is never there twice: `1 pound (16 ounces)` becomes `1 pound (16 ounces / 455 g)`.
+- When the two sizes do not match, as in `3 pounds (905 g)`, Companion updates only a bracket it wrote itself. Any other
+  one stays, without a third size beside it: the dry run, `measure <recipe-slug>` or the log says so.
 - Left alone too: teaspoons and tablespoons, and what is not certain (`350 degrees`
   without F or C, `9x13 pan` without inches). Cups become millilitres, not grams: that is different for each food.
 - With step clean-up on, the brackets in the steps come after the new steps have your OK.

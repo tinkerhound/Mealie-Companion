@@ -134,7 +134,15 @@ HELP = {
                      "OK, this waits too.",
     "MEASURE_LINES": "In brackets, small under each ingredient: that is where Mealie shows an ingredient's note.",
     "MEASURE_NOTE": "All ingredients like “2 pounds (905 g) beef”, for the servings the recipe has now.",
-    "MEASURE_ADD": "",
+    "MEASURE_OTHER": "Metric to US and US to metric: 2 pounds (905 g), 500 g (1.1 lb), 350°F (175°C).",
+    "MEASURE_ADD": "Only for “The other system”.",
+    "MEASURE_SMALLER": "In its own system, metric or US: 1.4 kg (1400 g), 1.5 l (1500 ml), 2 lb (32 oz), 1 quart (4 cups).",
+    "MEASURE_BIGGER": "In its own system, metric or US: 1500 g (1.5 kg), 2000 ml (2 l), 32 oz (2 lb), 4 cups (1 quart). Only "
+                      "where people say it like that, so not for 200 g.",
+    "MEASURE_WEIGHTS": "Grams, kilograms, ounces and pounds.",
+    "MEASURE_VOLUMES": "Millilitres, litres, cups, pints and quarts.",
+    "MEASURE_TEMPERATURES": "°C and °F. They only have “The other system”.",
+    "MEASURE_LENGTHS": "Centimetres and inches. They only have “The other system”.",
     "TAG_CLEANUP": "Starts after you checked the list on the page Tidy old tags.",
     "AI_BASE_URL": "Of your own AI server, such as Ollama: http://192.168.1.20:11434/v1. An online service that works "
                    "like OpenAI is fine too. Empty = no AI.",

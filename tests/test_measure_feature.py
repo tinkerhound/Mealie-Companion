@@ -127,6 +127,45 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(out["recipeInstructions"][0]["text"], "Bake at 350°F (175°C) in a 9-inch (23 cm) pan.")
         self.assertEqual(out["notes"][0]["text"], "1 cup (240 ml) milk")
 
+    def test_a_size_of_the_writer_that_does_not_match(self):
+        """No second one beside it, and a person hears about it: the wrong half may be either one."""
+        everything = MeasureSettings(lines="amount", note=True)
+        for x in (line(3, "pound", "beef", "(905 g)"), line(3, "pound", "beef", "(905 g, trimmed)"), line(3, "pound", "beef", "905 g"),
+                  line(3, "pound", "beef", "lean, about 905 g"), line(3, "pound", "beef", "/ 905 g"), line(3, "pound", "beef", "or 905 g"),
+                  line(3, "pound", "(905g) ground beef"), line(3, "pound", "/ 905g ground beef"), line(500, "gram", "flour", "(3 lb)"),
+                  line(1, "cup", "milk", "(480 ml)"), line(1, "tablespoon", "milk", "(60 ml)"), line(1.5, "pound", "beef", "(905 g)"),
+                  line(5, "pound", "beef", "(900 g-1.35 kg)"), line(2, "can", "beans", "14 oz (200 g)")):
+            with self.subTest(x["note"] or x["food"]["name"]):
+                out = plan(recipe([x]), everything)
+                self.assertTrue(out.empty, out.changes)
+                self.assertEqual(len(out.doubts), 1, out.doubts)
+                self.assertIn("the two sizes do not match", out.doubts[0])
+        self.assertIn("3 pounds beef (905 g)", plan(recipe([line(3, "pound", "beef", "(905 g)")]), everything).doubts[0])
+
+    def test_no_doubt_about_what_fits_or_can_not_be_judged(self):
+        for x in (line(2, "pound", "beef", "(900 g)"), line(2, "pound", "beef", "(1 kg)"), line(1, "cup", "flour", "(120 g)"),
+                  line(1, "tablespoon", "cornstarch", "(8 g)"), line(0.125, "teaspoon", "salt", "(1 ml)"), line(2, "pound", "beef", "1.8-2 lb / 0.9 kg"),
+                  line(2, "can", "beans", "14 oz (400 g)"), line(2, "pound", "beef", "(2 x 450 g)")):
+            out = plan(recipe([x]), ALL)
+            self.assertEqual((out.empty, out.doubts), (True, []), x)
+        for note in ("plus 50 g for the top", "or 500 g turkey", "(400 g can)", "in 1-inch (2.5 cm) cubes", "(50 g extra for the top)"):
+            out = plan(recipe([line(8, "ounce", "tuna", note)]), MeasureSettings(lines="amount"))
+            self.assertEqual((out.changes["recipeIngredient"][0]["note"], out.doubts), (f"{note} (225 g)", []))
+        fits = ["2 pounds (900 g) beef", "2 lb/900 g beef", "1 cup (120 g) flour", "350°F (180°C)", "1-1/2 cups (360 ml)", "2-3 pounds (0.9-1.35 kg)",
+                "9- by 13-inch (23- by 33-cm) pan", "1 cup plus 2 tablespoons (270 ml)", "1/4 oz (7 g)", "3 pounds (905 g each)"]
+        out = plan(recipe(steps=fits), MeasureSettings(steps=True))
+        self.assertEqual((out.empty, out.doubts), (True, []))
+
+    def test_a_step_with_two_sizes_that_do_not_match(self):
+        wrong = ["3 pounds (905 g) beef", "3 pounds beef (905 g)", "3 pounds (905 g, trimmed)", "3 lb/900 g beef", "500 g (3 lb) flour", "1½ cups (240 ml) milk",
+                 "a 12-inch (23 cm) pan", "a 9x13-inch (20x20 cm) pan", "400°F (175°C)", "4-5 pounds (0.9-1.35 kg)", "2 cups plus 2 tablespoons (150 ml)",
+                 "1 can (14 oz / 200 g)"]
+        out = plan(recipe(steps=wrong), MeasureSettings(steps=True))
+        self.assertTrue(out.empty, out.changes)
+        self.assertEqual([d.split(":")[0] for d in out.doubts], [f"Step {n}" for n in range(1, len(wrong) + 1)])
+        self.assertIn("“3 pounds (905 g)”: the two sizes do not match", out.doubts[0])
+        self.assertEqual(plan(recipe(steps=wrong), MeasureSettings(lines="amount")).doubts, [])
+
     def test_the_size_of_a_can(self):
         self.assertEqual(notes_of(recipe([line(2, "can", "tomatoes", "14 oz")]), lines="amount"), ["14 oz (395 g)"])
 
@@ -152,6 +191,58 @@ class PlanTests(unittest.TestCase):
             self.assertTrue(plan(r, ALL).empty)
         self.assertEqual(plan(recipe([line(1, "cup", "milk")], servings=0), MeasureSettings(note=True)).changes["notes"][0]["title"],
                          "Ingredients in the other measurements")
+
+
+class WhatTests(unittest.TestCase):
+    """Smaller and bigger units, each on its own switch, in all three places."""
+    BOTH_SYSTEMS = recipe([line(1.4, "kilogram", "potatoes"), line(1500, "gram", "flour"), line(2, "pound", "beef", "lean"), line(32, "ounce", "ham"),
+                           line(200, "gram", "butter"), line(1, "quart", "stock"), line(1, "tablespoon", "salt"), line(2, "can", "beans", "28 oz")],
+                          ["Boil 1.4 kg potatoes in 1.5 l water.", "Brown 2 lb beef at 350°F."])
+
+    def test_smaller_alone(self):
+        out = plan(self.BOTH_SYSTEMS, dataclasses.replace(ALL, other=False, smaller=True)).changes
+        self.assertEqual([x["note"] for x in out["recipeIngredient"]], ["(1400 g)", "", "lean (32 oz)", "", "", "(4 cups)", "", "28 oz"])
+        self.assertEqual([x["text"] for x in out["recipeInstructions"]], ["Boil 1.4 kg (1400 g) potatoes in 1.5 l (1500 ml) water.", "Brown 2 lb (32 oz) beef at 350°F."])
+        self.assertEqual(out["notes"][0]["text"], "1 2/5 kilograms (1400 g) potatoes\n\n2 pounds (32 oz) beef, lean\n\n1 quart (4 cups) stock")
+
+    def test_bigger_alone(self):
+        self.assertEqual(notes_of(self.BOTH_SYSTEMS, lines="amount", other=False, bigger=True),
+                         ["", "(1.5 kg)", "lean", "(2 lb)", "", "", "", "28 oz (1.75 lb)"])
+
+    def test_all_three(self):
+        self.assertEqual(notes_of(self.BOTH_SYSTEMS, lines="amount", smaller=True, bigger=True),
+                         ["(1400 g / 3.1 lb)", "(1.5 kg / 3.3 lb)", "lean (32 oz / 905 g)", "(2 lb / 905 g)", "(7 oz)", "(4 cups / 945 ml)", "", "28 oz (1.75 lb / 795 g)"])
+        self.assertEqual(notes_of(self.BOTH_SYSTEMS, lines="rule", smaller=True, bigger=True),
+                         ["(1 kg = 1000 g = 2.2 lb)", "(1000 g = 1 kg = 2.2 lb)", "lean (1 lb = 16 oz = 454 g)", "(16 oz = 1 lb = 454 g)", "(100 g = 3.5 oz)",
+                          "(1 quart = 4 cups = 945 ml)", "", "28 oz (1.75 lb / 795 g)"])
+
+    def test_where_or_what_off_is_all_off(self):
+        for off in ({"other": False}, {"kinds": ()}, {"other": False, "smaller": True, "kinds": ("temperature", "length")}, {"steps": False, "lines": "off", "note": False}):
+            settings = dataclasses.replace(ALL, **off)
+            self.assertFalse(settings.on)
+            self.assertTrue(plan(self.BOTH_SYSTEMS, settings).empty)
+            self.assertIn("off", settings.why_nothing)
+        self.assertEqual((ALL.on, ALL.why_nothing), (True, ""))
+
+    def test_once_more_changes_nothing_and_another_choice_replaces_ours(self):
+        every = [dataclasses.replace(ALL, lines=lines, other=a, smaller=b, bigger=c) for lines in ("amount", "rule") for a in (True, False) for b in (True, False)
+                 for c in (True, False) if a or b or c]
+        for first in every:
+            r = {**self.BOTH_SYSTEMS, **plan(self.BOTH_SYSTEMS, first).changes, "extras": {MARK: "1.0 2026-12-22T00:00:00Z 3 added"}}
+            self.assertTrue(plan(r, first).empty, plan(r, first).said)
+            for then in every:
+                self.assertEqual([x["note"] for x in plan(r, then).changes.get("recipeIngredient", r["recipeIngredient"])],
+                                 [x["note"] for x in plan(self.BOTH_SYSTEMS, then).changes.get("recipeIngredient", self.BOTH_SYSTEMS["recipeIngredient"])])
+
+    def test_the_line_says_it_already(self):
+        both = MeasureSettings(lines="amount", note=True, smaller=True, bigger=True)
+        self.assertEqual(notes_of(recipe([line(2, "pound", "beef", "32 oz")]), lines="amount", smaller=True), ["32 oz (905 g)"])
+        self.assertEqual(notes_of(recipe([line(2, "pound", "beef", "32 oz")]), lines="amount", smaller=True, bigger=True, other=False), ["32 oz"])
+        for note in ("(900 g)", "(32 oz / 905 g)"):
+            self.assertTrue(plan(recipe([line(2, "pound", "beef", note)]), both).empty)
+        out = plan(recipe([line(2, "kilogram", "beef", "(1400 g)")]), dataclasses.replace(both, other=False))
+        self.assertEqual((out.empty, len(out.doubts)), (True, 1))
+        self.assertIn("do not match", out.doubts[0])
 
 
 def copy_with(r, index, **changes):
@@ -214,6 +305,14 @@ class LoopTests(ServiceTest):
         self.cycles(comp, 4)
         self.cycles(self.companion(), 2)  # and after a restart
         self.assertEqual(len(SnapshotStore(self.data).history(self.fake.recipes[slug]["id"])), writes)
+
+    def test_two_sizes_that_do_not_match_are_in_the_log(self):
+        comp = self.companion()
+        slug = self.add(comp, steps=("Brown 3 pounds (905 g) beef.",))
+        with self.assertLogs("companion.measure", "INFO") as logs:
+            self.cycles(comp)
+        self.assertEqual(self.now(slug)[1], ["Brown 3 pounds (905 g) beef."])
+        self.assertEqual(sum("Step 1: “3 pounds (905 g)”: the two sizes do not match" in x for x in logs.output), 1)
 
     def test_a_recipe_in_grams(self):
         comp = self.companion()
@@ -320,6 +419,15 @@ class DryRunTests(ServiceTest):
         self.assertEqual(self.now(slug)[:2], LoopTests.DONE[:2])
         self.assertEqual(PreviewStore(self.data).all(), [])
 
+    def test_two_sizes_that_do_not_match_are_shown(self):
+        comp = self.companion(dry_run=True)
+        slug = self.add(comp, steps=("Bake at 350°F.", "Brown 3 pounds (905 g) beef."))
+        self.cycles(comp)
+        entry = PreviewStore(self.data).all()[0]
+        self.assertIn("Step 2: “3 pounds (905 g)”: the two sizes do not match", entry["measures"][-1])
+        self.real(entry, measure=MeasureSettings.of(self.config))
+        self.assertEqual(self.now(slug)[1], ["Bake at 350°F (175°C).", "Brown 3 pounds (905 g) beef."])
+
     def test_a_recipe_with_nothing_to_parse_is_shown_too(self):
         comp = self.companion(dry_run=True)
         slug = self.add(comp, [])
@@ -366,6 +474,113 @@ class CommandTests(ServiceTest):
         self.assertIn(f"undo {slug}", text)
         self.assertEqual(self.now(slug)[1], ["Bake at 350°F (175°C)."])
         self.assertIn("Nothing to add", self.run_it(slug)[1])
+
+    def edited(self, slug, lines=(), steps=()):
+        """Someone edits it in Mealie: ``lines`` = new amounts, ``steps`` = new texts."""
+        r = self.client.get_recipe(slug)
+        for x, quantity in zip(r["recipeIngredient"], lines):
+            x["quantity"] = quantity
+        for x, text in zip(r["recipeInstructions"], steps):
+            x["text"] = text
+        self.client.patch_recipe(slug, {k: r[k] for k in ("recipeIngredient", "recipeInstructions")})
+
+    def test_an_old_size_of_ours_is_updated_and_the_writers_is_not(self):
+        comp = self.companion()
+        slug = self.add(comp, ["2 cups flour", "2 cups sugar"], ["Mix 2 cups flour.", "Add 2 cups (480 ml) milk.", "Bake at 350°F.", "Pour in 1 cup milk.",
+                                                                    "Add 1 can (14 oz) beans."])
+        cup, sugar = (next(x for x in rows if x["name"] == name) for rows, name in ((self.client.list_units(), "cup"), (self.client.list_foods(), "sugar")))
+        # by the writer, exactly as we would say it
+        self.fake.recipes[slug]["recipeIngredient"][1].update(quantity=2, unit=cup, food=sugar, note="(480 ml)")
+        self.cycles(comp)
+        self.assertEqual(self.now(slug)[:2], (["(480 ml)", "(480 ml)"], ["Mix 2 cups (480 ml) flour.", "Add 2 cups (480 ml) milk.",
+                                                                       "Bake at 350°F (175°C).", "Pour in 1 cup (240 ml) milk.",
+                                                                       "Add 1 can (14 oz / 395 g) beans."]))
+        self.edited(slug, (3, 3), ["Mix 3 cups (480 ml) flour.", "Add 3 cups (480 ml) milk.", "Bake at 400°F (175°C).", "Slowly pour in 2 cups (240 ml) milk.",
+                                    "Add 1 can (28 oz / 395 g) beans."])
+        code, text = self.run_it(slug, for_real=True)
+        self.assertEqual(code, commands.OK)
+        self.assertEqual(self.now(slug)[:2], (["(720 ml)", "(480 ml)"], ["Mix 3 cups (720 ml) flour.", "Add 3 cups (480 ml) milk.",
+                                                                       "Bake at 400°F (205°C).", "Slowly pour in 2 cups (240 ml) milk.",
+                                                                       "Add 1 can (28 oz / 795 g) beans."]))
+        for said in ("“3 cups sugar (480 ml)”", "Step 2: “3 cups (480 ml)”", "Step 4: “2 cups (240 ml)”"):
+            self.assertIn(said, text)
+        self.assertEqual(text.count("do not match"), 3)
+        text = self.run_it(slug, for_real=True)[1]  # nothing left to do, and it still says so
+        self.assertIn("Nothing to add", text)
+        self.assertEqual(text.count("do not match"), 3)
+
+    def test_a_size_inside_the_words_of_a_line_and_the_note(self):
+        """The second time, the note under the recipe lost that line, or went away."""
+        comp = self.companion()
+        slug = self.add(comp, ["2 14 oz cans, drained"], ["Mix."])
+        self.fake.recipes[slug]["recipeIngredient"][0].update(quantity=2, unit=None, food=None, note="14 oz each, drained", display="")
+        self.run_it(slug, for_real=True)
+        before = self.now(slug)
+        self.assertEqual((before[0], len(before[2])), (["14 oz (395 g) each, drained"], 1))
+        self.assertIn("Nothing to add", self.run_it(slug, for_real=True)[1])
+        self.assertEqual(self.now(slug), before)
+
+    def test_an_old_size_without_the_undo_data_is_not_known_to_be_ours(self):
+        comp = self.companion()
+        slug = self.add(comp, ["2 cups flour"], ["Mix 2 cups flour."])
+        self.cycles(comp)
+        store = SnapshotStore(self.data)
+        for path, _ in store.history(self.fake.recipes[slug]["id"]):
+            store.trim(path, self.clock())
+        self.edited(slug, (3,), ["Mix 3 cups (480 ml) flour."])
+        text = self.run_it(slug, for_real=True)[1]
+        self.assertEqual(self.now(slug)[:2], (["(480 ml)"], ["Mix 3 cups (480 ml) flour."]))
+        self.assertEqual(text.count("do not match"), 2)
+
+    def test_ours_with_more_than_one_size_is_updated_too(self):
+        comp = self.companion(measure_smaller=True, measure_bigger=True)
+        slug = self.add(comp, ["1.4 kg flour"], ["Mix 2 lb flour.", "Add 1 can (32 oz) beans.", "Pour in 2 lb (32 oz) milk.", "Bake at 350°F."])
+        self.cycles(comp)
+        self.assertEqual(self.now(slug)[1], ["Mix 2 lb (32 oz / 905 g) flour.", "Add 1 can (32 oz / 2 lb / 905 g) beans.", "Pour in 2 lb (32 oz / 905 g) milk.",
+                                             "Bake at 350°F (175°C)."])
+        now = {"measure_smaller": True, "measure_bigger": True, "for_real": True}
+        self.assertIn("Nothing to add", self.run_it(slug, **now)[1])
+        self.edited(slug, steps=["Mix 3 lb (32 oz / 905 g) flour.", "Add 1 can (16 oz / 2 lb / 905 g) beans.", "Pour in 3 lb (32 oz / 905 g) milk.",
+                                 "Bake at 400°F (175°C)."])
+        text = self.run_it(slug, **now)[1]
+        # the writer's "(32 oz)" is never changed, so that one is for a person
+        self.assertEqual(self.now(slug)[1], ["Mix 3 lb (48 oz / 1.35 kg) flour.", "Add 1 can (16 oz / 1 lb / 455 g) beans.", "Pour in 3 lb (32 oz / 905 g) milk.",
+                                             "Bake at 400°F (205°C)."])
+        self.assertIn("“3 lb (32 oz)”: the two sizes do not match", text)
+
+    def test_the_settings_reach_it(self):
+        saved = MeasureSettings.of(self.config)
+        self.assertEqual((saved.other, saved.smaller, saved.bigger, saved.kinds), (True, False, False, ("weight", "volume", "temperature", "length")))
+        for key, field, value in (("measure_other", "other", False), ("measure_smaller", "smaller", True), ("measure_bigger", "bigger", True),
+                                  ("measure_weights", "kinds", ("volume", "temperature", "length")), ("measure_volumes", "kinds", ("weight", "temperature", "length")),
+                                  ("measure_temperatures", "kinds", ("weight", "volume", "length")), ("measure_lengths", "kinds", ("weight", "volume", "temperature"))):
+            new = MeasureSettings.of(dataclasses.replace(self.config, **{key: not getattr(self.config, key)}))
+            self.assertEqual(new, dataclasses.replace(saved, **{field: value}))
+
+    def test_other_switches_later(self):
+        """A finished recipe stays; ``measure`` by hand makes it again as the switches are now, and undo works."""
+        comp = self.companion()
+        slug = self.add(comp, ["2 cups flour"], ["Mix 2 lb flour and 1500 g sugar.", "Bake at 350°F."])
+        self.cycles(comp)
+        before = self.now(slug)
+        self.assertEqual(before[1], ["Mix 2 lb (905 g) flour and 1500 g (3.3 lb) sugar.", "Bake at 350°F (175°C)."])
+        self.cycles(self.companion(measure_smaller=True, measure_bigger=True))
+        self.assertEqual(self.now(slug), before)
+        for what, want in (({"measure_smaller": True, "measure_bigger": True}, "Mix 2 lb (32 oz / 905 g) flour and 1500 g (1.5 kg / 3.3 lb) sugar."),
+                           ({"measure_smaller": True, "measure_other": False}, "Mix 2 lb (32 oz) flour and 1500 g (1.5 kg / 3.3 lb) sugar."),  # nothing instead: it stays
+                           ({}, "Mix 2 lb (905 g) flour and 1500 g (3.3 lb) sugar.")):
+            self.run_it(slug, for_real=True, **what)
+            self.assertEqual(self.now(slug)[1], [want, "Bake at 350°F (175°C)."])
+            self.assertIn("Nothing to add", self.run_it(slug, for_real=True, **what)[1])
+        for _ in range(3):
+            undo(self.client, SnapshotStore(self.data), slug)
+        self.assertEqual(self.now(slug), before)
+
+    def test_refused_when_there_is_nothing_to_add(self):
+        slug = self.fake.add_recipe("Old", [], steps=["Bake at 350°F."])["slug"]
+        code, text = self.run_it(slug, measure_other=False)
+        self.assertEqual(code, commands.REFUSED)
+        self.assertIn("MEASURE_OTHER, MEASURE_SMALLER and MEASURE_BIGGER are all off", text)
 
     def test_refused_when_all_are_off(self):
         slug = self.fake.add_recipe("Old", [], steps=["Bake at 350°F."])["slug"]
