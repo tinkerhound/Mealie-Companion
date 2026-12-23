@@ -6,11 +6,12 @@ import io
 import json
 import re
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 
-from companion import backup, tagsettings as ts
+from companion import backup, mealie_backup, tagsettings as ts
 from companion.__main__ import main
 from companion.config import copy_docker_values, load_config, load_saved, save_changes
 from companion.history import ActivityLog
@@ -268,6 +269,31 @@ class BackupPage(PeopleWeb):
         self.assertEqual(self.robin.post("/backup", {"do": "mealie-now"}, page="/").status_code, 403)
         self.assertEqual(len(self.fake.backups), 2)
 
+
+    def test_backups_of_mealie_twice_and_with_a_damaged_file(self):
+        b = self.start()
+        self.fake.user["admin"] = True
+        go, real = threading.Event(), self.fake._backups
+
+        def slow(method, path, user):
+            if method == "POST":
+                go.wait(10)
+            return real(method, path, user)
+        self.fake._backups = slow
+        try:
+            b.post("/backup", {"do": "mealie-now"})
+            self.assertIn("being made now", b.get("/backup").text)
+            self.assertIn("being made right now", self.after(b, b.post("/backup", {"do": "mealie-now"})))
+        finally:
+            go.set()
+        for _ in range(500):
+            if not self.page.backup_jobs.busy():
+                break
+            time.sleep(0.01)
+        self.assertEqual(len(self.fake.backups), 1)
+        self.assertIn("Made the backup", b.get("/backup").text)
+        (self.data / mealie_backup.STATE_FILE).write_text("{half")
+        self.assertIn("is damaged", b.get("/backup").text)
 
 if __name__ == "__main__":
     unittest.main()

@@ -84,6 +84,22 @@ class Schedule(unittest.TestCase):
         self.assertEqual((week.day, week.hour), (9, 3))
 
 
+    def test_berlin_and_utc_one_a_day_across_dst(self):
+        for tz in (ZoneInfo("Europe/Berlin"), timezone.utc):
+            for hhmm in ("00:00", "02:30", "23:59"):
+                for start in (utc(2026, 3, 27, 12), utc(2026, 10, 23, 12)):
+                    got = self.runs("daily", start, start + timedelta(days=4), tz=tz, hhmm=hhmm)
+                    self.assertEqual(len({t.date() for t in got}), len(got), (tz, hhmm, start))
+                    self.assertEqual(len(got), 4, (tz, hhmm, start))
+
+    def test_times_far_in_the_future_do_not_stop_it(self):
+        state = {"onSince": "2026-06-01T00:00:00Z", "lastSuccess": "2027-06-01T09:00:00Z"}  # the clock was wrong
+        for mode in ("daily", "weekly"):
+            self.assertTrue(mb.is_due(state, mode, "03:30", utc(2026, 6, 2, 12), CHICAGO), mode)
+        state["lastSuccess"] = "2026-06-03T09:00:00Z"  # back a day: that time was served already
+        self.assertFalse(mb.is_due(state, "daily", "03:30", utc(2026, 6, 2, 12), CHICAGO))
+
+
 class Service(unittest.TestCase):
     def setUp(self):
         self.fake = FakeMealie().start()
@@ -281,6 +297,7 @@ class Service(unittest.TestCase):
         self.assertEqual(mb.clean_label("  Before\r\n a\tbig\x00 change\u202e "), "Before a big change")
         self.assertEqual(mb.clean_label("x" * 90), "x" * 60)
         self.assertEqual(mb.clean_label(" \x07\n "), "")
+        self.assertEqual(mb.clean_label(" \u200d \u200f "), "")
         for label in ("", "Pasta night"):
             mb.backup_now(self.data, self.client(), keep=7, now=self.clock, label=label)
         self.assertEqual([(m["by"], m["label"]) for m in self.state()["made"]],
@@ -345,6 +362,70 @@ class Service(unittest.TestCase):
         comp.cycle()
         self.later(comp, hours=16)
         comp.backups.thread.join(10)
+        self.assertEqual(self.posts(), 1)
+
+    def test_the_clock_set_back_never_costs_the_newest(self):
+        comp = self.first(mealie_backup_keep=2)
+        self.later(comp, days=1)
+        self.clock.advance(-10 * 86400)
+        mb.backup_now(self.data, self.client(), keep=2, now=self.clock)  # by hand, "older" than the others
+        self.later(comp, days=1)
+        self.later(comp, days=1)
+        self.assertEqual(self.posts(), 4)
+        newest = self.state()["made"][-1]["name"]
+        self.assertIn(newest, self.names())
+        self.assertEqual([m["name"] for m in self.state()["made"] if m["by"] == "schedule"][-1], self.names()[0])
+
+    def test_a_name_used_again_is_listed_once(self):
+        comp = self.first(mealie_backup_keep=1)
+        again = self.names()[0]
+        self.fake.backups.clear()
+        self.fake._backup_number -= 1  # Mealie's clock went back: the same name and size again
+        self.later(comp, days=1)
+        self.assertEqual((self.names(), [m["name"] for m in self.state()["made"]]), ([again], [again]))
+        self.assertEqual(self.fake.count("DELETE", PATH), 0)
+
+    def test_the_clock_was_far_ahead(self):
+        comp = self.companion()
+        self.clock.advance(365 * 86400)
+        comp.cycle()
+        self.later(comp, hours=16)
+        self.clock.advance(-365 * 86400)
+        self.assertFalse(mb.fresh_backup(self.data, self.clock()))  # not fresh for a year
+        self.later(comp, minutes=2)
+        self.later(comp, days=1)
+        self.assertEqual(self.posts(), 2)
+
+    def test_switched_off_while_waiting_is_no_backup_today(self):
+        comp = self.companion(mealie_backup="weekly")
+        comp.cycle()
+        self.fake.fail_next("POST", PATH, "drop")
+        self.later(comp, hours=16)
+        asked = self.state()["waiting"]["since"]
+        comp.config = dataclasses.replace(comp.config, mealie_backup="off")
+        self.later(comp, days=20)
+        self.fake.add_backup("someone-elses.zip")
+        comp.config = dataclasses.replace(comp.config, mealie_backup="weekly")
+        self.later(comp, minutes=2)
+        self.assertEqual((self.state()["lastSuccess"], self.state()["waiting"]), (asked, None))
+        self.later(comp, days=1)
+        self.assertEqual(self.posts(), 2)
+
+    def test_a_proxy_that_gives_up_is_not_a_failure(self):
+        for status in (502, 504, 520, 524):
+            (self.data / mb.STATE_FILE).unlink(missing_ok=True)
+            self.fake.fail_next("POST", PATH, status)
+            out = mb.backup_now(self.data, self.client(), keep=7, now=self.clock)
+            self.assertEqual(out.result, mb.PENDING, status)
+
+    def test_a_hand_edited_file(self):
+        for text in ('{"made": [], "lastSuccess": 5}', '{"made": [], "lastName": []}'):
+            (self.data / mb.STATE_FILE).write_text(text)
+            self.assertRaises(mb.Damaged, self.state)
+        write_json(self.data / mb.STATE_FILE, {"made": [], "onSince": "yesterday"})
+        comp = self.companion()
+        comp.cycle()
+        self.later(comp, hours=16)
         self.assertEqual(self.posts(), 1)
 
     def test_the_command(self):
