@@ -1,15 +1,19 @@
 """A person edits a measurement and leaves the bracket behind it as Companion wrote it: Companion renews its own bracket,
 and the change is offered to the other recipe as one."""
 
+import functools
+import io
 import unittest
 from unittest import mock
 
-from companion import easy_sync, mealie_backup
+from companion import commands, easy_sync, mealie_backup
+from companion.as_is import AsIsStore
 from companion.history import describe_change, recipe_changes
 from companion.measure_again import _line_again
 from companion.measure_feature import MeasureSettings
 from companion.measures import What, add_other, behind, followed, put_in, taken_back
-from companion.store import SnapshotStore
+from companion.state import stop_writes, writes_stopped
+from companion.store import SnapshotStore, read_json, write_json
 from companion.writer import LeftAlone, EditedSince, apply_change, undo
 from tests.test_easy import GOOD_EASY, answer
 from tests.test_easy_sync import SyncTest, frozen
@@ -423,6 +427,196 @@ class AloneTest(ServiceTest):
         self.assertEqual(self.now(slug)[1], ["Bake at 375°F (175°C)."])
 
 
+class OlderOnesTest(ServiceTest):
+    """Recipes from before the start that a person had measured: the service does not list them, and still keeps its brackets right."""
+    WRONG, RIGHT = "Bake at 375°F (175°C).", "Bake at 375°F (190°C)."
+    edit = AloneTest.edit
+
+    def older(self, n=1, comp=None, **changes):
+        """``n`` older recipes with brackets, by the command, and one without."""
+        self.slugs = [self.fake.add_recipe(f"Old {k + 1}", ["2 cups flour"], steps=["Bake at 350°F."])["slug"] for k in range(n)]
+        self.other = self.fake.add_recipe("Never done", ["2 cups flour"], steps=["Bake at 350°F."])["slug"]
+        for slug in (*self.slugs, self.other):
+            self.fake.recipes[slug]["createdAt"] = "2020-01-01T00:00:00.000000+00:00"
+        comp = comp or self.companion(**changes)
+        comp.cycle()
+        with mock.patch.object(commands, "write_measures", functools.partial(commands.write_measures, now=self.clock)):
+            for slug in self.slugs:
+                commands.measure_cmd(self.config, slug, io.StringIO(), self.client)
+        return comp
+
+    def step(self, slug):
+        return self.now(slug)[1][0]
+
+    def wait(self, comp, minutes=25):
+        self.cycles(comp, minutes)
+
+    def reads(self, slug):
+        return self.fake.count("GET", f"/api/recipes/{self.fake.recipes[slug]['id']}")
+
+    def lists(self):
+        return self.fake.count("GET", "/api/recipes") - self.fake.count("GET", "/api/recipes/")
+
+    def test_the_bracket_follows_an_edit_and_nothing_else_happens(self):
+        comp = self.older(2)
+        slug, still = self.slugs
+        recipe = self.fake.recipes[slug]
+        recipe["recipeIngredient"].append(self.fake.text_line("1 cup sugar"))
+        recipe["recipeInstructions"].append({**recipe["recipeInstructions"][0], "id": "x", "text": "Rest at 200°F."})
+        self.edit(slug, "350°F", "375°F")
+        writes, alone = self.fake.count("PATCH"), frozen([self.fake.recipes[still], self.fake.recipes[self.other]])
+        self.wait(comp)
+        self.assertEqual(self.now(slug)[1], [self.RIGHT, "Rest at 200°F."])  # no new bracket
+        self.assertEqual(recipe["recipeIngredient"][1]["note"], "1 cup sugar")  # not parsed
+        self.assertEqual(self.fake.count("PATCH"), writes + 1)
+        self.assertEqual(frozen([self.fake.recipes[still], self.fake.recipes[self.other]]), alone)
+        self.assertIn("right again after an edit", describe_change(recipe_changes(self.data)[0]))
+        self.edit(slug, "375°F", "400°F")
+        self.wait(comp)
+        self.assertEqual(self.step(slug), "Bake at 400°F (205°C).")
+        undo(self.client, SnapshotStore(self.data), slug)  # that one is a person's choice now
+        self.edit(slug, "400°F", "350°F")
+        self.wait(comp)
+        self.assertEqual(self.step(slug), "Bake at 350°F (190°C).")
+
+    def test_it_is_light_for_mealie(self):
+        comp = self.companion()
+        self.fake.add_recipe("Never done", ["2 cups flour"])
+        comp.cycle()
+        before = self.lists()
+        self.cycles(comp, 30)
+        self.assertEqual(self.lists() - before, 30)  # only the look for new ones: nothing was measured
+        self.older(2, comp)
+        reads, before = [self.reads(s) for s in (*self.slugs, self.other)], self.lists()
+        self.cycles(comp, 30)  # half an hour
+        self.assertEqual([self.reads(s) for s in (*self.slugs, self.other)], reads)
+        self.assertIn(self.lists() - before - 30, (3, 4))
+        self.edit(self.slugs[0], "Bake", "Now bake")  # nothing to renew: read once, also after a restart
+        self.wait(comp)
+        self.wait(self.companion())
+        self.assertEqual([self.reads(s) for s in (*self.slugs, self.other)], [reads[0] + 1, *reads[1:]])
+        self.assertEqual(self.step(self.slugs[0]), "Now bake at 350°F (175°C).")
+        before = self.lists()
+        self.cycles(self.companion(backfill=True), 12)  # then they are on its list anyway
+        self.assertEqual(self.lists() - before, 12)
+
+    def test_an_edit_before_a_write_by_companion_is_seen_too(self):
+        comp = self.older()
+        [slug] = self.slugs
+        self.edit(slug, "350°F", "375°F")
+        recipe = self.client.get_recipe(slug)
+        apply_change(self.client, SnapshotStore(self.data), recipe, {"tags": []}, feature="tags", now=self.clock)
+        self.wait(comp)
+        self.assertEqual(self.step(slug), self.RIGHT)
+
+    def test_not_while_someone_is_editing(self):
+        comp = self.older(settle_seconds=300)
+        [slug] = self.slugs
+        for old, new in (("350°F", "375°F"), ("375°F", "400°F"), ("400°F", "375°F")):
+            self.edit(slug, old, new)
+            self.cycles(comp, 4)
+            self.assertIn("(175°C)", self.step(slug))
+        self.wait(comp)
+        self.assertEqual(self.step(slug), self.RIGHT)
+
+    def test_when_nothing_may_be_written(self):
+        for changes in ({"dry_run": True}, {"leave_alone_tag": "Hands off"}, {"measure_steps": False, "measure_lines": "off", "measure_note": False}, "locked", "stopped", "left"):
+            with self.subTest(changes):
+                self.setUp()
+                self.older()
+                [slug] = self.slugs
+                recipe = self.fake.recipes[slug]
+                self.edit(slug, "350°F", "375°F")
+                recipe["tags"] = [self.fake.add_tag("Hands off")]
+                if changes == "locked":
+                    recipe["settings"]["locked"], recipe["userId"] = True, "someone"
+                elif changes == "left":
+                    AsIsStore(self.data).leave(self.client.get_recipe(slug), self.clock())
+                elif changes == "stopped":
+                    stop_writes(self.data, "a test", self.clock())
+                writes = self.fake.count("PATCH")
+                self.wait(self.companion(**changes if isinstance(changes, dict) else {}))
+                self.assertEqual((self.step(slug), self.fake.count("PATCH")), (self.WRONG, writes))
+                if isinstance(changes, dict):  # and it is not forgotten: once it may, it is done
+                    self.wait(self.companion())
+                    self.assertEqual(self.step(slug), self.RIGHT if "leave_alone_tag" not in changes else self.WRONG)
+                self.doCleanups()
+
+    def test_it_waits_for_an_answer_about_new_steps(self):
+        comp = self.older()
+        [slug] = self.slugs
+        self.edit(slug, "350°F", "375°F")
+        with mock.patch("companion.measure_feature.steps_wait", return_value=True):
+            self.wait(comp)
+        self.assertEqual(self.step(slug), self.WRONG)
+        self.cycles(comp, 1)
+        self.assertEqual(self.step(slug), self.RIGHT)
+
+    def test_an_undone_one_and_a_deleted_one(self):
+        comp = self.older(3)
+        undone, gone, good = self.slugs
+        undo(self.client, SnapshotStore(self.data), undone)
+        self.edit(undone, "350°F", "375°F (175°C)")
+        self.fake.recipes.pop(gone)
+        self.edit(good, "350°F", "375°F")
+        self.wait(comp)
+        self.assertEqual([self.step(s) for s in (undone, good)], [self.WRONG, self.RIGHT])
+
+    def test_a_wrong_result_stops_and_trouble_with_one_does_not(self):
+        comp = self.older(3)
+        for slug in self.slugs:
+            self.edit(slug, "350°F", "375°F")
+        self.fake.fail_next("PATCH", f"/api/recipes/{self.slugs[0]}", 403)
+        self.fake.patch_mutator = lambda r: r["recipeInstructions"][0].update(text="Oops") if r["slug"] == self.slugs[1] else None
+        self.wait(comp)
+        self.assertEqual([self.step(s) for s in self.slugs], [self.WRONG, "Oops", self.WRONG])
+        self.assertTrue(writes_stopped(self.data))
+
+    def test_damaged_files(self):
+        comp = self.older(2)
+        for slug in self.slugs:
+            self.edit(slug, "350°F", "375°F")
+        [snap] = (self.data / "snapshots" / self.fake.recipes[self.slugs[0]]["id"]).glob("*.json")
+        snap.write_text("{ broken")
+        self.wait(comp)
+        self.assertEqual([self.step(s) for s in self.slugs], [self.WRONG, self.RIGHT])
+        self.edit(self.slugs[1], "375°F", "400°F")
+        with mock.patch.object(comp.easy, "pairs", side_effect=OSError("damaged")):
+            self.wait(comp)
+        self.assertEqual((self.step(self.slugs[1]), comp.last_cycle["good"]), ("Bake at 400°F (190°C).", True))
+
+    def test_another_mealie(self):
+        comp = self.older()
+        self.edit(self.slugs[0], "350°F", "375°F")
+        data = read_json(self.data / "mealie-server.json")
+        write_json(self.data / "mealie-server.json", {**data, "id": "another"})
+        self.wait(comp)
+        self.assertEqual(self.step(self.slugs[0]), self.WRONG)
+
+
+class OlderPairTest(AgainTest):
+    """An older recipe with an easy copy is the work of the comparison of the two, unless that is switched off."""
+
+    def test_no_double_work(self):
+        for sync, by_the_pair in (("ask", True), ("off", False)):
+            with self.subTest(sync):
+                self.setUp()
+                comp = self.pair_up(easy_sync=sync)
+                comp.state.set_cutoff("2030-01-01T00:00:00", reason="test")
+                n = self.edit(self.original())
+                real, calls = comp._older_one, []
+                with mock.patch.object(comp, "_older_one", side_effect=lambda *a: calls.append(a) or real(*a)):
+                    for _ in range(8):
+                        self.later(comp, 5)
+                self.assertIn("375°F (190°C)", self.texts(self.original())[n])
+                self.assertEqual((self.snaps(self.original()).count("measure"), bool(calls)), (2, not by_the_pair))
+                self.assertIn(self.COPY_OVEN, self.texts(self.copied()))
+                self.doCleanups()
+
+
+for _name in [n for n in dir(AgainTest) if n.startswith("test_")]:
+    if _name not in OlderPairTest.__dict__:
+        setattr(OlderPairTest, _name, None)
 for _name in [n for n in dir(SyncTest) if n.startswith("test_")]:  # not a second time from here
     if _name not in AgainTest.__dict__:
         setattr(AgainTest, _name, None)

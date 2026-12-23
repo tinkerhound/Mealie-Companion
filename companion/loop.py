@@ -33,6 +33,8 @@ there are no alerts about it. When the pause is over the AI is tried at once.
 Then the measure stage (``MEASURE_STEPS``, ``MEASURE_LINES``, ``MEASURE_NOTE``; no AI): it adds the other system of
 measurement. It comes last, so the AI and the person who checks its steps see the recipe as it was written: a recipe
 waits while the AI still has to look at its steps, or while new steps wait for an OK.
+Every ``OLDER_EVERY``, older recipes that a person had measured (so not on the list of step 4) are compared by ``updatedAt``:
+in an edited one Companion's own brackets are made right again, and nothing else is done to it.
 
 Then title clean-up (``TITLE_REMOVE_WORDS``; no AI), once the other stages of a recipe are over: listed words come
 off the name. The new name waits for an OK (``TITLE_APPLY=ask``, and always in a dry run) or is written (``auto``).
@@ -76,7 +78,7 @@ from .notify import notify_policy
 from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
-from .store import SnapshotStore, read_json, utc_now
+from .store import WRITTEN, SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
 from . import ai_pause, easy, easy_sync, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
@@ -96,6 +98,7 @@ AI_RETRY_EVERY = timedelta(minutes=10)  # while the AI is down, try it again thi
 AI_ALERT_AFTER = timedelta(minutes=30)  # alert once a recipe has waited this long
 TIDY_PER_CYCLE = 5  # existing recipes tidied per cycle (existing_recipes: auto)
 SETTINGS_QUIET = 2  # seconds a settings file must be unchanged before it is read
+OLDER_EVERY = timedelta(minutes=10)  # look this often whether an older recipe with the other measurements was edited
 TIDY_EVERY = timedelta(hours=1)  # look for unused tags (and recipes to tidy) this often
 
 
@@ -190,6 +193,9 @@ class Companion:
         self.sync = easy_sync.SyncStore(self.data_dir)
         self._sync_seen: dict[str, tuple[list, datetime]] = {}  # id -> (both updatedAt, first seen)
         self._listed: dict[str, str] = {}  # id -> updatedAt of every recipe (only with BACKFILL)
+        self._new: set[str] = set()  # the ids the last look for recipes gave: all others are older
+        self._next_older: datetime | None = None  # None: at the next cycle
+        self._older: dict[str, tuple[str, datetime, str]] = {}  # id -> (updatedAt, first seen, name) of older ones to look at
         self._sync_missing: dict[str, datetime] = {}  # id -> when Mealie first said it is gone
         self.title_suggestions = titles.TitleStore(self.data_dir)
         self.tag_queue = TagQueue(self.data_dir)
@@ -271,11 +277,11 @@ class Companion:
         self.alerts.alerted = dict(self.state.alerted)
         self.gone.reset()
         for memory in (self._observed, self._failures, self._foods_left, self._dry_seen, self._tidy_left_alone,
-                       self._unused_told, self._as_is_seen):
+                       self._unused_told, self._as_is_seen, self._new, self._older):
             memory.clear()
         self._notes.clear()
         self.user = self.mealie_version = self.last_good = None
-        self._next_self_test = self._next_tidy = self._next_forget = None
+        self._next_self_test = self._next_tidy = self._next_forget = self._next_older = None
         self._clear(STATE)
         if not self.state.usable:
             self._raise(STATE, HARD, self.state.problem or "state file problem")
@@ -415,6 +421,7 @@ class Companion:
             self._ai_stage(now, report)
         self._remake_easy(now)
         self._measure_stage()
+        self._older_stage(now)
         self._title_stage()
         self._sync_stage(now)
         self._tidy_stage(now)
@@ -539,6 +546,75 @@ class Companion:
             return result
 
         return self._try_measures(name, work)[0]
+
+    def _older_stage(self, now: datetime) -> None:
+        """Older recipes that a person had measured are not on the list of the service. When someone edits an amount there,
+        Companion's own bracket behind it is still made right. Nothing else is done to them."""
+        if not self.measure.on or self.config.dry_run or any(p.level == HARD for p in self.problems.values()):
+            return
+        if self._next_older is None or now >= self._next_older:
+            self._next_older = now + OLDER_EVERY
+            try:
+                self._find_older(now)
+            except (OSError, ValueError) as exc:
+                log.warning("Could not look for edited older recipes (%s)", type(exc).__name__)
+        read = 0
+        for rid, (upd, first, name) in list(self._older.items()):
+            if read >= MAX_PER_CYCLE or self.stop.is_set() or WRITES_STOPPED in self.problems:
+                return
+            if (now - first).total_seconds() < self.config.settle_seconds or measure_feature.steps_wait(self.suggestions, rid, self.measure):
+                continue
+            read += 1
+            self._older_one(rid, upd, name, now)
+
+    def _find_older(self, now: datetime) -> None:
+        """Which of them were edited since the last look. Mealie is only asked for its list, and only if there are any."""
+        ids = self.store.recipes_with(measure_feature.FEATURE) - self._new
+        if ids:
+            pairs = self.easy.pairs()
+            ids -= {p["copyId"] for p in pairs.values()}
+            if self.config.easy and self.config.easy_sync != "off":  # ``_sync_stage`` does those
+                ids -= {rid for rid, p in pairs.items() if not p.get("unfinished")}
+        listed = self._call(lambda: {r["id"]: r for r in self.client.iter_recipes() if r["id"] in ids}) if ids else {}
+        self.state.keep_older(listed)
+        before, self._older = self._older, {}
+        for rid, r in listed.items():
+            upd = r["updatedAt"]
+            if self.state.older_at(rid) == upd:
+                continue
+            if self._measured_last(rid) == upd:  # as Companion left it
+                self.state.older_looked(rid, upd)
+            else:
+                self._older[rid] = before[rid] if rid in before and before[rid][0] == upd else (upd, now, r.get("name") or r["slug"])
+
+    def _measured_last(self, rid: str) -> str | None:
+        """updatedAt after adding the measurements, if that was the last thing Companion did to it."""
+        try:
+            last = self.store.history(rid)[-1][1]
+        except (OSError, ValueError):  # damaged
+            return None
+        return last.get("updatedAtAfter") if last.get("feature") == measure_feature.FEATURE and last.get("status") == WRITTEN else None
+
+    def _older_one(self, rid: str, upd: str, name: str, now: datetime) -> None:
+        def work() -> WriteResult | None:
+            recipe = self.client.get_recipe(rid)
+            if recipe["updatedAt"] != upd:  # someone is still at it
+                self._older[rid] = (recipe["updatedAt"], now, name)
+                return None
+            if self._leave(recipe) or self._locked_for_us(recipe) or self.as_is.holds(recipe):
+                return None
+            return self._renew(recipe, **self._with_copy(rid))
+
+        try:
+            done, result = self._try_measures(name, work)
+        except _Abort:
+            raise
+        except Exception:
+            log.exception("Looking at the measurements in %r failed", name)  # a bug: not again and again
+            done, result = True, None
+        if done and self._older[rid][0] == upd:
+            del self._older[rid]
+            self.state.older_looked(rid, result.recipe["updatedAt"] if result else upd)
 
     def _with_copy(self, rid: str) -> dict:
         """For ``_renew``: some brackets of a recipe came from its easy copy."""
@@ -1666,10 +1742,12 @@ class Companion:
             if self.state.seen_at(rid) == upd or self.state.skipped(rid, upd) or (rid, upd) in self._dry_seen:
                 continue
             out.append(s)
-        self._listed = listed if self.config.backfill else {}
+        self._listed, self._new = listed if self.config.backfill else {}, set(listed)
         self.state.keep_skips(set(listed))
         self.state.keep_ai_failed(listed)
         self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
+        if self.config.dry_run and created_after is None:  # also the ones that were put there as older
+            self._save_preview(lambda p: p.keep(listed, older=True))
         current = {s["id"] for s in out}
         self._observed = {k: v for k, v in self._observed.items() if k in current}
         return out

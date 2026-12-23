@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Iterable, TextIO
 
 from .store import Busy, read_json, utc_now, write_json
 
@@ -30,7 +30,7 @@ WRITE_LOCK_FILE = "write.lock"  # held while a recipe is being changed (service 
 CUTOFF_REQUEST_FILE = "set-cutoff.json"  # left by set-cutoff while the service runs
 STOP_FILE = "writes-stopped.json"  # present while writing is stopped; resume deletes it
 STATE_VERSION = 1
-_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure", "names", "titles", "easy")
+_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure", "names", "titles", "easy", "older")
 
 # Files that show the data folder has been used before.
 # (Not the lock file: it is created before the state is read.)
@@ -344,6 +344,19 @@ class State:
     def measured(self, recipe_id: str) -> None:
         if self.data["measure"].pop(recipe_id, None) is not None:
             self._dirty = True
+
+    # --- older recipes with the other measurements: the version that was looked at last ({id: updatedAt}) ---
+
+    def older_at(self, recipe_id: str) -> str | None:
+        return self.data["older"].get(recipe_id)
+
+    def older_looked(self, recipe_id: str, updated_at: str) -> None:
+        if self.data["older"].get(recipe_id) != updated_at:
+            self.data["older"][recipe_id] = updated_at
+            self._dirty = True
+
+    def keep_older(self, recipe_ids: Iterable[str]) -> None:
+        self._set("older", {rid: upd for rid, upd in self.data["older"].items() if rid in recipe_ids})
 
     # --- recipes whose step names are asked for later, oldest first ({id: name}) ----------
 

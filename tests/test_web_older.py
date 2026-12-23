@@ -315,6 +315,78 @@ class OlderTests(WebTest):
         self.assertIn("stopped changing recipes", self.press(b, "change", seen=self.seen(page)))
         self.assertEqual(self.marked(self.old[2]), [False])
 
+    def test_changed_is_said_when_the_measurements_went_wrong(self):
+        for trouble in ("wrong result", "network"):
+            with self.subTest(trouble):
+                self.setUp()
+                b = self.start(older=2, DRY_RUN="false", CREATE_FOODS="true", MEASURE_LINES="amount", MEASURE_LINES_ALWAYS="true")
+                self.live(self.old[0])["recipeIngredient"].append(self.fake.text_line("1 cup zorbles"))
+                if trouble == "network":
+                    fault = mock.patch("companion.web.older_page.measure_feature.write", side_effect=older_page.HttpError("network", "gone"))
+                    fault.start(), self.addCleanup(fault.stop)
+                else:
+                    self.fake.patch_mutator = lambda r: r["recipeIngredient"][0].update(quantity=99) if MEASURED in r["extras"] else None
+                page = self.do_next(b)
+                self.assertIn("1 recipe is changed in Mealie now. It stopped at Old 1:", page)
+                self.assertNotIn("?.", page)
+                self.assertIn("Changed: Old 1.", page)
+                self.assertIn("Old 1: its ingredients are done, but adding the other measurements did not work.", page)
+                self.assertIn("Old 1: new foods in Mealie: zorbles.", page)
+                self.assertEqual(self.marked(*self.old), [True, False])
+                self.doCleanups()
+
+    def test_stop_before_anything_is_found(self):
+        for dry in ("false", "true"):
+            self.setUp()
+            b, real = self.start(older=2, DRY_RUN=dry), older_page._next
+
+            def stopped(config, client, job, *more):
+                job.about["stop"] = True
+                return real(config, client, job, *more)
+            with mock.patch("companion.web.older_page._next", side_effect=stopped):
+                page = self.press(b, "look")
+            self.assertIn("Stopped, as you asked.", page)
+            self.assertNotIn("no older recipe with something to do", page)
+            self.doCleanups()
+
+    def test_the_words_when_older_ones_are_included_after_all(self):
+        """The service then does what is on the list, also what was put there as older."""
+        b = self.start(older=2, new=1, MEASURE_LINES="amount", MEASURE_LINES_ALWAYS="true")
+        self.live(self.old[0])["extras"] = {MARK: "v1 1/1"}
+        self.live(self.old[0])["recipeIngredient"][0].update(quantity=2, unit=self.fake.units[0], food=self.fake.foods[0], note="")
+        self.press(b, "look")
+        for backfill, count in (("true", 3), ("false", 1), ("true", 3)):
+            save_changes(self.data, {"BACKFILL": backfill})
+            for cycle in (False, True) if backfill == "true" else (True,):  # right away, and when the service has seen it
+                if cycle:
+                    self.loop = self.service()
+                    self.loop.cycle(), self.loop.cycle()
+                    if backfill == "false":
+                        self.press(b, "look")
+                page, on = self.text(b, "/dry-run"), backfill == "true"
+                self.assertIn(f"{count} recipe{'s' if count > 1 else ''} would change.", page)
+                self.assertEqual(["because someone asked" in page, ">Older</span>" in page, "are not on this list by themselves" in page], [not on] * 3)
+                self.assertIn(f"Companion would change {count} recipe", b.get("/").text)
+                settings = b.get("/settings/running").text
+                asked = html.unescape(b.post("/settings/running", {"seen": re.search(r'name="seen" value="([^"]+)"', settings)[1], "POLL_SECONDS": "120"},
+                                             page="/settings/running").text)
+                self.assertIn(f"it starts with {count} recipe", asked)
+                self.assertEqual("are not changed by this" in asked, not on)
+        save_changes(self.data, {"DRY_RUN": "false"})
+        self.loop = self.service()
+        self.loop.cycle(), self.loop.cycle()
+        self.assertEqual([self.live(s)["recipeIngredient"][0]["note"] for s in (*self.old, *self.new)], ["(480 ml)"] * 3)
+
+    def test_an_edited_one_leaves_the_list_of_the_service_too(self):
+        b = self.start(older=1, MEASURE_LINES="amount", MEASURE_LINES_ALWAYS="true")
+        self.live(self.old[0])["extras"] = {MARK: "v1 1/1"}
+        self.live(self.old[0])["recipeIngredient"][0].update(quantity=2, unit=self.fake.units[0], food=self.fake.foods[0], note="")
+        self.press(b, "look")
+        save_changes(self.data, {"BACKFILL": "true"})
+        self.loop.client.patch_recipe(self.old[0], {"extras": {MARK: "v1 1/1", MEASURED: "v1 undone"}})
+        self.service().cycle()
+        self.assertEqual(self.previews(), {})
+
     def test_not_while_something_else_is_wrong(self):
         b = self.start(DRY_RUN="false")
         page = self.press(b, "look")

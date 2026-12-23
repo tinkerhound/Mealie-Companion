@@ -18,7 +18,7 @@ from ..log import get_logger
 from ..mealie import MealieClient
 from ..measure_feature import MeasureSettings, steps_wait
 from ..preview import Changed, PreviewStore, do_for_real, mark
-from ..state import STATUS_FILE
+from ..state import STATUS_FILE, State
 from ..store import Renames
 from ..writer import LeftAlone
 from .waiting_page import CantDo, _changing
@@ -38,9 +38,23 @@ def _some(names: list[str], limit: int) -> str:
     return ", ".join(names[:limit]) + (f" and {more} more" if more > 0 else "")
 
 
-def summary(data_dir: Path) -> dict[str, Any]:
+def does_older(config: Config) -> bool:
+    """The service does every recipe by itself, so nothing on the list waits for a person to ask."""
+    state = State.load(config.data_dir)
+    return config.backfill or state.usable and state.has_cutoff and state.cutoff is None
+
+
+def _entries(config: Config) -> list[dict]:
+    """The list, newest first. ``older`` is only there while it means something: see ``does_older``."""
+    found = PreviewStore(config.data_dir).all()
+    if any(e.get("older") for e in found) and does_older(config):
+        return [{k: v for k, v in e.items() if k != "older"} for e in found]
+    return found
+
+
+def summary(config: Config) -> dict[str, Any]:
     """For Home and for the question "Turn the dry run off?": what the service would do by itself, so without the older ones."""
-    found = PreviewStore(data_dir).all()
+    found = _entries(config)
     entries = [e for e in found if not e.get("older")]
     foods = sorted({f for e in entries for f in e.get("foods") or []}, key=str.casefold)
     return {"count": len(entries), "text": recipes(len(entries)), "names": _some([e["name"] for e in entries], SHOWN_NAMES),
@@ -48,20 +62,20 @@ def summary(data_dir: Path) -> dict[str, Any]:
             "older": len(found) - len(entries)}
 
 
-def safe_summary(data_dir: Path) -> dict[str, Any] | None:
+def safe_summary(config: Config) -> dict[str, Any] | None:
     try:
-        return summary(data_dir)
+        return summary(config)
     except Exception as exc:  # any shape of damage in the file
         log.warning("The dry run list can't be read (%s)", exc)
         return None
 
 
-def build(data_dir: Path, *, shown: int, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
-    entries = PreviewStore(data_dir).all()
-    renamed = Renames(data_dir).all()  # a new title since gives a new address
+def build(config: Config, *, shown: int, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
+    entries = _entries(config)
+    renamed = Renames(config.data_dir).all()  # a new title since gives a new address
     return {"rows": [card({**e, "slug": Renames.now_at(renamed, e["recipeId"], e["slug"])}, at, link)
                      for e in entries[:shown]], "total": len(entries), "left": max(0, len(entries) - shown),
-            **{k: v for k, v in summary(data_dir).items() if k in ("count", "text", "foods", "review", "older")}}
+            **{k: v for k, v in summary(config).items() if k in ("count", "text", "foods", "review", "older")}}
 
 
 def card(e: dict, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
@@ -75,9 +89,9 @@ def card(e: dict, at: Callable[[str], str], link: Callable[[str], str]) -> dict[
             "new": [{"text": x["result"] if x["status"] == ACCEPTED else f"Stays as it is: {x['result']}"} for x in lines]}
 
 
-def find(data_dir: Path, recipe_id: str, seen: str) -> dict:
+def find(config: Config, recipe_id: str, seen: str) -> dict:
     """The recipe someone wants to do for real, as they saw it. Raises CantDo."""
-    entry = PreviewStore(data_dir).get(recipe_id)
+    entry = next((e for e in _entries(config) if e["recipeId"] == recipe_id), None)
     if entry is None:
         raise CantDo("That one is not on this list any more.")
     if mark(entry) != seen:
@@ -92,7 +106,7 @@ def measures_wait(config: Config, entry: dict) -> bool:
 
 def question(config: Config, recipe_id: str, seen: str, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
     """The card for "Do this one for real?". Raises CantDo."""
-    entry = find(config.data_dir, recipe_id, seen)
+    entry = find(config, recipe_id, seen)
     later = measures_wait(config, entry)
     if later and not entry["of"]:
         raise CantDo(ONLY_LATER)
@@ -126,7 +140,7 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str, ch
         raise CantDo("The dry run is off now, so Companion does the new recipes by itself.")
     if why := server.confirm(config.data_dir, client):
         raise CantDo(why)
-    entry = find(config.data_dir, recipe_id, seen)
+    entry = find(config, recipe_id, seen)
     name, measure = entry["name"], MeasureSettings.of(config)
     later = measures_wait(config, entry)
     if later and not entry["of"]:

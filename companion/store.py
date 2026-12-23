@@ -263,6 +263,10 @@ class SnapshotStore:
         """Bytes of everything kept to undo changes."""
         return sum(p.stat().st_size for p in self.root.glob("*/*.json"))
 
+    def recipes_with(self, feature: str) -> set[str]:
+        """The ids of the recipes with a change of this kind. Only looks at the names of the files."""
+        return {p.parent.name for p in self.root.glob(f"*/*-{feature}.json")}
+
     def history(self, recipe_id: str) -> list[tuple[Path, dict]]:
         """All snapshots for a recipe, oldest first."""
         folder = self._dir(recipe_id)

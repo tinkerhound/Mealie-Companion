@@ -210,7 +210,7 @@ def look(config: Config, client: MealieClient, job: Job, same: Callable[[], bool
                            "Nothing was added to the Dry run list.", lines, listed=len(found))
         settings = settings_mark(config)
         ask = {"items": found, "settings": settings, "seen": _hash([found, settings])} if found and not job.about.get("stop") else None
-        return _finish(config, client, job, book, "" if ask else "Nothing was changed." if found else "Companion found no older recipe with something to do.",
+        return _finish(config, client, job, book, "" if ask else "Nothing was changed." if found or job.about.get("stop") else "Companion found no older recipe with something to do.",
                        lines, ask=ask)
     finally:
         if server.fresh_mark(config.data_dir) == fresh:
@@ -229,11 +229,13 @@ def change(config: Config, client: MealieClient, job: Job, items: list[dict], sa
     _start(config, client)
     book, fresh = Book(config), server.fresh_mark(config.data_dir)
     catalog, user = Catalog(client.list_foods(), client.list_units()), client.current_user()
-    changed, look_at, lines, ended, bad = [], [], [], "", False
+    changed: dict[str, str] = {}  # id -> name
+    look_at, lines, ended, bad = [], [], "", False
     job.total = len(items)
     for item in items:
         if job.about.get("stop"):
             break
+        said: list[str] = []
         try:
             if not same():
                 raise CantDo("the settings were changed in the meantime", stop=True)
@@ -242,19 +244,20 @@ def change(config: Config, client: MealieClient, job: Job, items: list[dict], sa
             with _changing(config):
                 if server.question(config.data_dir) or server.fresh_mark(config.data_dir) != fresh:
                     raise CantDo("Companion was connected to another Mealie in the meantime", stop=True)
-                done, said = _one(config, client, item, catalog, user, book, look_at, trouble, now)
-            lines += [f"{item['name']}: {text}" for text in said]
-            if done:
-                changed.append(item["name"])
+                _one(config, client, item, catalog, user, book, changed, look_at, said, trouble, now)
         except CantDo as exc:
             if exc.stop:
-                ended, bad = f" It stopped at {item['name']}: {str(exc).rstrip('.')}.", True
+                ended, bad = f" It stopped at {item['name']}: {exc}{'' if str(exc).endswith(('.', '?')) else '.'}", True
+                if item["id"] in changed:  # one part was done before it went wrong
+                    said.append("its ingredients are done, but adding the other measurements did not work.")
                 break
             book.later[item["id"]] = item["updatedAt"]
-            lines.append(f"{item['name']}: {exc}")
+            said.append(str(exc))
+        finally:
+            lines += [f"{item['name']}: {text}" for text in said]
         job.done += 1
     if changed:
-        lines[:0] = [f"Changed: {', '.join(changed)}.", "Look at them in Mealie. If one isn't right: History, Undo.",
+        lines[:0] = [f"Changed: {', '.join(changed.values())}.", "Look at them in Mealie. If one isn't right: History, Undo.",
                      *([f"With the tag “{config.review_tag}”, to check: {', '.join(look_at)}."] if look_at else [])]
     text = f"{count_of(len(changed))} {'is' if len(changed) == 1 else 'are'} changed in Mealie now.{ended}"
     if server.fresh_mark(config.data_dir) != fresh:
@@ -268,24 +271,26 @@ def change(config: Config, client: MealieClient, job: Job, items: list[dict], sa
         book.save()
 
 
-def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, user: dict, book: Book, look_at: list[str],
-         trouble: Callable[[HttpError], str], now: Callable[[], datetime]) -> tuple[bool, list[str]]:
-    """One recipe, as the service does a new one. The caller holds the write lock. (was it changed, what to say about it)"""
+def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, user: dict, book: Book, changed: dict[str, str],
+         look_at: list[str], said: list[str], trouble: Callable[[HttpError], str], now: Callable[[], datetime]) -> None:
+    """One recipe, as the service does a new one. The caller holds the write lock. What was written goes in ``changed`` at once,
+    so that it is said whatever happens after that; ``said``: what to say about this one."""
     rid, measure = item["id"], MeasureSettings.of(config)
     store, suggestions = SnapshotStore(config.data_dir), SuggestionStore(config.data_dir)
-    written, said = None, []
+    written = None
     try:
         recipe = client.get_recipe(rid)
         if recipe["updatedAt"] != item["updatedAt"]:
-            return False, ["not changed, because someone edited it in the meantime."]
+            return said.append("not changed, because someone edited it in the meantime.")
         if AsIsStore(config.data_dir).holds(recipe):
-            return False, ["not changed, because someone chose “Leave as is” for it."]
+            return said.append("not changed, because someone chose “Leave as is” for it.")
         if is_locked_for(client_user=user, recipe=recipe):
             book.later[rid] = recipe["updatedAt"]
-            return False, ["not changed, because its owner locked it."]
+            return said.append("not changed, because its owner locked it.")
         outcome = process_recipe(client, store, recipe, catalog, settings_for(config, dry_run=False), now=now)
         if outcome.outcome == DONE:
             written = outcome.write.recipe
+            changed[rid] = item["name"]
         after_real(config.data_dir, recipe, outcome)
         if outcome.review and config.review_tag:
             look_at.append(item["name"])
@@ -296,14 +301,16 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
         if measures_of(recipe, outcome, measure, catalog.units):
             if steps_wait(suggestions, rid, measure):
                 book.later[rid] = (written or recipe)["updatedAt"]
-                return written is not None, [*said, f"{ONLY_LATER}. After that, do the older recipes again."]
+                return said.append(f"{ONLY_LATER}. After that, do the older recipes again.")
             _, result = measure_feature.write(client, store, suggestions, written or recipe, measure, now=now)
-            written = result.recipe if result else written
+            if result:
+                written = result.recipe
+                changed[rid] = item["name"]
         book.done[rid] = (written or recipe)["updatedAt"]
-        return written is not None, said
+        return
     except (EditedMeanwhile, LeftAlone, HttpError) as exc:
         if isinstance(exc, HttpError) and exc.kind in (NETWORK, TIMEOUT, AUTH):
-            raise CantDo(trouble(exc) + (" Its ingredients were done, the other measurements were not" if written else ""), stop=True) from None
+            raise CantDo(trouble(exc), stop=True) from None
         why = ("someone edited it at the same moment" if isinstance(exc, EditedMeanwhile) else
                f"it has the tag “{config.leave_alone_tag}”" if isinstance(exc, LeftAlone) else
                "it is not in Mealie any more" if exc.kind == NOT_FOUND else "Mealie did not take the change")
@@ -315,4 +322,4 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
         log.exception("Doing the older recipe %r failed", item["name"])
         why = "something went wrong, the log of the container says more"
     book.later[rid] = (written or item)["updatedAt"]
-    return written is not None, [*said, f"{'the other measurements were not added' if written else 'not changed'}, because {why}."]
+    said.append(f"{'the other measurements were not added' if written else 'not changed'}, because {why}.")

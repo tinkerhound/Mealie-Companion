@@ -107,7 +107,7 @@ page; it needs the right to change settings) you can do them in groups of 10: th
 your settings, the same way as new recipes. It asks the AI nothing.
 
 - **Dry run on:** the 10 go on the Dry run list, marked "Older", and nothing is changed in Mealie. Turning the dry run off does
-  not change them either, and empties the list.
+  not change them either, and empties the list. (With "Include older recipes" on, the service does them like new ones.)
 - **Dry run off:** you see the names first, with the offer of a backup of Mealie, and then say yes or cancel.
 - Recipes that are done, left alone, left as they are, locked, just edited, or have nothing to do are passed over. One that was edited after you
   saw the question is not changed. It stops at the first recipe that Mealie did not save as sent.
@@ -394,8 +394,9 @@ front. Companion does the math itself; no AI is needed. It is off until you say 
 - **You change an amount later:** change only the size in front, `350°F (175°C)` to `375°F (175°C)`, and Companion corrects the bracket
   behind it: `375°F (190°C)`. Only a bracket it wrote itself and nobody changed since; what you typed stays. It works in the steps, the
   ingredients, the note and an easy copy, with the settings as they are now. The History shows it, and undo leaves your own edit in
-  place. After that undo Companion does not correct brackets in that recipe again. Older recipes that you did with
-  `measure <recipe-slug>` or on the page Older recipes are only looked at when they have an easy copy; for the others, run `measure` again.
+  place. After that undo Companion does not correct brackets in that recipe again. This also goes for older recipes that
+  you did with `measure <recipe-slug>` or on the page Older recipes: Companion looks every 10 minutes whether one of those was edited, and
+  changes nothing else in them.
 - Left alone too: teaspoons and tablespoons, and what is not certain (`350 degrees`
   without F or C, `9x13 pan` without inches). Cups become millilitres, not grams: that is different for each food.
 - With step clean-up on, the brackets in the steps come after the new steps have your OK.

@@ -302,11 +302,11 @@ def create_app(site: Site) -> Flask:
         note, g.person.note = g.person.note, None
         _, shown = kind_and_shown(())
         try:
-            view = None if ask else preview_page.build(site.data_dir, shown=shown, **words)
+            view = None if ask else preview_page.build(config, shown=shown, **words)
         except Exception as exc:  # any shape of damage in the file
             log.error("The dry run list can't be shown", exc_info=exc)
             view = None
-        return render_template("dry_run.html", title="Dry run", view=view, ask=ask, note=note, dry_run=config.dry_run,
+        return render_template("dry_run.html", title="Dry run", view=view, ask=ask, note=note, dry_run=config.dry_run, does_older=preview_page.does_older(config),
                                more=shown + waiting_page.SHOWN)
 
     @app.route("/older-recipes", methods=["GET", "POST"])
@@ -621,7 +621,7 @@ def create_app(site: Site) -> Flask:
             "settings.html", title=settings_page.NAMES.get(group, group), slug=slug, about=settings_page.ABOUT[group],
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
-            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(site.data_dir) if confirm == "dry-run" else None,
+            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(config) if confirm == "dry-run" else None,
             offer=site.backup_offer(config, day_and_time) if confirm else None,
             saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status
 

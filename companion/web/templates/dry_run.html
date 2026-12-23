@@ -49,5 +49,5 @@
 </div>
 {% if view.left %}<p class="mid"><a class="b" href="{{ url_for('dry_run_page', show=more) }}">Show more</a></p>{% endif %}
 {% endif %}
-{% if not ask and "settings" in can %}<p class="soft sm">Recipes from before Companion are not on this list by themselves. <a href="{{ url_for('older_recipes') }}">Do older recipes</a></p>{% endif %}
+{% if not ask and not does_older and "settings" in can %}<p class="soft sm">Recipes from before Companion are not on this list by themselves. <a href="{{ url_for('older_recipes') }}">Do older recipes</a></p>{% endif %}
 {% endblock %}

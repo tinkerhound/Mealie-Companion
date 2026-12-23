@@ -92,7 +92,7 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
                      for p in problems if p.get("code") != TOKEN],  # that one has its own card
         "connect": TOKEN in codes,
         "dry_run": config.dry_run,
-        "preview": preview_page.safe_summary(data_dir) if config.dry_run else None,
+        "preview": preview_page.safe_summary(config) if config.dry_run else None,
         "cards": [_mealie_card(status, codes), ai_card,
                   {"title": "Notifications", "slug": "notifications", "word": "On" if config.notify_url else "Off",
                    "tone": "ok" if config.notify_url else "", "note": ""}],
