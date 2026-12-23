@@ -109,6 +109,15 @@ def as_read(line: dict, other: str = "") -> str:
     return ingredient_line({**line, "display": "", "unit": {**unit, "name": name}}, fractions=True)
 
 
+def _with_comma(line: dict) -> dict:
+    """For the note under the recipe: "butter, room temperature". Mealie sets the two apart on screen, plain text
+    can't. No comma before a bracket or where the words carry on ("lemon curd or store-bought")."""
+    food, words = (line.get("food") or {}).get("name"), (line.get("note") or "").split()
+    if not (food and line.get("unit") and line.get("quantity") and words and words[0][0].isalnum()) or words[0].lower() in ("or", "and", "and/or"):
+        return line
+    return {**line, "food": {**line["food"], "name": f"{food},"}}
+
+
 def _bare(line: dict, ours: bool) -> dict:
     """The line without what this put behind it before."""
     if not ours:
@@ -142,7 +151,9 @@ def _notes(recipe: dict, lines: list[dict], notes: list[dict], add: str, ours: b
     for line in (_bare(x, ours) for x in lines):
         if _there_already(line):
             continue
-        text, other = as_read(line), other_amount(line.get("quantity"), line.get("unit"), add)
+        other = other_amount(line.get("quantity"), line.get("unit"), add)
+        line = _with_comma(line)
+        text = as_read(line)
         new = as_read(line, other) if other else add_other(text, add)  # no other: only text, or a unit such as a can
         if new != text:
             rows.append(new)

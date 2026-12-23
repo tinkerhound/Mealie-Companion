@@ -107,6 +107,13 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(notes_of(recipe([line(8, "ounce", "cheese", "plus 50 g for the top"), line(2, "pound", "beef", "in 1-inch cubes")]), lines="amount"),
                          ["plus 50 g for the top (225 g)", "in 1-inch cubes (905 g)"])
 
+    def test_comma_before_the_words_about_the_food(self):
+        r = recipe([line(0.5, "cup", "unsalted butter", "room temperature"), line(1, "cup", "lemon curd", "or store-bought"),
+                    line(1, "cup", "milk", "(or almond milk)")])
+        self.assertEqual(plan(r, MeasureSettings(note=True)).changes["notes"][0]["text"].split("\n\n"),
+                         ["1/2 cup (120 ml) unsalted butter, room temperature", "1 cup (240 ml) lemon curd or store-bought",
+                          "1 cup (240 ml) milk (or almond milk)"])
+
     def test_spoons_with_grams_in_the_note(self):
         r = recipe([line(1, "tablespoon", "cornstarch", "(8g)"), line(14, "tablespoon", "unsalted butter", "(200g) softened to room temperature, see Note"),
                     line(2, "tablespoon", "lemon juice", "fresh, (30ml)"), line(1, "teaspoon", "salt")])
