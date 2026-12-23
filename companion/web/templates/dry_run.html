@@ -13,6 +13,11 @@
 <p>Companion then changes this one recipe in Mealie, exactly as you see it here. The dry run stays on for all others.</p>
 <p>You can undo it on the History page.{% if ask.foods %} Only the new foods stay in Mealie then: {{ ask.foods }}.{% endif %}</p>
 {% if ask.old %}<div class="ba">{{ parts.steps('Now', ask.old) }}{{ parts.steps('In Mealie after this (amount | unit | food)', ask.new) }}</div>{% endif %}
+{% if ask.picks | length > 1 %}<details><summary>Leave some lines as text</summary>
+<p class="soft sm">Switch off a line to keep it exactly as it is now.{% if ask.measures %} The other measurements then come later, {{ 'when you do the older recipes again' if ask.older else 'once the dry run is off' }}.{% endif %}</p>
+<input type="hidden" name="choose" value="yes"><div class="checks" role="group" aria-label="Lines to change in {{ ask.name }}">
+{% for x in ask.picks %}<label class="check"><input type="checkbox" name="on" value="{{ x.n }}" checked><span>{{ x.text }} <span class="soft sm">{{ x.result }}</span></span></label>
+{% endfor %}</div></details>{% endif %}
 {% if ask.later %}<p><span class="strong">Not yet: the other measurements.</span> New steps for this recipe wait for your OK first. The measurements come {{ 'when you do the older recipes again after that' if ask.older else 'after that, once the dry run is off' }}.</p>
 {% else %}{{ measures(ask) }}{% endif %}
 <input type="hidden" name="id" value="{{ ask.id }}"><input type="hidden" name="seen" value="{{ ask.seen }}">

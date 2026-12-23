@@ -9,6 +9,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
+from companion.as_is import AsIsStore
 from companion.config import load_saved, save_changes
 from companion.health import HARD
 from companion.loop import Companion
@@ -250,6 +251,21 @@ class OlderTests(WebTest):
         reads = self.fake.count("GET", f"/api/recipes/{self.live(names['Done'])['id']}")
         self.press(b, "look")
         self.assertEqual(self.fake.count("GET", f"/api/recipes/{self.live(names['Done'])['id']}"), reads)  # known now
+
+    def test_left_as_it_is(self):
+        b = self.start(older=3, DRY_RUN="false")
+        left = AsIsStore(self.data)
+        left.leave(self.live(self.old[0]), NOW)
+        page = self.press(b, "look")
+        self.assertNotIn("Old 1", page)
+        left.leave(self.live(self.old[1]), NOW)  # after the question
+        page = self.press(b, "change", seen=self.seen(page))
+        self.assertIn("Old 2: not changed, because someone chose “Leave as is” for it.", page)
+        self.assertEqual(self.marked(*self.old), [False, False, True])
+        for slug in self.old[:2]:
+            left.ask_again(self.live(slug)["id"])
+        self.do_next(b)
+        self.assertEqual(self.marked(*self.old), [True, True, True])
 
     def test_other_settings_look_at_the_done_ones_again(self):
         b = self.start(older=1, DRY_RUN="false")

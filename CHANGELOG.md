@@ -4,6 +4,13 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ## Unreleased (dev branch)
 ### Added
+- Approve only some of a suggestion: single changes of clearer steps, single step names, and on "Do this one for real?" single
+  ingredient lines can be switched off first. That part of the recipe stays word for word as it is. Steps that were split, joined or
+  moved together, or that got something from each other, are one change. (Clearer steps that were already waiting before this
+  version are still approved as a whole; "Suggest again" makes ones with the switches.)
+- **Leave as is** on the Waiting page: puts away everything that waits for a recipe, and Companion asks nothing more about it and
+  changes nothing by itself until someone changes the recipe in Mealie. New ingredients are still read. The recipes are
+  listed at the bottom of the page, with **Ask again**.
 - **Easy to follow copies (experimental):** the AI cuts each step of a recipe into single actions, and Companion checks
   every amount, time and temperature step by step. You approve it, then Mealie gets a second copy with its own tag and
   cookbook; the original is not changed. On the new page Easy to follow (one recipe, or older ones 10 at a time), for

@@ -9,6 +9,7 @@ from typing import Any
 
 from .. import ai_pause, easy, easy_sync, server
 from ..ai import AiBadReply, AiClient
+from ..as_is import AsIsStore
 from ..cleanup_feature import CleanupRefused, SuggestionRejected
 from ..config import Config
 from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
@@ -61,8 +62,9 @@ def found(config: Config, client: MealieClient, store: easy.EasyStore, text: str
 
 
 def older(config: Config, client: MealieClient, store: easy.EasyStore) -> list[dict]:
-    """Recipes without an easy version that were not turned down, oldest first (summaries)."""
-    done = ({s["recipeId"] for s in store.waiting()} | set(store.pairs()) | store.copy_ids() | store.turned_down())
+    """Recipes without an easy version that were not turned down or left as they are, oldest first (summaries)."""
+    done = ({s["recipeId"] for s in store.waiting()} | set(store.pairs()) | store.copy_ids() | store.turned_down()
+            | set(AsIsStore(config.data_dir).all()))
     tag = name_key(config.easy_tag)  # a copy made by hand from a copy has the tag too
     return [r for r in client.iter_recipes()
             if r["id"] not in done and not is_left_alone(r, config.leave_alone_tag)

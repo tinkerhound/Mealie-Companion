@@ -21,7 +21,7 @@ from typing import Callable
 
 from .ai import AiBadReply, AiClient
 from .amounts import amount
-from .cleanup_checks import SUGGESTION_SCHEMA, CheckResult, check_suggestion
+from .cleanup_checks import SUGGESTION_SCHEMA, CheckResult, check_suggestion, single_changes
 from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, check_rows, read_checked, utc_now, write_json
@@ -164,6 +164,9 @@ class SuggestionStore:
             for key in ("warnings", "additions", "newWords"):
                 if not isinstance(data.get(key) or [], list):
                     raise ValueError(f"{key} is not a list")
+            for part in (p for change in data.get("changes") or [] for p in change):
+                if not part["new"] or not all(isinstance(n, int) and n > 0 for n in part["new"] + part["old"]):
+                    raise ValueError("changes are not step numbers")
 
         return read_checked(p, fits)
 
@@ -249,6 +252,8 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str)
         "additions": check.additions,
         "newWords": check.new_words,
         "warnings": check.warnings,
+        # what can be left out by itself, see chosen_steps
+        "changes": single_changes(steps, recipe.get("recipeIngredient") or [], reply["steps"]) if check.ok else [],
     }
     if not check.ok:
         raise SuggestionRejected(f"The AI's suggestion for {recipe.get('name')!r} failed the checks",
@@ -323,13 +328,66 @@ def nothing_to_check(saved: dict) -> bool:
     return not (saved.get("problems") or saved.get("warnings") or saved.get("additions"))
 
 
+def change_words(change: list[dict]) -> tuple[str, str]:
+    """("Steps 2 and 3", "split"): which of the new steps, and what happened there."""
+    new = [str(n) for part in change for n in part["new"]]
+    old = [n for part in change for n in part["old"]]
+    where = f"Step {new[0]}" if len(new) == 1 else f"Steps {', '.join(new[:-1])} and {new[-1]}"
+    return where, ("added" if not old else "belong together" if len(change) > 1 else "" if len(old) == len(new) == 1 else
+                   "split" if len(old) == 1 else "joined" if len(new) == 1 else "belong together")
+
+
+def chosen_steps(saved: dict, recipe: dict, only: list[str]) -> list[dict]:
+    """The steps with only these changes (their places in ``saved["changes"]``, from "0"); the rest of the recipe stays
+    word for word. Raises CleanupRefused if that is not possible."""
+    changes, original = saved.get("changes") or [], recipe.get("recipeInstructions") or []
+    if not only:
+        raise CleanupRefused("every change was switched off. Switch on at least one, or press Reject")
+    parts = [part for change in changes for part in change]
+    if (not set(only) <= {str(n) for n in range(len(changes))} or len(saved["newSteps"]) != len(saved["reply"]["steps"])
+            or any(n > len(saved["newSteps"]) for part in parts for n in part["new"])
+            or any(k > len(original) for part in parts for k in part["old"])):
+        raise CleanupRefused(f"the saved changes for {recipe.get('name')} don't fit together. Press Suggest again")
+    on = {int(n) for n in only}
+    if len(on) == len(changes):
+        return copy.deepcopy(saved["newSteps"])
+
+    def put_together(on: set[int]) -> tuple[list[dict], list[str]]:
+        left_out = {n: part for i, change in enumerate(changes) if i not in on for part in change for n in part["new"]}
+        steps, reply = [], []
+        for n, (new, said) in enumerate(zip(saved["newSteps"], saved["reply"]["steps"]), 1):
+            part = left_out.get(n)
+            if part is None:
+                same = len(said["from"]) == 1 and original[said["from"][0] - 1]
+                keep = same and (same.get("text") or "").strip() == new["text"]
+                steps.append(_without_id(same) if keep else new)
+                reply.append(said)
+            elif n == part["new"][0]:  # what was there comes in its place
+                steps += [_without_id(original[k - 1]) for k in part["old"]]
+                reply += [{"text": original[k - 1].get("text") or "", "from": [k]} for k in part["old"]]
+        check = check_suggestion(original, recipe.get("recipeIngredient") or [], {**saved["reply"], "steps": reply},
+                                 level=saved.get("level") or "normal")
+        return copy.deepcopy(steps), check.problems
+
+    steps, problems = put_together(on)
+    if not problems:
+        return steps
+    off = [n for n in range(len(changes)) if n not in on]
+    where = next((f"“{change_words(changes[n])[0]}” belongs with it, so switch that {word} too" for word, found in
+                  (("on", (n for n in off if not put_together(on | {n})[1])),
+                   ("off", (n for n in sorted(on) if len(on) > 1 and not put_together(on - {n})[1]))) for n in found),
+                 "try other changes, or all of them")
+    raise CleanupRefused(f"these changes don't work without the others ({problems[0]}): {where}")
+
+
 def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: SuggestionStore, recipe: dict, *,
-                     dry_run: bool = False, ai_tag: str = "", unasked: bool = False,
+                     dry_run: bool = False, ai_tag: str = "", unasked: bool = False, only: list[str] | None = None,
                      now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Write a saved suggestion. Refuses if the recipe changed since it was made.
 
     ``ai_tag`` (AI_TAG, empty = off) is added to the recipe, because the AI changed it. It is
-    part of the same write, so ``undo`` takes the tag off again.
+    part of the same write, so ``undo`` takes the tag off again. ``only``: see ``chosen_steps``;
+    None = everything.
     """
     saved = suggestions.get(recipe["id"])
     if not saved:
@@ -344,9 +402,11 @@ def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: Su
     old = recipe.get("recipeInstructions") or []
     if [s.get("text") or "" for s in old] != [s["text"] for s in saved["oldSteps"]]:
         raise Outdated(f"The steps of {recipe.get('name')!r} are not the ones the suggestion was made for")
-    summary = f"{len(saved['oldSteps'])}->{len(saved['newSteps'])} steps"
+    steps = copy.deepcopy(saved["newSteps"]) if only is None else chosen_steps(saved, recipe, only)
+    left_out = 0 if only is None else len(saved["changes"]) - len(set(only))
+    summary = f"{len(saved['oldSteps'])}->{len(steps)} steps"
     changes = {
-        "recipeInstructions": copy.deepcopy(saved["newSteps"]),
+        "recipeInstructions": steps,
         "extras": with_marker(recipe.get("extras"), FEATURE, marker_value(summary, now())),
     }
     if ai_tag:
@@ -356,9 +416,10 @@ def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: Su
         changes["tags"] = with_tag(recipe.get("tags") or [], tag)
     result = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=dry_run,
                           note={"suggestionModel": saved.get("model"), "additions": saved.get("additions"),
-                                **({"unasked": True} if unasked else {})}, now=now)
+                                **({"unasked": True} if unasked else {}),
+                                **({"changesLeftOut": left_out} if left_out else {})}, now=now)
     if not dry_run:
-        suggestions.log(saved, "applied", now())
+        suggestions.log({**saved, "approved": sorted(set(only))} if left_out else saved, "applied", now())
         suggestions.remove(recipe["id"])
         from .tagging import TagSuggestionStore  # it imports this file
         # AI_TAG went on with the steps: a tag suggestion that waits for this recipe still fits.

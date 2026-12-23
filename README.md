@@ -94,6 +94,8 @@ While the dry run is on, Companion does all its work on new recipes but writes n
   which new foods Mealie would get.
 - **Do this one for real** writes only that recipe; the dry run stays on for all others. Look at it in Mealie, and use
   Undo on the History page if it isn't right. This needs the permission to change settings.
+  Under **Leave some lines as text** you can switch off single lines: they stay exactly as they are, and Companion does not read
+  them again by itself. Other measurements then come later, once the dry run is off.
 - Amounts are shown as fractions, such as 1/4 or 1 1/3. Mealie stores them as decimals (0.25, 1.333) and shows fractions
   too, unless "fraction" is off for that unit in Mealie. Then Companion shows the decimals as well.
 - When you turn the dry run off, Companion says how many recipes it starts with, and which.
@@ -107,7 +109,7 @@ your settings, the same way as new recipes. It asks the AI nothing.
 - **Dry run on:** the 10 go on the Dry run list, marked "Older", and nothing is changed in Mealie. Turning the dry run off does
   not change them either, and empties the list.
 - **Dry run off:** you see the names first, with the offer of a backup of Mealie, and then say yes or cancel.
-- Recipes that are done, left alone, locked, just edited, or have nothing to do are passed over. One that was edited after you
+- Recipes that are done, left alone, left as they are, locked, just edited, or have nothing to do are passed over. One that was edited after you
   saw the question is not changed. It stops at the first recipe that Mealie did not save as sent.
 - Each recipe has its own line in the History, with Undo.
 - To let Companion do all of them by itself instead, switch on "Include older recipes".
@@ -126,6 +128,12 @@ Set `LEAVE_ALONE_TAG` (Settings, General) to the name of a tag, for example `Han
 in Mealie. Companion then never changes it: no parsing, no tags, no clearer steps, also not when someone presses
 Approve or runs a command. Only Undo still works. Take the tag off and the recipe counts as any other again. Empty
 (the default) = no such tag.
+
+**Only stop the questions:** press **Leave as is** on a card of the Waiting page. Everything that waits for that recipe is
+put away, and Companion asks and changes nothing more by itself: no clearer steps, step names, titles, tags, easy copies or other
+measurements. The page Older recipes passes it over too. New ingredients are still read, Undo works, and you can still ask for one of these things yourself. It ends
+when someone changes the recipe in Mealie (name, description, times, servings, ingredients, steps or notes; rating it, cooking it
+or changing its tags does not count), or when you press **Ask again** at the bottom of the Waiting page.
 
 ### Backups of Mealie
 Mealie has no scheduled backups. Companion can ask it for a full one: `MEALIE_BACKUP=daily` or `weekly` (Settings,
@@ -821,9 +829,11 @@ does not look at those.
 
 ## What is waiting, and what was changed
 **On the web page**, open **Waiting** (the number in the menu is how many things need your OK):
-- **Step suggestions:** the steps now and the suggested ones, side by side, and what the AI added.
+- **Step suggestions:** the steps now and the suggested ones, side by side, and what the AI added. Switch off a change to keep that part word
+  for word as it is now; what was split, joined or moved together is one change. The rest goes through the same checks again,
+  and if it doesn't work without a change you switched off, nothing is written and the page says which one.
 - **Easy to follow:** the old steps next to the new ones, with what to check.
-- **Step names:** for each step the old name, the suggested one and the start of the step.
+- **Step names:** for each step the old name, the suggested one and the start of the step. Switch off the names you don't want.
 - **Titles:** the name now and the suggested one.
 - **Tag suggestions:** switch off the tags you don't want, then **Approve** adds the rest.
 - **New names:** choose which recipes get the new tag or category. With none, it only goes on your list.

@@ -75,9 +75,10 @@ def is_locked_for(client_user: dict | None, recipe: dict) -> bool:
 
 
 def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, catalog: Catalog,
-                   settings: ParseSettings, *, force: bool = False,
+                   settings: ParseSettings, *, force: bool = False, leave: frozenset[int] = frozenset(),
                    now: Callable[[], datetime] = utc_now) -> ParseOutcome:
-    """Parse and save one recipe (as read by ``client.get_recipe``)."""
+    """Parse and save one recipe (as read by ``client.get_recipe``). ``leave``: the lines (from 0) that a person
+    wants to keep as text; ``build_ingredients`` makes sure that they stay exactly as they are."""
     name = recipe.get("name") or recipe["slug"]
     if is_marked(recipe) and not force:
         return ParseOutcome(name, ALREADY_DONE)
@@ -91,7 +92,8 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
         return ParseOutcome(name, NOTHING_TO_DO, skipped=skipped)
 
     parsed = client.parse_ingredients([p.sent for p in picks], settings.parser)
-    decisions = decide_lines(picks, parsed, old_lines, catalog, settings.rules)
+    decisions = [Decision(d.index, UNCHANGED, "you left it as text", text=d.text) if d.index in leave else d
+                 for d in decide_lines(picks, parsed, old_lines, catalog, settings.rules)]
 
     # The review tag first: if Mealie refuses it, no foods have been made for nothing.
     review = needs_review(decisions)

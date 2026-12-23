@@ -5,13 +5,14 @@ import re
 
 from companion import tagsettings as ts
 from companion.history import ActivityLog
+from companion.as_is import AsIsStore
 from companion.people import APPROVE, DELETE_TAGS, NO_ACCESS, PERMISSIONS, SEE, SETTINGS, TAGS, UNDO, person_mark
 from companion.tag_cleanup import look_for_unused
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
 from companion.waiting import TagQueue, list_waiting
 from companion.web.app import NEEDS, OPEN
 from tests import test_web_history as history_tests
-from tests.test_web import WebTest, load_saved
+from tests.test_web import NOW, WebTest, load_saved
 
 ADMIN_PAGES = ("/connect", "/backup", "/backup/file", "/people", "/people/groups", "/people/person/x", "/settings/web-page", "/settings/notifications")
 
@@ -198,9 +199,14 @@ class PermissionTests(PeopleWeb):
             self.assertIn(f'<span class="num">{count}<', page)
             self.assertIn(f"{count} thing", self.robin.get("/").text)
             mine = {**token, "form_token": self.form(page, "Sign out")["form_token"][0], "id": items[not_ok].id}
-            for do in ("approve", "reject", "again"):
+            for do in ("approve", "reject", "again", "as-is"):
                 self.assertEqual(self.robin.raw_post("/waiting", {**mine, "do": do}).status_code, 403, (can, do))
             self.assertEqual(self.robin.raw_post("/waiting", {**mine, "do": "all", "all": not_ok}).status_code, 403)
+            AsIsStore(self.data).leave(self.live(self.recipe(f"Quiet {can}")), NOW)
+            page = self.robin.get("/waiting").text
+            self.assertEqual("left as" in page, can == APPROVE)
+            asked = self.robin.raw_post("/waiting", {"form_token": mine["form_token"], "do": "ask", "id": "x"})
+            self.assertEqual(asked.status_code, 303 if can == APPROVE else 403)
         self.assertEqual(len(list_waiting(self.data)), 3)
         self.allow(SEE)
         page = self.robin.get("/").text

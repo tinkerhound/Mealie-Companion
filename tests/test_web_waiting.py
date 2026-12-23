@@ -262,6 +262,113 @@ class WaitingTests(WebTest):
         self.assertTrue(SuggestionStore(self.data).was_rejected(r["id"], before["updatedAt"]))
         self.assertEqual(list_waiting(self.data), [])
 
+    def changes_wait(self):
+        r = self.recipe("Butter Cookies")
+        self.ai.replies = [json.dumps({"steps": [{"text": f"{s.strip().rstrip('.')}!", "from": [n]} for n, s in enumerate(STEPS, 1)],
+                                       "additions": []})]
+        suggest(AiClient.from_config(self.config), SuggestionStore(self.data), r)
+        return r
+
+    def test_approve_some_changes_of_the_steps(self):
+        b = self.start(DRY_RUN="false")
+        r = self.changes_wait()
+        page = b.get("/waiting").text
+        self.assertIn("Switch off a change to keep that part as it is now", page)
+        self.assertEqual(self.card(b, "Butter Cookies")["on"], [str(n) for n in range(len(STEPS))])  # all on at first
+        for on, words in (([], "every change was switched off"), (["0", "9"], "fit together")):
+            page = html.unescape(self.click(b, "approve", "Butter Cookies", on=on))
+            self.assertIn(words, page)
+        self.assertEqual([s["text"] for s in self.live(r)["recipeInstructions"]], STEPS)
+        page = self.click(b, "approve", "Butter Cookies", on=["1"], newSteps="Throw it away.")
+        self.assertIn("Butter Cookies has the changes you left on.", page)
+        texts = [s["text"] for s in self.live(r)["recipeInstructions"]]
+        self.assertEqual(texts, [STEPS[0], f"{STEPS[1].strip().rstrip('.')}!", *STEPS[2:]])
+        self.assertEqual(list_waiting(self.data), [])
+
+    def test_some_changes_in_a_dry_run_and_a_stale_page(self):
+        b = self.start(DRY_RUN="true")
+        r = self.changes_wait()
+        card = self.card(b, "Butter Cookies")
+        self.assertIn("would get only the changes you left on", self.click(b, "approve", "Butter Cookies", on=["1"]))
+        store = SuggestionStore(self.data)
+        store.save({**store.get(r["id"]), "warnings": ["new"]})
+        b.raw_post("/waiting", {**card, "do": "approve", "on": ["1"]})
+        self.assertIn("different now from what you saw", b.get("/waiting").text)
+        self.assertEqual([s["text"] for s in self.live(r)["recipeInstructions"]], STEPS)
+
+    def test_one_change_has_no_boxes(self):
+        b = self.start(DRY_RUN="false")
+        self.steps_wait()
+        self.assertNotIn("choose", self.card(b, "Butter Cookies"))
+
+    def test_approve_some_step_names(self):
+        b = self.start(DRY_RUN="false")
+        r = self.names_wait()
+        store = step_names.NameSuggestionStore(self.data)
+        store.save({**store.get(r["id"]), "names": {"1": "Mix", "2": "Simmer"}})
+        self.assertEqual(self.card(b, "Butter Cookies")["on"], ["1", "2"])
+        self.assertIn("every name was switched off", self.click(b, "approve", "Butter Cookies", on=[]))
+        self.click(b, "approve", "Butter Cookies", on=["2"])
+        self.assertEqual([s["summary"] for s in self.live(r)["recipeInstructions"]][:2], ["", "Simmer"])
+
+    def as_is_form(self, b, name):
+        form = next(f for f in re.findall(r'<form class="row".*?</form>', b.get("/waiting").text, re.S) if name in f)
+        return dict(re.findall(r'name="([^"]*)" value="([^"]*)"', form))
+
+    def test_leave_as_is_and_ask_again(self):
+        b = self.start(DRY_RUN="false")
+        r = self.steps_wait()
+        save_suggestion(TagSuggestionStore(self.data), self.live(r), Picks(["Dessert"], ["Easy"]), "m")
+        self.tags_wait("Pie")
+        before, page = self.live(r), b.get("/waiting").text
+        self.assertIn('aria-label="Leave Butter Cookies as it is"', page)
+        self.assertNotIn("Ask again", page)
+        page = self.click(b, "as-is", "Clearer steps for")
+        self.assertIn("Butter Cookies stays as it is.", page)
+        self.assertEqual([i.title for i in list_waiting(self.data)], ["Tags for Pie"])  # both kinds, only that recipe
+        self.assertEqual(self.live(r), before)
+        for words in ("1 recipe left as it is", "Ask again", "New ingredients are still read"):
+            self.assertIn(words, page)
+        self.assertIn("1 recipe left as it is", b.get("/waiting?kind=steps").text)
+        form = self.as_is_form(b, "Butter Cookies")
+        self.assertEqual(b.raw_post("/waiting", {**form, "do": "ask", "form_token": ""}).status_code, 400)
+        self.assertEqual(b.raw_post("/waiting", form | {"do": "ask"}).status_code, 303)
+        page = b.get("/waiting").text
+        self.assertIn("Companion looks at Butter Cookies again at its next check", page)
+        self.assertNotIn("left as it is", page)
+        b.raw_post("/waiting", form | {"do": "ask"})  # the same button again
+        self.assertIn("is not left as it is any more", b.get("/waiting").text)
+        self.assertEqual([r["method"] for r in self.fake.requests if r["method"] in ("PATCH", "PUT", "DELETE")], [])
+
+    def test_leave_as_is_refusals(self):
+        b = self.start(DRY_RUN="false")
+        r = self.steps_wait()
+        store = SuggestionStore(self.data)
+        card = self.card(b, "Butter Cookies")
+        store.save({**store.get(r["id"]), "warnings": ["new"]})
+        b.raw_post("/waiting", {**card, "do": "as-is"})
+        self.assertIn("different now from what you saw", b.get("/waiting").text)
+        TagQueue(self.data).want_name("Picnic", kind="tag", recipe_id="r9", recipe_name="Sandwich", now=NOW)
+        card = self.card(b, "New tag: Picnic")
+        self.assertNotIn("as-is", re.search(r"New tag: Picnic.*?</form>", b.get("/waiting").text, re.S).group(0))
+        b.raw_post("/waiting", {**card, "do": "as-is"})
+        self.assertIn("not about one recipe", b.get("/waiting").text)
+        self.fake.fail_next("GET", f"/api/recipes/{r['id']}", 404)
+        self.assertIn("not in Mealie any more", self.click(b, "as-is", "Butter Cookies"))
+        self.fake.stop()
+        self.assertIn("reach Mealie", self.click(b, "as-is", "Butter Cookies"))
+        self.assertEqual(len(list_waiting(self.data)), 2)
+        self.assertFalse((self.data / "left-as-is.json").exists())
+
+    def test_leave_as_is_with_a_damaged_list(self):
+        b = self.start(DRY_RUN="false")
+        self.steps_wait()
+        (self.data / "left-as-is.json").write_text('{"recipes": 5}')
+        page = b.get("/waiting").text
+        self.assertIn("Clearer steps for", page)
+        self.assertNotIn("Ask again", page)
+        self.assertIn("1 recipe left as it is", self.click(b, "as-is", "Butter Cookies"))
+
     def test_edited_since_then_ask_again(self):
         b = self.start()
         r = self.steps_wait()

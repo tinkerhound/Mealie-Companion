@@ -16,8 +16,9 @@ from typing import Any, Callable, Iterable, Iterator
 
 from .. import easy, easy_sync, server, step_names, titles
 from ..ai import AiClient
+from ..as_is import AsIsStore
 from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
-                               apply_suggestion as apply_steps, reject_suggestion as reject_steps, suggest)
+                               apply_suggestion as apply_steps, change_words, reject_suggestion as reject_steps, suggest)
 from ..config import Config
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
@@ -34,6 +35,7 @@ from ..step_names import NameSuggestionStore
 from ..waiting import DELETE_TAG, EASY, EASY_SYNC, NAMES, NEW_TAG, STEPS, TAGS, TITLES, Item, TagQueue, kinds_for, list_waiting
 from ..writer import EditedMeanwhile, LeftAlone, VerifyError, refuse_left_alone
 
+ABOUT_ONE = (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS)  # the kinds that are about one recipe
 SHOWN = 20  # how many at first, and how many more each time
 LOCK_WAIT = 15  # seconds; a page should not hang while Companion writes a recipe
 # kind: (the filter, one, several)
@@ -109,9 +111,12 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
         if saved is not None:  # else: just handled somewhere else
             cards.append({**_card(item, saved, link), "at": at(item.since), "seen": mark(saved),
                           "outdated": (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions or {})})
+    as_is = AsIsStore(data_dir).all() if STEPS in kinds else {}
     bulk = [k for k in kinds if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
     return {"filters": [{"kind": "", "word": "All", "count": len(items)},
                         *({"kind": k, "word": KINDS[k][0], "count": counts[k]} for k in kinds)],
+            "as_is": [{"id": rid, "name": x["name"], "link": link(x["slug"]), "at": at(x["at"])}
+                      for rid, x in sorted(as_is.items(), key=lambda kv: kv[1]["at"], reverse=True)],
             "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
             "bulk": [{"kind": k, "text": _all_text(k, counts[k])} for k in bulk]}
 
@@ -134,7 +139,7 @@ def _all_text(kind: str, n: int) -> str:
 
 def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]:
     card: dict[str, Any] = {"id": item.id, "kind": item.kind, "name": saved.get("name") or saved.get("slug") or "?",
-                            "link": link(saved.get("slug") or "") if item.kind in (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS) else "",
+                            "link": link(saved.get("slug") or "") if item.kind in ABOUT_ONE else "",
                             "model": saved.get("model") or ""}
     if item.kind == STEPS:
         froms = [x.get("from") or [] for x in (saved.get("reply") or {}).get("steps") or []]
@@ -143,8 +148,11 @@ def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]
                     new=[{**s, "from": ", ".join(map(str, froms[n])) if n < len(froms) else ""} for n, s in enumerate(new)],
                     warnings=saved.get("warnings") or [], additions=saved.get("additions") or [],
                     words=saved.get("newWords") or [])
+        changes = [change_words(change) for change in saved.get("changes") or []]
+        if len(changes) > 1:  # a single one: Approve or Reject
+            card.update(choices=[{"value": str(n), "name": where, "note": what} for n, (where, what) in enumerate(changes)])
     elif item.kind == NAMES:
-        card.update(rows=step_names.rows(saved), dropped=saved.get("dropped") or [])
+        card.update(rows=step_names.rows(saved), dropped=saved.get("dropped") or [], sections=bool(saved.get("sections")))
     elif item.kind == EASY:
         card.update(easy.card(saved))
     elif item.kind == EASY_SYNC:
@@ -214,8 +222,8 @@ def _changing(config: Config) -> Iterator[None]:
 
 
 def approve(config: Config, client: MealieClient, item_id: str, seen: str, chosen: list[str] | None = None) -> dict:
-    """Do it, and say what happened: {"text", "lines", "bad"}. ``chosen``: the tags to add, or for a
-    new name the ids of the recipes that get it; None = all. Raises CantDo or HttpError."""
+    """Do it, and say what happened: {"text", "lines", "bad"}. ``chosen``: the tags to add, the changes of the
+    steps or the step names to make, or for a new name the ids of the recipes that get it; None = all. Raises CantDo or HttpError."""
     kind, data_dir, dry = item_id.partition(":")[0], config.data_dir, config.dry_run
     if why := server.confirm(data_dir, client):
         raise CantDo(why, stop=True)
@@ -239,12 +247,15 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
             refuse_left_alone(client, recipe)  # first: putting the tag on also looks like "edited since"
         if kind == STEPS:
             result = apply_steps(client, SnapshotStore(data_dir), SuggestionStore(data_dir), recipe, dry_run=dry,
-                                 ai_tag=config.ai_tag)
+                                 ai_tag=config.ai_tag, only=chosen)
+            if chosen is not None and len(set(chosen)) < len(saved["changes"]):
+                return _said(dry, f"{name} has the changes you left on. The rest of its steps stays as it was.",
+                             f"{name} would get only the changes you left on, and then has {len(result.body['recipeInstructions'])} steps.")
             return _said(dry, f"{name} has the new steps.",
                          f"{name} would get {len(result.body['recipeInstructions'])} new steps.")
         if kind == NAMES:
             step_names.apply(client, SnapshotStore(data_dir), NameSuggestionStore(data_dir), recipe, dry_run=dry,
-                             ai_tag=config.ai_tag)
+                             ai_tag=config.ai_tag, only=chosen)
             return _said(dry, f"{name} has the new step names.", f"{name} would get the new step names.")
         if kind == EASY:
             return _approve_easy(config, client, recipe, "replace" in (chosen or []))
@@ -377,6 +388,45 @@ def reject(config: Config, item_id: str, seen: str) -> dict:
     except Busy:
         raise CantDo("Companion is busy. Try again in a minute.") from None
     return {"text": text, "lines": [], "bad": False}
+
+
+def leave_as_is(config: Config, client: MealieClient, item_id: str, seen: str) -> dict:
+    """Put away everything that waits for this recipe, and ask nothing more until it changes. Writes nothing to Mealie,
+    but asks it how the recipe is now."""
+    if item_id.partition(":")[0] not in ABOUT_ONE:
+        raise CantDo("That one is not about one recipe.")
+    saved, data_dir = _look_up(config.data_dir, item_id, seen), config.data_dir
+    if why := server.confirm(data_dir, client):
+        raise CantDo(why, stop=True)
+    try:
+        recipe = client.get_recipe(saved["recipeId"])
+    except HttpError as exc:
+        if exc.kind == NOT_FOUND:
+            raise CantDo("The recipe is not in Mealie any more. Press Reject to take this off the list.") from None
+        raise
+    store = AsIsStore(data_dir)
+    try:
+        store.leave(recipe, utc_now())
+        store.put_away(recipe["id"])
+    except Busy:
+        raise CantDo("Companion is busy. Try again in a minute.") from None
+    began = easy.EasyStore(data_dir).making().get(recipe["id"])
+    return {"text": f"{recipe['name']} stays as it is. Companion asks nothing more about it until someone changes the "
+                    "recipe in Mealie. You find it at the bottom of this page.",
+            "lines": [f"An earlier try to make its easy copy did not finish: if Mealie has a recipe called {began['name']}, "
+                      "delete it there."] if began else [], "bad": False}
+
+
+def ask_again(config: Config, recipe_id: str) -> dict:
+    """Take "Leave as is" back."""
+    try:
+        name = AsIsStore(config.data_dir).ask_again(recipe_id)
+    except Busy:
+        raise CantDo("Companion is busy. Try again in a minute.") from None
+    if name is None:
+        raise CantDo("That recipe is not left as it is any more.")
+    return {"text": f"Companion looks at {name} again at its next check. New ideas for it show up here.", "lines": [],
+            "bad": False}
 
 
 def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: str) -> dict:

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .. import easy, measure_feature, server
+from ..as_is import AsIsStore
 from ..catalog import Catalog
 from ..cleanup_feature import SuggestionStore
 from ..commands import settings_for
@@ -95,7 +96,7 @@ def wanted(config: Config, client: MealieClient, book: Book) -> list[dict]:
     """Summaries, oldest first. Older = what the service does not get from Mealie when it asks for the new ones."""
     everything = list(client.iter_recipes())
     skip = {r["id"] for r in client.iter_recipes(created_after=State.load(config.data_dir).cutoff)}
-    skip |= easy.EasyStore(config.data_dir).copy_ids()
+    skip |= easy.EasyStore(config.data_dir).copy_ids() | set(AsIsStore(config.data_dir).all())
     listed: dict[str, str] = {}
     if config.dry_run:
         previews = PreviewStore(config.data_dir)
@@ -276,6 +277,8 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
         recipe = client.get_recipe(rid)
         if recipe["updatedAt"] != item["updatedAt"]:
             return False, ["not changed, because someone edited it in the meantime."]
+        if AsIsStore(config.data_dir).holds(recipe):
+            return False, ["not changed, because someone chose “Leave as is” for it."]
         if is_locked_for(client_user=user, recipe=recipe):
             book.later[rid] = recipe["updatedAt"]
             return False, ["not changed, because its owner locked it."]

@@ -357,8 +357,10 @@ def follow_own_write(data_dir: Path, before: dict, after: dict) -> None:
 
 
 def apply(client: MealieClient, store: SnapshotStore, suggestions: NameSuggestionStore, recipe: dict, *,
-          dry_run: bool = False, ai_tag: str = "", now: Callable[[], datetime] = utc_now) -> WriteResult:
-    """Write a saved suggestion. Only the names and new section titles change; undo works."""
+          dry_run: bool = False, ai_tag: str = "", only: list[str] | None = None,
+          now: Callable[[], datetime] = utc_now) -> WriteResult:
+    """Write a saved suggestion. Only the names and new section titles change; undo works. ``only``: the step numbers
+    that get their name, and "sections" for all the section titles; None = everything."""
     saved = suggestions.get(recipe["id"])
     if not saved:
         raise CleanupRefused(f"No step names waiting for {recipe.get('name')!r}; run names suggest first")
@@ -366,6 +368,13 @@ def apply(client: MealieClient, store: SnapshotStore, suggestions: NameSuggestio
     if _state(steps) != saved["oldSteps"]:
         raise Outdated(f"The steps of {recipe.get('name')!r} are not the ones the names were made for; "
                        "run names suggest again (names reject removes the old one)")
+    if only is not None:
+        if not only:
+            raise CleanupRefused("every name was switched off. Switch on at least one, or press Reject")
+        if not set(only) <= {*saved["names"], *(["sections"] if saved["sections"] else [])}:
+            raise Outdated(f"The saved step names for {recipe.get('name')!r} are different")
+        saved = {**saved, "names": {n: name for n, name in saved["names"].items() if n in only},
+                 "sections": saved["sections"] if "sections" in only else {}}
     new = copy.deepcopy(steps)
     for n, name in saved["names"].items():
         new[int(n) - 1]["summary"] = name

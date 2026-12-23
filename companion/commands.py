@@ -1530,6 +1530,7 @@ def _tidy_refused(config: Config, settings, out: TextIO) -> bool:
 def tags_tidy_cmd(config: Config, slug: str | None, apply: bool, out: TextIO,
                   client: MealieClient | None = None) -> int:
     """Show what tag clean-up would change (one recipe, or all), or do it with ``apply``."""
+    from .as_is import AsIsStore
     from .tag_cleanup import find_unused, look_for_unused, plan_recipe, was_undone, write_plan
     from .waiting import TagQueue
     from .writer import EditedMeanwhile
@@ -1549,8 +1550,9 @@ def tags_tidy_cmd(config: Config, slug: str | None, apply: bool, out: TextIO,
     summaries = [client.get_recipe(slug)] if slug else list(client.iter_recipes())
     counts = collections.Counter()
     after: dict[str, dict] = {}  # recipe id -> its tags and categories once tidied
+    as_is = {} if slug else AsIsStore(config.data_dir).all()
     for s in summaries:
-        if plan_recipe(s, settings, own_tags=own).empty:
+        if s["id"] in as_is or plan_recipe(s, settings, own_tags=own).empty:
             continue
         label = f"{s.get('name')} ({s['slug']})"
         try:
