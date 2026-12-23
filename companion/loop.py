@@ -911,7 +911,8 @@ class Companion:
     def _make_easy(self, recipe: dict, now: datetime) -> bool:
         """The very end of a recipe's AI pass (EASY_FOR=new). False if the AI did not answer."""
         rid, name, upd = recipe["id"], recipe.get("name") or recipe["slug"], recipe["updatedAt"]
-        older = self.state.cutoff is not None and recipe["createdAt"] <= self.state.cutoff
+        cutoff = _parse_iso(self.state.cutoff)  # as times: Mealie writes "+00:00" in its list and "Z" in a recipe
+        older = cutoff is not None and (_parse_iso(recipe["createdAt"]) or cutoff) <= cutoff
         if (not self._easy_new or older or not recipe.get("recipeInstructions") or self.easy.get(rid)
                 or self.easy.pair(rid) or self.easy.was_rejected(rid, easy.basis(recipe)) or self.easy.was_removed(rid)):
             self.state.eased(rid)

@@ -457,6 +457,15 @@ class EasyTest(test_loop_ai.AiStageTest):
         comp.cycle()
         self.assertEqual((self.chats(), self.store.waiting()), (0, []))
 
+    def test_the_newest_old_recipe_is_not_a_new_one(self):
+        # Its date is the cutoff itself, which Mealie writes in another way in the recipe than in its list.
+        old = self.fake.add_recipe("Butter Cake", ["1 cup butter", "1 cup sugar", "2 cups flour"], steps=STEPS)
+        comp = self.easy_only(backfill=True)
+        for _ in range(4):
+            comp.cycle()
+        self.assertIsNone(self.store.get(old["id"]))
+        self.assertEqual(self.chats(), 0)
+
     def test_retry_only_for_the_failing_step_and_then_give_up(self):
         comp = self.easy_only()
         r = self.fake.add_recipe("Butter Cake", ["1 cup butter"], steps=STEPS)
