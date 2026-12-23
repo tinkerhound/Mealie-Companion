@@ -97,7 +97,8 @@ Mealie), at `MEALIE_BACKUP_TIME` (03:30, in the container's time zone). Off by d
 
 - Companion's Mealie user must be a **Mealie admin**.
 - `MEALIE_BACKUP_KEEP` (7) is how many **scheduled** backups stay; 0 = all. Ones made by hand or another way are never
-  deleted, and neither is one that Mealie took so long over that Companion got no answer.
+  deleted. A backup Mealie never confirmed (no answer in time, or others made at the same moment) is not cleaned up
+  either: delete it in Mealie.
 - A backup made by hand can have a label. Mealie names the files itself, so the label is only in Companion's list.
 - The dry run does not stop backups: a backup changes no recipe.
 - The files are on the same server as Mealie, so copy them somewhere else now and then. Restoring is done in Mealie.

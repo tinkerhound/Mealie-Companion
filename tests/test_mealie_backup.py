@@ -66,7 +66,7 @@ class Schedule(unittest.TestCase):
     def test_after_a_failure(self):
         now = utc(2026, 6, 2, 12)
         state = {"onSince": "2026-06-01T00:00:00Z", "failures": 1, "lastTry": mb._iso(now - timedelta(minutes=59)),
-                 "day": "2026-06-02", "tries": 1}
+                 "slot": "2026-06-02T08:30:00Z", "tries": 1}
         self.assertFalse(mb.is_due(state, "daily", "03:30", now, CHICAGO))
         self.assertTrue(mb.is_due(state, "daily", "03:30", now + timedelta(minutes=1), CHICAGO))
         self.assertEqual(mb.next_due(state, "daily", "03:30", now, CHICAGO), now + timedelta(minutes=1))
@@ -427,6 +427,88 @@ class Service(unittest.TestCase):
         comp.cycle()
         self.later(comp, hours=16)
         self.assertEqual(self.posts(), 1)
+
+    def test_tries_count_for_the_set_time_not_the_day(self):
+        comp = self.companion()
+        comp.cycle()
+        self.fake.fail_next("POST", PATH, 500, times=100)
+        self.later(comp, hours=16)  # 04:00
+        for _ in range(23):  # until 03:00 the next day, past midnight
+            self.later(comp, hours=1)
+        self.assertEqual(self.posts(), 3)
+        self.later(comp, hours=1)  # the next set time has its own tries
+        self.assertEqual(self.posts(), 4)
+
+    def test_another_mealie_server(self):
+        comp = self.first(mealie_backup_keep=1)
+        self.assertNotIn(self.fake.url, (self.data / mb.STATE_FILE).read_text())
+        other = FakeMealie().start()
+        self.addCleanup(other.stop)
+        other.user["admin"] = True
+        ours = self.names()[0]
+        other.add_backup(ours)  # the same name and size over there, and not Companion's
+        config = dataclasses.replace(self.config, mealie_url=other.url, mealie_backup_keep=1)
+        client = MealieClient(other.url, TOKEN, timeout=2, retries=0)
+        out = io.StringIO()
+        mealie_backup_cmd(config, "list", out, client)
+        self.assertNotIn("made by Companion", out.getvalue())
+        moved = Companion(config, client, now=self.clock, tz=timezone.utc, backup_run=lambda work: work())
+        self.later(moved, minutes=2)
+        self.assertEqual((self.state()["made"], self.state().get("lastSuccess"), self.state().get("lastSeen")),
+                         ([], None, None))
+        self.assertEqual(other.count("POST", PATH), 0)  # as if just switched on
+        self.later(moved, days=1)
+        self.later(moved, days=1)
+        self.assertIn(ours, [b["name"] for b in other.backups])
+        self.assertEqual((other.count("POST", PATH), other.count("DELETE", PATH)), (2, 1))
+
+    def test_a_file_without_a_server_is_this_servers(self):
+        old = self.fake.add_backup("old.zip")
+        write_json(self.data / mb.STATE_FILE, {"made": [{"name": "old.zip", "at": "2026-12-01T00:00:00Z",
+                                                         "size": old["size"]}]})
+        self.companion().cycle()
+        self.assertEqual(([m["name"] for m in self.state()["made"]], bool(self.state()["server"])), (["old.zip"], True))
+
+    def test_fresh_and_still_there(self):
+        def there():
+            return mb.fresh_backup_there(self.data, self.client(), self.clock())
+        self.assertFalse(there())
+        mb.backup_now(self.data, self.client(), keep=7, now=self.clock)
+        self.assertTrue(there())
+        self.clock.advance(25 * 3600)
+        self.assertFalse(there())
+        self.clock.advance(-25 * 3600)
+        self.fake.fail_next("GET", PATH, 500)
+        self.assertFalse(there())
+        self.fake.backups[0]["size"] = "1 MB"
+        self.assertFalse(there())
+        self.fake.backups.clear()
+        self.assertFalse(there())
+        self.assertFalse(mb.fresh_backup_there(self.data, None, self.clock()))
+
+    def test_a_delete_that_fails(self):
+        comp = self.first(mealie_backup_keep=0)
+        self.later(comp, days=1)
+        self.later(comp, days=1)
+        stuck, second = [m["name"] for m in self.state()["made"]][:2]
+        real = self.fake._backups
+
+        def refuse(method, path, user):
+            if method == "DELETE" and path.endswith(stuck):
+                return 500, {}
+            return real(method, path, user)
+        self.fake._backups = refuse
+        comp.config = dataclasses.replace(comp.config, mealie_backup_keep=1)
+        self.later(comp, days=1)
+        self.assertNotIn(second, self.names())  # the others still go
+        self.assertIn(stuck, [m["name"] for m in self.state()["made"]])
+        self.later(comp, days=1)
+        self.assertNotIn(BACKUP, comp.problems)
+        self.later(comp, days=1)
+        self.assertIn("could not delete", comp.problems[BACKUP].message)
+        self.fake._backups = real
+        self.later(comp, days=1)
+        self.assertNotIn(BACKUP, comp.problems)
 
     def test_the_command(self):
         self.fake.add_backup("mine-by-hand.zip")

@@ -10,6 +10,7 @@ The dry run and "writing stopped" do not stop backups: a backup changes no recip
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import unicodedata
 from dataclasses import dataclass
@@ -27,13 +28,15 @@ log = get_logger("backup")
 STATE_FILE = "mealie-backups.json"
 RUN_FILE = "mealie-backup-run"  # its lock: one backup at a time, in the service, the web page and a command
 RETRY_AFTER = timedelta(hours=1)  # after a failure, and how long a request without an answer is waited for
-TRIES_PER_DAY = 3
+TRIES = 3  # for one set time
 CLOCK_AHEAD = timedelta(days=2)  # a stored time further ahead than this is from a wrong clock
 
 NOT_ADMIN = ("Companion's Mealie user is not an admin, so it can't make backups. Sign in to Companion as a Mealie "
              "admin and choose Connect again, or turn the backups off.")
 DAMAGED = (f"{STATE_FILE} in Companion's data folder is damaged, so no backups of Mealie are made and none are "
            "deleted. Remove that file to start again; the backups in Mealie stay.")
+NOT_DELETED = ("Companion could not delete old backups of Mealie after the last 3 backups, so they may be piling up. "
+               "Look at the backups in Mealie.")
 BUSY = "A backup of Mealie is being made right now. Try again in a few minutes."
 
 DONE, PENDING, FAILED = "done", "pending", "failed"
@@ -98,9 +101,35 @@ def load(data_dir: Path) -> dict:
         raise Damaged()
     if not all(isinstance(data.get(k, ""), str) for k in ("lastSuccess", "lastName", "lastSize", "lastError")):
         raise Damaged()
-    if not all(isinstance(data.get(k, 0), int) for k in ("failures", "tries")):
+    if not all(isinstance(data.get(k, 0), int) for k in ("failures", "tries", "deleteFails")):
         raise Damaged()
     return {"made": [], **data}
+
+
+def _server(client) -> str:
+    """Which Mealie the state is about, without keeping its address."""
+    return hashlib.sha256(client.http.base_url.encode("utf-8")).hexdigest()[:16]
+
+
+def of_server(state: dict, client) -> dict:
+    """What is remembered about this Mealie: nothing, if the state is about another one."""
+    return state if state.get("server") in (None, _server(client)) else {"made": []}
+
+
+def _adopt(data_dir: Path, client) -> None:
+    """Hold the run lock. Another Mealie: forget everything about the old one, so nothing on the new one is deleted
+    because of it, and count the schedule as just switched on. A file without a server is about this one."""
+    server, state = _server(client), load(data_dir)
+    if state.get("server") == server or not (Path(data_dir) / STATE_FILE).exists():
+        return
+
+    def change(s: dict) -> None:
+        if s.get("server") not in (None, server):
+            log.info("Another Mealie server: the backups made on the old one are forgotten")
+            s.clear()
+            s["made"] = []
+        s["server"] = server
+    _change(data_dir, change)
 
 
 def _change(data_dir: Path, change: Callable[[dict], None]) -> dict:
@@ -114,6 +143,19 @@ def _change(data_dir: Path, change: Callable[[dict], None]) -> dict:
 
 def _run_lock(data_dir: Path):
     return file_lock(Path(data_dir) / RUN_FILE, timeout=0)
+
+
+def fresh_backup_there(data_dir: Path, client, now: datetime, max_age: timedelta = timedelta(hours=24)) -> bool:
+    """``fresh_backup``, and Mealie still has it: a backup Companion made and Mealie confirmed, at most ``max_age``
+    old, is in Mealie's list with the same name and size. For whatever changes recipes without asking. Any error:
+    False."""
+    try:
+        made = of_server(load(data_dir), client)["made"]
+        recent = {(m["name"], m["size"]) for m in made
+                  if (at := _time(m["at"])) and timedelta(0) <= now - at <= max_age}
+        return bool(recent) and any((b["name"], b["size"]) in recent for b in client.list_backups())
+    except Exception:
+        return False
 
 
 def running(data_dir: Path) -> bool:
@@ -144,14 +186,18 @@ def _at(day, hhmm: str, tz: tzinfo) -> datetime:
     return datetime.combine(day, time(hh, mm), tzinfo=tz).astimezone(timezone.utc)
 
 
+def _slot(hhmm: str, now: datetime, tz: tzinfo) -> datetime:
+    """The latest set time that has come."""
+    today = now.astimezone(tz).date()
+    slot = _at(today, hhmm, tz)
+    return slot if slot <= now else _at(today - timedelta(days=1), hhmm, tz)
+
+
 def is_due(state: dict, mode: str, hhmm: str, now: datetime, tz: tzinfo) -> bool:
     since = _time(state.get("onSince"))
     if mode == "off" or since is None:
         return False
-    today = now.astimezone(tz).date()
-    slot = _at(today, hhmm, tz)
-    if slot > now:
-        slot = _at(today - timedelta(days=1), hhmm, tz)
+    slot = _slot(hhmm, now, tz)
     last = _time(state.get("lastSuccess"))
     if last and last - now > CLOCK_AHEAD:
         last = None
@@ -162,7 +208,7 @@ def is_due(state: dict, mode: str, hhmm: str, now: datetime, tz: tzinfo) -> bool
     tried = _time(state.get("lastTry"))
     if state.get("failures") and tried and abs(now - tried) < RETRY_AFTER:
         return False
-    return not (state.get("day") == today.isoformat() and state.get("tries", 0) >= TRIES_PER_DAY)
+    return not (state.get("slot") == _iso(slot) and state.get("tries", 0) >= TRIES)
 
 
 def next_due(state: dict, mode: str, hhmm: str, now: datetime, tz: tzinfo) -> datetime | None:
@@ -176,7 +222,7 @@ def next_due(state: dict, mode: str, hhmm: str, now: datetime, tz: tzinfo) -> da
     later = []
     for ahead in range(10):
         day = today + timedelta(days=ahead)
-        later += [_at(day, hhmm, tz) + timedelta(seconds=1), _at(day, "00:00", tz)]
+        later.append(_at(day, hhmm, tz) + timedelta(seconds=1))
     tried = _time(state.get("lastTry"))
     if tried:
         later.append(tried + RETRY_AFTER)
@@ -246,9 +292,10 @@ def _clean_up(data_dir: Path, client, keep: int, listed: list[dict]) -> None:
     there = {b["name"]: b["size"] for b in listed}
     state = _change(data_dir, lambda s: s.update(made=[m for m in s["made"] if there.get(m["name"]) == m["size"]]))
     if keep <= 0:
+        _change(data_dir, lambda s: s.update(deleteFails=0))
         return
     ours = [m for m in state["made"] if m["by"] == SCHEDULE]  # in the order they were made: the clock may jump
-    deleted = []
+    deleted, failed = [], False
     for old in ours[:max(len(ours) - keep, 0)]:
         try:
             client.delete_backup(old["name"])
@@ -256,8 +303,10 @@ def _clean_up(data_dir: Path, client, keep: int, listed: list[dict]) -> None:
         except HttpError as exc:
             if exc.status != 400:  # 400: it is gone already
                 log.warning("The old backup %s was not deleted: %s", old["name"], _reason(exc))
-                break
+                failed = True
+                continue
         _change(data_dir, lambda s: s.update(made=[m for m in s["made"] if m["name"] != old["name"]]))
+    _change(data_dir, lambda s: s.update(deleteFails=s.get("deleteFails", 0) + 1 if failed else 0))
     for text in deleted:
         log.info("Mealie: %s", text)
     note_change(data_dir, MEALIE_BACKUP, deleted, need=ADMIN)
@@ -283,15 +332,15 @@ def _resolve(data_dir: Path, client, now: Callable[[], datetime], keep: int) -> 
     return _failed(data_dir, "the backup did not show up in Mealie's list") if over else later
 
 
-def _attempt(data_dir: Path, client, now: Callable[[], datetime], keep: int, tz: tzinfo, *, by_hand: bool,
+def _attempt(data_dir: Path, client, now: Callable[[], datetime], keep: int, *, slot: datetime | None = None,
              label: str = "") -> Outcome:
-    started = now()
+    """``slot``: the set time it is for; None: a person asked."""
+    started, by_hand = now(), slot is None
 
     def begin(state: dict) -> None:
         state["lastTry"] = _iso(started)
-        if not by_hand:
-            day = started.astimezone(tz).date().isoformat()
-            state.update(day=day, tries=state.get("tries", 0) + 1 if state.get("day") == day else 1)
+        if slot:
+            state.update(slot=_iso(slot), tries=state.get("tries", 0) + 1 if state.get("slot") == _iso(slot) else 1)
     _change(data_dir, begin)
     try:
         before = [b["name"] for b in client.list_backups()]
@@ -328,11 +377,12 @@ def backup_now(data_dir: Path, client, *, keep: int, now: Callable[[], datetime]
                     return Outcome(FAILED, NOT_ADMIN)
             except HttpError as exc:
                 return Outcome(FAILED, f"No backup was made: {_reason(exc)}.")
+            _adopt(data_dir, client)
             if load(data_dir).get("waiting"):
                 outcome = _resolve(data_dir, client, now, keep)
                 if outcome.result == PENDING:
                     return outcome
-            return _attempt(data_dir, client, now, keep, tz, by_hand=True, label=label)
+            return _attempt(data_dir, client, now, keep, label=label)
     except Busy:
         return Outcome(FAILED, BUSY)
     except Damaged:
@@ -360,14 +410,20 @@ class Scheduler:
     def tick(self, mode: str, hhmm: str, keep: int, client, user: dict | None) -> tuple[str, str]:
         """Start what is due. Returns the two warnings: (about rights, about failures); "" = none."""
         try:
-            state = load(self.data_dir)
+            if load(self.data_dir).get("server") != _server(client):
+                try:
+                    with _run_lock(self.data_dir):  # never while a backup is being made
+                        _adopt(self.data_dir, client)
+                except Busy:
+                    pass
+            state = of_server(load(self.data_dir), client)
             if mode == "off":
                 if state.get("onSince"):  # switched on again, it waits for the next set time
                     _change(self.data_dir, lambda s: s.pop("onSince", None))
                 return "", ""
             on = _time(state.get("onSince"))
             if on is None or on - self.now() > CLOCK_AHEAD:
-                state = _change(self.data_dir, lambda s: s.update(onSince=_iso(self.now())))
+                state = _change(self.data_dir, lambda s: s.update(onSince=_iso(self.now()), server=_server(client)))
             if not (user or {}).get("admin"):
                 return NOT_ADMIN, ""
             busy = self.thread is not None and self.thread.is_alive()
@@ -383,16 +439,19 @@ class Scheduler:
             return NOT_ADMIN, ""
         if state.get("failures", 0) >= 2:
             return "", f"The backup of Mealie failed more than once: {state.get('lastError') or 'unknown reason'}."
+        if keep > 0 and state.get("deleteFails", 0) >= TRIES:
+            return "", NOT_DELETED
         return "", ""
 
     def _work(self, mode: str, hhmm: str, keep: int, client) -> None:
         try:
             with _run_lock(self.data_dir):
+                _adopt(self.data_dir, client)
                 state = load(self.data_dir)  # someone may just have made one
                 if state.get("waiting"):
                     _resolve(self.data_dir, client, self.now, keep)
                 elif is_due(state, mode, hhmm, self.now(), self.tz):
-                    _attempt(self.data_dir, client, self.now, keep, self.tz, by_hand=False)
+                    _attempt(self.data_dir, client, self.now, keep, slot=_slot(hhmm, self.now(), self.tz))
         except (Busy, Damaged):
             pass  # the next check looks again
         except Exception:

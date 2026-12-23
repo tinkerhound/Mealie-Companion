@@ -467,7 +467,8 @@ class Site:
                                 "count": 0, "made": [], "last": "", "size": "", "name": "", "next": "",
                                 "running": self.backup_jobs.busy() or mealie_backup.running(self.data_dir)}
         try:
-            state = mealie_backup.load(self.data_dir)
+            state = mealie_backup.of_server(mealie_backup.load(self.data_dir),
+                                            self._client(config.mealie_url, config.token))
         except mealie_backup.Damaged:
             return {**card, "problem": mealie_backup.DAMAGED}
         now = self.now()

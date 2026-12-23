@@ -1194,7 +1194,7 @@ def mealie_backup_cmd(config: Config, action: str, out: TextIO, client: MealieCl
         print(outcome.message, file=out)
         return REFUSED if outcome.result == mealie_backup.FAILED else OK
     try:
-        ours = {m["name"]: m["label"] for m in mealie_backup.load(config.data_dir)["made"]}
+        ours = {m["name"]: m["label"] for m in mealie_backup.of_server(mealie_backup.load(config.data_dir), client)["made"]}
     except mealie_backup.Damaged:
         print(mealie_backup.DAMAGED, file=out)
         ours = {}
