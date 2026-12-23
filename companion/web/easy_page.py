@@ -87,6 +87,8 @@ def one(config: Config, ai: AiClient, client: MealieClient, recipe_id: str) -> d
     except SuggestionRejected:
         return _result(f"The AI's version of {recipe['name']} did not pass Companion's checks, so it was thrown away. "
                        "You can try again.", bad=True)
+    except easy.NotEnglish:
+        return _result(f"{recipe['name']} is not in English. {easy.ONLY_ENGLISH}.", bad=True)
     except CleanupRefused as exc:
         return _result(f"Nothing to do: {exc}.", bad=True)
     return {**_result(f"A version of {recipe['name']} waits for your OK."), "waits": [recipe["id"]]}
@@ -121,6 +123,8 @@ def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
         try:
             easy.suggest(ai, store, recipe, style=config.easy_style)
             good.append(recipe["id"])
+        except easy.NotEnglish:  # not one of the ten, and not asked about again
+            continue
         except (SuggestionRejected, AiBadReply):
             lines.append(f"{recipe['name']}: the AI's version did not pass the checks.")
         except CleanupRefused as exc:

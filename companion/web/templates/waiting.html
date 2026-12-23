@@ -58,6 +58,7 @@
 <div class="ba">{{ parts.steps('Now', w.old) }}{{ parts.steps('Easy to follow', w.new) }}</div>
 {% for text in w.warnings %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
 {% if w.words %}<details><summary>Show {{ w.words | length }} word{{ 's' if w.words | length != 1 }} that {{ 'were' if w.words | length != 1 else 'was' }} not in the recipe</summary><p class="sm">{{ w.words | join(', ') }}</p></details>{% endif %}
+{% if w.own %}<p><span class="pill">As written</span> {{ w.own }}</p>{% endif %}
 {% if w.kept %}<p class="soft sm">{{ w.kept }}</p>{% endif %}
 {% if w.replaces %}<p><span class="pill">Copy exists</span> Approving replaces the steps of that copy. Undo puts the old steps back.</p><input type="hidden" name="choose" value="yes"><input type="hidden" name="on" value="replace">{% else %}<p class="soft sm">Approve makes a copy in Mealie. This recipe stays as it is.</p>{% endif %}
 {% elif w.kind == 'easy-sync' %}

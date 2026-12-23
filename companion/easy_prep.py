@@ -15,6 +15,7 @@ _DO = {
     "cubed": "cube", "halved": "halve", "quartered": "quarter", "zested": "zest", "juiced": "juice",
     "toasted": "toast", "mashed": "mash", "trimmed": "trim", "cored": "core", "seeded": "seed", "deseeded": "seed",
     "pitted": "pit", "julienned": "julienne", "thawed": "thaw", "sifted": "sift", "separated": "separate",
+    "crumbled": "crumble", "deveined": "devein",
 }
 _STATES = ("softened", "at room temperature", "room temperature")
 VERBS = set(_DO.values()) | {"soften"}
@@ -70,6 +71,12 @@ def as_instruction(action: str) -> str:
         return said.capitalize() if m.group(1)[0].isupper() else said
 
     return _PAST.sub(verb, action)
+
+
+def to_do(line: str) -> str:
+    """"Minced garlic." -> "Mince garlic.": the AI's line for "Get ready"."""
+    first, _, rest = " ".join(str(line).split()).partition(" ")
+    return f"{_DO[first.lower()].capitalize()} {rest}" if first.lower() in _DO and rest else str(line)
 
 
 _ABOUT = re.compile(r"(?<!\w)(about |approximately |approx\.? |roughly |around |~ ?)"

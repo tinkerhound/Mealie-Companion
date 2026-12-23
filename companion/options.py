@@ -196,7 +196,7 @@ OPTIONS: tuple[Option, ...] = (
            "chosen = only the ones you ask for on the page Easy to follow; new = also every new recipe.",
            choices=EASY_FOR_MODES),
     Option("EASY_STYLE", EASY, "choice", "standard", "How short",
-           "standard = single actions; adhd = also at most about 12 words per step.", choices=EASY_STYLES),
+           "standard = single actions; adhd = as few words as possible, with small things that belong together in one step.", choices=EASY_STYLES),
     Option("EASY_NAME", EASY, "text", "(Easy to follow)", "Added to the name", "Put behind the recipe's name in the copy."),
     Option("EASY_TAG", EASY, "text", "Easy to follow", "Tag of the copies", "Put on every copy."),
     Option("EASY_COOKBOOK", EASY, "text", "Easy to follow", "Cookbook",

@@ -410,6 +410,10 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
     except SuggestionRejected:
         raise CantDo("The AI's new suggestion failed Companion's checks, so it was thrown away. The old one is still "
                      "here.") from None
+    except easy.NotEnglish:
+        store.remove(key)
+        return {"text": f"{recipe['name']} is not in English, so it is off the list. {easy.ONLY_ENGLISH}.",
+                "lines": [], "bad": False}
     except (NoChange, NothingToAdd, CleanupRefused):
         store.remove(key)
         return {"text": f"The AI has nothing to suggest for {recipe['name']} any more, so it is off the list.",

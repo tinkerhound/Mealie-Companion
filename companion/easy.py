@@ -2,9 +2,10 @@
 
 The AI cuts each old step into single actions. The risky parts are done by code: it checks every fact step by step,
 places "Preheat the oven", and keeps what happens at the same time. Nothing is made in Mealie until a person approves,
-and the original recipe is never changed.
+and the original recipe is never changed. Only for recipes in English for now.
 
-    suggest  ->  AI reply  ->  checks per old step (ask again for a failing one)  ->  saved suggestion
+    suggest  ->  AI reply  ->  checks per old step (ask again for a failing one; if it stays wrong, that step keeps
+                 the recipe's own words)  ->  saved suggestion
     apply    ->  recipe unchanged since?  ->  Mealie duplicates it  ->  new steps on the COPY (shared write path)
     reject   ->  suggestion removed; not asked again until the recipe changes
 
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import easy_prep
+from . import easy_prep, easy_words
 from .ai import AiBadReply, AiClient
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .httpclient import NOT_FOUND, HttpError
@@ -40,6 +41,7 @@ MAX_STEPS = 40  # a longer recipe is left as it is
 PART_STEPS, PART_CHARS = 5, 1600  # per question, so that a small model's context (about 4096 tokens) is enough
 RETRIES = 2
 MAX_REPLY_TOKENS = 2000
+ONLY_ENGLISH = "Easy to follow is only for recipes in English for now"
 LONG_WAIT = 15  # minutes: the oven is not heated before a wait this long
 # The lines and section titles that the code writes. A recipe in another language gets none of them.
 TEXTS = {
@@ -57,6 +59,9 @@ For every step you get, give "actions": the same step, cut into single actions i
 - Cut at every "and", "then" and comma that starts something new to do.
 - Keep the sign or time that says when it is done in the same action: "Cook for 8 minutes, until soft." Never cut
   "for 30 minutes" and "until tender" of the same cooking into two actions.
+- Every action can stand alone: none starts with "Until", "Or" or "After which".
+- Keep a choice whole: "in the fridge for 3 days or in the freezer for 2 months" is one action.
+- Keep a warning whole and in its own words: "Do not put water on it; use a lid."
 - When a step says that something happens at the same time ("meanwhile", "while the chicken cooks"), that action MUST
   start with "{same}". Never use it for anything else. Do not write "meanwhile".
 - Name the thing: write "the beef", not "it".
@@ -72,11 +77,27 @@ Also give:
 - "tools": the pots, pans, dishes and tools that the steps name. Only those.
 - "prepare": what the ingredient lines ask to do with an ingredient before cooking, such as "chopped" or "beaten", one short
   sentence each: "Chop the onion." Leave out ingredients that need nothing."""
-ADHD_TASK = """
+ADHD_TASK = """You shorten a cooking recipe for a cook who is easily distracted and reads each line in one look.
+You get the recipe name, its ingredient lines and some of its steps, each already cut into lines.
 
-Make the actions very short: at most about 12 words each, and exactly one action each. Also cut "X and Y" of small
-things into two actions, such as "Add the salt." and "Add the pepper.". Never leave out "about", a time or a sign to
-make an action shorter."""
+For every step you get, give "actions": the same lines in the same order, each in as FEW WORDS as you can. Exactly one action
+for every line: join none, cut none, leave none out.
+- Write short commands: "Bake 25-30 minutes, until golden." "Add garlic, cook 1 minute more."
+- Leave out: small talk, explanations ("so that it stays crisp"), "the", words that say nothing new, and what the line before
+  already named.
+- Never leave out or change: an amount, a time, a temperature, a sign that it is done ("until ..."), a size with its second size
+  ("9x13-inch (23x33 cm)"), the full name of an ingredient ("vegetable oil", not "oil"), a unit ("teaspoon", not "tsp"),
+  "about", "at least", "internal", "or", "optional", "not", "without", "gently", "covered", "halfway", "large", "remaining".
+- Add nothing. A line that can't be shorter stays as it is.
+
+Example lines: ["Now go ahead and give the soup a good stir every now and then so that nothing sticks", "Bake in the middle of the
+oven for about 20 minutes, until the top is golden brown and the filling is bubbling away nicely"]
+Example actions: ["Stir soup now and then.", "Bake in middle of oven about 20 minutes, until golden brown and bubbling."]
+
+Also give:
+- "tools": the pots, pans, dishes and tools that the steps name. Only those.
+- "prepare": what the ingredient lines ask to do with an ingredient before cooking, such as "chopped" or "beaten", one short
+  sentence each: "Chop the onion." Leave out ingredients that need nothing."""
 FIX_TASK = """
 
 Your last answer for these steps was not right. "fix" says what was wrong with each. Give them again, without that mistake."""
@@ -97,6 +118,10 @@ class NothingToEase(CleanupRefused):
     """The recipe has no steps to work on."""
 
 
+class NotEnglish(NothingToEase):
+    """Only for recipes in English for now."""
+
+
 class NeedsReplace(CleanupRefused):
     """There is a copy already: its steps are only replaced when someone says so."""
 
@@ -108,28 +133,41 @@ class CopyUnfinished(CleanupRefused):
 # --- words ----------------------------------------------------------------------------------------
 
 _LANG_WORDS = {
-    "en": {"the", "and", "with", "until", "for", "into", "of", "a", "then", "to", "add"},
-    "de": {"und", "die", "der", "das", "mit", "bis", "den", "dem", "ein", "eine", "auf", "dann", "zum"},
-    "other": {"le", "la", "les", "et", "avec", "jusqu", "des", "el", "los", "y", "con", "hasta", "il", "gli", "per",
-              "het", "een", "met", "och", "com"},
+    "en": {"the", "and", "with", "until", "for", "into", "of", "a", "then", "to", "add", "or", "it", "from", "over",
+           "bake", "cook", "stir", "heat", "mix", "minutes", "serve", "cut", "put", "pour", "place", "each", "oven"},
+    "de": {"und", "die", "der", "das", "mit", "bis", "den", "dem", "ein", "eine", "auf", "dann", "zum", "minuten",
+           "backen", "kochen", "mischen", "rühren", "verrühren", "schneiden", "ofen", "backofen", "stunden", "geben",
+           "lassen", "bei"},
+    "other": {"le", "la", "les", "et", "avec", "jusqu", "des", "el", "los", "y", "con", "hasta", "il", "gli",
+              "het", "een", "och", "com", "du", "au", "dans", "une", "ajouter", "cuire", "mélanger", "pendant", "las",
+              "una", "en", "minutos", "horno", "mezclar", "añadir", "agregar", "hornear", "minuti", "forno", "di",
+              "aggiungere", "mescolare", "cuocere", "até", "misture", "leve", "bakken", "roer", "voeg",
+              "toe", "minuter", "ugn", "rör", "blanda", "minutter", "ovn", "bland", "tilsæt", "tilsett"},
 }
 _STOP = {"with", "and", "the", "from", "into", "onto", "over", "then", "for", "until", "your", "some", "them", "that",
          "this", "after", "before", "again", "together", "meanwhile", "while", "about", "each", "other", "minutes",
          "minute", "hours", "hour", "und", "oder", "dann", "bis", "mit", "etwa", "ungefähr", "inzwischen",
          "währenddessen", "während", "dabei", "minuten", "stunden", "gleichzeitig"}
 _ARTICLES = {"a", "an", "the", "your", "one", "ein", "eine", "einen", "einer", "einem", "der", "die", "das", "den"}
-_NOT_VERBS = {"ripe", "cold", "fresh", "large", "small", "medium", "warm", "hot", "dry", "soft", "room", "optional"}
+_NOT_VERBS = {"ripe", "cold", "fresh", "large", "small", "medium", "warm", "hot", "dry", "soft", "room", "optional",
+              "mix", "grind", "smoke"}  # ("mixed seeds", "ground beef")
 _SAME_TIME = re.compile(r"\b(?:meanwhile|in the meantime|at the same time|while\s+(?:the|it|they|this|that|those|these)|"
                         r"währenddessen|inzwischen|in der zwischenzeit|gleichzeitig|während)\b", re.I)
-_SAME_PREFIX = re.compile(r"^(?:at the same time|gleichzeitig)(?:\s*\([^()]*\))?\s*[:,]\s*", re.I)
+# ("Meanwhile:" and "While rice rests 10 minutes:" are how ADHD Friendly says it)
+_SAME_PREFIX = re.compile(r"^(?:(?:at the same time|meanwhile|gleichzeitig)(?:\s*\([^()]*\))?\s*[:,]|"
+                          r"while\s+[^,.:;!?()]+:)\s*", re.I)
 # The words that say what with: "while the rice cooks", "während der Reis kocht"
 _DURING = re.compile(r"\b(?:while\s+(?:the|it|they|this|that|those|these)|während\s+(?:der|die|das|er|sie|es))\b"
                      r"[^,.;:!?()]*", re.I)
 DURING_WORDS = 8  # a longer clause says too much to stand in front of an action
-_WARNING = re.compile(r"^(?:careful|be careful|caution|warning|do not|don[’']t|vorsicht|achtung)\b", re.I)
+_WARNING = re.compile(r"^(?:careful|be careful|caution|warning|take care|do not|don[’']t|never|avoid|vorsicht|achtung)\b", re.I)
+WARNING_WORDS = 25  # an action with its warnings; what is over it gets a line of its own
 _KEPT_WORDS = (("until", r"\buntil\b"), ("if using", r"\bif using\b"), ("bis", r"\bbis\b"),
                ("nicht / ohne", r"\b(?:nicht|kein\w*|ohne|niemals)\b"),
                ("at least", r"\bat least\b|\bmindestens\b"),
+               ("or", r"\bor\b"), ("internal", r"\binternal\b"), ("while you", r"\bwhile you\b"),
+               ("low, medium or high", r"\b(?:low|medium|high)\b"),
+               ("half, a third or a quarter", r"\b(?:half|halves|halfway|thirds?|quarters?)\b"),
                ("contains / allergy", r"\bcontains\b|\ballerg\w*|\benthält\b"))
 
 
@@ -156,6 +194,8 @@ def language(recipe: dict) -> str:
     """"en", "de" or "other", by the small words. Unclear counts as English."""
     steps = " ".join(s.get("text") or "" for s in recipe.get("recipeInstructions") or [])
     words = _words(f"{recipe.get('name') or ''} {steps}")
+    if sum(ord(w[0]) > 0x24F for w in words) * 2 > len(words):  # another alphabet
+        return "other"
     found = {lang: sum(w in known for w in words) for lang, known in _LANG_WORDS.items()}
     if found["de"] > found["en"] and found["de"] >= found["other"]:
         return "de"
@@ -276,14 +316,6 @@ def _line_key(ing: dict) -> list:
             (ing.get("food") or {}).get("name") or "", ing.get("note") or "", ing.get("title") or ""]
 
 
-LONG_ACTION = 12  # words; ADHD Friendly asks once for shorter ones
-SHORTER = "too long: say it in short sentences of at most about 12 words, and keep every fact"
-
-
-def _long(actions: list[str]) -> int:
-    return sum(len(_SAME_PREFIX.sub("", a).split()) > LONG_ACTION for a in actions)
-
-
 # --- what the code does with the AI's answer ----------------------------------------------------------
 
 
@@ -293,15 +325,19 @@ def _more_last(text: str) -> str:
 
 
 def tidy_actions(step_text: str, actions: list[str], lang: str) -> list[str]:
-    """The AI's actions of one step, cleaned: "10 more minutes" the other way round, a lone warning joined to the
-    action before it, and "At the same time:" only where the step says so."""
+    """The AI's actions of one step, cleaned: "10 more minutes" the other way round, what can't stand alone and lone
+    warnings joined to the action before, and "At the same time:" only where the step says so."""
     out: list[str] = []
     same_time = bool(_SAME_TIME.search(step_text))
     in_run = False  # the one before already started with "At the same time:"
-    for action in actions:
-        text = _more_last(" ".join(str(action).split()))
+    actions = [_more_last(" ".join(str(a).split())) for a in actions]
+    if lang == "en":
+        actions = _whole_warnings(step_text, _joined_pieces(step_text, actions))
+    for text in actions:
         if lang == "en":
             text = easy_prep.as_instruction(text)
+            if same_time and not _SAME_PREFIX.match(text) and _SAME_TIME.search(text):
+                text = easy_words.same_time(text)
         said = bool(_SAME_PREFIX.match(text))
         if not same_time or (said and in_run):
             stripped = _SAME_PREFIX.sub("", text)
@@ -312,19 +348,92 @@ def tidy_actions(step_text: str, actions: list[str], lang: str) -> list[str]:
         in_run = said
         if not text:
             continue
-        if out and _WARNING.match(text):  # to the earlier action about the same things, else the one before
+        if out and (_WARNING.match(text) or (lang == "en" and easy_words.only_says(text))):
+            # to the earlier action about the same things, else the one before
             words = _content(_WARNING.sub("", text))
             about = [sum(_has_word(w, _words(a)) for w in words) for a in out]
             k = max(range(len(out)), key=lambda n: (about[n] if about[n] >= 2 else 0, n))
-            out[k] = f"{out[k].rstrip()} {text}"
+            if len(out[k].split()) + len(text.split()) <= WARNING_WORDS:
+                out[k] = f"{out[k].rstrip()} {text}"
+            else:
+                out.insert(k + 1, text)
         else:
             out.append(text)
     if same_time and not any(_SAME_PREFIX.match(a) for a in out):
         _mark_same_time(step_text, out, lang)
-    return [_say_what_with(step_text, a) for a in out]
+    return [_say_what_with(step_text, a, out) for a in out]
 
 
-def _say_what_with(step_text: str, action: str) -> str:
+def _joined_pieces(step_text: str, actions: list[str]) -> list[str]:
+    """What the AI cut out of its sentence goes back to it: "Until browned.", "After which you ...", the second half of
+    a choice ("or"), and the "until" of a cooking time."""
+    out: list[str] = []
+    for text in actions:
+        text = easy_words.strip_link(text)
+        if out and easy_words.is_loose(text) and easy_words.one_sentence(out[-1]):
+            out[-1] = easy_words.attach(out[-1], text)
+        elif text:
+            out.append(text)
+    for piece in easy_words.cooking_with_sign(step_text):
+        at = re.search(r"\buntil\b", piece, re.I).start()
+        sign, times = _content(piece[at:]), _times(piece[:at])
+        for k in range(1, len(out)):
+            found = re.search(r"\b(?:or\s+)?until\b", out[k], re.I)
+            if (found and not _times(out[k]) and [t for t in _times(out[k - 1]) if t in times]
+                    and not re.search(r"\buntil\b", out[k - 1], re.I) and easy_words.one_sentence(out[k - 1])
+                    and len(out[k][:found.start()].split()) <= 4 and _shares(sign, out[k])):
+                out[k - 1:k + 1] = [easy_words.attach(out[k - 1], out[k][found.start():])]
+                break
+    for m in re.finditer(r"\s+or\s+(?!\d)([^,.;!?]+)", step_text, re.I):
+        if len(re.findall(r"\bor\b", " ".join(out), re.I)) >= len(re.findall(r"\bor\b", step_text, re.I)):
+            break
+        left = _content(re.split(r"[.;!?]\s", step_text[:m.start()])[-1])
+        for k in range(1, len(out)):
+            if (not re.search(r"\bor\b", out[k - 1] + out[k], re.I) and _shares(_content(m.group(1)), out[k])
+                    and _shares(left[-4:], out[k - 1]) and easy_words.one_sentence(out[k - 1])):
+                out[k - 1:k + 1] = [easy_words.attach(out[k - 1], f"or {easy_words.lower_first(out[k])}")]
+                break
+    return out
+
+
+def _shares(words: list[str], text: str) -> bool:
+    """At least half of the words are in the text."""
+    said = _words(text)
+    return bool(words) and sum(_has_word(w, said) for w in words) * 2 >= len(words)
+
+
+def _whole_warnings(step_text: str, actions: list[str]) -> list[str]:
+    """A warning with two parts comes back in the recipe's own words: "Do not put water on an oil fire; cover it with a
+    lid." must not become a step "Cover the oil fire with a lid."."""
+    whole = easy_words.warnings(step_text)
+    if not whole or all(any(w in a for a in actions) for w in whole):
+        return actions
+    others = [s for s in easy_words.sentences(step_text) if s not in whole]
+
+    def about(sentence: str, text: str) -> float:
+        words = _content(text) or _words(text)
+        said = _words(sentence)
+        return sum(_has_word(w, said) for w in words) / len(words) if words else 0
+
+    out: list[str] = []
+    placed: set[str] = set()
+    for action in actions:
+        kept = []
+        for sentence in easy_words.sentences(action):
+            best = max(whole, key=lambda w: about(w, sentence))
+            if about(best, sentence) >= 0.6 and about(best, sentence) > max((about(o, sentence) for o in others),
+                                                                            default=0):
+                if best not in placed:
+                    placed.add(best)
+                    kept.append(best)
+            else:
+                kept.append(sentence)
+        if kept:
+            out += kept if any(k in whole for k in kept) else [" ".join(kept)]
+    return out + [w for w in whole if w not in placed and not any(w in a for a in out)]
+
+
+def _say_what_with(step_text: str, action: str, actions: list[str] = ()) -> str:
     """"At the same time: chop the onion." -> "At the same time (while the rice cooks): chop the onion.", with the
     step's own words, when its sentence has them."""
     prefix = _SAME_PREFIX.match(action)
@@ -343,7 +452,9 @@ def _say_what_with(step_text: str, action: str) -> str:
     clause = clause[:1].lower() + clause[1:]
     rest = re.sub(rf",?\s*\b{re.escape(clause)}\b,?", "", body, flags=re.I).strip()
     about = _content(clause)
-    if (len(clause.split()) > DURING_WORDS or re.search(r"\d", clause) or len(_words(rest)) < 2
+    said = " ".join(actions or [action])
+    if (len(clause.split()) > DURING_WORDS or len(_words(rest)) < 2
+            or (re.search(r"\d", clause) and checks.numbers(clause) <= checks.numbers(said))  # said already
             or (about and all(_has_word(w, _words(rest)) for w in about))):  # this action is that thing itself
         return action
     start = prefix.group(0).rstrip(" :,")
@@ -355,11 +466,21 @@ def _mark_same_time(step_text: str, actions: list[str], lang: str) -> None:
     sentence = next((x for x in re.split(r"(?<=[.!?;])\s+", step_text) if _SAME_TIME.search(x)), "")
     rest = re.sub(r"\b(?:while|während)\b[^,]*,", " ", sentence, flags=re.I)
     words = _content(_SAME_TIME.sub(" ", rest))
+    prefix = TEXTS.get(lang, TEXTS["en"])["same"]
+
+    def mark(k: int) -> None:
+        actions[k] = f"{prefix} {actions[k][:1].lower() if lang == 'en' else actions[k][:1]}{actions[k][1:]}"
+
+    if _SAME_TIME.match(sentence):  # it starts with the words, so they go to the first action of that sentence
+        before = _words(step_text[:step_text.find(sentence)])
+        for k, action in enumerate(actions):
+            said = _content(action)
+            here = sum(_has_word(w, _words(rest)) for w in said)
+            if said and here * 2 >= len(said) and here > sum(_has_word(w, before) for w in said):
+                return mark(k)
     scores = [sum(_has_word(w, _words(a)) for w in words) for a in actions]
     if words and scores and max(scores) * 2 >= len(words):
-        k = scores.index(max(scores))
-        prefix = TEXTS.get(lang, TEXTS["en"])["same"]
-        actions[k] = f"{prefix} {actions[k][:1].lower() if lang == 'en' else actions[k][:1]}{actions[k][1:]}"
+        mark(scores.index(max(scores)))
 
 
 # Words that let a sentence say things in another order than they are done.
@@ -393,12 +514,18 @@ def _order_names(ingredients: list[dict]) -> list[str]:
     return sorted({h for h in heads if heads.count(h) == 1 or len(set(foods)) == 1})
 
 
+def _unmarked(action: str) -> str:
+    """Without "At the same time (while the rice cooks):", unless a number is in there."""
+    prefix = _SAME_PREFIX.match(action)
+    return action if not prefix or re.search(r"\d", prefix.group(0)) else action[prefix.end():]
+
+
 def step_order(step_text: str, ingredients: list[dict], actions: list[str]) -> tuple[list[str], list[str]]:
     """(problems, warnings): things that come in another order than in the old step. A reversal across two sentences or
     a "then" is a problem; across an "and" or a comma, or where the step says "after" or "before", it is a warning."""
     names = _order_names(ingredients)
     old = checks._clean(step_text)
-    new = checks._clean(" ".join(_SAME_PREFIX.sub("", a) for a in actions if not _is_preheat(a)))
+    new = checks._clean(" ".join(_unmarked(a) for a in actions if not _is_preheat(a)))
     before, after = _marks(old, names), _marks(new, names)
     shared = sorted((k for k in before if k in after), key=lambda k: before[k])
     problems: list[str] = []
@@ -424,8 +551,9 @@ def order_warnings(step_text: str, ingredients: list[dict], actions: list[str]) 
     return step_order(step_text, ingredients, actions)[1]
 
 
-def step_problems(step_text: str, ingredients: list[dict], actions: list[str]) -> list[str]:
-    """What is wrong with the actions of one old step; empty if nothing."""
+def step_problems(step_text: str, ingredients: list[dict], actions: list[str], short: bool = False) -> list[str]:
+    """What is wrong with the actions of one old step; empty if nothing. ``short``: it was meant to lose words, so also
+    look for the ones that count."""
     if not actions:
         return ["there is no action for this step"]
     step_text = _more_last(step_text)
@@ -440,6 +568,19 @@ def step_problems(step_text: str, ingredients: list[dict], actions: list[str]) -
     wrong = step_order(step_text, ingredients, actions)[0]
     if wrong:
         problems.append("the order changed: " + ", ".join(wrong[:2]) + ". Keep the order of the step")
+    for piece in easy_words.cooking_with_sign(step_text):
+        wanted = _times(piece[:re.search(r"\buntil\b", piece, re.I).start()])
+        if not any(re.search(r"\buntil\b", a, re.I) and set(wanted) <= set(_times(a)) for a in actions):
+            problems.append(f"the time and the \"until\" of the same cooking were cut apart: keep \"{piece[:120]}\" in "
+                            "one action")
+    if loose := next((a for a in actions if easy_words.is_loose(a)), ""):
+        problems.append(f"\"{loose[:60]}\" can't stand alone: it belongs to the action before it")
+    for warning in easy_words.warnings(step_text):
+        words = _content(warning)
+        if not any(all(_has_word(w, _words(a)) for w in words) for a in actions):
+            problems.append(f"this warning must stay whole, in its own words: \"{warning[:200]}\"")
+    if short and (gone := easy_words.left_out(step_text, actions, _same_word)):
+        problems.append("these words got lost: " + ", ".join(gone[:6]))
     if len(_TIME_THEN_SIGN.findall(step_text)) > len([a for a in actions if _TIME_THEN_SIGN.search(a)]):
         problems.append("the time and the \"until\" of the same cooking were cut apart: keep them in one action")
     sentences = re.split(r"(?<=[.!?;])\s+", step_text)
@@ -456,15 +597,20 @@ def step_problems(step_text: str, ingredients: list[dict], actions: list[str]) -
     said = _words(new)
     for sentence in sentences:
         words = _content(sentence)
+        if short and easy_words.is_chat(sentence):
+            continue
         if words and sum(_has_word(w, said) for w in words) * 2 < len(words):
             problems.append(f"this sentence got lost: \"{sentence.strip()[:100]}\"")
     return problems
 
 
+_DUTCH = re.compile(r"\bdutch oven\b", re.I)  # a pot
+
+
 def oven_temperature(steps: list[dict]) -> tuple[str, int]:
     """(the oven temperature as the recipe writes it, the number of its step), or ("", 0)."""
     for n, step in enumerate(steps or [], 1):
-        for sentence in re.split(r"(?<=[.!?;])\s+", step.get("text") or ""):
+        for sentence in re.split(r"(?<=[.!?;])\s+", _DUTCH.sub("big pot", step.get("text") or "")):
             if not re.search(r"\b(?:oven|bake\w*|roast\w*|broil\w*|pre-?heat\w*|ofen|backofen|\w*backen|backe)\b",
                              sentence, re.I):
                 continue
@@ -483,7 +629,7 @@ _USES_OVEN = re.compile(r"\b(?:bake(?!\s+(?:soda|powder))|bakes|roast|broil|oven
 
 
 # A "preheat" line with any other word says more (the rack, the fan), so it stays.
-_ONLY_PREHEAT = set("at the same time preheat pre heat your an a oven to den backofen ofen auf vorheizen heizen sie vor "
+_ONLY_PREHEAT = set("at the same time meanwhile preheat pre heat your an a oven to den backofen ofen auf vorheizen heizen sie vor "
                     "gleichzeitig".split())
 
 
@@ -491,23 +637,60 @@ def _is_preheat(text: str) -> bool:
     return bool(_PREHEAT.match(_SAME_PREFIX.sub("", text)))
 
 
-def place_preheat(items: list[dict], temp: str, step: int, texts: dict) -> list[dict]:
+# The recipe itself says to heat the oven ("an oven preheated to 400°F" does not).
+_HEAT_OVEN = re.compile(r"\b(?:pre-?heat|heat|turn\s+on|switch\s+on)\s+(?:the\s+|your\s+|an\s+)?oven\b|"
+                        r"\bset\s+(?:the\s+|your\s+)?oven\b|\bturn\s+(?:the\s+|your\s+)?oven\s+(?:on|to)\b|"
+                        r"\bofen\b[^.;]*\bvorheizen\b", re.I)
+_HEAT_TO = re.compile(r"(?:^|[,:]\s*|\b(?:and|then)\s+)(?:pre-?)?heat\b", re.I)
+_BAKES = re.compile(r"\b(?:bake(?!\s+(?:soda|powder))|roast|broil|backen|backe|überbacken)\b", re.I)
+
+
+def place_preheat(items: list[dict], temp: str, step: int, texts: dict, said: list[str] = ()) -> list[dict]:
     """Drop the AI's own "preheat" actions and put ours in: at the start, unless a long wait comes before the oven is
-    used; then after the last such wait. ``items`` are {"text", "from"}."""
+    used; then after the last such wait, or where the recipe says it after that. Never later than the recipe itself says, and not at all when it says it in its
+    own way ("30 minutes before the rise is over, put the pot in the oven and heat it to 450°F").
+    ``items`` are {"text", "from"}, ``said`` the texts of the old steps."""
     degrees = checks.numbers(temp)
+    first = next(iter(sorted(degrees)), None)
+
+    def source(number: int | None) -> str:
+        return _DUTCH.sub("big pot", said[number - 1]) if number and number <= len(said) else ""
 
     def pure(text: str) -> bool:  # only preheats, and at our temperature
         return (_is_preheat(text) and set(_words(_TEMP.sub(" ", text))) <= _ONLY_PREHEAT
                 and checks.numbers(text) <= degrees)
 
-    kept = [i for i in items if not pure(i["text"])]
-    if any(_is_preheat(i["text"]) for i in kept):  # the AI's line does more than preheating: it stays as it is
+    def heats(item: dict) -> bool:  # in the recipe's own way: more than a "preheat" line
+        text = _DUTCH.sub("big pot", item["text"])
+        if _is_preheat(text) or _HEAT_OVEN.search(text):
+            return True
+        return bool(first is not None and _HEAT_TO.search(text) and first in checks.numbers(text) and any(
+            re.search(r"\boven\b", x, re.I) and first in checks.numbers(x)
+            for x in re.split(r"(?<=[.!?;])\s+", source(item["from"]))))
+
+    kept: list[dict] = []
+    stated = None  # where the recipe says it: the place in ``kept``, and the AI's line
+    for item in items:
+        if not pure(item["text"]):
+            if stated is None and _HEAT_OVEN.search(source(item["from"])) and not any(
+                    pure(i["text"]) or heats(i) for i in items if i["from"] == item["from"]):
+                stated = len(kept), None
+            kept.append(item)
+        elif stated is None and (not said or _HEAT_OVEN.search(source(item["from"]))):
+            stated = len(kept), item
+    bakes = next((k for k, i in enumerate(kept) if _BAKES.search(_SAME_PREFIX.sub("", i["text"]))), len(kept))
+    own = next((k for k, i in enumerate(kept[:bakes + 1]) if heats(i)), None)
+    if own is not None and (stated is None or own < stated[0]):
         return kept
-    first = next(iter(sorted(degrees)), None)
     use = next((k for k, i in enumerate(kept)
-                if _USES_OVEN.search(_SAME_PREFIX.sub("", i["text"])) or (first is not None and _TEMP.search(i["text"])
-                                                   and first in checks.numbers(i["text"]))), 0)
-    at = next((k + 1 for k in range(use - 1, -1, -1) if wait_minutes(kept[k]["text"]) >= LONG_WAIT), 0)
+                if _USES_OVEN.search(_DUTCH.sub("big pot", _SAME_PREFIX.sub("", i["text"])))
+                or (first is not None and _TEMP.search(i["text"]) and first in checks.numbers(i["text"]))), 0)
+    until = min(use, stated[0]) if stated else use
+    at = next((k + 1 for k in range(until - 1, -1, -1) if wait_minutes(kept[k]["text"]) >= LONG_WAIT), 0)
+    if at and stated and stated[1] and _SAME_PREFIX.match(stated[1]["text"]):  # during that wait, not after it
+        return kept[:stated[0]] + [stated[1]] + kept[stated[0]:]
+    if at and stated and stated[1]:
+        at = stated[0]
     line = {"text": texts["preheat"].format(temp), "from": step, "kind": "oven" if at else "preheat"}
     return kept[:at] + [line] + kept[at:]
 
@@ -543,29 +726,64 @@ def prepare_lines(lines: list[str], ingredient_lines: list[str], actions: list[s
     return out
 
 
+_TOOL_NOUNS = {"bowl", "pan", "pot", "dish", "tray", "saucepan", "skillet", "jug", "tin", "rack", "knife", "spoon", "fork"}
+_IMPLIED = {"blender": "blend", "whisk": "whisk", "sieve": "sift"}  # a tool that a verb clearly asks for
+_NO_ARTICLE = {"paper", "foil", "parchment", "wrap", "film", "string", "twine"}
+_NOT_A_TOOL = {"surface", "oven", "ofen", "backofen", "water", "hands", "stove", "stovetop", "hob", "counter",
+               "kitchen", "fridge", "freezer"}
+_STATE_WORDS = {"hot", "warm", "cold", "floured", "greased", "prepared", "preheated", "same", "clean", "lined", "warmed", "covered", "biggest",
+                "largest", "smallest"}
+
+
+def _named_tool(tool: str, said: list[str]) -> str:
+    """The tool as far as the steps name it: "a mixing bowl" where they say "a bowl" is a bowl. Empty if they don't."""
+    def one(word: str) -> str:
+        return word[:-1] if word.endswith("s") and not word.endswith("ss") else word
+
+    text = f" {' '.join(one(w) for w in said)} "
+    words = [one(w) for w in _words(tool)]
+    if f" {' '.join(words)} " in text:
+        return tool
+    last = words[-1]
+    if last in _TOOL_NOUNS and f" {last} " in text:
+        return last
+    return tool if len(words) == 1 and f" {_IMPLIED.get(last, chr(0))} " in text else ""
+
+
 def tools_line(tools: list[str], steps: list[str], foods: list[str], lang: str) -> str:
-    """"Take out: a large pot, a pie dish." with only the tools whose words are in the steps."""
+    """"Take out: a large pot, a pie dish." with only the tools that the steps name."""
     said, numbers = _words(" ".join(steps)), checks.numbers(" ".join(steps))
     found: list[tuple[list[str], str]] = []
     seen: list[set[str]] = []
     for tool in (" ".join(str(t).split()).strip(" .,;") for t in tools or []):
         tool = re.split(r"\s+(?:of|with|for|mit|für)\s+", tool)[0]  # "a pan of simmering water": a pan
+        if lang == "en":
+            tool = re.sub(r"^(?:an?|the|your|one)\s+", "", tool, flags=re.I)
+            tool = " ".join(w for w in tool.split() if w.lower() not in _STATE_WORDS)
         words = [w for w in _words(tool) if w not in _ARTICLES and len(w) > 1]
-        if (not words or len(tool) > 40 or set(words) & {"oven", "ofen", "backofen"} or set(words) in seen
+        if (not words or len(tool) > 40 or (set(words) & _NOT_A_TOOL and "dutch" not in words)
                 or not checks.numbers(tool) <= numbers or not all(_has_word(w, said) for w in words)
                 or any(f.casefold() == " ".join(words) for f in foods)):
             continue
+        if lang == "en":
+            tool = _named_tool(tool, said)
+            words = [w for w in _words(tool) if len(w) > 1]
+        if not words or set(words) in seen:
+            continue
         seen.append(set(words))
-        if lang == "en" and tool.split()[0].lower() not in _ARTICLES and not tool.endswith("s") and not tool[0].isdigit():
+        if (lang == "en" and tool.split()[0].lower() not in _ARTICLES and not tool.endswith("s") and not tool[0].isdigit()
+                and words[-1] not in _NO_ARTICLE):
             tool = f"{'an' if tool[0].lower() in 'aeiou' else 'a'} {tool}"
         found.append((words, tool[:1].lower() + tool[1:] if lang == "en" else tool))
     # "a pan" next to "a springform pan" is the same pan
     out = [tool for words, tool in found
-           if not any(set(words) < set(other) and words[-1] == other[-1] for other, _ in found)]
+           if not any((set(words) < set(other) and words[-1] == other[-1]) or (words == ["pot"] and "dutch" in other)
+                      for other, _ in found)]
     return TEXTS[lang]["take"].format(", ".join(out)) if out and lang in TEXTS else ""
 
 
-def assemble(recipe: dict, per_step: dict[int, list[str]], tools: list[str], prepare: list[str]) -> list[dict]:
+def assemble(recipe: dict, per_step: dict[int, list[str]], tools: list[str], prepare: list[str],
+             style: str = "standard") -> list[dict]:
     """The whole list: {"text", "from": old step number or 0, "kind", "title"}."""
     lang = language(recipe)
     texts = TEXTS.get(lang)
@@ -575,7 +793,7 @@ def assemble(recipe: dict, per_step: dict[int, list[str]], tools: list[str], pre
     if texts:
         temp, step = oven_temperature(steps)
         if temp:
-            actions = place_preheat(actions, temp, step, texts)
+            actions = place_preheat(actions, temp, step, texts, [s.get("text") or "" for s in steps])
             if actions and actions[0]["kind"] == "preheat":
                 ready.append(actions.pop(0))
         ingredients = recipe.get("recipeIngredient") or []
@@ -583,10 +801,16 @@ def assemble(recipe: dict, per_step: dict[int, list[str]], tools: list[str], pre
         if take:
             ready.append({"text": take, "from": 0, "kind": "tools"})
         done = [a["text"] for a in actions]
+        if lang == "en":
+            prepare = [easy_prep.to_do(x) for x in prepare]
         extra = prepare_lines(prepare, [ingredient_line(i) for i in ingredients], done, lang)
         if lang == "en":  # the table decides what it knows; the AI's lines only fill the rest
             extra = (easy_prep.table_lines(ingredients, done, prepare)
                      + [x for x in extra if not easy_prep.known(x)])
+        if style == "adhd" and lang == "en":  # one line for each thing to do: "Dice zucchini and peppers."
+            extra = easy_words.join_prepare(extra)
+            for item in [*ready, *(a for a in actions if a["kind"] == "oven")]:
+                item["text"] = shorter_line(item["text"])
         ready += [{"text": p, "from": 0, "kind": "prepare"} for p in extra]
     items = [{**i, "title": ""} for i in ready + actions]
     for n, step in enumerate(steps, 1):  # the recipe's own section titles
@@ -602,6 +826,13 @@ def assemble(recipe: dict, per_step: dict[int, list[str]], tools: list[str], pre
         if cook and not cook["title"]:
             cook["title"] = texts["cook"]
     return items
+
+
+def shorter_line(text: str) -> str:
+    """A line of the code in the words of ADHD Friendly: "Take out: large bowl, jug."."""
+    if text.startswith(TEXTS["en"]["take"].split("{")[0]):
+        return re.sub(r"(?<=[:,] )an? ", "", text)
+    return easy_words.shorten(text)
 
 
 def line_pairs(original: dict, target: dict) -> dict[str, tuple[str, dict]]:
@@ -677,36 +908,100 @@ def parts(steps: list[dict]) -> list[list[int]]:
     return out
 
 
-def _ask(ai: AiClient, recipe: dict, numbers: list[int], task: str, fix: dict[int, str] | None = None):
+def _ask(ai: AiClient, recipe: dict, numbers: list[int], task: str, fix: dict[int, str] | None = None,
+         lines: dict[int, list[str]] | None = None):
     steps = recipe["recipeInstructions"]
     data = {"name": recipe.get("name") or "",
             "ingredients": [ingredient_line(i) for i in recipe.get("recipeIngredient") or []],
-            "steps": [{"number": n, "text": steps[n - 1].get("text") or ""} for n in numbers]}
+            "steps": [{"number": n, "lines": lines[n]} if lines else
+                      {"number": n, "text": steps[n - 1].get("text") or ""} for n in numbers]}
     if fix:
         data["fix"] = {str(n): why for n, why in fix.items()}
         task += FIX_TASK
     return ai.ask(task, data, SCHEMA, schema_name="easy", max_tokens=MAX_REPLY_TOKENS)
 
 
-def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]], style: str) -> tuple[dict, list, list, str]:
-    """(number -> actions, tools, prepare, model) for these parts of a recipe without HTML. Raises SuggestionRejected
-    when a step stays wrong."""
+def _finished(text: str, actions: list[str], lang: str) -> list[str]:
+    return easy_prep.keep_about(text, tidy_actions(text, actions, lang))
+
+
+def own_words(text: str, ingredients: list[dict], lang: str, short: bool = False) -> tuple[list[str], bool]:
+    """The step without the AI: in the recipe's own words, cut by code as far as the checks allow it; and whether it
+    could be."""
+    if lang == "en":
+        for cut in (easy_words.own_actions(text, short), easy_words.sentences(text)):
+            actions = _finished(text, cut, lang)
+            said = [easy_words.shorten(a) for a in actions] if short else actions
+            if not step_problems(text, ingredients, said, short):
+                return actions, True
+    return [text], False
+
+
+def _own_sign(ours: str, line: str) -> str:
+    """The AI's line with the "until ..." as the recipe says it: the sign that it is done is not made shorter."""
+    here, there = (re.search(r"\buntil\b", x, re.I) for x in (ours, line))
+    if not here or not there or any(len(re.findall(r"\buntil\b", x, re.I)) > 1 for x in (ours, line)):
+        return line
+    return line[:there.start()] + ours[here.start():]
+
+
+_AS_IT_IS = re.compile(r"\b(?:on|over)\s+(?:very\s+)?(?:low|medium|high)\b[\w-]*(?:\s+(?:heat|speed))?|"
+                       r"\b(?:pinch|handful|splash|dash|drizzle|knob)\s+of\b", re.I)
+_MIX_IN = re.compile(r"\b(?:mix|stir|fold|beat|whisk|rub|work|blend|knead)\s+in\b", re.I)
+_ABBREVIATED = re.compile(r"\b(?:tsp|tbsp|temp|mins?|hrs?|w/)(?!\w)", re.I)
+
+
+def _shorter(text: str, ingredients: list[dict], own: list[str], said: list[str]) -> list[str]:
+    """ADHD Friendly: each action in the AI's words where these save at least two words and say the same, else in the
+    recipe's own, shortened by rules. ``said``: the AI's lines, one for each action of ``own`` that has something to do."""
+    rules = [easy_words.shorten(a) for a in own]
+    ask = [k for k, a in enumerate(own) if easy_words.parted(a)[1]]
+    if len(said) != len(ask):
+        return rules
+    out = list(rules)
+    for k, line in zip(ask, said):
+        lead, todo, warning = easy_words.parted(own[k])
+        line = _more_last(" ".join(line.replace("–", "-").split())).rstrip(" .") + "."
+        line = re.sub(r";\s+(\w)", lambda m: f", {m.group(1).lower()}", line)
+        line = easy_prep.keep_about(todo, [easy_words.shorten(easy_prep.as_instruction(line[:1].upper() + line[1:]))])[0]
+        line = _own_sign(easy_words.shorten(todo), line)
+        new = easy_words.shorten(f"{lead}{easy_words.lower_first(line) if lead else line} {warning}".strip())
+        if (len(new.split()) + 1 < len(rules[k].split()) and not easy_words.is_warning(line)
+                and all(x.lower() in line.lower() for x in _AS_IT_IS.findall(todo))
+                and (not _MIX_IN.search(todo) or re.search(r"\b(?:in|into|add)\b", line, re.I))  # not a bowl of its own
+                and set(_ABBREVIATED.findall(line)) <= set(_ABBREVIATED.findall(todo))
+                and not step_problems(todo, ingredients, [line], True)):
+            out[k] = new
+    return rules if step_problems(text, ingredients, out, True) else out
+
+
+def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]],
+                 style: str) -> tuple[dict, list, list, str, dict[int, str]]:
+    """(number -> actions, tools, prepare, model, number -> why) for these parts of a recipe without HTML. The last one
+    has the steps where the AI's version stayed wrong: these keep the recipe's own words."""
     steps = recipe.get("recipeInstructions") or []
     ingredients = recipe.get("recipeIngredient") or []
     lang = language(recipe)
+    if style == "adhd" and lang == "en":
+        return _adhd_actions(ai, recipe, asked)
     task = (TASK.replace("{same}", TEXTS.get(lang, TEXTS["en"])["same"])
             .replace("{language}", ", which is German: write German, never English" if lang == "de" else "")
-            + (ADHD_TASK if style == "adhd" else "")
             + ("\nSchreibe alles auf Deutsch." if lang == "de" else ""))
     per_step: dict[int, list[str]] = {}
     tools: list[str] = []
     prepare: list[str] = []
+    failed: dict[int, str] = {}
     model = ai.model
     for numbers in asked:
         wrong: dict[int, str] = {}
         for attempt in range(RETRIES + 1):
             ask_for = sorted(wrong) or numbers
-            reply = _ask(ai, recipe, ask_for, task, wrong or None)
+            try:
+                reply = _ask(ai, recipe, ask_for, task, wrong or None)
+            except AiBadReply:
+                if not attempt:
+                    raise
+                break  # the steps that were right stay
             model = reply.model
             if not attempt:
                 tools += reply.data["tools"]
@@ -715,7 +1010,7 @@ def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]], style: str)
             wrong = {}
             for n in ask_for:
                 text = steps[n - 1].get("text") or ""
-                actions = easy_prep.keep_about(text, tidy_actions(text, got.get(n) or [], lang))
+                actions = _finished(text, got.get(n) or [], lang)
                 problems = step_problems(text, ingredients, actions)
                 if problems:
                     wrong[n] = "; ".join(problems[:4])
@@ -725,40 +1020,60 @@ def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]], style: str)
                     per_step[n] = actions
             if not wrong:
                 break
-        long = [n for n in numbers if style == "adhd" and n in per_step and _long(per_step[n])]
-        if long and not wrong:  # once, and the answer only counts if it is right and shorter
-            try:
-                reply = _ask(ai, recipe, long, task, {n: SHORTER for n in long})
-            except AiBadReply:
-                long = []
-            got = {row["number"]: row["actions"] for row in reply.data["steps"]} if long else {}
-            for n in long:
-                text = steps[n - 1].get("text") or ""
-                actions = easy_prep.keep_about(text, tidy_actions(text, got.get(n) or [], lang))
-                if not step_problems(text, ingredients, actions) and _long(actions) < _long(per_step[n]):
-                    per_step[n] = actions
-        if wrong:
-            problems = [f"step {n}: {why}" for n, why in sorted(wrong.items())]
-            raise SuggestionRejected(f"The AI's version of {recipe.get('name')!r} failed the checks: "
-                                     + "; ".join(problems), problems)
-    return per_step, tools, prepare, model
+        failed.update(wrong)
+    for n, why in failed.items():
+        log.info("Step %d of %r keeps its own words: %s", n, recipe.get("name"), why)
+        per_step[n] = own_words(steps[n - 1].get("text") or "", ingredients, lang)[0]
+    return per_step, tools, prepare, model, failed
+
+
+def _adhd_actions(ai: AiClient, recipe: dict, asked: list[list[int]]) -> tuple[dict, list, list, str, dict[int, str]]:
+    """As ``step_actions``, for ADHD Friendly: code cuts the steps and joins small things, the AI only makes each line
+    shorter, and a line that lost something is not used. So nothing has to be asked again."""
+    steps = recipe.get("recipeInstructions") or []
+    ingredients = recipe.get("recipeIngredient") or []
+    per_step: dict[int, list[str]] = {}
+    tools: list[str] = []
+    prepare: list[str] = []
+    whole: dict[int, str] = {}
+    model = ai.model
+    for numbers in asked:
+        own = {n: own_words(steps[n - 1].get("text") or "", ingredients, "en", True) for n in numbers}
+        lines = {n: [x for x in (easy_words.parted(a)[1] for a in own[n][0]) if x] for n in numbers}
+        reply = _ask(ai, recipe, numbers, ADHD_TASK, lines=lines)
+        model = reply.model
+        tools += reply.data["tools"]
+        prepare += reply.data["prepare"]
+        got = {row["number"]: row["actions"] for row in reply.data["steps"]}
+        for n in numbers:
+            actions, passed = own[n]
+            if passed:
+                actions = _shorter(steps[n - 1].get("text") or "", ingredients, actions, got.get(n) or [])
+            else:
+                whole[n] = "the shorter wording did not pass the checks"
+            per_step[n] = actions
+    return per_step, tools, prepare, model, whole
 
 
 def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
-    """{"items", "warnings", "newWords", "model"}. Raises SuggestionRejected when a step stays wrong, AiBadReply,
-    AiUnavailable."""
+    """{"items", "warnings", "newWords", "model", "ownWords"}. Raises SuggestionRejected when none of the AI's steps
+    passed and code could not cut them either, AiBadReply, AiUnavailable."""
     recipe = _plain_recipe(recipe)
     steps = recipe.get("recipeInstructions") or []
     ingredients = recipe.get("recipeIngredient") or []
     lang = language(recipe)
-    per_step, tools, prepare, model = step_actions(ai, recipe, parts(steps), style)
-    items = assemble(recipe, per_step, tools, prepare)
+    per_step, tools, prepare, model, failed = step_actions(ai, recipe, parts(steps), style)
+    if len(failed) == len(per_step) and all(len(a) == 1 for a in per_step.values()):
+        problems = [f"step {n}: {why}" for n, why in sorted(failed.items())]
+        raise SuggestionRejected(f"The AI's version of {recipe.get('name')!r} failed the checks: "
+                                 + "; ".join(problems), problems)
+    items = assemble(recipe, per_step, tools, prepare, style)
     reply = {"steps": [{"text": i["text"], "from": [i["from"]]} for i in items if i["from"]], "additions": []}
     warnings, new_words = _check_whole(steps, ingredients, reply, lang)
     order = [f"Step {n}: {w}" for n, actions in sorted(per_step.items())
              for w in order_warnings(steps[n - 1].get("text") or "", ingredients, actions)]
     return {"items": items, "model": model, "language": lang, "warnings": warnings + order, "newWords": new_words,
-            "orderWarnings": order}
+            "orderWarnings": order, "ownWords": sorted(failed)}
 
 
 def _check_whole(steps: list[dict], ingredients: list[dict], reply: dict, lang: str) -> tuple[list, list]:
@@ -766,7 +1081,7 @@ def _check_whole(steps: list[dict], ingredients: list[dict], reply: dict, lang: 
     whole = checks.check_suggestion([{"text": _more_last(s.get("text") or "")} for s in steps], ingredients, reply,
                                     level="thorough")
     ours = TEXTS.get(lang, TEXTS["en"])
-    marker = set(_words(f"{ours['same']} {ours['preheat']}"))  # the code's own words are not news
+    marker = set(_words(f"{ours['same']} {ours['preheat']} meanwhile"))  # the code's own words are not news
     return whole.warnings, [w for w in whole.new_words if w not in marker]
 
 
@@ -908,11 +1223,11 @@ class EasyStore:
         return any((self.root / "log").glob(f"*-{self.path(recipe_id).stem}-removed.json"))
 
     def turned_down(self) -> set[str]:
-        """The ids that "older recipes" skips: rejected, removed, or the AI's version did not pass."""
+        """The ids that "older recipes" skips: rejected, removed, not in English, or the AI's version did not pass."""
         folder = self.root / "log"
         if not folder.is_dir():
             return set()
-        found = (re.match(r"^[^-]+-(.+)-(rejected|removed|failed|bad-reply)\.json$", p.name)
+        found = (re.match(r"^[^-]+-(.+)-(rejected|removed|failed|bad-reply|language)\.json$", p.name)
                  for p in folder.glob("*.json"))
         return {m.group(1) for m in found if m}
 
@@ -1006,6 +1321,9 @@ def suggest(ai: AiClient, store: EasyStore, recipe: dict, *, style: str = "stand
         raise NothingToEase(f"{name!r} has more than {MAX_STEPS} steps")
     if store.is_copy(recipe):
         raise NothingToEase(f"{name!r} is itself an Easy to follow copy")
+    if language(_plain_recipe(recipe)) != "en":  # remembered too
+        store.log({"recipeId": recipe["id"], "problems": [ONLY_ENGLISH]}, "language", now())
+        raise NotEnglish(f"{name!r}: {ONLY_ENGLISH}")
     base = {"recipeId": recipe["id"], "slug": recipe["slug"], "name": name, "basedOnUpdatedAt": recipe["updatedAt"],
             "basis": basis(recipe)}
     busy = store._busy(recipe["id"])
@@ -1231,7 +1549,16 @@ def reject(store: EasyStore, recipe: dict, *, now: Callable[[], datetime] = utc_
     return saved
 
 
-LANGUAGE_NOTE = "This works best in English. This recipe is in another language: read it with extra care."
+LANGUAGE_NOTE = "This recipe is not in English. Easy to follow is only for recipes in English for now: read it with care."
+
+
+def own_words_note(numbers: list[int]) -> str:
+    """Which old steps the AI could not do, for the card."""
+    if not numbers:
+        return ""
+    one = len(numbers) == 1
+    return (f"Step{'' if one else 's'} {easy_words.listed([str(n) for n in numbers])} under Now "
+            f"{'keeps its' if one else 'keep their'} own wording: the easier one did not pass the checks.")
 
 
 def kept_extras(old_steps: list[dict]) -> str:
@@ -1256,6 +1583,7 @@ def card(saved: dict) -> dict:
     return {"note": "" if saved.get("language", "en") == "en" else LANGUAGE_NOTE,
             "old": saved.get("oldSteps") or [], "kept": kept_extras(saved.get("oldSteps")),
             "new": [{"title": i.get("title") or "", "text": i["text"]} for i in saved.get("items") or []],
+            "own": own_words_note(saved.get("ownWords") or []),
             "warnings": saved.get("warnings") or [], "words": saved.get("newWords") or [],
             "replaces": bool(saved.get("replaces")),
             "remaking": REMAKING if saved.get("remake") else NOT_REMADE if saved.get("remakeFailed") else ""}
@@ -1274,6 +1602,8 @@ def describe(saved: dict) -> list[str]:
         if item.get("title"):
             out.append(f"  == {item['title']} ==")
         out.append(f"  {n}. {item['text']}")
+    if card(saved)["own"]:
+        out += ["", card(saved)["own"]]
     if card(saved)["kept"]:
         out += ["", card(saved)["kept"]]
     if saved.get("warnings"):

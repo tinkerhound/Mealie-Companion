@@ -244,9 +244,10 @@ class PureTest(unittest.TestCase):
         self.assertEqual(easy.step_problems(step, [], [found]), [])
         self.assertEqual(easy._SAME_PREFIX.sub("", found), "chop the onion.")
         self.assertEqual(easy.tidy_actions(step, ["At the same time: chop the onion while the rice cooks."], "en"), [found])
-        for plain_one, action in (("Meanwhile, chop the onion.", "At the same time: chop the onion."),
-                                  ("While it bakes for 20 minutes, wash up.", "At the same time: wash up.")):
-            self.assertEqual(easy.tidy_actions(plain_one, [action], "en"), [action])
+        plain_one = "At the same time: chop the onion."
+        self.assertEqual(easy.tidy_actions("Meanwhile, chop the onion.", [plain_one], "en"), [plain_one])
+        self.assertEqual(easy.tidy_actions("While it bakes for 20 minutes, wash up.", ["At the same time: wash up."], "en"),
+                         ["At the same time (while it bakes for 20 minutes): wash up."])  # the time may not get lost
         self.assertEqual(easy.tidy_actions("Während der Reis kocht, die Zwiebel hacken.",
                                            ["At the same time: die Zwiebel hacken."], "de"),
                          ["Gleichzeitig (während der Reis kocht): die Zwiebel hacken."])
@@ -496,7 +497,7 @@ class EasyTest(test_loop_ai.AiStageTest):
         comp.cycle()
         self.assertIsNotNone(self.store.get(r["id"]))
 
-    def test_retry_only_for_the_failing_step_and_then_give_up(self):
+    def test_retry_only_for_the_failing_step_and_then_its_own_words(self):
         comp = self.easy_only()
         r = self.fake.add_recipe("Butter Cake", ["1 cup butter"], steps=STEPS)
         wrong = {**GOOD_EASY, 2: ["Add the flour.", "Bake."]}
@@ -508,10 +509,9 @@ class EasyTest(test_loop_ai.AiStageTest):
         self.assertIn("Bake for 12 minutes at 350°F.", [i["text"] for i in saved["items"]])
         self.store.remove(r["id"])
         self.ai.replies += [answer(wrong), answer({2: wrong[2]}), answer({2: wrong[2]})]
-        with self.assertRaises(SuggestionRejected):
-            easy.suggest(comp.ai, self.store, comp.client.get_recipe(r["id"]))
-        self.assertEqual((self.store.waiting(), self.chats()), ([], 5))
-        self.assertIn(r["id"], self.store.turned_down())
+        saved = easy.suggest(comp.ai, self.store, comp.client.get_recipe(r["id"]))
+        self.assertEqual((saved["ownWords"], self.chats()), ([2], 5))
+        self.assertIn("Bake 12 minutes at 350°F.", " ".join(i["text"] for i in saved["items"]))
 
     def test_edited_recipe_is_refused_and_rejected_is_remembered(self):
         comp, r = self.made()
@@ -699,17 +699,16 @@ class EasyTest(test_loop_ai.AiStageTest):
         self.apply(comp, r, now=later)
         self.the_copy()
 
-    def test_adhd_asks_once_for_shorter_actions(self):
-        long = ["Add the flour a little at a time while you keep stirring the whole mixture gently."]
-        short = ["Add the flour slowly.", "Keep stirring gently."]
+    def test_adhd_uses_a_shorter_line_only_when_nothing_is_lost(self):
         r = recipe(["Add the flour a little at a time while you keep stirring the whole mixture gently."])
-        self.ai.replies += [answer({1: long}), answer({1: short}), answer({1: long}), answer({1: long})]
+        rules = "Add flour a little at a time while you keep stirring whole mixture gently."
         comp = self.easy_only()
-        made = easy.make(comp.ai, r, "adhd")
-        self.assertEqual([i["text"] for i in made["items"]], short)
-        asked = len(self.ai.requests)
-        made = easy.make(comp.ai, r, "adhd")
-        self.assertEqual((len(self.ai.requests) - asked, [i["text"] for i in made["items"]]), (2, long))
+        for said, expected in ((["Add the flour slowly.", "Keep stirring gently."], rules),  # not one line for one
+                               (["Add the flour slowly."], rules)):
+            self.ai.replies.append(answer({1: said}))
+            asked = len(self.ai.requests)
+            made = easy.make(comp.ai, r, "adhd")
+            self.assertEqual((len(self.ai.requests) - asked, [i["text"] for i in made["items"]]), (1, [expected]))
 
     def test_another_language_is_said_on_the_card(self):
         for steps, name, plain in (
@@ -831,9 +830,8 @@ class EasyPageTest(WebTest):
 
     def finished(self, b):
         for _ in range(200):
-            page = b.get("/easy").text
-            if not self.page.jobs.busy():
-                return page
+            if not self.page.jobs.busy():  # first: a page from before the end says less
+                return b.get("/easy").text
             time.sleep(0.05)
         self.fail("the job did not end")
 

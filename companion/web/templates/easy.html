@@ -2,7 +2,7 @@
 {% import "_parts.html" as parts with context %}
 {% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
-<p class="soft">A second copy of a recipe with one thing to do in every step. You approve each one on the Waiting page, and the original stays as it is. This is experimental: read a version before you cook from it. It works best in English: read a version of a recipe in another language with extra care.</p>
+<p class="soft">A second copy of a recipe with one thing to do in every step. You approve each one on the Waiting page, and the original stays as it is. This is experimental: read a version before you cook from it. Only for recipes in English for now.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if job and job.running %}
 {% if job.about.what == 'older' %}
@@ -39,7 +39,7 @@
 <p>{{ count.count }} recipe{{ 's have' if count.count != 1 else ' has' }} no easy version.</p>
 {% if ai_on %}<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b p" name="do" value="older"{% if busy %} disabled{% endif %}>Do {{ count.next }}</button></div></form>{% endif %}
 {% else %}
-<p>Every recipe has an easy version, waits for your OK, or was turned down.</p>
+<p>Every recipe has an easy version, waits for your OK, was turned down, or is not in English.</p>
 {% endif %}
 </div>
 {% endblock %}

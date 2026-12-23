@@ -52,7 +52,7 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "new": ("Also every new recipe", "Each one still waits for your OK.")},
     "EASY_STYLE": {
         "standard": ("Single actions", "One thing to do in every step."),
-        "adhd": ("ADHD Friendly", "Very short steps: at most about 12 words, one thing each.")},
+        "adhd": ("ADHD Friendly", "As few words as possible. Small things that belong together are one step.")},
     "EASY_SYNC": {
         "ask": ("Ask me first", "The same change for the other one waits for your OK."),
         "off": ("Do nothing", "The two go their own ways."),

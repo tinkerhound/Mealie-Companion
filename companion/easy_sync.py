@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import easy, easy_prep
+from . import easy, easy_prep, easy_words
 from .ai import AiBadReply, AiClient
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .easy_values import UNIT_WORDS, UNITS, Value, amounts_said, differ, is_size, left, mismatch, same, values
@@ -498,7 +498,9 @@ def _new_items(ai: AiClient | None, original: dict, numbers: list[int], style: s
     if asked:
         if ai is None:
             raise CleanupRefused("The AI is off, so the changed steps can't be made")
-        per_step, tools, _, model = easy.step_actions(ai, plain, asked, style)
+        per_step, tools, _, model, failed = easy.step_actions(ai, plain, asked, style)
+        if failed:  # in a copy that is there already, a person decides
+            raise SuggestionRejected("The AI's new steps failed the checks", [f"step {n}: {w}" for n, w in failed.items()])
     return ({n: [{"text": a, "from": n, "kind": "action", "title": ""} for a in per_step.get(n, [])] for n in numbers},
             tools, model)
 
@@ -610,7 +612,9 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
         body += groups.get(n, []) + after.get(n, [])
     if texts and temp and not old_temp and not preheats:  # the oven is new
         items = [{"text": s["text"], "from": number, "entry": (s, number, kind)} for s, number, kind in body]
-        placed = easy.place_preheat(items, temp, oven_step, texts)
+        placed = easy.place_preheat(items, temp, oven_step, texts, [s.get("text") or "" for s in steps])
+        if style == "adhd" and lang == "en":
+            placed = [i if "entry" in i else {**i, "text": easy.shorter_line(i["text"])} for i in placed]
         body = [i["entry"] if "entry" in i else
                 ({"title": "", "summary": "", "text": i["text"], "ingredientReferences": [], "noteReferences": [],
                   "durationSeconds": None}, i["from"], i["kind"]) for i in placed]
@@ -625,7 +629,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
                 step["title"] = ""
         body[0][0]["title"] = body[0][0].get("title") or cook
     head = _get_ready(head, lang, gone_lines, changed_lines, lines, tools, [s["text"] for s, _, _ in body], steps,
-                      ours_to_keep)
+                      ours_to_keep, style)
     result = head + body
     have = {i.get("referenceId") for i in lines}
     for step, _, _ in result:
@@ -651,7 +655,7 @@ def _food_of(line: dict) -> str:
 
 
 def _get_ready(head: list, lang: str, gone: list, changed: list, lines: list, tools: list, body: list[str],
-               steps: list[dict], keep: set[int]) -> list:
+               steps: list[dict], keep: set[int], style: str = "standard") -> list:
     """The "Get ready" lines, by code: preparation of what went leaves, that of what is new comes."""
     texts = easy.TEXTS.get(lang)
     had_title = next((e[0].get("title") for e in head if e[0].get("title")), "")
@@ -664,6 +668,15 @@ def _get_ready(head: list, lang: str, gone: list, changed: list, lines: list, to
         return (kind in _PREHEAT_KINDS or step["text"].startswith(take) or id(step) in keep
                 or not foods & set(_food_words(step["text"])))
 
+    joined = style == "adhd" and lang == "en" and bool(gone or changed)
+    if joined:  # "Dice zucchini and peppers.": one line for each food first, and joined again below
+        foods = [n for n in {*(x["name"] for x in map(line_facts, lines)), *(x["name"] for x in gone)} if n]
+        foods += [w for w in {*map(_food_of, map(line_facts, lines)), *map(_food_of, gone)} if w]
+        head = [({**step, "text": text, "title": step.get("title") if not k else ""}, number, kind)
+                if text != step["text"] else (step, number, kind)
+                for step, number, kind in head
+                for k, text in enumerate([step["text"]] if kind in _PREHEAT_KINDS or step["text"].startswith(take)
+                                         or id(step) in keep else easy_words.cut_prepare(step["text"], foods))]
     out = [e for e in head if stays(e, lost)]
     if lang == "en" and changed:
         new = easy_prep.table_lines(changed, body, [])
@@ -679,8 +692,19 @@ def _get_ready(head: list, lang: str, gone: list, changed: list, lines: list, to
         if step["text"].startswith(take) and tools:
             more = [t for t in tools if not set(_words(t)) - easy._ARTICLES <= set(_words(step["text"]))]
             line = easy.tools_line(more, [s.get("text") or "" for s in steps], [], lang)
+            if line and style == "adhd":
+                line = easy.shorter_line(line)
             if line:
                 out[n] = ({**step, "text": f"{step['text'].rstrip('.')}, {line[len(take):]}"}, number, kind)
+    if joined:
+        own = [n for n, e in enumerate(out) if e[1] == 0 and not e[2] and id(e[0]) not in keep
+               and not e[0]["text"].startswith(take)]
+        if own:
+            blank = {**out[own[0]][0], "title": ""}
+            made = [({**blank, "text": text}, 0, "") for text in
+                    easy_words.join_prepare([out[n][0]["text"] for n in own])]
+            out = [e for n, e in enumerate(out) if n not in own[1:]]
+            out[own[0]:own[0] + 1] = made
     if out and texts and not any(e[0].get("title") for e in out):
         out[0][0]["title"] = had_title or texts["ready"]
     return out

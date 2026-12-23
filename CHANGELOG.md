@@ -9,7 +9,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   cookbook; the original is not changed. On the new page Easy to follow (one recipe, or older ones 10 at a time), for
   new recipes, or with `easy suggest`. Undo removes a copy that nobody edited. `EASY` is off unless you switch it on.
   A step that happens at the same time says what with. For new recipes the version is made last, and it is made again
-  if Companion itself changes the steps while it waits.
+  if Companion itself changes the steps while it waits. A step the AI can't get right keeps the recipe's own words, and
+  the card says so. The style ADHD Friendly uses as few words as possible. Only for recipes in English for now.
 - **Edits to a recipe or its easy copy** (experimental; `EASY_SYNC`, default `ask`): when ingredients, the order of the
   steps, times, temperatures or a warning change in one of the two, the same change for the other one waits on the Waiting page.
   An amount in two sizes, "2 pounds (905 g)", goes over as a whole; when only one of the two was changed, a person

@@ -487,11 +487,15 @@ A second copy of a recipe where every step is one thing to do, for reading while
 **It is experimental: read a version before you approve it, and before you cook from it.**
 
 - The AI cuts each old step into single actions. Companion checks amounts, times, temperatures, ingredients and warnings
-  step by step, asks again up to two times, and throws the version away when a step is still wrong. The checks can't catch
-  everything, for example a step that now says something slightly different.
-- "Preheat the oven", "Take out: ..." and the "Get ready" section are put together by Companion, in English and German.
-  In other languages there are no such lines. In English, lines such as "Chop the onion." come from the ingredient lines.
-- **It works best in English.** A version of a recipe in another language says so on its card: read it with extra care.
+  step by step, and asks again up to two times. A step that is still wrong keeps the recipe's own words, cut by plain
+  rules where that is safe, and the card says which steps those are. The checks can't catch everything, for example a
+  step that now says something slightly different.
+- "Preheat the oven", "Take out: ..." and the "Get ready" section are put together by Companion. Lines such as "Chop the
+  onion." come from the ingredient lines. The oven line never comes later than the recipe says, and there is none when
+  the recipe has its own way ("30 minutes before the rise is over, heat the pot in the oven").
+- A warning with two parts ("Do not put water on an oil fire; cover it with a lid.") stays whole, in the recipe's words.
+- **Only for recipes in English for now.** Other recipes get no easy version: the page says so when you ask for one, and
+  older or new recipes in another language are skipped.
 - If Mealie does not answer while the copy is made, Companion remembers that, finishes that copy when you approve
   again, and does not make a second one.
 - Nothing happens in Mealie until you approve. Then Mealie duplicates the recipe (the picture comes along, comments
@@ -501,14 +505,19 @@ A second copy of a recipe where every step is one thing to do, for reading while
 - Ask for a recipe on the page **Easy to follow**, or go through older ones 10 at a time. `EASY_FOR=new` also does every
   new recipe. Or use `easy suggest <slug>`, `easy show`, `easy apply`, `easy reject` and `easy list`.
 - Undo on the History page removes a copy, but only while nobody has edited it.
-- `EASY_STYLE=adhd` ("ADHD Friendly") asks for even shorter steps. It is a style, not something tested to help.
+- `EASY_STYLE=adhd` ("ADHD Friendly") uses as few words as possible: "Pour into pan and bake 25-30 minutes, until golden."
+  Small things that belong together are one step, and "the", explanations and small talk go. Amounts, times,
+  temperatures, warnings and the sign that something is done stay. Plain rules cut and shorten the steps; the AI may
+  make a line shorter still, and its line is only used when nothing that counts is lost. It is a style, not something
+  tested to help.
 - `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.
 - Where a step happens at the same time as another thing, it says what with: "At the same time (while the rice cooks):
   chop the onion."
 - For a new recipe the version is made last, after clearer steps, step names and the other measurements, so that the
   copy has them. If Companion itself changes the steps while a version waits, the AI makes it again, and the card says
   so until then. If you edit the recipe yourself, the version is outdated: press **Suggest again**.
-- A small AI model can still write steps a cook would find clumsy, or fail the checks, and then there is no version.
+- A small AI model can still write steps a cook would find clumsy. If nothing it wrote passes the checks and the rules can't
+  cut the steps either, there is no version.
 
 **When you edit one of the two in Mealie** (`EASY_SYNC`, Settings, Easy to follow; experimental)
 - **What counts:** an ingredient added, removed or with another amount or unit; a step added, removed or moved; another
