@@ -1019,7 +1019,10 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
             else:
                 text = texts["preheat"].format(temp)
             return [({**entry[0], "text": text}, oven_step, entry[2])]
+        first = next((e[0]["title"] for e in head if e[0].get("title")), "")
         head, rows = [e for x in head for e in move(x)], [e for x in rows for e in move(x)]
+        if first and head and not any(e[0].get("title") for e in head):  # the oven line had it, and went
+            head[0] = ({**head[0][0], "title": first}, *head[0][1:])
     if preheats:
         made = {n: [i for i in items if not (easy._is_preheat(i["text"])
                                              and checks.numbers(i["text"]) <= checks.numbers(temp))]

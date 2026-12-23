@@ -319,6 +319,25 @@ class SyncTest(EasyTest):
                 made[title] = (self.texts(self.original()), self.texts(self.copied()), self.titles()[1:])
         self.assertEqual(made["Get ready"], made["Prepare"])
 
+    def test_the_title_moves_on_when_the_oven_line_goes(self):
+        for title in ("Get ready", "Prepare"):
+            with self.subTest(title=title):
+                comp = self.titled(title)
+                self.original()["recipeIngredient"].append(self.fake.text_line("1 onion, chopped"))
+                self.saved(self.original())
+                self.look(comp)
+                self.yes(comp)
+                self.set_step(self.original(), 1, "add the flour then cook 12 minutes in a pan")
+                self.ai.replies.append(answer({2: ["Add the flour.", "Cook for 12 minutes in a pan."]}))
+                self.look(comp)
+                self.yes(comp)
+                texts = self.texts(self.copied())
+                self.assertFalse([t for t in texts if "Preheat the oven" in t], texts)
+                self.assertIn("Chop the onion.", texts)
+                self.assertEqual(self.titles()[0], title)
+                self.assertEqual(self.titles().count(title), 1)
+                self.quiet(comp)
+
     def test_an_older_copy_that_is_made_again_gets_the_new_title(self):
         comp = self.titled("Get ready")
         self.ai.replies.append(answer(GOOD_EASY))
