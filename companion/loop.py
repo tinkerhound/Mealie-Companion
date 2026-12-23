@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import TESTED_MEALIE_VERSIONS, __version__, release
@@ -1926,15 +1926,15 @@ def _parse_iso(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        found = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    return found if found.tzinfo else found.replace(tzinfo=timezone.utc)  # set-cutoff takes a plain date too
 
 
 def container_tz():
     """The time zone in TZ (Unraid sets it, e.g. America/Chicago); UTC if unset or unknown."""
     import os
-    from datetime import timezone
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     name = (os.environ.get("TZ") or "").strip()
     if not name:

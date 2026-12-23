@@ -466,6 +466,14 @@ class EasyTest(test_loop_ai.AiStageTest):
         self.assertIsNone(self.store.get(old["id"]))
         self.assertEqual(self.chats(), 0)
 
+    def test_a_cutoff_without_a_time_zone(self):
+        comp = self.easy_only()
+        r = self.new_recipe(comp)
+        comp.state.set_cutoff("2020-01-01", reason="set-cutoff command")
+        self.ai.replies.append(answer(GOOD_EASY))
+        comp.cycle()
+        self.assertIsNotNone(self.store.get(r["id"]))
+
     def test_retry_only_for_the_failing_step_and_then_give_up(self):
         comp = self.easy_only()
         r = self.fake.add_recipe("Butter Cake", ["1 cup butter"], steps=STEPS)
