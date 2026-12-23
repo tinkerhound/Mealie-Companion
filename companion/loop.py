@@ -50,6 +50,7 @@ from . import settings as settings_files
 from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
 from .health import (ADDRESS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TOKEN, UNREACHABLE, VERSION,
                      WARNING, WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
+from .gone import GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
 from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, follow_recipe,
@@ -172,6 +173,7 @@ class Companion:
         self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
         self.tag_queue = TagQueue(self.data_dir)
         self.previews = PreviewStore(self.data_dir)
+        self.gone = GoneRecipes(self.data_dir)
         self._tags_file_problem = ""
         self._next_tidy: datetime | None = None  # None: at the next cycle
         self._tidy_left_alone: set[tuple[str, str]] = set()  # (id, updatedAt): undone, locked or refused
@@ -298,6 +300,7 @@ class Companion:
             self.client = self._make_client(new)
             self.user = self.mealie_version = None
             self._next_self_test = None
+            self.gone.reset()
         if old.parser != new.parser:
             self._next_self_test = None
         parse_settings, measure = _parse_settings(new), MeasureSettings.of(new)
@@ -332,8 +335,19 @@ class Companion:
             self._ai_stage(now, report)
         self._measure_stage()
         self._tidy_stage(now)
+        self._drop_deleted(now)
         self._forget_undo_data(now)
         return True
+
+    def _drop_deleted(self, now: datetime) -> None:
+        """Suggestions for recipes that were deleted in Mealie go off the Waiting list."""
+        try:
+            self.gone.check(self.client, now)
+        except HttpError as exc:
+            self._mealie_failed(exc)
+            raise _Abort() from None
+        except (OSError, ValueError, KeyError, TypeError, Busy) as exc:  # a damaged file: never a reason to stop
+            log.warning("Could not look for suggestions of deleted recipes (%s: %s)", type(exc).__name__, exc)
 
     def _forget_undo_data(self, now: datetime) -> None:
         """UNDO_DAYS: once a day, throw away what is needed to undo older changes. Not while writing is

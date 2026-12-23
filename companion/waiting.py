@@ -155,6 +155,18 @@ class TagQueue:
                 item["wantedBy"] = dict(wanted_by)
                 write_json(self.path, data)
 
+    def forget_recipe(self, recipe_id: str) -> None:
+        """The recipe was deleted in Mealie: it wants no names any more. A name nobody wants goes."""
+        with self._lock():
+            data = self._load()
+            wanting = {k: n for k, n in data["newNames"].items() if recipe_id in (n.get("wantedBy") or {})}
+            for key, item in wanting.items():
+                del item["wantedBy"][recipe_id]
+                if not item["wantedBy"]:
+                    del data["newNames"][key]
+            if wanting:
+                write_json(self.path, data)
+
     def drop_name(self, name: str) -> dict | None:
         """Remove a new-name item (after approve or reject); returns it."""
         return self._drop("newNames", name_key(name))

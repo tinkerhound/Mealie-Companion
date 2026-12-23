@@ -1,0 +1,86 @@
+"""What waits for a recipe that was deleted in Mealie goes off the Waiting list by itself.
+
+Only a clear "there is no such recipe" from Mealie counts, and only when it says so twice, some time
+apart. No answer, an error or a refused sign-in never counts: then everything stays as it is. The list
+of recipes the service reads can't be used for this, because it only has the new ones.
+
+What goes is kept in the log next to the suggestions, as with a rejected one.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .cleanup_feature import SuggestionStore
+from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
+from .log import get_logger
+from .mealie import MealieClient
+from .tagging import TagSuggestionStore
+from .waiting import TagQueue
+
+log = get_logger("waiting")
+ASK_AGAIN = timedelta(hours=1)  # a recipe that is there is not asked for again before this
+SURE_AFTER = timedelta(minutes=10)  # between the two times that Mealie says it is gone
+PER_CYCLE = 10  # so that a long list does not mean a burst of requests
+OUTCOME = "recipe-deleted"
+
+
+class GoneRecipes:
+    """In memory: after a restart it starts counting again."""
+
+    def __init__(self, data_dir: Path):
+        self.steps, self.tags, self.queue = SuggestionStore(data_dir), TagSuggestionStore(data_dir), TagQueue(data_dir)
+        self._next: dict[str, datetime] = {}  # id -> when to ask Mealie (again)
+        self._missing: dict[str, datetime] = {}  # id -> when Mealie first said it is gone
+
+    def reset(self) -> None:
+        """Another Mealie or another user: what the old one said does not count."""
+        self._next.clear()
+        self._missing.clear()
+
+    def _names(self) -> dict[str, str]:
+        """id -> name of every recipe that something waits for."""
+        names = {rid: name for n in self.queue.new_names().values() for rid, name in (n.get("wantedBy") or {}).items()}
+        names.update({s["recipeId"]: s.get("name") or "" for s in self.steps.waiting() + self.tags.waiting()})
+        return names
+
+    def check(self, client: MealieClient, now: datetime) -> list[str]:
+        """Ask Mealie about some of them; returns the names of the deleted ones that went off the list.
+        Raises HttpError when Mealie does not answer or refuses the sign-in."""
+        names = self._names()
+        self._next = {rid: at for rid, at in self._next.items() if rid in names}
+        self._missing = {rid: at for rid, at in self._missing.items() if rid in names}
+        due = sorted((rid for rid in names if self._next.get(rid, now) <= now), key=lambda rid: self._next.get(rid, now))
+        dropped = []
+        for rid in due[:PER_CYCLE]:
+            try:
+                client.get_recipe(rid)
+            except HttpError as exc:
+                if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                    raise
+                if exc.kind != NOT_FOUND:  # something is wrong with this one: it says nothing about being deleted
+                    self._missing.pop(rid, None)
+                    self._next[rid] = now + ASK_AGAIN
+                    continue
+                first = self._missing.setdefault(rid, now)
+                if now - first < SURE_AFTER:
+                    self._next[rid] = first + SURE_AFTER
+                    continue
+                self._drop(rid, now)
+                dropped.append(names[rid] or rid)
+                self._missing.pop(rid)
+                self._next.pop(rid, None)
+            else:
+                self._missing.pop(rid, None)
+                self._next[rid] = now + ASK_AGAIN
+        return dropped
+
+    def _drop(self, recipe_id: str, now: datetime) -> None:
+        for store in (self.steps, self.tags):
+            saved = store.get(recipe_id)
+            if saved:
+                store.log(saved, OUTCOME, now)
+                store.remove(recipe_id)
+        self.queue.forget_recipe(recipe_id)
+        log.info("Recipe %s is not in Mealie any more: what waited for it is off the list", recipe_id)

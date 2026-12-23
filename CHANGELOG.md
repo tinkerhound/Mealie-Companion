@@ -58,6 +58,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - An undo names the new foods that stay in Mealie.
 - The image uses fixed versions of Python and its libraries.
 ### Fixed (safer first use)
+- What waits for a recipe that you deleted in Mealie goes off the Waiting list by itself, after Mealie said twice that
+  the recipe is gone. When Mealie does not answer, everything stays.
 - The Dry run page no longer says that nothing was changed in Mealie right after you did a recipe for real.
 - **New recipes are now picked up on a real Mealie.** It writes the same time in two ways, so Companion took every new
   recipe for one that was still being edited and waited forever. Commands for one recipe were not affected.
