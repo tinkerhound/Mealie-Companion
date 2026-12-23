@@ -121,7 +121,8 @@ _EVENT_TEXT = {
 
 OPTIONS: tuple[Option, ...] = (
     Option("MEALIE_URL", MEALIE, "url", "", "Mealie address",
-           "Where Companion reaches Mealie, without /api at the end. Example: http://192.168.1.10:9925"),
+           "Where Companion reaches Mealie, without /api at the end. Example: http://192.168.1.10:9925. Give Mealie a "
+           "static local IP, or use a name that always points to it."),
     Option("MEALIE_TOKEN", MEALIE, "text", "", "Mealie token",
            "API token of the Mealie user Companion works as.", secret=True),
     Option("MEALIE_LINK", MEALIE, "url", "", "Public address of Mealie",

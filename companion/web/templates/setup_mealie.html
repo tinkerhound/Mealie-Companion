@@ -6,7 +6,7 @@
 {{ parts.problem(error) }}
 <label for="url">Mealie address</label>
 <input id="url" name="url" value="{{ url }}" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="http://192.168.1.10:9925" required autofocus>
-<p class="soft sm">The address with the port, as you open Mealie at home.</p>
+<p class="soft sm">The address with the port, as you open Mealie at home. Mealie needs a fixed address: a static local IP, or a name that always points to it.</p>
 <button class="b p">Next</button>
 </form>
 {% endblock %}

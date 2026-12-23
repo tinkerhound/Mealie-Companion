@@ -10,7 +10,6 @@ The dry run and "writing stopped" do not stop backups: a backup changes no recip
 
 from __future__ import annotations
 
-import hashlib
 import threading
 import unicodedata
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ from datetime import datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any, Callable
 
+from . import server
 from .history import ADMIN, MEALIE_BACKUP, note_change
 from .httpclient import BAD_RESPONSE, FORBIDDEN, NETWORK, TIMEOUT, HttpError
 from .log import get_logger
@@ -106,32 +106,6 @@ def load(data_dir: Path) -> dict:
     return {"made": [], **data}
 
 
-def _server(client) -> str:
-    """Which Mealie the state is about, without keeping its address."""
-    return hashlib.sha256(client.http.base_url.encode("utf-8")).hexdigest()[:16]
-
-
-def of_server(state: dict, client) -> dict:
-    """What is remembered about this Mealie: nothing, if the state is about another one."""
-    return state if state.get("server") in (None, _server(client)) else {"made": []}
-
-
-def _adopt(data_dir: Path, client) -> None:
-    """Hold the run lock. Another Mealie: forget everything about the old one, so nothing on the new one is deleted
-    because of it, and count the schedule as just switched on. A file without a server is about this one."""
-    server, state = _server(client), load(data_dir)
-    if state.get("server") == server or not (Path(data_dir) / STATE_FILE).exists():
-        return
-
-    def change(s: dict) -> None:
-        if s.get("server") not in (None, server):
-            log.info("Another Mealie server: the backups made on the old one are forgotten")
-            s.clear()
-            s["made"] = []
-        s["server"] = server
-    _change(data_dir, change)
-
-
 def _change(data_dir: Path, change: Callable[[dict], None]) -> dict:
     path = Path(data_dir) / STATE_FILE
     with file_lock(path):
@@ -150,7 +124,9 @@ def fresh_backup_there(data_dir: Path, client, now: datetime, max_age: timedelta
     old, is in Mealie's list with the same name and size. For whatever changes recipes without asking. Any error:
     False."""
     try:
-        made = of_server(load(data_dir), client)["made"]
+        if server.confirm(data_dir, client):
+            return False
+        made = load(data_dir)["made"]
         recent = {(m["name"], m["size"]) for m in made
                   if (at := _time(m["at"])) and timedelta(0) <= now - at <= max_age}
         return bool(recent) and any((b["name"], b["size"]) in recent for b in client.list_backups())
@@ -373,11 +349,13 @@ def backup_now(data_dir: Path, client, *, keep: int, now: Callable[[], datetime]
     try:
         with _run_lock(data_dir):
             try:
-                if not client.current_user().get("admin"):
-                    return Outcome(FAILED, NOT_ADMIN)
+                user = client.current_user()
             except HttpError as exc:
                 return Outcome(FAILED, f"No backup was made: {_reason(exc)}.")
-            _adopt(data_dir, client)
+            if not server.check(data_dir, user, now()):
+                return Outcome(FAILED, f"No backup was made. {server.question(data_dir)}")
+            if not user.get("admin"):
+                return Outcome(FAILED, NOT_ADMIN)
             if load(data_dir).get("waiting"):
                 outcome = _resolve(data_dir, client, now, keep)
                 if outcome.result == PENDING:
@@ -410,20 +388,16 @@ class Scheduler:
     def tick(self, mode: str, hhmm: str, keep: int, client, user: dict | None) -> tuple[str, str]:
         """Start what is due. Returns the two warnings: (about rights, about failures); "" = none."""
         try:
-            if load(self.data_dir).get("server") != _server(client):
-                try:
-                    with _run_lock(self.data_dir):  # never while a backup is being made
-                        _adopt(self.data_dir, client)
-                except Busy:
-                    pass
-            state = of_server(load(self.data_dir), client)
+            if user and not server.check(self.data_dir, user, self.now()):
+                return "", ""  # another Mealie: the service says so, and nothing is made or deleted
+            state = load(self.data_dir)
             if mode == "off":
                 if state.get("onSince"):  # switched on again, it waits for the next set time
                     _change(self.data_dir, lambda s: s.pop("onSince", None))
                 return "", ""
             on = _time(state.get("onSince"))
             if on is None or on - self.now() > CLOCK_AHEAD:
-                state = _change(self.data_dir, lambda s: s.update(onSince=_iso(self.now()), server=_server(client)))
+                state = _change(self.data_dir, lambda s: s.update(onSince=_iso(self.now())))
             if not (user or {}).get("admin"):
                 return NOT_ADMIN, ""
             busy = self.thread is not None and self.thread.is_alive()
@@ -446,7 +420,8 @@ class Scheduler:
     def _work(self, mode: str, hhmm: str, keep: int, client) -> None:
         try:
             with _run_lock(self.data_dir):
-                _adopt(self.data_dir, client)
+                if server.question(self.data_dir):
+                    return
                 state = load(self.data_dir)  # someone may just have made one
                 if state.get("waiting"):
                     _resolve(self.data_dir, client, self.now, keep)

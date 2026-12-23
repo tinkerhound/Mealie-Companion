@@ -78,6 +78,7 @@ _IDIOMS = {"disaster", "happiness", "love", "success", "trouble"}  # "Recipe for
 _SUPERLATIVES = {"best", "ultimate"}
 _BOAST = {"ever", "i've", "town", "universe", "world", "you'll"}  # "The Best Pie in Town"
 _GLUE = "_#@/\\=*~®™©"
+_LONGEST = 500  # characters; a longer name is not a title, and going through it takes long
 
 
 def _plain(word: str) -> str:
@@ -178,6 +179,8 @@ def _cut(text: str, start: int, end: int) -> str:
 
 def clean_title(name: str, phrases: list[str], where: str = "ends") -> str:
     """``name`` without the listed words and phrases; ``name`` itself if nothing sensible would come of it."""
+    if len(name or "") > _LONGEST:
+        return name
     wanted = [[w for _, _, w in _words(unicodedata.normalize("NFC", p))] for p in phrases]
     wanted = sorted((p for p in wanted if p), key=lambda p: (len(p), len(" ".join(p))), reverse=True)
     old = unicodedata.normalize("NFC", name or "")

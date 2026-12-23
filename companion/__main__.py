@@ -56,6 +56,8 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--at", help="a Mealie createdAt time, e.g. 2026-12-01T00:00:00 (UTC)")
     group.add_argument("--all", action="store_true", help="every recipe counts as new")
     sub.add_parser("resume", help="allow writing again after it was stopped")
+    sp = sub.add_parser("server", help="which Mealie Companion works for; say whether a changed one is the same or new")
+    sp.add_argument("answer", nargs="?", choices=("same", "new"))
     sp = sub.add_parser("suggest", help="ask the AI for clearer steps for one recipe (changes nothing yet)")
     sp.add_argument("slug")
     sp = sub.add_parser("show", help="show a waiting step suggestion (no slug: list all waiting)")
@@ -308,6 +310,18 @@ def test_notify(config) -> int:
     return 0
 
 
+def _changes_something(command: str, args) -> bool:
+    """Commands that write to Mealie, or keep something about its recipes. Not while it may be another Mealie."""
+    action = getattr(args, "action", None)
+    if command in ("process", "measure", "undo", "apply", "suggest", "set-cutoff"):
+        return True
+    if command == "mealie-backup":
+        return action == "now"
+    if command in ("names", "titles"):
+        return action not in ("show", "reject")
+    return command == "tags" and action not in ("show", "reject")
+
+
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     env = os.environ if env is None else env
     args = build_parser().parse_args(argv)
@@ -342,7 +356,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     if command == "test-notify":
         return test_notify(config)
 
-    from . import actor, commands as c
+    from . import actor, commands as c, server
     from .httpclient import HttpError
     from .writer import LeftAlone
 
@@ -350,6 +364,13 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
 
     out = sys.stdout
     try:
+        if command == "server":
+            return c.server_cmd(config, args.answer, out)
+        if _changes_something(command, args):
+            why = server.confirm(config.data_dir, c.client_for(config))
+            if why:
+                print(f"Refused: {why}", file=out)
+                return c.REFUSED
         if command == "dry-run":
             return c.dry_run(config, args.slug, out)
         if command == "process":

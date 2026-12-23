@@ -53,7 +53,7 @@ from . import TESTED_MEALIE_VERSIONS, __version__, release
 from .catalog import Catalog, normalize
 from . import settings as settings_files
 from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
-from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TAG_QUEUE,
+from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SERVER, SETTINGS, SOFT, STATE, TAG_QUEUE,
                      TOKEN, UNREACHABLE, VERSION,
                      WARNING, WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
 from .gone import GoneRecipes
@@ -73,7 +73,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_r
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone, name_taken
-from . import ai_pause, mealie_backup, measure_feature, step_names, tag_cleanup, tagging, titles
+from . import ai_pause, mealie_backup, server, measure_feature, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -153,6 +153,7 @@ class Companion:
         self.stop = stop or threading.Event()
         self.data_dir = Path(config.data_dir)
         self.store = SnapshotStore(self.data_dir)
+        self._fresh = server.fresh_mark(self.data_dir)
         self.state = State.load(self.data_dir)
         self.alerts = Alerts(notifier, self.state.alerted, log, notify_policy(config))
         self.settings = _parse_settings(config)
@@ -228,6 +229,45 @@ class Companion:
                 return
 
     def cycle(self) -> dict:
+        try:
+            with server.cycle_lock(self.data_dir):  # nothing is moved aside while a check runs
+                self._start_again_if_fresh()
+                return self._one_cycle()
+        except Busy as exc:
+            log.info("The check waits: %s", exc)
+            return self.last_cycle
+
+    def _start_again_if_fresh(self) -> None:
+        """Someone said it is another Mealie: forget everything in memory about the old one."""
+        mark = server.fresh_mark(self.data_dir)
+        if mark == self._fresh:
+            return
+        self._fresh = mark
+        self.state = State.load(self.data_dir)
+        self.alerts.alerted = dict(self.state.alerted)
+        self.gone.reset()
+        for memory in (self._observed, self._failures, self._foods_left, self._dry_seen, self._tidy_left_alone,
+                       self._unused_told):
+            memory.clear()
+        self._notes.clear()
+        self.user = self.mealie_version = self.last_good = None
+        self._next_self_test = self._next_tidy = self._next_forget = None
+        self._clear(STATE)
+        if not self.state.usable:
+            self._raise(STATE, HARD, self.state.problem or "state file problem")
+        self._clear(WRITES_STOPPED)
+
+    def _known_server(self) -> bool:
+        """False while the Mealie that answers may be another one: then nothing is written, and nothing that
+        is remembered is touched."""
+        if server.check(self.data_dir, self.user or {}, self.now()):
+            self._clear(SERVER)
+            return True
+        self.gone.reset()  # what another Mealie says about a recipe does not count
+        self._raise(SERVER, HARD, server.question(self.data_dir) or server.ASKS)
+        return False
+
+    def _one_cycle(self) -> dict:
         self._check_settings()
         now = self.now()
         report = {"at": iso(now), "good": False, "new": 0, "ready": 0, "processed": 0, "errors": 0}
@@ -327,6 +367,8 @@ class Companion:
 
     def _cycle(self, now: datetime, report: dict) -> bool:
         self._check_mealie()
+        if not self._known_server():
+            return True
         if not self.state.usable:
             # set-cutoff (another process) may have repaired the file since.
             reloaded = State.load(self.data_dir)

@@ -442,6 +442,7 @@ class Service(unittest.TestCase):
     def test_another_mealie_server(self):
         comp = self.first(mealie_backup_keep=1)
         self.assertNotIn(self.fake.url, (self.data / mb.STATE_FILE).read_text())
+        kept = self.state()
         other = FakeMealie().start()
         self.addCleanup(other.stop)
         other.user["admin"] = True
@@ -452,22 +453,33 @@ class Service(unittest.TestCase):
         out = io.StringIO()
         mealie_backup_cmd(config, "list", out, client)
         self.assertNotIn("made by Companion", out.getvalue())
+        self.assertEqual(mb.backup_now(self.data, client, keep=1, now=self.clock).result, mb.FAILED)
+        self.assertFalse(mb.fresh_backup_there(self.data, client, self.clock()))
         moved = Companion(config, client, now=self.clock, tz=timezone.utc, backup_run=lambda work: work())
-        self.later(moved, minutes=2)
-        self.assertEqual((self.state()["made"], self.state().get("lastSuccess"), self.state().get("lastSeen")),
-                         ([], None, None))
-        self.assertEqual(other.count("POST", PATH), 0)  # as if just switched on
-        self.later(moved, days=1)
-        self.later(moved, days=1)
+        for _ in range(3):
+            self.later(moved, days=1)
+        self.assertEqual((other.count("POST", PATH), other.count("DELETE", PATH)), (0, 0))
+        self.assertEqual(self.state(), kept)  # nothing is forgotten before someone answers
         self.assertIn(ours, [b["name"] for b in other.backups])
-        self.assertEqual((other.count("POST", PATH), other.count("DELETE", PATH)), (2, 1))
 
-    def test_a_file_without_a_server_is_this_servers(self):
+    def test_the_same_mealie_at_a_new_address_keeps_the_list(self):
+        comp = self.first()
+        made = self.state()["made"]
+        url = self.fake.url.replace("127.0.0.1", "localhost")
+        config = dataclasses.replace(self.config, mealie_url=url)
+        moved = Companion(config, MealieClient(url, TOKEN, timeout=2, retries=0), now=self.clock, tz=timezone.utc,
+                          backup_run=lambda work: work())
+        self.later(moved, minutes=2)
+        self.assertEqual(self.state()["made"], made)
+        self.later(moved, days=1)
+        self.assertEqual(len(self.state()["made"]), len(made) + 1)
+
+    def test_a_file_from_before_is_this_servers(self):
         old = self.fake.add_backup("old.zip")
-        write_json(self.data / mb.STATE_FILE, {"made": [{"name": "old.zip", "at": "2026-12-01T00:00:00Z",
-                                                         "size": old["size"]}]})
+        write_json(self.data / mb.STATE_FILE, {"server": "0123456789abcdef", "made": [
+            {"name": "old.zip", "at": "2026-12-01T00:00:00Z", "size": old["size"]}]})
         self.companion().cycle()
-        self.assertEqual(([m["name"] for m in self.state()["made"]], bool(self.state()["server"])), (["old.zip"], True))
+        self.assertEqual([m["name"] for m in self.state()["made"]], ["old.zip"])
 
     def test_fresh_and_still_there(self):
         def there():

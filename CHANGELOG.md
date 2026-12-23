@@ -4,6 +4,11 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ## Unreleased (dev branch)
 ### Added
+- **Mealie at a new address:** Companion knows its Mealie by an id, not by the address. The same Mealie at a new
+  address keeps everything. If it looks like another one, Companion asks first ("the same" or "another"), and writes
+  nothing until you answer: on the Connect page, on Home, or with `companion server`. "Another" moves what belongs to
+  the old one to `old-servers/` in the data folder; nothing is deleted. Give Mealie a static local IP, or a name that
+  always points to it.
 - **Title clean-up:** words you list in `TITLE_REMOVE_WORDS` (such as "Recipe" or "Easy") come off the names of new
   recipes, by plain rules and without AI. A new name waits for your OK on the Waiting page (`TITLE_APPLY=auto` changes it
   by itself; undo works), and `titles check` / `titles apply <slug>` also work for older recipes. Mealie makes a new web

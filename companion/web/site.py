@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
-from .. import access_keys, actor, backup, mealie_backup, people, release, settings as files
+from .. import access_keys, actor, backup, mealie_backup, people, release, server, settings as files
 from ..loop import container_tz
 from ..ai import AiBadReply, AiClient, AiUnavailable
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
@@ -91,6 +91,7 @@ class Site:
         self.connected = threading.Event()  # set when setup has saved the connection
         self._start = dict(start or {})  # values from Docker, kept until setup saves them
         self._setups: dict[str, dict[str, Any]] = {}  # browser -> {"until", "url", "version"}
+        self._moves: dict[str, dict[str, Any]] = {}  # session -> a connection that waits for "same or another?"
         self._lock = threading.Lock()
         self._save_lock = threading.Lock()
         self._config: Config | None = None
@@ -221,6 +222,8 @@ class Site:
         settings, _ = self.tags()
 
         def work(job: Job, ai: AiClient, client: MealieClient) -> dict:
+            if why := server.confirm(self.data_dir, client):
+                raise JobFailed(why)
             tags, categories, recipes = client.list_tags(), client.list_categories(), list(client.iter_recipes())
             own = config.own_tags
             by_category = tag_sorting.sort_categories(ai, categories, recipes, settings)
@@ -467,8 +470,7 @@ class Site:
                                 "count": 0, "made": [], "last": "", "size": "", "name": "", "next": "",
                                 "running": self.backup_jobs.busy() or mealie_backup.running(self.data_dir)}
         try:
-            state = mealie_backup.of_server(mealie_backup.load(self.data_dir),
-                                            self._client(config.mealie_url, config.token))
+            state = {"made": []} if server.question(self.data_dir) else mealie_backup.load(self.data_dir)
         except mealie_backup.Damaged:
             return {**card, "problem": mealie_backup.DAMAGED}
         now = self.now()
@@ -875,18 +877,64 @@ class Site:
             raise Refused("Signed in, but Mealie did not give Companion a token. " + self._mealie_trouble(exc),
                           502) from None
 
-    def connect_again(self, config: Config, form: Mapping[str, str], address: str) -> None:
-        """A new token, for the same Mealie or at another address; all other settings stay."""
-        old, url = self.connection(config), config.mealie_url
+    def connect_again(self, config: Config, form: Mapping[str, str], address: str, sid: str = "") -> str:
+        """A new token, for the same Mealie or at another address; all other settings stay. Returns what
+        happened: "" (the same address), "same" (the same Mealie at a new one), or "ask": it looks like another
+        Mealie, nothing is saved yet, see answer_move."""
+        url = config.mealie_url
         if form.get("url", "").strip() not in ("", url):
             typed: dict[str, Any] = {}
             self.setup_address(typed, form["url"])
             url = typed["url"].rstrip("/")
         token, user, more = self._new_token(url, form, address)
-        with self._save_lock:
-            self._saved(lambda: save_changes(self.data_dir, {"MEALIE_URL": url, "MEALIE_TOKEN": token}))
-            self._remember(url, user, **more)
-        log.info("Connected to Mealie again as %s", user["username"])
+        present = server.identity(user)
+        if not present:
+            raise Refused("Companion could not read which Mealie this is. Nothing was changed.", 502)
+        move = {"url": url, "token": token, "user": user, "more": more, "server": present,
+                "until": self.clock() + SETUP_MINUTES * 60}
+        with self._lock:
+            replaced = self._moves.pop(sid, None)
+        self._drop_token(replaced)
+        known = self._known_server()
+        if known is not None and known != present:
+            with self._lock:
+                self._moves[sid] = move
+            return "ask"
+        self._connect(config, move)
+        return "same" if url != config.mealie_url else ""
+
+    def _known_server(self) -> str | None:
+        """None: nothing to compare with. "": the file is damaged, so it has to be asked."""
+        try:
+            known = server.read(self.data_dir)
+        except server.Damaged:
+            return ""
+        if known:
+            return known["id"]
+        try:  # an installation from before the file: what the page remembers about its connection
+            return server.identity(read_json(self.data_dir / WEB_FILE)) or None
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def _connect(self, config: Config, move: Mapping[str, Any], *, choice: str = "", keep_user: str = "") -> None:
+        """Save the new connection. ``choice``: what was said about it, if it looked like another Mealie."""
+        url, token, user, more = move["url"], move["token"], move["user"], move["more"]
+        old = self.connection(config)
+
+        def save() -> None:
+            with self._save_lock:
+                self._saved(lambda: save_changes(self.data_dir, {"MEALIE_URL": url, "MEALIE_TOKEN": token}))
+                self._remember(url, user, **more)
+
+        if choice == server.NEW:
+            with self._switching():
+                save()  # first: if it fails, nothing was moved
+                server.start_fresh(self.data_dir, move["server"], self.now(), keep_user=keep_user)
+        else:
+            save()
+            server.accept(self.data_dir, move["server"], self.now())
+        log.info("Connected to Mealie again as %s%s", user["username"], self._by())
+        self.check_now.set()
         if url != config.mealie_url:
             return  # the old address may be gone: its token stays there
         if old.get("tokenId") and old.get("userId") == user["id"] and old["tokenId"] != more.get("tokenId"):
@@ -894,6 +942,84 @@ class Site:
                 self._client(config.mealie_url, token).delete_api_token(old["tokenId"])
             except HttpError as exc:
                 log.info("The old token stays in Mealie (%s)", exc.kind)
+
+    @contextmanager
+    def _switching(self) -> Iterator[None]:
+        """Around moving the old Mealie's files aside: nothing else is busy with them."""
+        if self.jobs.busy() or self.backup_jobs.busy():
+            raise Refused(server.BUSY, 503)
+        try:
+            with server.still(self.data_dir):
+                yield
+        except Busy:
+            raise Refused(server.BUSY, 503) from None
+        except OSError as exc:
+            log.error("Cannot put the old Mealie's files aside: %s", exc)
+            raise Refused("Companion can't write to its data folder. The log says why.", 500) from None
+
+    def waiting_move(self, sid: str) -> dict[str, Any] | None:
+        with self._lock:
+            move = self._moves.get(sid)
+        return move if move and move["until"] > self.clock() else None
+
+    def _drop_token(self, move: Mapping[str, Any] | None) -> None:
+        """A token made for a connection that is not used after all. A pasted one stays."""
+        if move and move["more"].get("tokenId"):
+            try:
+                self._client(move["url"], move["token"]).delete_api_token(move["more"]["tokenId"])
+            except HttpError as exc:
+                log.info("The unused token stays in Mealie (%s)", exc.kind)
+
+    def cancel_move(self, sid: str) -> None:
+        with self._lock:
+            move = self._moves.pop(sid, None)
+        self._drop_token(move)
+
+    def answer_move(self, config: Config, sid: str, choice: str, keep_user: str) -> None:
+        """"Same or another?" for an address typed on the Connect page."""
+        move = self.waiting_move(sid)
+        if move is None:
+            raise Refused("That took too long, so nothing was changed. Connect again.", 409)
+        if choice not in (server.SAME, server.NEW):
+            raise Refused("Choose one of the two.")
+        self._connect(config, move, choice=choice, keep_user=keep_user)
+        with self._lock:
+            self._moves.pop(sid, None)
+
+    def answer_server(self, config: Config, choice: str, seen: str, keep_user: str) -> None:
+        """The same question, for an address that was changed by hand: the settings are saved already."""
+        if choice not in (server.SAME, server.NEW):
+            raise Refused("Choose one of the two.")
+        if not server.question(self.data_dir):
+            raise Refused("There is nothing to answer any more. Nothing was changed.", 409)
+        try:
+            present = server.identity(self._client(config.mealie_url, config.token).current_user())
+        except HttpError as exc:
+            raise Refused(f"Companion could not read which Mealie this is, so nothing was changed. "
+                          f"{self._mealie_trouble(exc)}", 502) from None
+        if not present:
+            raise Refused("Companion could not read which Mealie this is. Nothing was changed.", 502)
+        if present != seen:
+            raise Refused("Nothing was changed: Mealie is another one now than when this page was made. Look again.", 409)
+        if choice == server.NEW:
+            with self._switching():
+                server.start_fresh(self.data_dir, present, self.now(), keep_user=keep_user)
+        else:
+            server.accept(self.data_dir, present, self.now())
+        log.info("Said on the web page%s: %s", self._by(),
+                 "it is the same Mealie" if choice == server.SAME else "it is another Mealie")
+        self.check_now.set()
+
+    def server_question(self, config: Config) -> dict[str, str] | None:
+        """For Home and the Connect page; None when nothing is open. "to" is "" while Mealie can't be asked."""
+        text = server.question(self.data_dir)
+        if not text:
+            return None
+        try:
+            present = server.identity(self._client(config.mealie_url, config.token).current_user())
+        except HttpError:
+            present = ""
+        return {"address": config.mealie_url, "to": present, "damaged": "damaged" if text == server.DAMAGED else ""}
 
     @staticmethod
     def _saved(save, *, explain: bool = True) -> Config:

@@ -44,9 +44,11 @@ PEOPLE_CHANGED = "people-changed"
 RESTORED = "restored"
 ACCESS_KEYS = "access-keys"
 MEALIE_BACKUP = "mealie-backup"
+MEALIE_SERVER = "mealie-server"
 OWN_KINDS = {SETTINGS_CHANGED: "Settings changed", TAG_LIST_CHANGED: "Tag list changed", PEOPLE_CHANGED: "People changed",
              RESTORED: "Backup restored", ACCESS_KEYS: "Access keys",
-             MEALIE_BACKUP: "Mealie backup"}
+             MEALIE_BACKUP: "Mealie backup",
+             MEALIE_SERVER: "Mealie server"}
 ADMIN = "admin"
 KINDS = (TAG_CREATED, TAG_DELETED, NAME_APPROVED, NAME_REJECTED, DELETE_APPROVED, DELETE_REJECTED,
          TAGS_SORTED, *OWN_KINDS)

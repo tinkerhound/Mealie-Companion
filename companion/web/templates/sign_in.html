@@ -9,6 +9,7 @@
 {% else %}
 <p class="soft small-mid">Sign in with your Mealie account</p>
 {% endif %}
+{% if moved %}<p class="good" role="status">{{ moved }} Sign in again.</p>{% endif %}
 {{ parts.problem(error) }}
 <label for="name">Username or email</label>
 <input id="name" name="name" value="{{ name }}" autocomplete="username" autocapitalize="none" spellcheck="false" required>

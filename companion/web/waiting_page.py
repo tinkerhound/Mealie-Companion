@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from .. import step_names, titles
+from .. import server, step_names, titles
 from ..ai import AiClient
 from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
                                apply_suggestion as apply_steps, reject_suggestion as reject_steps, suggest)
@@ -204,6 +204,8 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
     """Do it, and say what happened: {"text", "lines", "bad"}. ``chosen``: the tags to add, or for a
     new name the ids of the recipes that get it; None = all. Raises CantDo or HttpError."""
     kind, data_dir, dry = item_id.partition(":")[0], config.data_dir, config.dry_run
+    if why := server.confirm(data_dir, client):
+        raise CantDo(why, stop=True)
     with _changing(config):
         saved = _look_up(data_dir, item_id, seen)
         name = saved.get("name") or saved.get("slug")
@@ -318,6 +320,8 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
     data_dir = config.data_dir
     stores = {STEPS: SuggestionStore, NAMES: NameSuggestionStore}
     store: Any = stores.get(kind, TagSuggestionStore)(data_dir)
+    if why := server.confirm(data_dir, client):
+        raise CantDo(why, stop=True)
     try:
         recipe = client.get_recipe(key)
     except HttpError as exc:
