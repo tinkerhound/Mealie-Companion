@@ -278,6 +278,31 @@ class AdhdTest(WithAi):
                 ("Fry the onions slowly in the wide pan for about 10 minutes.", "Fry onions slowly 10 minutes.", "about")):
             self.assertIn(kept, " ".join(self.lines([step], [bad])), step)
 
+    def test_how_soon_is_not_lost(self):
+        for soon in ("right away", "at once", "straight away", "straightaway", "as soon as possible", "immediately", "promptly",
+                     "without delay", "while still hot", "quickly", "just before serving"):
+            step = f"Serve some of the pasta with all of the cheese on the big plates {soon}."
+            with self.subTest(soon):
+                self.assertIn(soon, " ".join(self.lines([step], ["Serve pasta with cheese on plates."])), soon)
+        for step, bad, kept in (
+                ("Take it off the heat as soon as the custard starts to get thick.", "Take off heat, custard thick.", "as soon as"),
+                ("Tip the flour into the big pan of hot milk all at once.", "Tip flour into big pan hot milk at once.", "all at once"),
+                ("Tip the flour into the big pan of hot milk at once.", "Tip flour into big pan hot milk all at once.", "milk at once")):
+            self.assertIn(kept, " ".join(self.lines([step], [bad])), step)
+
+    def test_how_soon_in_other_words_is_fine(self):
+        for step, said in (
+                ("Serve some of the pasta with all of the cheese on the big plates right away.", "Serve pasta with cheese on plates immediately."),
+                ("Serve some of the pasta with all of the cheese on the big plates immediately.", "Serve pasta with cheese on plates right away."),
+                ("Quickly tip all of the flour into the big pan of the hot milk.", "Tip flour into big pan hot milk fast."),
+                ("Tip the flour into the big pan of the hot milk, all at once.", "Tip flour into hot milk pan all at once.")):
+            self.assertEqual(self.lines([step], [said]), [said])
+
+    def test_small_talk_that_says_how_soon_stays(self):
+        for talk in ("This is best right away!", "It's nicest eaten straight away!"):
+            self.assertIn(talk, " ".join(easy.own_words(f"Toss the pasta with the sauce. {talk}", [], "en", True)[0]))
+        self.assertEqual(easy.own_words("Toss the pasta with the sauce. This is so good!", [], "en", True)[0], ["Toss the pasta with the sauce."])
+
     def test_the_sign_that_it_is_done_stays_as_the_recipe_says_it(self):
         step = "Bake it in the middle of the hot oven for 25 to 30 minutes, until a toothpick comes out clean."
         [found] = self.lines([step], ["Bake 25-30 minutes, until toothpick clean."])

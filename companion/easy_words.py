@@ -184,13 +184,24 @@ dissolve drain dredge flip fluff fold freeze fry grate grease grill knead line m
 press refrigerate reheat remove repeat reserve return rinse roast rotate rub scrape sear season shake sift simmer skim slice
 soak sprinkle squeeze steam stir strain swap swirl thaw toast toss trim turn warm wash whip whisk wipe wrap
 uncovered lid foil fridge freezer rack paper gently slowly gradually constantly continuously occasionally frequently often
-loosely tightly evenly finely thinly roughly lightly vigorously carefully immediately single layer separate room cold
+loosely tightly evenly finely thinly roughly lightly vigorously carefully single layer separate room cold
 golden tender soft thick thickened smooth doubled bubbly bubbling translucent wilted dry overlapping remaining batches
 once twice side sides serve more firmly low medium high same""".split()
 _WHY = re.compile(r",?\s*\b(?:so\s+(?:that\s+)?(?:the|they|it|you|your|all|each|every)|because|which|to\s+(?:help|make\s+sure|"
                   r"ensure|allow|prevent))\b[^.;,]*", re.I)
 
 _DANGER = re.compile(r"\b(?:hot|steam|burns?|scalds?|splash(?:es)?|spits?|splatters?|fire|raw|poisonous|toxic|sharp)\b", re.I)
+
+
+# How soon: (what the step says, what a shorter version may say for it). "All at once" is not "at once".
+_NOW = (r"\b(?:right\s+away|straight\s*away|immediately|(?<!all\s)at\s+once|as\s+soon\s+as\s+(?:possible|you\s+can)|promptly|"
+        r"without\s+delay|instantly)\b")
+_SOON = [(re.compile(says, re.I), re.compile(may, re.I)) for says, may in (
+    (_NOW, _NOW),
+    (r"\ball\s+at\s+once\b", r"\b(?:all\s+at\s+once|in\s+one\s+go|all\s+together)\b"),
+    (r"\bas\s+soon\s+as\b(?!\s+(?:possible|you\s+can)\b)", r"\b(?:as\s+soon\s+as|once|when|the\s+moment)\b"),
+    (r"\b(?:quickly|rapidly)\b", r"\b(?:quick(?:ly)?|rapidly|fast)\b"),
+    (r"\b(?:just|right|shortly)\s+before\b", r"\bbefore\b"))]
 
 
 _CHAT = re.compile(r"^(?:okay|ok|alright|all right|first things first|this is|that[’']s|it[’']s|you[’']ll love|you will love|trust me|"
@@ -201,20 +212,21 @@ def is_chat(sentence: str) -> bool:
     """Small talk: "Okay, first things first: get your rice going!". Nothing to do, to measure or to look out for."""
     words = re.findall(r"[a-z]+", sentence.lower())
     return bool(_CHAT.search(sentence.strip()) and not re.search(r"\d", sentence) and not _NEVER.search(sentence)
-                and not is_warning(sentence) and not _START.match(sentence) and not _UNTIL.search(sentence)
+                and not is_warning(sentence) and not re.search(_NOW, sentence, re.I) and not _START.match(sentence) and not _UNTIL.search(sentence)
                 and not re.search(r"\b(?:no|not|without|contains?|allerg\w*|careful\w*|hot|if|or|may|might|optional)\b|n[’']t\b", sentence, re.I)
                 and not any(w == m for w in words for m in _MATTERS)) or bool(re.fullmatch(r"enjoy[.!]?", sentence.strip(), re.I))
 
 
 def left_out(step_text: str, actions: list[str], same) -> list[str]:
-    """The words of ``_MATTERS`` that a shorter version lost. ``same(a, b)`` tells whether two are forms of one word.
+    """What of ``_SOON`` and ``_MATTERS`` a shorter version lost. ``same(a, b)`` tells whether two are forms of one word.
     An explanation may go, but not one that warns ("because the steam is very hot")."""
-    had = re.findall(r"[a-z]+", _WHY.sub(" ", step_text.lower()))
-    said = re.findall(r"[a-z]+", " ".join(actions).lower())
-    return [w for w in dict.fromkeys(had) if any(w == m or (len(m) > 3 and w.startswith(m[:-1]) and same(w, m))
-                                                 for m in _MATTERS)
-            and not any(w == x or same(w, x) for x in said)] + [
-        w for w in dict.fromkeys(_DANGER.findall(step_text.lower())) if not any(w == x or same(w, x) for x in said)]
+    told, new = _WHY.sub(" ", step_text.lower()), " ".join(actions).lower()
+    had, said = re.findall(r"[a-z]+", told), re.findall(r"[a-z]+", new)
+    gone = [m.group(0) for says, may in _SOON if (m := says.search(told)) and not may.search(new)]
+    gone += [w for w in had if any(w == m or (len(m) > 3 and w.startswith(m[:-1]) and same(w, m)) for m in _MATTERS)
+             and not any(w == x or same(w, x) for x in said)]
+    gone += [w for w in _DANGER.findall(step_text.lower()) if not any(w == x or same(w, x) for x in said)]
+    return list(dict.fromkeys(gone))
 
 
 # --- a piece that lost its place ------------------------------------------------------------------------
