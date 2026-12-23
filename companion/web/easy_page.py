@@ -11,7 +11,7 @@ from .. import easy
 from ..ai import AiBadReply, AiClient
 from ..cleanup_feature import CleanupRefused, SuggestionRejected
 from ..config import Config
-from ..httpclient import NOT_FOUND, HttpError
+from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from ..mealie import MealieClient
 from ..tagsettings import name_key
 from ..writer import is_left_alone
@@ -85,7 +85,11 @@ def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
         except HttpError as exc:
             if exc.kind == NOT_FOUND:
                 continue
-            raise
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                raise
+            lines.append(f"{summary.get('name') or summary['slug']}: Mealie could not give this recipe.")
+            job.done += 1
+            continue
         if store.is_copy(recipe) or not any((s.get("text") or "").strip() for s in recipe["recipeInstructions"]):
             continue
         try:

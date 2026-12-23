@@ -2,7 +2,7 @@
 {% import "_parts.html" as parts with context %}
 {% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
-<p class="soft">A second copy of a recipe with one thing to do in every step. You approve each one on the Waiting page, and the original stays as it is. This is experimental: read a version before you cook from it.</p>
+<p class="soft">A second copy of a recipe with one thing to do in every step. You approve each one on the Waiting page, and the original stays as it is. This is experimental: read a version before you cook from it. It works best in English: read a version of a recipe in another language with extra care.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if job and job.running %}
 {% if job.about.what == 'older' %}

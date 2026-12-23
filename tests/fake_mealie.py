@@ -176,7 +176,7 @@ class FakeMealie:
                 "referenceId": new_id()}
 
     def fail_next(self, method: str, path_prefix: str, action: object, times: int = 1) -> None:
-        """Queue a fault: int status, ("delay", s), ("body", bytes), ("redirect", url), "drop"."""
+        """Queue a fault: int status, ("delay", s), ("body", bytes), ("redirect", url), "drop", "lost"."""
         for _ in range(times):
             self.faults.append((method.upper(), path_prefix, action))
 
@@ -211,6 +211,13 @@ class FakeMealie:
                         if m == self.command and parts.path.startswith(prefix):
                             fault = fake.faults.pop(i)[2]
                             break
+                if fault == "lost":  # done, but the answer never arrives
+                    with fake._lock:
+                        fake.route(self.command, parts.path, parse_qs(parts.query),
+                                   self.headers.get("Authorization"), body)
+                    self.close_connection = True
+                    self.connection.shutdown(2)
+                    return
                 if fault is not None:
                     if fault == "drop":
                         self.close_connection = True

@@ -53,6 +53,7 @@
 <p class="soft sm">The AI says it added: {{ w.additions | join('; ') or 'nothing' }}.</p>
 {% if w.words %}<details><summary>Show {{ w.words | length }} word{{ 's' if w.words | length != 1 }} that {{ 'were' if w.words | length != 1 else 'was' }} not in the recipe</summary><p class="sm">{{ w.words | join(', ') }}</p></details>{% endif %}
 {% elif w.kind == 'easy' %}
+{% if w.note %}<p><span class="pill">Language</span> {{ w.note }}</p>{% endif %}
 <div class="ba">{{ parts.steps('Now', w.old) }}{{ parts.steps('Easy to follow', w.new) }}</div>
 {% for text in w.warnings %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
 {% if w.words %}<details><summary>Show {{ w.words | length }} word{{ 's' if w.words | length != 1 }} that {{ 'were' if w.words | length != 1 else 'was' }} not in the recipe</summary><p class="sm">{{ w.words | join(', ') }}</p></details>{% endif %}

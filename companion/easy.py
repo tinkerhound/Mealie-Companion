@@ -17,11 +17,12 @@ from __future__ import annotations
 import copy
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
+from . import easy_prep
 from .ai import AiBadReply, AiClient
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .httpclient import NOT_FOUND, HttpError
@@ -29,7 +30,7 @@ from .log import get_logger
 from .mealie import MealieClient
 from .step_names import _same_word, _words
 from .store import _SAFE_ID, FAILED, PENDING, SnapshotStore, file_lock, read_checked, utc_now, write_json
-from .writer import (MARKERS, VerifyError, apply_change, find_or_create_tag, refuse_left_alone, with_tag)
+from .writer import (MARKERS, VerifyError, apply_change, find_or_create_tag, refuse_left_alone, slugify, with_tag)
 
 log = get_logger("easy")
 FEATURE = "easy"
@@ -54,7 +55,8 @@ You get the recipe name, its ingredient lines and some of its numbered steps.
 For every step you get, give "actions": the same step, cut into single actions in the order you do them.
 - Each action is one short sentence that starts with a verb and has only ONE thing to do.
 - Cut at every "and", "then" and comma that starts something new to do.
-- Keep the sign or time that says when it is done in the same action: "Cook for 8 minutes, until soft."
+- Keep the sign or time that says when it is done in the same action: "Cook for 8 minutes, until soft." Never cut
+  "for 30 minutes" and "until tender" of the same cooking into two actions.
 - When a step says that something happens at the same time ("meanwhile", "while the chicken cooks"), that action MUST
   start with "{same}". Never use it for anything else. Do not write "meanwhile".
 - Name the thing: write "the beef", not "it".
@@ -122,7 +124,28 @@ _SAME_TIME = re.compile(r"\b(?:meanwhile|in the meantime|at the same time|while\
 _SAME_PREFIX = re.compile(r"^(?:at the same time|gleichzeitig)\s*[:,]\s*", re.I)
 _WARNING = re.compile(r"^(?:careful|be careful|caution|warning|do not|don[’']t|vorsicht|achtung)\b", re.I)
 _KEPT_WORDS = (("until", r"\buntil\b"), ("if using", r"\bif using\b"), ("bis", r"\bbis\b"),
-               ("nicht / ohne", r"\b(?:nicht|kein\w*|ohne|niemals)\b"))
+               ("nicht / ohne", r"\b(?:nicht|kein\w*|ohne|niemals)\b"),
+               ("at least", r"\bat least\b|\bmindestens\b"),
+               ("contains / allergy", r"\bcontains\b|\ballerg\w*|\benthält\b"))
+
+
+# Pictures and links in a step: the AI never sees them, and they are put back on the copy as they were.
+_EXTRA = re.compile(r"(!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>)|<a\b[^>]*>(.*?)</a>|\[([^\]]+)\]\([^)]+\)|"
+                    r"https?://[^\s<>\")\]]*[^\s<>\")\].,;:]", re.I | re.S)
+
+
+def plain_step(text: str) -> tuple[str, list[str]]:
+    """(the words of a step, its pictures and links). HTML tags go."""
+    extras = [m.group(0) for m in _EXTRA.finditer(text)]
+    words = _EXTRA.sub(lambda m: m.group(2) or m.group(3) or "", text)
+    words = re.sub(r"<(?:br|/?p|/?li|/?div|/?[uo]l)\b[^<>]*>", " ", words)
+    words = re.sub(r"</?[a-zA-Z][^<>]*>", "", words)
+    return (" ".join(words.split()) if words != text else text), extras
+
+
+def _plain_recipe(recipe: dict) -> dict:
+    return {**recipe, "recipeInstructions": [{**s, "text": plain_step(s.get("text") or "")[0]}
+                                             for s in recipe.get("recipeInstructions") or []]}
 
 
 def language(recipe: dict) -> str:
@@ -173,9 +196,32 @@ _TEMP = re.compile(r"\d{2,3}(?:\s*(?:-|–|to|bis)\s*\d{2,3})?\s*"
                    r"(?:\s*\(\s*\d{2,3}\s*(?:[°º]|degrees?)?\s*[FC]?\s*\))?", re.I)
 
 
+# The main things done in a step, with the words that mean them.
+_DOES = {
+    "heat": "bake roast broil grill backen rösten", "cook": "cook simmer boil fry saute sauté brown sear steam poach "
+    "kochen köcheln braten anbraten", "mix": "mix stir whisk beat combine fold blend mischen rühren verrühren",
+    "chill": "chill refrigerate freeze cool kühlen abkühlen", "cut": "chop slice dice cut mince schneiden hacken",
+    "wait": "rest stand rise proof marinate soak ruhen gehen marinieren", "work": "knead roll shape kneten ausrollen formen",
+    "serve": "serve servieren", "drain": "drain strain abgießen",
+}
+_DOING = {word: group for group, words in _DOES.items() for word in words.split()}
+
+
+def _done_in(text: str, foods: list[str]) -> list[str]:
+    """What a step is about: its main verbs and the ingredients it names."""
+    words = _words(text)
+    found = {_DOING[w] for w in words if w in _DOING}
+    found |= {f for f in foods if f and _has_word(_words(f)[-1] if _words(f) else f, words)}
+    return sorted(found)
+
+
 def fingerprint(recipe: dict) -> dict:
-    """The facts that count when two versions are compared: every ingredient with amount, unit and food, and the
-    times and temperatures of each step in order. Wording, names, titles and tags don't count."""
+    """The facts that count when two versions are compared: every ingredient with amount, unit and food, and for each
+    step in order its times, temperatures, main verbs and ingredients. Names, titles and tags don't count.
+
+    Limits: two swapped steps with the same verbs and ingredients look the same; a rewording that changes the kind of
+    verb ("stir in" -> "add") or stops naming an ingredient counts as a change; verbs outside the list, and languages
+    other than English and German, are only seen by ingredients, times and temperatures."""
     lines = []
     for ing in recipe.get("recipeIngredient") or []:
         food = ((ing.get("food") or {}).get("name") or "").strip().casefold()
@@ -184,10 +230,11 @@ def fingerprint(recipe: dict) -> dict:
             food = " ".join((ing.get("note") or ing.get("originalText") or ing.get("display") or "").split()).casefold()
         lines.append([round(float(ing.get("quantity") or 0), 2), unit, food])
     steps = []
+    foods = _order_names(recipe.get("recipeIngredient") or [])
     for step in recipe.get("recipeInstructions") or []:
         text = step.get("text") or ""
         temps = [re.sub(r"[^\d-]", "", m.group(0).split("(")[0]) for m in _TEMP.finditer(checks._clean(text))]
-        steps.append({"times": [list(t) for t in _times(text)], "temps": temps})
+        steps.append({"times": [list(t) for t in _times(text)], "temps": temps, "does": _done_in(text, foods)})
     return {"ingredients": sorted(lines), "steps": steps}
 
 
@@ -202,6 +249,14 @@ def basis(recipe: dict) -> dict:
 def _line_key(ing: dict) -> list:
     return [round(float(ing.get("quantity") or 0), 2), (ing.get("unit") or {}).get("name") or "",
             (ing.get("food") or {}).get("name") or "", ing.get("note") or "", ing.get("title") or ""]
+
+
+LONG_ACTION = 12  # words; ADHD Friendly asks once for shorter ones
+SHORTER = "too long: say it in short sentences of at most about 12 words, and keep every fact"
+
+
+def _long(actions: list[str]) -> int:
+    return sum(len(_SAME_PREFIX.sub("", a).split()) > LONG_ACTION for a in actions)
 
 
 # --- what the code does with the AI's answer ----------------------------------------------------------
@@ -230,11 +285,90 @@ def tidy_actions(step_text: str, actions: list[str], lang: str) -> list[str]:
         in_run = said
         if not text:
             continue
-        if out and _WARNING.match(text):
-            out[-1] = f"{out[-1].rstrip()} {text}"
+        if out and _WARNING.match(text):  # to the earlier action about the same things, else the one before
+            words = _content(_WARNING.sub("", text))
+            about = [sum(_has_word(w, _words(a)) for w in words) for a in out]
+            k = max(range(len(out)), key=lambda n: (about[n] if about[n] >= 2 else 0, n))
+            out[k] = f"{out[k].rstrip()} {text}"
         else:
             out.append(text)
+    if same_time and not any(_SAME_PREFIX.match(a) for a in out):
+        _mark_same_time(step_text, out, lang)
     return out
+
+
+def _mark_same_time(step_text: str, actions: list[str], lang: str) -> None:
+    """The AI forgot "At the same time:": put it on the action that is made of the rest of that sentence."""
+    sentence = next((x for x in re.split(r"(?<=[.!?;])\s+", step_text) if _SAME_TIME.search(x)), "")
+    rest = re.sub(r"\b(?:while|während)\b[^,]*,", " ", sentence, flags=re.I)
+    words = _content(_SAME_TIME.sub(" ", rest))
+    scores = [sum(_has_word(w, _words(a)) for w in words) for a in actions]
+    if words and scores and max(scores) * 2 >= len(words):
+        k = scores.index(max(scores))
+        prefix = TEXTS.get(lang, TEXTS["en"])["same"]
+        actions[k] = f"{prefix} {actions[k][:1].lower() if lang == 'en' else actions[k][:1]}{actions[k][1:]}"
+
+
+# Words that let a sentence say things in another order than they are done.
+_REORDERS = re.compile(r"\b(?:after|before|once|first|while|meanwhile|prior|having|pre-?heat\w*|at the same time|"
+                       r"in the meantime|nachdem|bevor|zuvor|vorher|während|inzwischen)\b", re.I)
+_BOUNDARY = re.compile(r"(?<=[.!?;])\s+|(\bthen\b|\bdann\b)|,\s*(?:and\s+)?|\band\b|\bund\b", re.I)
+_TIME_THEN_SIGN = re.compile(r"\b\d+(?:\s*(?:-|to)\s*\d+)?\s*(?:minutes?|mins?|hours?)(?:\s+more)?(?:\s+(?:per|a|on each)\s+side)?,?\s+(?:or\s+)?until\b",
+                             re.I)
+
+
+def _marks(text: str, names: list[str]) -> dict:
+    """Where the ingredients, times and temperatures of a text are first named: what -> position."""
+    out: dict = {}
+    for m in _WAIT.finditer(text):
+        out.setdefault(("time", " ".join(m.group(0).lower().split())), m.start())
+    for m in _TEMP.finditer(text):
+        out.setdefault(("temperature", re.sub(r"\D", "", m.group(0).split("(")[0])), m.start())
+    low = text.casefold()
+    for name in names:
+        found = re.search(rf"\b{re.escape(name)}(?:e?s)?\b", low)
+        if found:
+            out.setdefault(("ingredient", name), found.start())
+    return out
+
+
+def _order_names(ingredients: list[dict]) -> list[str]:
+    """What the ingredients are called in a step: the last word of each food, if no two share it."""
+    foods = checks.ingredient_names(ingredients) or []
+    foods = list(foods) + checks._food_guesses([i for i in ingredients if not (i.get("food") or {}).get("name")])
+    heads = [w[-1].casefold().rstrip("s") for w in (_words(f) for f in foods) if w and len(w[-1]) > 2]
+    return sorted({h for h in heads if heads.count(h) == 1 or len(set(foods)) == 1})
+
+
+def step_order(step_text: str, ingredients: list[dict], actions: list[str]) -> tuple[list[str], list[str]]:
+    """(problems, warnings): things that come in another order than in the old step. A reversal across two sentences or
+    a "then" is a problem; across an "and" or a comma, or where the step says "after" or "before", it is a warning."""
+    names = _order_names(ingredients)
+    old = checks._clean(step_text)
+    new = checks._clean(" ".join(a for a in actions if not _is_preheat(a)))
+    before, after = _marks(old, names), _marks(new, names)
+    shared = sorted((k for k in before if k in after), key=lambda k: before[k])
+    problems: list[str] = []
+    warnings: list[str] = []
+    for n, one in enumerate(shared):
+        for two in shared[n + 1:]:
+            if after[one] <= after[two]:
+                continue
+            between = old[before[one]:before[two]]
+            cuts = [m.group(0) for m in _BOUNDARY.finditer(between)]
+            if not cuts:
+                continue  # "bake at 350°F for 20 minutes": one thing, said in either order
+            hard = any(c.strip().lower() in ("then", "dann") for c in cuts) or re.search(r"[.!?;]\s", between)
+            start = max((m.end() for m in re.finditer(r"[.!?;]\s", old[:before[one]])), default=0)
+            end = re.search(r"[.!?;](?:\s|$)", old[before[two]:])
+            around = old[start:before[two] + end.end() if end else len(old)]
+            said = f"\"{two[1]}\" now comes before \"{one[1]}\""
+            (problems if hard and not _REORDERS.search(around) else warnings).append(said)
+    return problems, warnings
+
+
+def order_warnings(step_text: str, ingredients: list[dict], actions: list[str]) -> list[str]:
+    return step_order(step_text, ingredients, actions)[1]
 
 
 def step_problems(step_text: str, ingredients: list[dict], actions: list[str]) -> list[str]:
@@ -250,6 +384,11 @@ def step_problems(step_text: str, ingredients: list[dict], actions: list[str]) -
     lost = checks.numbers(step_text) - checks.numbers(new)
     if lost:
         problems.append("numbers lost: " + ", ".join(checks._show(n) for n in sorted(lost)))
+    wrong = step_order(step_text, ingredients, actions)[0]
+    if wrong:
+        problems.append("the order changed: " + ", ".join(wrong[:2]) + ". Keep the order of the step")
+    if len(_TIME_THEN_SIGN.findall(step_text)) > len([a for a in actions if _TIME_THEN_SIGN.search(a)]):
+        problems.append("the time and the \"until\" of the same cooking were cut apart: keep them in one action")
     sentences = re.split(r"(?<=[.!?;])\s+", step_text)
     together = next((x for x in sentences if _SAME_TIME.search(x)), "")
     if together:
@@ -290,6 +429,11 @@ _USES_OVEN = re.compile(r"\b(?:bake(?!\s+(?:soda|powder))|bakes|roast|broil|oven
                         r"\bbaking\b(?!\s+(?:soda|powder|sheet|tray|dish|pan|paper|tin))", re.I)
 
 
+# A "preheat" line with any other word says more (the rack, the fan), so it stays.
+_ONLY_PREHEAT = set("at the same time preheat pre heat your an a oven to den backofen ofen auf vorheizen heizen sie vor "
+                    "gleichzeitig".split())
+
+
 def _is_preheat(text: str) -> bool:
     return bool(_PREHEAT.match(_SAME_PREFIX.sub("", text)))
 
@@ -300,7 +444,7 @@ def place_preheat(items: list[dict], temp: str, step: int, texts: dict) -> list[
     degrees = checks.numbers(temp)
 
     def pure(text: str) -> bool:  # only preheats, and at our temperature
-        return (_is_preheat(text) and not re.search(r"\b(?:and|und|then)\b|,", text, re.I)
+        return (_is_preheat(text) and set(_words(_TEMP.sub(" ", text))) <= _ONLY_PREHEAT
                 and checks.numbers(text) <= degrees)
 
     kept = [i for i in items if not pure(i["text"])]
@@ -349,7 +493,7 @@ def prepare_lines(lines: list[str], ingredient_lines: list[str], actions: list[s
 def tools_line(tools: list[str], steps: list[str], foods: list[str], lang: str) -> str:
     """"Take out: a large pot, a pie dish." with only the tools whose words are in the steps."""
     said, numbers = _words(" ".join(steps)), checks.numbers(" ".join(steps))
-    out: list[str] = []
+    found: list[tuple[list[str], str]] = []
     seen: list[set[str]] = []
     for tool in (" ".join(str(t).split()).strip(" .,;") for t in tools or []):
         tool = re.split(r"\s+(?:of|with|for|mit|für)\s+", tool)[0]  # "a pan of simmering water": a pan
@@ -361,7 +505,10 @@ def tools_line(tools: list[str], steps: list[str], foods: list[str], lang: str) 
         seen.append(set(words))
         if lang == "en" and tool.split()[0].lower() not in _ARTICLES and not tool.endswith("s") and not tool[0].isdigit():
             tool = f"{'an' if tool[0].lower() in 'aeiou' else 'a'} {tool}"
-        out.append(tool[:1].lower() + tool[1:] if lang == "en" else tool)
+        found.append((words, tool[:1].lower() + tool[1:] if lang == "en" else tool))
+    # "a pan" next to "a springform pan" is the same pan
+    out = [tool for words, tool in found
+           if not any(set(words) < set(other) and words[-1] == other[-1] for other, _ in found)]
     return TEXTS[lang]["take"].format(", ".join(out)) if out and lang in TEXTS else ""
 
 
@@ -382,9 +529,12 @@ def assemble(recipe: dict, per_step: dict[int, list[str]], tools: list[str], pre
         take = tools_line(tools, [s.get("text") or "" for s in steps], checks.ingredient_names(ingredients), lang)
         if take:
             ready.append({"text": take, "from": 0, "kind": "tools"})
-        ready += [{"text": p, "from": 0, "kind": "prepare"}
-                  for p in prepare_lines(prepare, [ingredient_line(i) for i in ingredients],
-                                         [a["text"] for a in actions], lang)]
+        done = [a["text"] for a in actions]
+        extra = prepare_lines(prepare, [ingredient_line(i) for i in ingredients], done, lang)
+        if lang == "en":  # the table decides what it knows; the AI's lines only fill the rest
+            extra = (easy_prep.table_lines(ingredients, done, prepare)
+                     + [x for x in extra if not easy_prep.known(x)])
+        ready += [{"text": p, "from": 0, "kind": "prepare"} for p in extra]
     items = [{**i, "title": ""} for i in ready + actions]
     for n, step in enumerate(steps, 1):  # the recipe's own section titles
         title = (step.get("title") or "").strip()
@@ -419,6 +569,10 @@ def build_steps(original: dict, items: list[dict], target: dict) -> list[dict]:
              for a, b in zip(original.get("notes") or [], target.get("notes") or []) if a.get("referenceId")}
     for n, step in enumerate(original.get("recipeInstructions") or [], 1):
         here = [k for k, i in enumerate(items) if i["from"] == n]
+        extras = plain_step(step.get("text") or "")[1]
+        if extras and new:  # a step that is only a picture has no action: it goes with the one before
+            last = here[-1] if here else max((k for k, i in enumerate(items) if 0 < i["from"] < n), default=0)
+            new[last]["text"] = "\n\n".join([new[last]["text"], *extras])
         if not here:
             continue
         for ref in step.get("ingredientReferences") or []:
@@ -477,12 +631,14 @@ def _ask(ai: AiClient, recipe: dict, numbers: list[int], task: str, fix: dict[in
 def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
     """{"items", "warnings", "newWords", "model"}. Raises SuggestionRejected when a step stays wrong, AiBadReply,
     AiUnavailable."""
+    recipe = _plain_recipe(recipe)
     steps = recipe.get("recipeInstructions") or []
     ingredients = recipe.get("recipeIngredient") or []
     lang = language(recipe)
     task = (TASK.replace("{same}", TEXTS.get(lang, TEXTS["en"])["same"])
             .replace("{language}", ", which is German: write German, never English" if lang == "de" else "")
-            + (ADHD_TASK if style == "adhd" else ""))
+            + (ADHD_TASK if style == "adhd" else "")
+            + ("\nSchreibe alles auf Deutsch." if lang == "de" else ""))
     per_step: dict[int, list[str]] = {}
     tools: list[str] = []
     prepare: list[str] = []
@@ -510,6 +666,18 @@ def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
                     per_step[n] = actions
             if not wrong:
                 break
+        long = [n for n in numbers if style == "adhd" and n in per_step and _long(per_step[n])]
+        if long and not wrong:  # once, and the answer only counts if it is right and shorter
+            try:
+                reply = _ask(ai, recipe, long, task, {n: SHORTER for n in long})
+            except AiBadReply:
+                long = []
+            got = {row["number"]: row["actions"] for row in reply.data["steps"]} if long else {}
+            for n in long:
+                text = steps[n - 1].get("text") or ""
+                actions = tidy_actions(text, got.get(n) or [], lang)
+                if not step_problems(text, ingredients, actions) and _long(actions) < _long(per_step[n]):
+                    per_step[n] = actions
         if wrong:
             problems = [f"step {n}: {why}" for n, why in sorted(wrong.items())]
             raise SuggestionRejected(f"The AI's version of {recipe.get('name')!r} failed the checks: "
@@ -520,11 +688,30 @@ def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
                                     level="thorough")
     ours = TEXTS.get(lang, TEXTS["en"])
     marker = set(_words(f"{ours['same']} {ours['preheat']}"))  # the code's own words are not news
-    return {"items": items, "model": model, "warnings": whole.warnings,
+    order = [f"Step {n}: {w}" for n, actions in sorted(per_step.items())
+             for w in order_warnings(steps[n - 1].get("text") or "", ingredients, actions)]
+    return {"items": items, "model": model, "language": lang, "warnings": whole.warnings + order,
             "newWords": [w for w in whole.new_words if w not in marker]}
 
 
 # --- suggestions and pairs on disk ----------------------------------------------------------------------
+
+
+LATE = timedelta(minutes=2)  # a duplicate that was not answered may still appear for this long
+
+
+def _stamp(value: object) -> datetime | None:
+    try:
+        found = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
+
+
+def _newer(recipe: dict, after: str) -> bool:
+    """Made after ``after``, both by Mealie's own clock ("" = there was no recipe yet)."""
+    made, since = _stamp(recipe.get("createdAt")), _stamp(after)
+    return made is not None and (since is None or made > since)
 
 
 class EasyStore:
@@ -532,6 +719,7 @@ class EasyStore:
         self.data_dir = Path(data_dir)
         self.root = self.data_dir / "easy-suggestions"
         self.pairs_file = self.data_dir / "easy-pairs.json"
+        self.making_file = self.data_dir / "easy-making.json"  # duplicates that were asked for and not yet written
 
     def path(self, recipe_id: str) -> Path:
         if not _SAFE_ID.match(recipe_id or ""):
@@ -607,10 +795,32 @@ class EasyStore:
                 pairs[recipe_id] = pair
             write_json(self.pairs_file, pairs)
 
+    def making(self) -> dict[str, dict]:
+        def fits(data: dict) -> None:
+            if not all(isinstance(x["name"], str) and datetime.fromisoformat(x["at"]).tzinfo
+                       and isinstance(x["after"], str) for x in data.values()):
+                raise ValueError("not a list of copies being made")
+        return read_checked(self.making_file, fits, strict=True) or {}
+
+    def set_making(self, recipe_id: str, what: dict | None) -> None:
+        with file_lock(self.data_dir / "easy-pairs.lock", timeout=10):
+            making = self.making()
+            if what is None and making.pop(recipe_id, None) is None:
+                return
+            if what is not None:
+                making[recipe_id] = what
+            write_json(self.making_file, making)
+
+    def is_unfinished_copy(self, recipe: dict) -> bool:
+        """It has the name of a copy that was asked for, and was made after that."""
+        return any(x["name"] == recipe.get("name") and rid != recipe.get("id") and _newer(recipe, x["after"])
+                   for rid, x in self.making().items())
+
     def is_copy(self, recipe: dict) -> bool:
         """Companion leaves its own copies alone: by the marker in the recipe, and by the list of pairs, which also
         holds between Mealie making the copy and Companion writing it."""
-        return MARKERS[FEATURE] in (recipe.get("extras") or {}) or recipe.get("id") in self.copy_ids()
+        return (MARKERS[FEATURE] in (recipe.get("extras") or {}) or recipe.get("id") in self.copy_ids()
+                or self.is_unfinished_copy(recipe))
 
     def removed_copy(self, copy_id: str, now: datetime) -> None:
         """The copy was deleted by Undo: forget the pair, and don't make one again for the same recipe."""
@@ -628,9 +838,10 @@ def suggest(ai: AiClient, store: EasyStore, recipe: dict, *, style: str = "stand
     """Ask the AI, check, save. Raises NothingToEase, SuggestionRejected, AiBadReply or AiUnavailable."""
     name = recipe.get("name") or recipe.get("slug")
     steps = recipe.get("recipeInstructions") or []
-    if not any((s.get("text") or "").strip() for s in steps):
+    if not any(plain_step(s.get("text") or "")[0].strip() for s in steps):
         raise NothingToEase(f"{name!r} has no steps")
-    if len(steps) > MAX_STEPS:
+    if len(steps) > MAX_STEPS:  # remembered, so that "older recipes" moves on
+        store.log({"recipeId": recipe["id"], "problems": ["too long"]}, "failed", now())
         raise NothingToEase(f"{name!r} has more than {MAX_STEPS} steps")
     if store.is_copy(recipe):
         raise NothingToEase(f"{name!r} is itself an Easy to follow copy")
@@ -644,7 +855,9 @@ def suggest(ai: AiClient, store: EasyStore, recipe: dict, *, style: str = "stand
     except SuggestionRejected as exc:
         store.log({**base, "problems": exc.problems}, "failed", now())
         raise
-    data = {**base, "createdAt": now().isoformat(), "style": style, "replaces": bool(store.pair(recipe["id"])),
+    pair = store.pair(recipe["id"])
+    data = {**base, "createdAt": now().isoformat(), "style": style,
+            "replaces": bool(pair) and not pair.get("unfinished"),
             "oldSteps": [{"title": s.get("title") or "", "summary": s.get("summary") or "", "text": s.get("text") or ""}
                          for s in steps], **made}
     store.save(data)
@@ -693,24 +906,45 @@ def apply(client: MealieClient, snapshots: SnapshotStore, store: EasyStore, reci
                        "(easy reject removes the old one)")
     refuse_left_alone(client, recipe)
     there = _existing_copy(client, store, recipe["id"])
+    half = None  # a copy that was made and never (surely) got its steps
+    if there and (store.pair(recipe["id"]) or {}).get("unfinished"):
+        _refuse_edited(store.pair(recipe["id"]), recipe, saved, there)
+        half, there = there, None
     if there and not replace:
         raise NeedsReplace(f"there is a copy of {name!r} already; to replace its steps, say so (easy apply --replace)")
-    new_name = there["name"] if there else copy_name(recipe, suffix)
+    new_name = (there or half)["name"] if there or half else copy_name(recipe, suffix)
     if dry_run:
         return Applied(new_name, len(saved["items"]), replaced=bool(there), dry_run=True)
     tags = [find_or_create_tag(client, n) for n in (tag, ai_tag) if n]  # first: a failure here leaves no copy
-    if there:
-        refuse_left_alone(client, there)
-        target = there
+    if there or half:
+        refuse_left_alone(client, there or half)
+        target = there or half
     else:
-        target = client.duplicate_recipe(recipe["slug"], new_name)
+        began = store.making().get(recipe["id"])
+        target = _unfinished(client, store, recipe, began, now) if began else None
+        if target:
+            new_name = target["name"]
+        else:
+            store.set_making(recipe["id"], {"name": new_name, "at": now().isoformat(),
+                                            "after": client.newest_created_at() or ""})
+            try:
+                target = client.duplicate_recipe(recipe["slug"], new_name)
+            except HttpError as exc:
+                if exc.status is not None and 400 <= exc.status < 500:
+                    store.set_making(recipe["id"], None)  # Mealie said no: nothing was made
+                raise
     pair = {"copyId": target["id"], "copySlug": target["slug"], "at": now().isoformat(),
             "names": [name, target.get("name") or new_name], "basis": saved["basis"],
             "basedOn": {"original": recipe["updatedAt"], "copy": target["updatedAt"]},
             "fingerprint": {"original": fingerprint(recipe), "copy": fingerprint(target)}}
     if not there:
+        pair["unfinished"] = True
         store.set_pair(recipe["id"], pair)  # at once, so that nothing else of Companion works on the copy
+        store.set_making(recipe["id"], None)
     try:
+        # Edited while Mealie made the copy: it would hold the new ingredients with the old steps.
+        if not there and not half and basis(client.get_recipe(recipe["id"])) != saved["basis"]:
+            raise Outdated(f"{name!r} was changed just now, so no copy was made; run easy suggest again")
         new_tags = target.get("tags") or []
         for one in tags:
             new_tags = with_tag(new_tags, one)
@@ -724,7 +958,11 @@ def apply(client: MealieClient, snapshots: SnapshotStore, store: EasyStore, reci
     except Exception as exc:
         if there:
             raise
-        raise _take_away(client, snapshots, store, recipe["id"], target, exc, now) from exc
+        failed = _take_away(client, snapshots, store, recipe["id"], target, exc, now)
+        if isinstance(exc, Outdated) and not store.pair(recipe["id"]):
+            raise
+        raise failed from exc
+    pair.pop("unfinished", None)
     pair["basedOn"]["copy"] = result.recipe["updatedAt"]
     pair["fingerprint"]["copy"] = fingerprint(result.recipe)
     store.set_pair(recipe["id"], pair)
@@ -737,6 +975,48 @@ def apply(client: MealieClient, snapshots: SnapshotStore, store: EasyStore, reci
         done.notes += ensure_cookbook(client, cookbook, tags[0]["id"])
     log.info("Easy to follow copy of %r %s", name, "got new steps" if there else "made")
     return done
+
+
+def _refuse_edited(pair: dict, recipe: dict, saved: dict, there: dict) -> None:
+    """An unfinished copy is only written to while it is just as Mealie, or our own write, left it."""
+    if there["updatedAt"] == pair["basedOn"]["copy"]:
+        return
+    ours = [s["text"] for s in build_steps(recipe, saved["items"], there)]
+    if ((there.get("extras") or {}).get(MARKERS[FEATURE]) == recipe["id"]
+            and [s.get("text") for s in there.get("recipeInstructions") or []] == ours):
+        return
+    raise CopyUnfinished(f"An unfinished copy called {there.get('name')!r} is in Mealie and was changed since. "
+                         "Look at it, delete it there if you don't want it, then approve again.")
+
+
+def _unfinished(client: MealieClient, store: EasyStore, recipe: dict, began: dict,
+                now: Callable[[], datetime]) -> dict | None:
+    """The copy that an earlier try asked for and never wrote to: the one to finish, or None to make it now."""
+    name = began["name"]
+    wanted = [r.get("slug") for r in client.search_recipes(name) if r.get("name") == name] + [slugify(name)]
+    for slug in dict.fromkeys(s for s in wanted if s):
+        try:
+            found = client.get_recipe(slug)
+        except HttpError as exc:
+            if exc.kind != NOT_FOUND:
+                raise
+            continue
+        if (found.get("name") != name or found["id"] == recipe["id"] or found["id"] in store.copy_ids()
+                or not _newer(found, began["after"])):
+            continue
+        same = (MARKERS[FEATURE] not in (found.get("extras") or {})
+                and [s.get("text") for s in found.get("recipeInstructions") or []]
+                == [s.get("text") for s in recipe.get("recipeInstructions") or []]
+                and [_line_key(i) for i in found.get("recipeIngredient") or []]
+                == [_line_key(i) for i in recipe.get("recipeIngredient") or []])
+        if same:
+            return found
+        raise CopyUnfinished(f"A recipe called {name!r} is in Mealie from a try that did not finish, and it is not "
+                             "just as Mealie made it. Look at it, delete or rename it there, then approve again.")
+    if now() - datetime.fromisoformat(began["at"]) < LATE:
+        raise CopyUnfinished("Mealie did not answer when the copy was asked for, and it may still appear. "
+                             "Approve again in a few minutes.")
+    return None
 
 
 def _take_away(client: MealieClient, snapshots: SnapshotStore, store: EasyStore, original_id: str, made: dict,
@@ -779,9 +1059,13 @@ def reject(store: EasyStore, recipe: dict, *, now: Callable[[], datetime] = utc_
     return saved
 
 
+LANGUAGE_NOTE = "This works best in English. This recipe is in another language: read it with extra care."
+
+
 def card(saved: dict) -> dict:
     """What the page, the commands and programs show."""
-    return {"old": saved.get("oldSteps") or [],
+    return {"note": "" if saved.get("language", "en") == "en" else LANGUAGE_NOTE,
+            "old": saved.get("oldSteps") or [],
             "new": [{"title": i.get("title") or "", "text": i["text"]} for i in saved.get("items") or []],
             "warnings": saved.get("warnings") or [], "words": saved.get("newWords") or [],
             "replaces": bool(saved.get("replaces"))}
@@ -790,6 +1074,8 @@ def card(saved: dict) -> dict:
 def describe(saved: dict) -> list[str]:
     out = [f"{saved.get('name')}  ({saved.get('slug')})",
            f"Made by {saved.get('model')} at {saved.get('createdAt', '')[:16]}", "", "Now:"]
+    if card(saved)["note"]:
+        out.insert(2, card(saved)["note"])
     out += [f"  {n}. {s.get('text')}" for n, s in enumerate(saved.get("oldSteps") or [], 1)]
     out += ["", "Easy to follow:"]
     for n, item in enumerate(saved.get("items") or [], 1):

@@ -313,8 +313,12 @@ def reject(config: Config, item_id: str, seen: str) -> dict:
             step_names.reject(NameSuggestionStore(data_dir), {"id": key, "name": name})
             text = f"Rejected. {name} keeps its step names, and the AI is not asked again until the steps change."
         elif kind == EASY:
-            easy.reject(easy.EasyStore(data_dir), {"id": key, "name": name})
-            text = f"Rejected. No copy of {name} is made."
+            store = easy.EasyStore(data_dir)
+            easy.reject(store, {"id": key, "name": name})
+            began = store.making().get(key)
+            text = (f"Rejected. No copy of {name} is made." if not began else
+                    f"Rejected. An earlier try to make the copy did not finish: if Mealie has a recipe called "
+                    f"{began['name']}, delete it there.")
         elif kind == TITLES:
             titles.reject(TitleStore(data_dir), {"id": key, "name": name})
             text = f"Rejected. {name} keeps its name, and Companion does not ask again until the name changes."

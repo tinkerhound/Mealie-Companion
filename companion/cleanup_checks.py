@@ -61,7 +61,8 @@ NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, 
 _VULGAR = {"¼": "1/4", "½": "1/2", "¾": "3/4", "⅓": "1/3", "⅔": "2/3", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8",
            "⅞": "7/8", "⅕": "1/5", "⅙": "1/6"}
 _NUM = r"\d+(?:[.,]\d+)?(?:\s*/\s*\d+)?"
-_NUMWORD = "|".join(sorted((re.escape(w) for w in NUMBER_WORDS), key=len, reverse=True))
+# (whole words only: "Tent" is not "ten t", ten teaspoons)
+_NUMWORD = "(?:" + "|".join(sorted((re.escape(w) for w in NUMBER_WORDS), key=len, reverse=True)) + ")(?![a-z])"
 _AMOUNT = rf"(?:{_NUM}|{_NUMWORD})"
 _RANGE = rf"{_AMOUNT}(?:\s*(?:-|–|—|to|or)\s*{_AMOUNT})?"
 
@@ -108,7 +109,7 @@ _OPTIONAL_RE = re.compile(r"\b(?:may|might|optional(?:ly)?|if (?:desired|you (?:
 # "Do not stir": the new text must keep at least as many.
 _NOT_RE = re.compile(r"\b(?:not|cannot|never|without|avoid(?:ing)?|nor|neither|no|rather than|instead of|\w+n't)\b", re.I)
 _URL_RE = re.compile(r"(https?://|www\.)\S+", re.I)
-_WORD_RE = re.compile(r"[a-z]+(?:'[a-z]+)?")
+_WORD_RE = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")  # umlauts and accents are letters too
 
 
 @dataclass

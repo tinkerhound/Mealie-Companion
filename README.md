@@ -468,10 +468,14 @@ A second copy of a recipe where every step is one thing to do, for reading while
   step by step, asks again up to two times, and throws the version away when a step is still wrong. The checks can't catch
   everything, for example a step that now says something slightly different.
 - "Preheat the oven", "Take out: ..." and the "Get ready" section are put together by Companion, in English and German.
-  In other languages there are no such lines.
+  In other languages there are no such lines. In English, lines such as "Chop the onion." come from the ingredient lines.
+- **It works best in English.** A version of a recipe in another language says so on its card: read it with extra care.
+- If Mealie does not answer while the copy is made, Companion remembers that, finishes that copy when you approve
+  again, and does not make a second one.
 - Nothing happens in Mealie until you approve. Then Mealie duplicates the recipe (the picture comes along, comments
   don't), and the new steps, the tag and a marker go on the copy. **The original is not changed.** A cookbook shows all
-  copies. Companion leaves its copies alone: no parsing, tags or clearer steps.
+  copies. Companion leaves its copies alone: no parsing, tags, clearer steps or new titles. Pictures and links in a step
+  come along.
 - Ask for a recipe on the page **Easy to follow**, or go through older ones 10 at a time. `EASY_FOR=new` also does every
   new recipe. Or use `easy suggest <slug>`, `easy show`, `easy apply`, `easy reject` and `easy list`.
 - Undo on the History page removes a copy, but only while nobody has edited it.

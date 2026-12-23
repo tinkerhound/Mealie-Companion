@@ -123,9 +123,9 @@ class Config:
         return [p for p in self.title_remove_words.split(", ") if p]
 
     @property
-    def own_tags(self) -> tuple[str, str, str]:
+    def own_tags(self) -> tuple[str, ...]:
         """Companion's own tags: the AI never uses them, and tidying never touches them."""
-        return self.ai_tag, self.review_tag, self.leave_alone_tag
+        return (self.ai_tag, self.review_tag, self.leave_alone_tag) + ((self.easy_tag,) if self.easy else ())
 
     @property
     def ai_on(self) -> bool:
