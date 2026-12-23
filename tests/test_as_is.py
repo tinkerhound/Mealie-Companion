@@ -92,8 +92,11 @@ class AsIsTest(unittest.TestCase):
         self.assertEqual(content({**r, "recipeInstructions": [{**s, "id": "new"} for s in steps]}), content(r))
         for key, value in {"name": "Pie", "description": "New", "totalTime": "1 h", "recipeServings": 9,
                            "notes": [{"title": "", "text": "Good"}], "recipeInstructions": steps[::-1],
+                           "recipeYield": "2 loaves",
                            "recipeIngredient": [{**lines[0], "note": "2 cups butter"}, *lines[1:]]}.items():
             self.assertNotEqual(content({**r, key: value}), content(r), key)
+        self.assertNotEqual(content({**r, "recipeInstructions": [{**steps[0], "durationSeconds": 900}, *steps[1:]]}), content(r))
+        self.assertNotEqual(content({**r, "recipeIngredient": [{**lines[0], "referencedRecipe": {"id": "x"}}, *lines[1:]]}), content(r))
 
     def test_rating_it_does_not_end_it_and_an_edit_does(self):
         comp, r, asked = self.waiting_steps()
@@ -246,7 +249,11 @@ class AsIsTest(unittest.TestCase):
         self.cycle(comp), self.cycle(comp)
         self.assertEqual([i.kind for i in list_waiting(self.data)], ["easy-sync"])
         self.leave(r)
+        self.cycle(comp), self.cycle(comp)
         self.assertEqual(list_waiting(self.data), [])
+        self.store.ask_again(r["id"])  # put away is not an answer: the two are still different
+        self.cycle(comp), self.cycle(comp)
+        self.assertEqual([i.kind for i in list_waiting(self.data)], ["easy-sync"])
 
     def test_batches_leave_it_out(self):
         from companion.commands import tags_tidy_cmd

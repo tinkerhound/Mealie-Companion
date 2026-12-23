@@ -28,8 +28,11 @@ from __future__ import annotations
 import copy
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
+
+from .easy_words import _VERBS
 
 MAX_STEPS = 40
 MAX_STEP_CHARS = 1500
@@ -471,6 +474,8 @@ _HEAT_ONLY = re.compile(rf"\s*(?:pre-?heat|heat)\s+(?:(?:the|your|an)\s+)?oven\s
                         r"(?:[\s\d°º()/.,-]|degrees?\b|fahrenheit\b|celsius\b|[fc]\b)*", re.I)
 _HEATS_OVEN = re.compile(r"\bpre-?heat|\bheat\w*\s+(?:(?:the|your|an)\s+)?oven\b", re.I)
 
+_ACTIONS = {*_VERBS, "mix", "heat", "warm", "toast", "steam"}
+
 
 def single_changes(original_steps: list[dict], ingredients: list[dict], new: list[dict]) -> list[list[dict]]:
     """The smallest parts of a checked suggestion that can be left out. A change is a list of parts that belong
@@ -492,6 +497,7 @@ def single_changes(original_steps: list[dict], ingredients: list[dict], new: lis
     had = [_facts([old_texts[k - 1] for k in p["old"]], foods) for p in parts]
     has = [_facts([texts[k - 1] for k in p["new"]], foods) for p in parts]
     # "1 cup sugar" went from step 4 to step 2: with only one of the two it would be there twice, or not at all.
+    # Counted, and not only what the AI says about where a step came from: that can be wrong.
     out: list[list[int]] = []
     for n in range(len(parts)):
         tied = [g for g in out if any((has[a] - had[a]) & (had[b] - has[b]) for m in g for a, b in ((m, n), (n, m)))]
@@ -511,10 +517,15 @@ def _in_a_row(froms: list[tuple[int, set[int]]]) -> list[dict]:
     return parts
 
 
-def _facts(texts: list[str], foods: list[str]) -> set[tuple]:
-    text = "\n".join(texts)
-    return ({("time", *t) for t in _times_in_order(text)} | {("temperature", t) for t in _temps_in_order(text)}
-            | {("amount", *a) for a in _step_amounts(text)} | {("food", f) for f in foods if _mentions(text, f)})
+def _facts(texts: list[str], foods: list[str]) -> Counter:
+    """How often each thing that may not get lost or doubled is said: also what to do, "stir"."""
+    text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean("\n".join(texts)))
+    out = Counter(("time", _range_key(m.group(1)), TIME_UNITS[m.group(2).lower()]) for m in _TIME_RE.finditer(text))
+    out.update(("temperature", _range_key(m.group(1))) for m in _TEMP_STRICT.finditer(text))
+    out.update(("amount", _range_key(m.group(1)), _unit(m.group(2))) for m in _STEP_QTY_RE.finditer(text))
+    out.update({("food", f): len(re.findall(rf"\b{re.escape(f.strip())}", text, re.I)) or 1 for f in foods if f.strip() and _mentions(text, f)})
+    out.update(("do", w) for w in re.findall(r"[a-z]+", text.lower()) if w in _ACTIONS)
+    return out
 
 
 def _step_amounts(text: str) -> dict[tuple, str]:

@@ -47,9 +47,9 @@ def content(recipe: dict) -> str:
     seen = [
         [recipe.get(k) or "" for k in ("name", "description", "totalTime", "prepTime", "performTime", "recipeYield")],
         [float(recipe.get(k) or 0) for k in ("recipeServings", "recipeYieldQuantity")],
-        [[round(float(i.get("quantity") or 0), 3), of(i.get("unit")), of(i.get("food")), i.get("note") or "", i.get("title") or ""]
+        [[round(float(i.get("quantity") or 0), 3), of(i.get("unit")), of(i.get("food")), i.get("note") or "", i.get("title") or "", of(i.get("referencedRecipe"))]
          for i in recipe.get("recipeIngredient") or []],
-        [[s.get("title") or "", s.get("summary") or "", s.get("text") or ""] for s in recipe.get("recipeInstructions") or []],
+        [[s.get("title") or "", s.get("summary") or "", s.get("text") or "", s.get("durationSeconds") or 0] for s in recipe.get("recipeInstructions") or []],
         [[(n or {}).get("title") or "", (n or {}).get("text") or ""] for n in recipe.get("notes") or []]]
     return hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:24]
 
@@ -107,11 +107,8 @@ class AsIsStore:
                 continue
             put += [f"{store.root.name}/log/{p.name}" for p in set(logs.glob(pattern)) - before]
         queue = easy_sync.SyncStore(d)
-        for item in queue.of(recipe_id):
-            try:
-                easy_sync.leave(easy.EasyStore(d), queue, item["key"])
-            except CleanupRefused:  # it can't be told apart from the others: off the list, compared again later
-                queue.change(item["key"], drop=True)
+        for item in queue.of(recipe_id):  # only off the list, not answered: ``_end`` has the two compared again
+            queue.change(item["key"], drop=True)
         TagQueue(d).forget_recipe(recipe_id)  # approving a new tag name would put it on this recipe
 
         def note(data: dict) -> None:

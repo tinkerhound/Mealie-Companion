@@ -117,6 +117,15 @@ class OlderTests(WebTest):
         self.assertEqual(self.marked(*self.old, *self.new), [False, False, True])
         self.assertEqual(self.previews(), {})
 
+    def test_counted_right_after_include_older_recipes_goes_off(self):
+        b = self.start(older=3, BACKFILL="true")
+        self.assertEqual(set(self.previews()), set(self.old))
+        save_changes(self.data, {"BACKFILL": "false"})
+        self.assertIn("3 recipes left", self.text(b, "/older-recipes?count=1"))  # before the next check takes them off
+        self.press(b, "look")
+        self.service().cycle()
+        self.assertEqual({s for s, e in self.previews().items() if e.get("older")}, set(self.old))
+
     def test_an_older_one_on_the_list_can_be_done_for_real(self):
         b = self.start(older=2, MEASURE_LINES="amount", MEASURE_LINES_ALWAYS="true")
         done = self.old[0]

@@ -45,7 +45,7 @@
 {% for b in view.bulk %}<form class="row end bulk" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="all" value="{{ b.kind }}"><button class="b" name="do" value="all">{{ b.text }}</button></form>
 {% endfor %}
 {% for w in view.cards %}
-<form class="card wait" method="post" action="{{ here }}">{{ hidden(w) }}
+<form class="card wait" method="post" action="{{ here }}">{# the first button is what Enter in a checkbox presses: nothing #}<button hidden disabled></button>{{ hidden(w) }}
 <div class="row top"><h2 class="grow">{% if w.kind == 'steps' %}Clearer steps for {{ recipe(w) }}{% elif w.kind == 'names' %}Step names for {{ recipe(w) }}{% elif w.kind == 'titles' %}New title for {{ recipe(w) }}{% elif w.kind == 'easy' %}Easy to follow version of {{ recipe(w) }}{% elif w.kind == 'easy-sync' %}A change for {{ recipe(w) }} and its easy copy{% elif w.kind == 'tags' %}Tags for {{ recipe(w) }}{% elif w.kind == 'new-tag' %}New {{ w.what }}: {{ w.name }}{% else %}Delete the {{ w.what }} {{ w.name }}{% endif %}</h2><span class="soft sm">{{ w.at }}</span></div>
 {% if w.outdated %}<p><span class="pill bad">Outdated</span> {% if w.kind == 'titles' %}The recipe has another name by now, so this can't be approved any more. Reject takes it off the list.{% else %}The recipe was edited in Mealie after the AI looked at it, so this can't be approved any more.{% if ai_on %} Let the AI look again, or reject it.{% endif %}{% endif %}</p>{% endif %}
 {% if w.kind == 'steps' %}
@@ -111,7 +111,7 @@
 {% endfor %}
 {% if view.left %}<p class="mid"><a class="b" href="{{ url_for('waiting', kind=kind or none, show=more) }}">Show more ({{ view.left }} left)</a></p>{% endif %}
 {% if view.as_is %}<details><summary>{{ view.as_is | length }} recipe{{ 's' if view.as_is | length != 1 }} left as {{ 'they are' if view.as_is | length != 1 else 'it is' }}</summary>
-<p class="soft sm">Companion asks nothing about these and changes nothing by itself: no clearer steps, step names, titles, tags, easy copies or other measurements. Older recipes passes them over too. New ingredients are still read, and you can still ask for one of these things yourself. A recipe goes off this list when someone changes it in Mealie. Rating it, cooking it or changing its tags does not count.</p>
+<p class="soft sm">Companion asks nothing about these and changes nothing by itself: no clearer steps, step names, titles, tags, easy copies or other measurements. The page Older recipes passes them over too. New ingredients are still read, and you can still ask for one of these things yourself. A recipe goes off this list when someone changes it in Mealie. Rating it, cooking it or changing its tags does not count.</p>
 <div class="card list">
 {% for r in view.as_is %}<form class="row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="show" value="{{ shown }}"><input type="hidden" name="id" value="{{ r.id }}">
 <div class="grow"><div class="strong">{{ recipe(r) }}</div><div class="soft sm">{{ r.at }}</div></div>

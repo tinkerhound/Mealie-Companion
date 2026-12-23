@@ -8,7 +8,7 @@
 {% if not dry_run %}
 <div class="card">The dry run is off: Companion really changes new recipes. What it did is under <a href="{{ url_for('history') }}">History</a>.</div>
 {% elif ask %}
-<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+<form class="card tint" method="post" action="{{ here }}">{# the first button is what Enter in a checkbox presses: nothing #}<button hidden disabled></button>{{ parts.token() }}
 <h2>Do {{ ask.name }} for real?</h2>
 <p>Companion then changes this one recipe in Mealie, exactly as you see it here. The dry run stays on for all others.</p>
 <p>You can undo it on the History page.{% if ask.foods %} Only the new foods stay in Mealie then: {{ ask.foods }}.{% endif %}</p>

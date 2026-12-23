@@ -101,7 +101,8 @@ def wanted(config: Config, client: MealieClient, book: Book) -> list[dict]:
     if config.dry_run:
         previews = PreviewStore(config.data_dir)
         previews.keep({r["id"]: r["updatedAt"] for r in everything}, older=True)
-        listed = {e["recipeId"]: e["updatedAt"] for e in _on_list(previews)}
+        # (the others are from when the service still did them: it takes those off itself)
+        listed = {e["recipeId"]: e["updatedAt"] for e in _on_list(previews) if e.get("older")}
     left = [r for r in everything if r["id"] not in skip and not is_left_alone(r, config.leave_alone_tag)
             and r["updatedAt"] not in (book.done.get(r["id"]), listed.get(r["id"]))]
     return sorted(left, key=lambda r: book.later.get(r["id"]) == r["updatedAt"])

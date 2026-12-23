@@ -66,6 +66,12 @@ class ChangeTests(unittest.TestCase):
         self.assertEqual(self.changes(["mix the flour", "stir", "add sugar and salt"], ("Mix the flour and sugar.", 1), new[1], new[2],
                                       foods=("flour", "sugar", "salt")), [[([1], [1]), ([3], [3])], [([2], [2])]])
 
+    def test_what_moved_without_the_ai_saying_so(self):
+        for old, new in ((["Add 1 cup butter and 1 cup milk.", "Warm the milk."], ("Add 1 cup butter.", "Warm the milk, then add 1 cup milk.")),
+                         (["Bake 10 minutes, turn, bake 10 minutes.", "Rest 10 minutes."], ("Bake 10 minutes, turn.", "Bake 10 minutes, rest 10 minutes.")),
+                         (["Add the oats and stir well.", "Stir and serve."], ("Add the oats.", "Stir well, stir and serve."))):
+            self.assertEqual(self.changes(old, (new[0], 1), (new[1], 2), foods=("butter", "milk")), [[([1], [1]), ([2], [2])]], old)
+
     def test_words(self):
         def words(*parts):
             return change_words([{"old": o, "new": n} for o, n in parts])
