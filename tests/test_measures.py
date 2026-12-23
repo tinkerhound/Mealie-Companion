@@ -3,7 +3,7 @@
 import time
 import unittest
 
-from companion.measures import BOTH, METRIC, US, add_other, other_amount, rule_for
+from companion.measures import BOTH, METRIC, US, add_other, other_amount, pairs, rule_for
 
 
 class TextTests(unittest.TestCase):
@@ -78,6 +78,27 @@ class TextTests(unittest.TestCase):
                     ("9-inch by 13-inch", "9-inch (23 cm) by 13-inch (33 cm)"),
                     ("1 cup plus 2 tablespoons flour", "1 cup (240 ml) plus 2 tablespoons flour"),
                     ("200 g ham, 1 cup milk", "200 g (7 oz) ham, 1 cup (240 ml) milk")])
+
+    def test_a_second_size_that_does_not_match_gets_no_third(self):
+        self.same([
+            "3 pounds (905 g) beef", "3 pounds beef (905 g)", "2 pounds beef (905 g)", "3 pounds of the good beef (905 g)",
+            "3 pounds (905 g, trimmed) beef", "3 pounds (trimmed, 905 g) beef", "3 pounds (that is 905 g) beef", "3 lb/900 g beef",
+            "500 g (3 lb) flour", "1½ cups (240 ml) milk", "1 cup flour (120 g)", "2-3 pounds chicken (500 g)", "a 12-inch round pan (23 cm)",
+            "a 9x13-inch pan (20x20 cm)", "400°F (175°C)", "400°F oven (175°C)", "2 pounds (2 x 450 g)"])
+        self.check([("1 lb beef and carrots (200 g)", "1 lb (455 g) beef and carrots (200 g / 7 oz)"),
+                    ("8 oz tuna (400 g can)", "8 oz (225 g) tuna (400 g / 14 oz can)"),
+                    ("2 pounds beef (200 g per person)", "2 pounds (905 g) beef (200 g / 7 oz per person)")])
+
+    def test_which_sizes_go_together(self):
+        for text, want in (
+                ("3 pounds (905 g) beef", [("3 pounds", "905 g")]), ("3 pounds beef (905 g)", [("3 pounds", "905 g")]),
+                ("3 lb/900 g for the stew", [("3 lb", "900 g")]), ("2 cups and 2 tablespoons (150 ml)", [("2 cups plus 2 tablespoons", "150 ml")]),
+                ("1 lb/455 g, 8 oz/225 g", [("1 lb", "455 g"), ("8 oz", "225 g")]),
+                ("350°F (175°C) or 400°F (205°C)", [("350°F", "175°C"), ("400°F", "205°C")]),
+                ("3 pounds (905 g each)", []), ("2 pounds (2 x 450 g)", []), ("a 9-inch (5 cm deep) tin", []), ("180°C fan (400°F)", []), ("200 g ham, 1 cup milk", []),
+                ("1 cup milk plus 2 tablespoons (270 ml)", [])):
+            with self.subTest(text):
+                self.assertEqual([(p.first, p.second) for p in pairs(text)], want)
 
     def test_twice_is_the_same_as_once(self):
         for text in ("Bake at 350°F in a 9x13-inch pan with 1 cup milk, 8 oz. cheese and 200 g ham.", "1 can (14 oz) and 2-3 lbs, 20 cm",

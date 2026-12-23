@@ -21,7 +21,7 @@ from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED, Rules
 from .log import get_logger
 from .loop import container_tz, run_self_test
 from .mealie import MealieClient
-from .measure_feature import MeasureSettings, plan as plan_measures, steps_wait, write as write_measures
+from .measure_feature import MeasureSettings, plan as plan_measures, steps_wait, write as write_measures, wrote
 from .parse_feature import ALREADY_DONE, NOTHING_TO_DO, ParseSettings, process_recipe
 from .report import all_decisions, describe_line, legend, outcome_lines
 from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes, service_running, stop_writes,
@@ -65,11 +65,13 @@ def dry_run(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     _header(recipe, out)
     print("Dry run: nothing is changed in Mealie.", file=out)
     _print_outcome(outcome, out, dry_run=True)
-    more = plan_measures(outcome.write.recipe if outcome.write else recipe, MeasureSettings.of(config)).said
-    if more:
+    after = outcome.write.recipe if outcome.write else recipe
+    more = plan_measures(after, MeasureSettings.of(config), wrote(SnapshotStore(config.data_dir), after))
+    if more.said:
         print("The other measurements that would be added:", file=out)
-        for text in more:
+        for text in more.said:
             print(f"  {text}", file=out)
+    _print_doubts(more.doubts, out)
     return OK
 
 
@@ -137,12 +139,21 @@ def measure_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
     _header(recipe, out)
     if result is None:
         print("Nothing to add: no measurements, or the other ones are there already.", file=out)
+        _print_doubts(todo.doubts, out)
         return OK
     for text in todo.said:
         print(f"  {text}", file=out)
     print("DRY_RUN is on: nothing is changed in Mealie. To write only this recipe: "
           f"measure {recipe['slug']} --for-real" if dry else f"Saved. Undo with: undo {recipe['slug']}", file=out)
+    _print_doubts(todo.doubts, out)
     return OK
+
+
+def _print_doubts(doubts: list[str], out: TextIO) -> None:
+    if doubts:
+        print("Please check:", file=out)
+    for text in doubts:
+        print(f"  {text}", file=out)
 
 
 def _print_outcome(outcome, out: TextIO, *, dry_run: bool) -> None:

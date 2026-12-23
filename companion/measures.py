@@ -64,6 +64,16 @@ _ONE = re.compile(
     rf")", re.I)
 _URL = re.compile(r"(?:https?://|www\.)\S+", re.I)
 _TOGETHER = re.compile(r"(?:\s|[()\[/=~≈+]|\bplus\b|\babout\b|\bapprox(?:imately)?\b\.?|\broughly\b)*", re.I)
+_ABOUT = r"(?:\s|\babout\b|\bapprox(?:imately)?\b\.?|\broughly\b)*"
+_TIMES = r"\s*\d+\s*[x×]\s*"  # "2 pounds (2 x 450 g)"
+# "3 pounds of the beef (trimmed, 905 g)": a bracket a few words on is still about the amount, "beef and carrots (200 g)" is not
+_NEAR = re.compile(rf"\.?(?:\s+(?!(?:and|or|with|plus|to|into|in|on|over|for|then)\b)[^\W\d_][\w'’-]*){{0,4}}\s*[(\[]"
+                   rf"(?:\s*[^\W\d_]+,|\s*that is\b|{_TIMES})?{_ABOUT}", re.I)
+_SUM = re.compile(r"\s*(?:\+|\b(?:plus|and)\b)?\s*", re.I)
+# Behind a size: then it is of one piece or one pack, or the depth of a pan.
+_EACH = re.compile(r"\b(?:each|per|apiece|cans?|tins?|jars?|pack(?:age|et)?s?|bags?|box(?:es)?|bottles?|containers?|cartons?|tubs?|blocks?|"
+                   r"fan|deep|high|tall|thick)\b", re.I)
+_MORE = re.compile(r"=|\b(?:for|more|extra|reserved|plus)\b", re.I)  # another amount, or a rule: "1 lb = 454 g"
 _BETWEEN = re.compile(r"(?:\s|[(\[/,;=~≈-]|\bor\b|\babout\b|\bapprox(?:imately)?\b\.?|\broughly\b)*", re.I)
 
 
@@ -223,6 +233,47 @@ def _all(text: str) -> list[_Found | None]:
     return [_look(m) for m in _ONE.finditer(text) if not any(a <= m.start() < b for a, b in links)]
 
 
+@dataclass(frozen=True)
+class Pair:
+    """An amount in two sizes, as written: "3 pounds", "905 g"."""
+    first: str
+    second: str
+    at: int  # where the second one starts
+    other: str  # what the second one would be if it were made now
+
+
+def _behind(text: str, found: _Found) -> str:
+    """What a bracket says after a size in it, or else the next word."""
+    before, end = text[:found.match.start()], found.match.end()
+    inside = before.count("(") > before.count(")") or before.count("[") > before.count("]")
+    return re.match(r"[^)\],;]*" if inside else r"\W*\w*", text[end:])[0]
+
+
+def _a_few_words_on(text: str, before: _Found, this: _Found) -> bool:
+    gap = text[before.match.end():this.match.start()]
+    return len(gap) < 60 and bool(_NEAR.fullmatch(gap)) and not _EACH.search(gap + _behind(text, this))
+
+
+def pairs(text: str) -> list[Pair]:
+    """The amounts that are there in both systems. Whether the two say the same is not looked at."""
+    found, out, second = _all(text), [], -1
+    for i, this in enumerate(found):
+        before = found[i - 1] if i else None
+        if not this or not before or second == i - 1 or this.group != before.group or this.system == before.system:
+            continue
+        gap = text[before.match.end():this.match.start()]
+        if not (len(gap) < 25 and _BETWEEN.fullmatch(gap.lstrip(".")) or _a_few_words_on(text, before, this)):
+            continue
+        second, start = i, i - 1
+        while start and (more := found[start - 1]) and (more.group, more.system) == (before.group, before.system) \
+                and _SUM.fullmatch(text[more.match.end():found[start].match.start()]):
+            start -= 1  # "1 cup plus 2 tablespoons (270 ml)"
+        judge = not _EACH.search(_behind(text, this)) and not re.search(rf"{_TIMES}$", gap)
+        if judge and not re.search(r"(?:\bplus|\+)\s*$", text[:found[start].match.start()], re.I):
+            out.append(Pair(" plus ".join(f.match.group() for f in found[start:i]), this.match.group(), this.match.start(), before.other))
+    return out
+
+
 def _said_twice(text: str, found: list[_Found | None]) -> set[int]:
     """Which ones have the other system beside them already: "350°F/180°C", "1 cup (120 g)", "1 cup (8 oz / 225 g)"."""
     out: set[int] = set()
@@ -238,7 +289,7 @@ def _said_twice(text: str, found: list[_Found | None]) -> set[int]:
         if this and before and this.group == before.group:
             gap = text[before.match.end():this.match.start()].lstrip(".")
             near = len(gap) < 25 and _BETWEEN.fullmatch(gap.lstrip(")"))
-            if near and this.system != before.system:
+            if this.system != before.system and (near or _a_few_words_on(text, before, this)):
                 out.update((i - 1, i))
             if not (_TOGETHER.fullmatch(gap) and len(gap) < 25):
                 close()
@@ -296,14 +347,31 @@ def other_amount(quantity: Any, unit: Mapping[str, Any] | None, add: str = BOTH)
     return (_metric if found[1] == US else _us)(found[0], [quantity * found[2]])
 
 
-def says_other(quantity: Any, unit: Mapping[str, Any] | None, *texts: str) -> bool:
+def _on_its_own(text: str, this: _Found) -> bool:
+    """"905 g", "(905 g, trimmed)", "lean, about 905 g": the amount itself. Not "plus 50 g for the top" or "or 500 g turkey"."""
+    before = re.split(r"[(\[,;/]", text[:this.match.start()])[-1]
+    after = re.split(r"[()\[\],;/]", text[this.match.end():])[0]
+    lead = re.fullmatch(rf"{_ABOUT}(or\b)?{_ABOUT}", before, re.I)
+    return bool(lead) and not (lead[1] and after.strip()) and not _EACH.search(after) and not _MORE.search(after)
+
+
+def says_other(quantity: Any, unit: Mapping[str, Any] | None, *texts: str) -> str | None:
     """Do the words around an ingredient give its amount in the other system already? "900 g" with 2 pounds, "120 g" with
-    1 cup, "8 g" with 1 tablespoon. Not "plus 50 g for the top" with 8 ounces: that is another amount."""
+    1 cup, "8 g" with 1 tablespoon. Not "plus 50 g for the top" with 8 ounces: that is another amount.
+    None: they don't. "": they do. Else the size they give, which is not the same amount: "905 g" with 3 pounds."""
     found = _unit_of(unit, spoons=True)
     if not found or not isinstance(quantity, (int, float)):
-        return False
+        return None
     kind, system, size = found
-    amount = quantity * size
-    return any(this and this.group == "amount" and this.system != system and this.other
-               and (this.kind != kind or any(abs(v - amount) <= 0.15 * amount for v in this.values))
-               for text in texts for this in _all(text or ""))
+    amount, wrong = quantity * size, None
+    little = max(0.15 * amount, 2 if kind == "weight" else 1)
+    for text in texts:
+        for this in _all(text or ""):
+            if not this or this.group != "amount" or this.system == system or not this.other:
+                continue
+            if this.kind != kind or any(abs(v - amount) <= little for v in this.values) \
+                    or re.search(rf"{_TIMES}$", text[:this.match.start()]):
+                return ""
+            if wrong is None and _on_its_own(text, this):
+                wrong = this.match.group()
+    return wrong

@@ -95,6 +95,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - "1/2 hour" was read as 2 hours.
 - After several undos, a later undo could make Companion forget an earlier one and do that work again.
 - Measurements added by Companion no longer make waiting step names or an Easy to follow version outdated.
+- An amount with a second size that does not match, "3 pounds (905 g)", gets no third one. Companion updates only a bracket it wrote
+  itself; for any other it says that the two do not match.
 - What waits for a recipe that you deleted in Mealie goes off the Waiting list by itself, after Mealie said twice that
   the recipe is gone. When Mealie does not answer, everything stays.
 - The Dry run page no longer says that nothing was changed in Mealie right after you did a recipe for real.

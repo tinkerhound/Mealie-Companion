@@ -38,7 +38,8 @@ def measures_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings) 
     """The other measurements this recipe would get, after its ingredients are read."""
     if not settings.on or measure_feature.marker(recipe):
         return []
-    return measure_feature.plan(outcome.write.recipe if outcome.write else recipe, settings).said
+    todo = measure_feature.plan(outcome.write.recipe if outcome.write else recipe, settings)
+    return todo.said + todo.doubts if todo.said else []  # only doubts: there is nothing to write
 
 
 def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime, measures: list[str] | None = None) -> dict:

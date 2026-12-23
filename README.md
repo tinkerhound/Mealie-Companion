@@ -339,6 +339,8 @@ is needed. All of it is off by default, and any mix works (Settings, Measurement
   servings the line says 4 pounds, but still 905 g. Notes also go along to the shopping list. `rule` is always right.
 - It rounds as in a kitchen: ovens to 5 degrees, meat temperatures to 1 degree, pans to 1 cm.
 - Only what lacks it gets it. `350°F (175°C)`, `1 cup (120 g) flour` or an ingredient with `900 g` in its name or note stays as it is.
+- When the two sizes do not match, as in `3 pounds (905 g)`, Companion updates only a bracket it wrote itself. Any other
+  one stays, without a third size beside it: the dry run, `measure <recipe-slug>` or the log says so.
 - Left alone too: teaspoons and tablespoons, and what is not certain (`350 degrees`
   without F or C, `9x13 pan` without inches). Cups become millilitres, not grams: that is different for each food.
 - With step clean-up on, the brackets in the steps come after the new steps have your OK.
