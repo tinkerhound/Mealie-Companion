@@ -282,13 +282,16 @@ class Site:
     # --- what waits for an OK -----------------------------------------------------------------
 
     def decide(self, config: Config, do: str, item_id: str, seen: str, chosen: list[str] | None) -> dict:
-        """Approve or reject one item. Returns what to tell the person; never raises for trouble."""
+        """Approve or reject one item, or leave its recipe as it is (and take that back). Returns what to tell the person; never raises for trouble."""
         try:
             if do == "reject":
                 note = waiting_page.reject(config, item_id, seen)
+            elif do == "ask":
+                note = waiting_page.ask_again(config, item_id)
             else:
                 client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
-                note = waiting_page.approve(config, client, item_id, seen, chosen)
+                note = (waiting_page.leave_as_is(config, client, item_id, seen) if do == "as-is" else
+                        waiting_page.approve(config, client, item_id, seen, chosen))
         except waiting_page.CantDo as exc:
             if exc.outdated:
                 self.outdated.add((item_id, seen))

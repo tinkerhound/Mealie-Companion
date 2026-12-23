@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .as_is import AsIsStore
 from .cleanup_feature import SuggestionStore
 from .easy import EasyStore
 from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
@@ -35,7 +36,7 @@ class GoneRecipes:
     def __init__(self, data_dir: Path):
         self.steps, self.tags, self.queue = SuggestionStore(data_dir), TagSuggestionStore(data_dir), TagQueue(data_dir)
         self.names, self.titles = NameSuggestionStore(data_dir), TitleStore(data_dir)
-        self.easy = EasyStore(data_dir)
+        self.easy, self.as_is = EasyStore(data_dir), AsIsStore(data_dir)
         self._next: dict[str, datetime] = {}  # id -> when to ask Mealie (again)
         self._missing: dict[str, datetime] = {}  # id -> when Mealie first said it is gone
 
@@ -45,8 +46,9 @@ class GoneRecipes:
         self._missing.clear()
 
     def _names(self) -> dict[str, str]:
-        """id -> name of every recipe that something waits for."""
-        names = {rid: name for n in self.queue.new_names().values() for rid, name in (n.get("wantedBy") or {}).items()}
+        """id -> name of every recipe that something waits for, or that is left as it is."""
+        names = {rid: x["name"] for rid, x in self.as_is.all().items()}
+        names |= {rid: name for n in self.queue.new_names().values() for rid, name in (n.get("wantedBy") or {}).items()}
         waiting = (self.steps.waiting() + self.names.waiting() + self.titles.waiting() + self.tags.waiting()
                    + self.easy.waiting())
         names.update({s["recipeId"]: s.get("name") or "" for s in waiting})
@@ -62,7 +64,7 @@ class GoneRecipes:
         dropped = []
         for rid in due[:PER_CYCLE]:
             try:
-                client.get_recipe(rid)
+                self.as_is.holds(client.get_recipe(rid))  # one that was changed since is not left as it is any more
             except HttpError as exc:
                 if exc.kind in (NETWORK, TIMEOUT, AUTH):
                     raise
@@ -90,4 +92,5 @@ class GoneRecipes:
                 store.log(saved, OUTCOME, now)
                 store.remove(recipe_id)
         self.queue.forget_recipe(recipe_id)
+        self.as_is.forget(recipe_id)
         log.info("Recipe %s is not in Mealie any more: what waited for it is off the list", recipe_id)

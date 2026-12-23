@@ -60,6 +60,7 @@ from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, 
                      TAG_QUEUE,
                      TOKEN, UNREACHABLE, VERSION,
                      WARNING, WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
+from .as_is import AsIsStore
 from .gone import SURE_AFTER, GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
 from .ai import AiBadReply, AiClient, AiUnavailable
@@ -194,6 +195,8 @@ class Companion:
         self.tag_queue = TagQueue(self.data_dir)
         self.previews = PreviewStore(self.data_dir)
         self.gone = GoneRecipes(self.data_dir)
+        self.as_is = AsIsStore(self.data_dir)
+        self._as_is_seen: dict[str, list] = {}  # id -> both updatedAt of a pair that was left as it is
         self._tags_file_problem = ""
         self._next_tidy: datetime | None = None  # None: at the next cycle
         self._tidy_left_alone: set[tuple[str, str]] = set()  # (id, updatedAt): undone, locked or refused
@@ -268,7 +271,7 @@ class Companion:
         self.alerts.alerted = dict(self.state.alerted)
         self.gone.reset()
         for memory in (self._observed, self._failures, self._foods_left, self._dry_seen, self._tidy_left_alone,
-                       self._unused_told):
+                       self._unused_told, self._as_is_seen):
             memory.clear()
         self._notes.clear()
         self.user = self.mealie_version = self.last_good = None
@@ -405,6 +408,7 @@ class Companion:
             self._run_self_test(now)
 
         self._parse_stage(now, report)
+        self._ask_again()
         self._release_names()
         self._release_easy()
         if self._ai_stage_on:
@@ -522,7 +526,7 @@ class Companion:
         """False: it stays in the queue for the next cycle."""
         def work() -> WriteResult | None:
             recipe = self.client.get_recipe(rid)
-            if self._leave(recipe) or self._locked_for_us(recipe):
+            if self._leave(recipe) or self._locked_for_us(recipe) or self.as_is.holds(recipe):
                 return None
             if measure_feature.marker(recipe):
                 return self._renew(recipe, **self._with_copy(rid))
@@ -631,7 +635,7 @@ class Companion:
                 if waiting and waiting.get("newName") == name:
                     titles.finish_lost(self.data_dir, recipe, waiting, self.now())
                 return
-            if self._leave(recipe) or self._locked_for_us(recipe):
+            if self._leave(recipe) or self._locked_for_us(recipe) or self.as_is.holds(recipe):
                 return
             unasked = self.config.title_apply == "auto" and not self.config.dry_run  # a save that failed: again
             if (waiting and waiting.get("name") == name and not unasked) or store.was_rejected(rid, name):
@@ -752,8 +756,28 @@ class Companion:
                     self._ai_answered(now)
         return False
 
+    def _ask_again(self) -> None:
+        """Recipes that were left as they are, until someone pressed "Ask again"."""
+        for rid, name in self.as_is.take_again().items():
+            self._tidy_left_alone.clear()
+            self.state.named(rid)
+            self.state.eased(rid)
+            if self._ai_stage_on:
+                self.state.ai_wait(rid, name=name, now=self.now())
+            if self.config.title_phrases:
+                self.state.title_later(rid, name)
+            if self.measure.on:
+                self.state.measure_later(rid, name)
+
     def _ai_one(self, rid: str, entry: dict, now: datetime) -> bool:
         """One recipe's AI pass. False if the AI did not answer (the recipe keeps waiting)."""
+        before = rid in self.as_is.all()
+        answered = self._ai_pass(rid, entry, now)
+        if not before and rid in self.as_is.all():  # someone left it as it is while the AI was busy with it
+            self.as_is.put_away(rid)
+        return answered
+
+    def _ai_pass(self, rid: str, entry: dict, now: datetime) -> bool:
         name = entry.get("name") or rid
         self.state.ai_worked(rid)  # until this pass says otherwise
         try:
@@ -766,7 +790,7 @@ class Companion:
                 return True
             self._mealie_failed(exc)
             raise _Abort() from None
-        if self._leave(recipe):
+        if self._leave(recipe) or self.as_is.holds(recipe):
             self.state.named(rid)
             self.state.eased(rid)
             self.state.ai_finish(rid, recipe["updatedAt"])
@@ -848,7 +872,7 @@ class Companion:
         """The end of a recipe's AI pass: suggest step names (STEP_NAMES). False if the AI did not answer."""
         rid, name, upd = recipe["id"], recipe.get("name") or recipe["slug"], recipe["updatedAt"]
         mode, sections = self.config.step_names, self.config.step_sections
-        if (mode == "off" or step_names.is_named(recipe) or self.name_suggestions.get(rid)
+        if (mode == "off" or self.as_is.holds(recipe) or step_names.is_named(recipe) or self.name_suggestions.get(rid)
                 or not step_names.something_to_name(recipe, mode, sections)
                 or self.name_suggestions.was_rejected(rid, step_names.step_texts(recipe.get("recipeInstructions")))):
             self.state.named(rid)
@@ -947,7 +971,7 @@ class Companion:
         rid, name, upd = recipe["id"], recipe.get("name") or recipe["slug"], recipe["updatedAt"]
         cutoff = _parse_iso(self.state.cutoff)  # as times: Mealie writes "+00:00" in its list and "Z" in a recipe
         older = cutoff is not None and (_parse_iso(recipe["createdAt"]) or cutoff) <= cutoff
-        if (not self._easy_new or older or not recipe.get("recipeInstructions") or self.easy.get(rid)
+        if (not self._easy_new or older or self.as_is.holds(recipe) or not recipe.get("recipeInstructions") or self.easy.get(rid)
                 or self.easy.pair(rid) or self.easy.was_rejected(rid, easy.basis(recipe)) or self.easy.was_removed(rid)):
             self.state.eased(rid)
         elif self._easy_must_wait(rid):
@@ -1025,6 +1049,8 @@ class Companion:
         if None not in stamps:
             if pair.get("checked") == stamps and (pair.get("sync") or {}).get("v") == easy_sync.VERSION:
                 return
+            if self._as_is_seen.get(rid) == stamps and rid in self.as_is.all():
+                return
             seen = self._sync_seen.get(rid)
             if seen is None or seen[0] != stamps:  # someone may still be editing
                 seen = self._sync_seen[rid] = (stamps, now)
@@ -1048,6 +1074,9 @@ class Companion:
                     self.sync.remove(rid)
                     log.info("An easy copy was deleted in Mealie: its pair is forgotten")
                 return
+        if self.as_is.holds(recipes[0]):
+            self._as_is_seen[rid] = stamps
+            return
         wait = ((self.config.dry_run and not self.config.ai_during_dry_run) or bool(ai_pause.current(self.data_dir, now))
                 or bool(self.ai_down_since and self._ai_next_try and now < self._ai_next_try))
         recipes = self._renew_both(recipes)
@@ -1173,7 +1202,7 @@ class Companion:
         """CLEANUP_AUTO: write the suggestion that was just saved, without asking. The recipe after it, or
         None if it was not written: the suggestion then waits for someone, like any other."""
         name = recipe.get("name") or recipe["slug"]
-        if self.config.dry_run or WRITES_STOPPED in self.problems:
+        if self.config.dry_run or WRITES_STOPPED in self.problems or self.as_is.holds(recipe):
             return None
         try:
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
@@ -1233,7 +1262,7 @@ class Companion:
     def _tidy_one(self, recipe: dict) -> dict:
         """Take junk and duplicate tags off one recipe, once. Returns the recipe as it is now.
         Raises _TryLater (busy, edited, writing stopped) or _Abort (Mealie is down)."""
-        if tag_cleanup.marker(recipe):
+        if tag_cleanup.marker(recipe) or self.as_is.holds(recipe):
             return recipe  # done before, or undone: what is on it now is the owner's choice
         settings = self._tidy_settings()
         if settings is None:
@@ -1407,6 +1436,8 @@ class Companion:
         except AiBadReply as exc:
             log.info("AI tags for %r: %s", name, exc)
             self._ai_unusable(recipe, "tags", exc)
+            return recipe
+        if self.as_is.holds(recipe):  # since the AI was asked
             return recipe
         tagging.queue_new_names(self.tag_queue, recipe, picks, now=now)
         for n in picks.new_names:

@@ -114,6 +114,12 @@ in Mealie. Companion then never changes it: no parsing, no tags, no clearer step
 Approve or runs a command. Only Undo still works. Take the tag off and the recipe counts as any other again. Empty
 (the default) = no such tag.
 
+**Only stop the questions:** press **Leave as is** on a card of the Waiting page. Everything that waits for that recipe is
+put away, and Companion asks and changes nothing more by itself: no clearer steps, step names, titles, tags, easy copies or other
+measurements. New ingredients are still read, Undo works, and you can still ask for one of these things yourself. It ends
+when someone changes the recipe in Mealie (name, description, times, servings, ingredients, steps or notes; rating it, cooking it
+or changing its tags does not count), or when you press **Ask again** at the bottom of the Waiting page.
+
 ### Backups of Mealie
 Mealie has no scheduled backups. Companion can ask it for a full one: `MEALIE_BACKUP=daily` or `weekly` (Settings,
 Mealie), at `MEALIE_BACKUP_TIME` (03:30, in the container's time zone). Off by default.

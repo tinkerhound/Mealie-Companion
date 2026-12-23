@@ -16,6 +16,7 @@ from typing import Any, Callable, Iterable, Iterator
 
 from .. import easy, easy_sync, server, step_names, titles
 from ..ai import AiClient
+from ..as_is import AsIsStore
 from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
                                apply_suggestion as apply_steps, reject_suggestion as reject_steps, suggest)
 from ..config import Config
@@ -34,6 +35,7 @@ from ..step_names import NameSuggestionStore
 from ..waiting import DELETE_TAG, EASY, EASY_SYNC, NAMES, NEW_TAG, STEPS, TAGS, TITLES, Item, TagQueue, kinds_for, list_waiting
 from ..writer import EditedMeanwhile, LeftAlone, VerifyError, refuse_left_alone
 
+ABOUT_ONE = (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS)  # the kinds that are about one recipe
 SHOWN = 20  # how many at first, and how many more each time
 LOCK_WAIT = 15  # seconds; a page should not hang while Companion writes a recipe
 # kind: (the filter, one, several)
@@ -109,9 +111,12 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
         if saved is not None:  # else: just handled somewhere else
             cards.append({**_card(item, saved, link), "at": at(item.since), "seen": mark(saved),
                           "outdated": (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions or {})})
+    as_is = AsIsStore(data_dir).all() if STEPS in kinds else {}
     bulk = [k for k in kinds if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
     return {"filters": [{"kind": "", "word": "All", "count": len(items)},
                         *({"kind": k, "word": KINDS[k][0], "count": counts[k]} for k in kinds)],
+            "as_is": [{"id": rid, "name": x["name"], "link": link(x["slug"]), "at": at(x["at"])}
+                      for rid, x in sorted(as_is.items(), key=lambda kv: kv[1]["at"], reverse=True)],
             "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
             "bulk": [{"kind": k, "text": _all_text(k, counts[k])} for k in bulk]}
 
@@ -134,7 +139,7 @@ def _all_text(kind: str, n: int) -> str:
 
 def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]:
     card: dict[str, Any] = {"id": item.id, "kind": item.kind, "name": saved.get("name") or saved.get("slug") or "?",
-                            "link": link(saved.get("slug") or "") if item.kind in (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS) else "",
+                            "link": link(saved.get("slug") or "") if item.kind in ABOUT_ONE else "",
                             "model": saved.get("model") or ""}
     if item.kind == STEPS:
         froms = [x.get("from") or [] for x in (saved.get("reply") or {}).get("steps") or []]
@@ -377,6 +382,45 @@ def reject(config: Config, item_id: str, seen: str) -> dict:
     except Busy:
         raise CantDo("Companion is busy. Try again in a minute.") from None
     return {"text": text, "lines": [], "bad": False}
+
+
+def leave_as_is(config: Config, client: MealieClient, item_id: str, seen: str) -> dict:
+    """Put away everything that waits for this recipe, and ask nothing more until it changes. Writes nothing to Mealie,
+    but asks it how the recipe is now."""
+    if item_id.partition(":")[0] not in ABOUT_ONE:
+        raise CantDo("That one is not about one recipe.")
+    saved, data_dir = _look_up(config.data_dir, item_id, seen), config.data_dir
+    if why := server.confirm(data_dir, client):
+        raise CantDo(why, stop=True)
+    try:
+        recipe = client.get_recipe(saved["recipeId"])
+    except HttpError as exc:
+        if exc.kind == NOT_FOUND:
+            raise CantDo("The recipe is not in Mealie any more. Press Reject to take this off the list.") from None
+        raise
+    store = AsIsStore(data_dir)
+    try:
+        store.leave(recipe, utc_now())
+        store.put_away(recipe["id"])
+    except Busy:
+        raise CantDo("Companion is busy. Try again in a minute.") from None
+    began = easy.EasyStore(data_dir).making().get(recipe["id"])
+    return {"text": f"{recipe['name']} stays as it is. Companion asks nothing more about it until someone changes the "
+                    "recipe in Mealie. You find it at the bottom of this page.",
+            "lines": [f"An earlier try to make its easy copy did not finish: if Mealie has a recipe called {began['name']}, "
+                      "delete it there."] if began else [], "bad": False}
+
+
+def ask_again(config: Config, recipe_id: str) -> dict:
+    """Take "Leave as is" back."""
+    try:
+        name = AsIsStore(config.data_dir).ask_again(recipe_id)
+    except Busy:
+        raise CantDo("Companion is busy. Try again in a minute.") from None
+    if name is None:
+        raise CantDo("That recipe is not left as it is any more.")
+    return {"text": f"Companion looks at {name} again at its next check. New ideas for it show up here.", "lines": [],
+            "bad": False}
 
 
 def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: str) -> dict:

@@ -4,6 +4,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ## Unreleased (dev branch)
 ### Added
+- **Leave as is** on the Waiting page: puts away everything that waits for a recipe, and Companion asks nothing more about it and
+  changes nothing by itself until someone changes the recipe in Mealie. New ingredients are still read. The recipes are
+  listed at the bottom of the page, with **Ask again**.
 - **Easy to follow copies (experimental):** the AI cuts each step of a recipe into single actions, and Companion checks
   every amount, time and temperature step by step. You approve it, then Mealie gets a second copy with its own tag and
   cookbook; the original is not changed. On the new page Easy to follow (one recipe, or older ones 10 at a time), for

@@ -315,7 +315,8 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
     store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"])
     from .easy_sync import own_write  # here: it imports this module
     own_write(store.root.parent, fresh, after, feature)
-    from . import easy, step_names  # here: they import this module
+    from . import as_is, easy, step_names  # here: they import this module
+    as_is.follow_own_write(store.root.parent, fresh, after)
     easy.follow_own_write(store.root.parent, fresh, after)
     step_names.follow_own_write(store.root.parent, fresh, after)
     if "name" in body:

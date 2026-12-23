@@ -25,7 +25,7 @@ from tests.test_web import NOW, PASSWORD, WebTest
 LOGIN = {"name": "companion", "password": "bot-password"}
 SAME_WORDS = "This is the same Mealie at a new address. Nothing else changes."
 OLD = ("state.json", "snapshots", "suggestions", "waiting", "dry-run.json", "mealie-backups.json", "renames.json",
-       "activity.jsonl", "easy-suggestions", "easy-pairs.json", "easy-making.json", "easy-sync")
+       "activity.jsonl", "easy-suggestions", "easy-pairs.json", "easy-making.json", "easy-sync", "left-as-is.json")
 
 
 def client(url, token=TOKEN):
@@ -72,6 +72,7 @@ class ServerTest(WebTest):
         TagQueue(self.data).want_name("Soup", kind="tag", recipe_id="old-recipe", recipe_name="Old")
         for name in ("easy-pairs.json", "easy-making.json"):
             write_json(self.data / name, {})
+        write_json(self.data / "left-as-is.json", {"recipes": {}, "again": {}})
         for folder in ("snapshots", "suggestions", "easy-suggestions", "easy-sync"):
             (self.data / folder / "old-recipe").mkdir(parents=True)
         write_json(self.data / "dry-run.json", {"recipes": {}})

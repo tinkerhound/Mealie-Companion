@@ -362,7 +362,7 @@ def create_app(site: Site) -> Flask:
             do, item, seen = (request.form.get(k, "") for k in ("do", "id", "seen"))
             back = url_for("waiting", **({"kind": kind} if kind else {}),
                            **({"show": shown} if shown > waiting_page.SHOWN else {}))
-            need((request.form.get("all", "") if do == "all" else item.partition(":")[0]) in kinds)
+            need((request.form.get("all", "") if do == "all" else waiting_page.STEPS if do == "ask" else item.partition(":")[0]) in kinds)
             for done in ("again", "all"):  # its outcome has been read by now
                 site.jobs.forget(done)
             try:
@@ -376,7 +376,7 @@ def create_app(site: Site) -> Flask:
                     site.approve_all(config, request.form.get("all", ""), seen)
                 elif do == "again":
                     site.suggest_again(config, item)
-                elif do in ("approve", "reject"):
+                elif do in ("approve", "reject", "as-is", "ask"):
                     chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
                     g.person.note = site.decide(config, do, item, seen, chosen)
             except Refused as exc:
