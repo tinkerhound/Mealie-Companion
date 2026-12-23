@@ -4,6 +4,7 @@ For the ``waiting`` command and the web page (one list, Approve / Reject buttons
 
 Kinds:
 * ``steps``       a step clean-up suggestion   (stored by cleanup_feature.SuggestionStore)
+* ``names``       suggested step names           (stored by step_names.NameSuggestionStore)
 * ``tags``        a tag suggestion             (stored by tagging.TagSuggestionStore)
 * ``new-tag``     a tag or category name the AI wants that is not on the list
 * ``delete-tag``  a junk tag or category left on no recipe, to delete from Mealie (TAG_CLEANUP=approve)
@@ -29,10 +30,12 @@ from typing import Iterable
 
 from .cleanup_feature import SuggestionStore
 from .people import APPROVE, DELETE_TAGS
+from .step_names import NameSuggestionStore
 from .store import file_lock, read_json, utc_now, write_json
 from .tagsettings import name_key
 
 STEPS = "steps"
+NAMES = "names"
 TAGS = "tags"
 NEW_TAG = "new-tag"
 DELETE_TAG = "delete-tag"
@@ -195,6 +198,14 @@ def list_waiting(data_dir: Path) -> list[Item]:
                           detail=f"Suggested by {s.get('model', 'the AI')}{counts}",
                           since=s.get("createdAt", ""), recipes=(s.get("name") or "",),
                           target=s.get("slug") or ""))
+    for s in NameSuggestionStore(data_dir).waiting():
+        n, parts = len(s.get("names") or {}), len(s.get("sections") or {})
+        counts = f" ({n} name{'s' if n != 1 else ''}{f', {parts} sections' if parts else ''})"
+        items.append(Item(id=f"{NAMES}:{s['recipeId']}", kind=NAMES,
+                          title=f"Step names for {s.get('name') or s.get('slug')}",
+                          detail=f"Suggested by {s.get('model', 'the AI')}{counts}",
+                          since=s.get("createdAt", ""), recipes=(s.get("name") or "",),
+                          target=s.get("slug") or ""))
     from .tagging import TagSuggestionStore  # here: tagging imports this module
     for s in TagSuggestionStore(data_dir).waiting():
         names = (s.get("categories") or []) + (s.get("tags") or [])
@@ -218,14 +229,15 @@ def list_waiting(data_dir: Path) -> list[Item]:
 
 def kinds_for(can: Iterable[str]) -> tuple[str, ...]:
     """The kinds someone with these permissions decides about; the others are not shown to them."""
-    return tuple(k for k in (STEPS, TAGS, NEW_TAG, DELETE_TAG) if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
+    return tuple(k for k in (STEPS, NAMES, TAGS, NEW_TAG, DELETE_TAG) if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
 
 
-def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, TAGS, NEW_TAG, DELETE_TAG)) -> int:
+def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, NAMES, TAGS, NEW_TAG, DELETE_TAG)) -> int:
     """How many things of these kinds wait. Quick (it opens no suggestion), for the number in the menu."""
     from .tagging import TagSuggestionStore
     queue = TagQueue(data_dir)._load()
     count = {STEPS: lambda: len(list(SuggestionStore(data_dir).root.glob("*.json"))),
+             NAMES: lambda: len(list(NameSuggestionStore(data_dir).root.glob("*.json"))),
              TAGS: lambda: len(list(TagSuggestionStore(data_dir).root.glob("*.json"))),
              NEW_TAG: lambda: len(queue["newNames"]), DELETE_TAG: lambda: len(queue["deletes"])}
     return sum(count[k]() for k in kinds)
@@ -234,6 +246,7 @@ def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, TAGS, NEW_TAG, 
 # Per kind: the commands to look at, say yes to and say no to an item ("" = nothing more to see).
 COMMANDS = {
     STEPS: ("show", "apply", "reject"),
+    NAMES: ("names show", "names apply", "names reject"),
     TAGS: ("tags show", "tags apply", "tags reject"),
     NEW_TAG: ("", "tags approve", "tags reject"),
     DELETE_TAG: ("", "tags approve", "tags reject"),

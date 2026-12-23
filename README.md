@@ -220,7 +220,7 @@ Send it in a header, never in the address: `Authorization: Bearer mck_...`
 | Switch | Address | What it starts |
 |---|---|---|
 | Check for recipes now | `POST /api/v1/check` | The normal check, without waiting for `POLL_SECONDS`. It does what Companion does by itself, so it can change recipes |
-| Ask for suggestions | `POST /api/v1/suggest` with `{"recipe": "tomato-soup", "what": "steps"}` (or `tags`) | The AI makes a suggestion, which waits for your OK |
+| Ask for suggestions | `POST /api/v1/suggest` with `{"recipe": "tomato-soup", "what": "steps"}` (or `names`, `tags`) | The AI makes a suggestion, which waits for your OK |
 | Say that the AI is paused | `POST /api/v1/ai` with `{"state": "paused"}` or `{"state": "back"}` | See [A program that pauses the AI](#a-program-that-pauses-the-ai) |
 | Run tests | `POST /api/v1/tests` with `{"kind": "cleanup", "recipes": ["tomato-soup"]}` (or `tags`, `parse`; at most 10 recipes) | The same as the `eval` commands: a report, nothing is saved or changed. `level` (cleanup) and `parser` (parse) try another setting |
 | Also from outside your home | | Otherwise a key only works on your home network. From outside only with https, through your reverse proxy |
@@ -430,6 +430,22 @@ Read the "Check before approving" lines: for example, an amount the AI copied fr
 ingredient list into a step. It is right today, but step text does not scale when you
 change the servings in Mealie.
 
+### Step names (beta, AI on)
+Mealie shows a step without a name as "Step: 8". With `STEP_NAMES` the AI **suggests** short names, like "Bake". The step
+text never changes, and nothing changes in Mealie until you approve it on the Waiting page (undo works).
+
+`STEP_NAMES`: `off` (default), `missing` = only steps without a real name (empty, "Step 1", "Method"), `all` = every step.
+With `STEP_SECTIONS=true`, recipes with 6 or more steps and clear parts can also get section titles, such as "Dough".
+Existing section titles are never changed. It works without `CLEANUP`. While new steps wait for your OK, the names come
+after that. A name is left out if it is long, has a number in it, or uses a word the recipe does not say.
+
+```bash
+docker exec mealie-companion companion names suggest <recipe-slug>   # ask; shows the names
+docker exec mealie-companion companion names show                    # list waiting ones
+docker exec mealie-companion companion names apply <recipe-slug>     # write them (undo works)
+docker exec mealie-companion companion names reject <recipe-slug>    # drop them
+```
+
 ### AI tags and categories (beta, AI on)
 With `AI_TAGS=true`, the AI gives each new recipe a category (the course: Main, Dessert,
 Drink ...) and a few tags (holiday, season, cuisine, diet, effort, main ingredient,
@@ -607,6 +623,7 @@ does not look at those.
 ## What is waiting, and what was changed
 **On the web page**, open **Waiting** (the number in the menu is how many things need your OK):
 - **Step suggestions:** the steps now and the suggested ones, side by side, and what the AI added.
+- **Step names:** for each step the old name, the suggested one and the start of the step.
 - **Tag suggestions:** switch off the tags you don't want, then **Approve** adds the rest.
 - **New names:** choose which recipes get the new tag or category. With none, it only goes on your list.
 - **Unused tags:** delete them from Mealie, or keep them.

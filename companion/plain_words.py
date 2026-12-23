@@ -39,6 +39,10 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "light": ("Only the wording", "Every step stays where it is."),
         "normal": ("Wording and order", "Steps may also move, be joined or be split where that clearly helps."),
         "thorough": ("Rewrite freely", "Splits long steps and joins short ones wherever it reads better.")},
+    "STEP_NAMES": {
+        "off": ("Off", "Steps keep the names they have."),
+        "missing": ("Only missing names", "Steps without a name, or with one like Step 1."),
+        "all": ("All steps", "Also suggests a new name for steps that have one.")},
     "TAG_CLEANUP": {
         "off": ("Off", "Tags already in Mealie are left alone."),
         "recipes": ("Tidy recipes only", "Takes junk and double tags off recipes. Never deletes a tag."),
@@ -89,6 +93,7 @@ HELP = {
     "CREATE_FOODS": "Add a food to Mealie when a recipe has one that Mealie does not know. Companion's Mealie user needs "
                     "the right “manage group data”.",
     "CLEANUP_LEVEL": "",
+    "STEP_NAMES": "A short name for a step, like Bake. The step text stays as it is.",
     "MEASURE_STEPS": "350°F (175°C), 9x13-inch (23x33 cm), 1 cup (240 ml). While a suggestion for clearer steps waits for your "
                      "OK, this waits too.",
     "MEASURE_LINES": "In brackets, small under each ingredient: that is where Mealie shows an ingredient's note.",

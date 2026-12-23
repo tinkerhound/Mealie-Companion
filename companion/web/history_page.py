@@ -27,7 +27,7 @@ from .waiting_page import LOCK_WAIT, SHOWN, CantDo
 OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and people
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup",)),
+    "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup", "names")),
     "measurements": ("Measurements", ("measure",)),
     "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
@@ -139,7 +139,8 @@ def _ingredients(side: dict, split: bool, plain: bool = False) -> list[dict[str,
 
 
 def _steps(side: dict) -> list[dict[str, str]]:
-    return [{"title": x.get("title") or "", "text": x.get("text") or ""} for x in side.get("recipeInstructions") or []]
+    return [{"title": x.get("title") or "", "summary": x.get("summary") or "", "text": x.get("text") or ""}
+            for x in side.get("recipeInstructions") or []]
 
 
 # --- undo -------------------------------------------------------------------------------------------

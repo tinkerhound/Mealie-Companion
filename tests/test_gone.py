@@ -10,6 +10,7 @@ from companion.config import Config
 from companion.gone import PER_CYCLE
 from companion.loop import Companion
 from companion.mealie import MealieClient
+from companion.step_names import NameSuggestionStore
 from companion.tagging import TagSuggestionStore
 from companion.waiting import TagQueue, list_waiting
 from tests.fake_mealie import TOKEN, FakeMealie
@@ -26,6 +27,7 @@ class GoneTest(unittest.TestCase):
         self.config = Config(dry_run=True, mealie_url=self.fake.url, token=TOKEN, data_dir=self.data, settle_seconds=0)
         self.comp = Companion(self.config, self.client(), notifier=Recorder(), now=self.clock)
         self.steps, self.tags, self.queue = SuggestionStore(self.data), TagSuggestionStore(self.data), TagQueue(self.data)
+        self.names = NameSuggestionStore(self.data)
 
     def client(self):
         return MealieClient(self.fake.url, TOKEN, timeout=2, retries=0, sleep=lambda s: None)
@@ -35,6 +37,7 @@ class GoneTest(unittest.TestCase):
         r = self.fake.add_recipe(name, ["1 cup flour"], steps=["Mix."])
         base = {"recipeId": r["id"], "slug": r["slug"], "name": name, "createdAt": "2026-12-13T12:00:00+00:00"}
         self.steps.save({**base, "oldSteps": [], "newSteps": []})
+        self.names.save({**base, "names": {"1": "Mix"}, "sections": {}})
         self.tags.save({**base, "tags": ["Easy"], "categories": []})
         self.queue.want_name("Brunch", kind="tag", recipe_id=r["id"], recipe_name=name)
         return r
@@ -49,12 +52,12 @@ class GoneTest(unittest.TestCase):
     def test_goes_after_mealie_said_it_twice(self):
         self.delete(self.waits())
         self.cycle()
-        self.assertEqual(len(list_waiting(self.data)), 3)
+        self.assertEqual(len(list_waiting(self.data)), 4)
         self.cycle(300)  # too soon to be sure
-        self.assertEqual(len(list_waiting(self.data)), 3)
+        self.assertEqual(len(list_waiting(self.data)), 4)
         self.cycle(301)
         self.assertEqual(list_waiting(self.data), [])
-        for store in (self.steps, self.tags):
+        for store in (self.steps, self.names, self.tags):
             self.assertEqual(len(list((store.root / "log").glob("*-recipe-deleted.json"))), 1)
 
     def test_a_recipe_that_is_there_stays_and_is_asked_once_an_hour(self):
@@ -67,7 +70,7 @@ class GoneTest(unittest.TestCase):
         self.assertEqual(self.fake.count("GET", path), first)
         self.cycle(3600)
         self.assertEqual(self.fake.count("GET", path), first + 1)
-        self.assertEqual(len(list_waiting(self.data)), 3)
+        self.assertEqual(len(list_waiting(self.data)), 4)
 
     def test_no_answer_or_an_error_never_counts(self):
         r = self.waits()
@@ -78,7 +81,7 @@ class GoneTest(unittest.TestCase):
                     self.fake.fail_next("GET", f"/api/recipes/{r['id']}", action)
                     self.cycle(4000)
                 self.fake.faults.clear()
-                self.assertEqual(len(list_waiting(self.data)), 3)
+                self.assertEqual(len(list_waiting(self.data)), 4)
 
     def test_gone_once_and_then_back(self):
         r = self.waits()
@@ -88,7 +91,7 @@ class GoneTest(unittest.TestCase):
         self.cycle(700)  # it is there: the count starts again
         self.fake.fail_next("GET", path, 404)
         self.cycle(3700)
-        self.assertEqual(len(list_waiting(self.data)), 3)
+        self.assertEqual(len(list_waiting(self.data)), 4)
 
     def test_a_name_that_another_recipe_wants_stays(self):
         gone, stays = self.waits("Old Pancakes"), self.waits("Waffles")
@@ -112,7 +115,7 @@ class GoneTest(unittest.TestCase):
         self.comp._make_client = lambda c: self.client()
         self.comp._use(dataclasses.replace(self.config, token="another"), None)
         self.comp.cycle()
-        self.assertEqual(len(list_waiting(self.data)), 3)
+        self.assertEqual(len(list_waiting(self.data)), 4)
 
 
 if __name__ == "__main__":

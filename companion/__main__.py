@@ -72,6 +72,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--again", action="store_true", help="sort again after you reviewed the last sorting")
     sp.add_argument("--apply", action="store_true", help="tidy: write the changes (without it they are only shown)")
     sp.add_argument("--deletes", action="store_true", help="approve: delete every unused tag that waits for your OK")
+    sp = sub.add_parser("names", help="AI step names: suggest <slug>, show [slug], apply <slug>, reject <slug>")
+    sp.add_argument("action", choices=["suggest", "show", "apply", "reject"])
+    sp.add_argument("slug", nargs="?")
     sub.add_parser("waiting", help="everything that waits for your OK, with the commands to say yes or no")
     sp = sub.add_parser("history", help="what Companion changed, newest first (all recipes, or one)")
     sp.add_argument("slug", nargs="?")
@@ -382,6 +385,13 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.apply_cmd(config, args.slug, out)
         if command == "reject":
             return c.reject_cmd(config, args.slug, out)
+        if command == "names":
+            if args.action != "show" and not args.slug:
+                print(f"names {args.action} needs a recipe slug, like: names {args.action} my-recipe", file=sys.stderr)
+                return 2
+            names_cmd = {"suggest": c.names_suggest_cmd, "show": c.names_show_cmd, "apply": c.names_apply_cmd,
+                   "reject": c.names_reject_cmd}[args.action]
+            return names_cmd(config, args.slug, out)
         if command == "tags" and args.action == "sort":
             return c.tags_sort_cmd(config, args.again, out)
         target = " ".join(args.slug).strip() if command == "tags" else ""

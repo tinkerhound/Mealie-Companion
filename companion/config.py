@@ -102,6 +102,8 @@ class Config:
     measure_add: str = default("MEASURE_ADD")
     cleanup_level: str = default("CLEANUP_LEVEL")
     cleanup_auto: bool = default("CLEANUP_AUTO")
+    step_names: str = default("STEP_NAMES")
+    step_sections: bool = default("STEP_SECTIONS")
 
     @property
     def own_tags(self) -> tuple[str, str, str]:
@@ -112,6 +114,11 @@ class Config:
     def ai_on(self) -> bool:
         """True when an AI endpoint is set up (AI_BASE_URL and AI_MODEL)."""
         return bool(self.ai_base_url and self.ai_model)
+
+    @property
+    def uses_ai(self) -> bool:
+        """True when something is switched on that asks the AI about new recipes."""
+        return self.cleanup or self.ai_tags or self.step_names != "off"
 
     def value(self, key: str) -> Any:
         """The value of one option, by its name in settings.yml."""
@@ -153,6 +160,8 @@ class Config:
             "CLEANUP": str(self.cleanup).lower(),
             "CLEANUP_LEVEL": self.cleanup_level,
             "CLEANUP_AUTO": str(self.cleanup_auto).lower(),
+            "STEP_NAMES": self.step_names,
+            "STEP_SECTIONS": str(self.step_sections).lower(),
             "AI_TAG": self.ai_tag or "(off)",
             "AI_UNAVAILABLE": self.ai_unavailable,
             "AI_WAIT_HOURS": str(self.ai_wait_hours),
@@ -287,6 +296,9 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
         for key in ("AI_TAGS", "CLEANUP"):
             if v[key] and not (ai_url and ai_model):
                 problems.append(f"{key}=true needs the AI: set AI_BASE_URL and AI_MODEL, or set {key}=false")
+        if v["STEP_NAMES"] != "off" and not (ai_url and ai_model):
+            problems.append(f"STEP_NAMES={v['STEP_NAMES']} needs the AI: set AI_BASE_URL and AI_MODEL, or set "
+                            "STEP_NAMES=off")
     if problems:
         raise ConfigError(missing + problems, where)
     if missing:

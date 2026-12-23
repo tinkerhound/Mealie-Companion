@@ -38,7 +38,7 @@
 
 {# Two lists beside each other: before and after. #}
 {% macro steps(title, list) %}<div><span class="strong">{{ title }}</span><ol>
-{% for s in list %}<li>{% if s.title %}<span class="strong">{{ s.title }}</span><br>{% endif %}{{ s.text }}{% if s.from %} <span class="soft sm">(was step {{ s.from }})</span>{% endif %}</li>
+{% for s in list %}<li>{% if s.title %}<span class="strong">{{ s.title }}</span><br>{% endif %}{% if s.summary %}<span class="soft sm">{{ s.summary }}</span><br>{% endif %}{{ s.text }}{% if s.from %} <span class="soft sm">(was step {{ s.from }})</span>{% endif %}</li>
 {% endfor %}
 </ol></div>{% endmacro %}
 

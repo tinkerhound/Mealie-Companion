@@ -291,7 +291,7 @@ class Site:
     def suggest_again(self, config: Config, item_id: str) -> None:
         """Ask the AI again about this recipe, in the background."""
         saved = waiting_page.saved_item(self.data_dir, item_id)
-        if saved is None or item_id.partition(":")[0] not in (waiting_page.STEPS, waiting_page.TAGS):
+        if saved is None or item_id.partition(":")[0] not in (waiting_page.STEPS, waiting_page.NAMES, waiting_page.TAGS):
             raise Refused("That one is not waiting any more.", 409)
         self._ask_ai("again", config, lambda job, ai, client: waiting_page.suggest_again(config, ai, client, item_id),
                      id=item_id, name=saved.get("name") or saved.get("slug") or "?")

@@ -15,6 +15,7 @@ from companion.tag_cleanup import look_for_unused
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
 from companion.waiting import TagQueue, count_waiting, list_waiting
 from companion.web import waiting_page
+from companion import step_names
 from tests.fake_ai import FakeAI
 from tests.test_tagging import reply
 from tests.test_web import NOW, WebTest, load_saved
@@ -54,6 +55,42 @@ class WaitingTests(WebTest):
         r = self.recipe(name)
         save_suggestion(TagSuggestionStore(self.data), r, Picks(list(categories), list(tags), dropped=["Vegan: butter"]), "m")
         return r
+
+    def names_wait(self, name="Butter Cookies"):
+        r = self.recipe(name)
+        self.ai.replies = [json.dumps({"names": [{"step": 1, "name": "Mix"}, {"step": 2, "name": "Simmer"}]})]
+        step_names.suggest(AiClient.from_config(self.config), step_names.NameSuggestionStore(self.data), r)
+        return r
+
+    def test_step_names_card_approve_reject_and_again(self):
+        b = self.start(DRY_RUN="false")
+        r = self.names_wait()
+        page = b.get("/waiting").text
+        for words in ("Step names for", "(no name)", "mix butter and sugar", "Why some were left out",
+                      "Suggest again", 'kind=names'):
+            self.assertIn(words, page)
+        self.assertEqual(count_waiting(self.data), 1)
+        self.assertIn("has the new step names", self.click(b, "approve", "Butter Cookies"))
+        self.assertEqual(self.live(r)["recipeInstructions"][0]["summary"], "Mix")
+        self.assertEqual(count_waiting(self.data), 0)
+        self.names_wait("Plain Cake")
+        self.assertIn("keeps its step names", self.click(b, "reject", "Plain Cake"))
+        self.assertEqual(count_waiting(self.data), 0)
+
+    def test_step_names_outdated_after_a_failed_approve(self):
+        b = self.start(DRY_RUN="false")
+        r = self.names_wait()
+        self.fake.recipes[r["slug"]]["recipeInstructions"][0]["text"] = "Something else."
+        page = self.click(b, "approve", "Butter Cookies")
+        self.assertIn("Outdated", page)
+        self.ai.replies = [json.dumps({"names": [{"step": 1, "name": "Something"}]})]
+        self.click(b, "again", "Butter Cookies")
+        for _ in range(100):
+            saved = step_names.NameSuggestionStore(self.data).get(r["id"])
+            if saved["names"] == {"1": "Something"}:
+                break
+            time.sleep(0.05)
+        self.assertEqual(saved["names"], {"1": "Something"})
 
     def unused_wait(self, *names):
         ts.save(self.data, ts.parse({"remove": list(names), "sorting": "reviewed"}))

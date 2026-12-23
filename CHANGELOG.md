@@ -3,6 +3,12 @@
 All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3-beta.1`.
 
 ## Unreleased (dev branch)
+### Added
+- **Step names:** the AI can suggest a short name for each step ("Bake"), which Mealie shows instead of "Step: 8", and
+  section titles ("Dough") for longer recipes. You approve them on the Waiting page or with `names apply`; undo works and
+  the step text never changes. `STEP_NAMES` is `off` unless you switch it on; `STEP_SECTIONS` adds the titles. The
+  status for access keys has `waiting_names`.
+
 ### Added (safer first use)
 - **Dry run page:** each new recipe line by line, what it is and what it would become, and which new foods Mealie would
   get. "Do this one for real" writes only that recipe while the dry run stays on (also `process <slug> --for-real`).

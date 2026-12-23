@@ -871,6 +871,103 @@ def eval_tags(config: Config, file: Path | None, out: TextIO, *, report_path: Pa
     return OK if counts["would be tagged"] + counts["nothing to add"] + counts["unusable reply"] else ERROR
 
 
+def names_suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, ai=None) -> int:
+    """Ask the AI for step names for one recipe and save them as a suggestion. Changes nothing in Mealie."""
+    from . import step_names
+    from .ai import AiBadReply, AiUnavailable
+    from .cleanup_feature import CleanupRefused
+    if ai is None and not config.ai_on:
+        print("Refused: the AI is off. Set AI_BASE_URL and AI_MODEL to use step names.", file=out)
+        return REFUSED
+    ai = _ai_or_refuse(config, out, ai)
+    client = client or client_for(config)
+    recipe = client.get_recipe(slug)
+    on = config.step_names != "off"
+    print(f"Asking the AI about {recipe['name']!r} (this can take a minute)...", file=out)
+    try:
+        saved = step_names.suggest(ai, step_names.NameSuggestionStore(config.data_dir), recipe,
+                                   mode=config.step_names if on else "missing", sections=on and config.step_sections)
+    except AiUnavailable as exc:
+        print(f"Not now: {exc}", file=out)
+        return ERROR
+    except AiBadReply as exc:
+        print(f"Thrown away: {exc}. Try again.", file=out)
+        return REFUSED
+    except CleanupRefused as exc:
+        print(f"Nothing to suggest: {exc}. Nothing was changed.", file=out)
+        return OK
+    for line in step_names.describe(saved):
+        print(line, file=out)
+    print(f"\nNothing is changed yet. Apply with: names apply {recipe['slug']}   or drop it: "
+          f"names reject {recipe['slug']}", file=out)
+    return OK
+
+
+def names_show_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient | None = None) -> int:
+    from .step_names import NameSuggestionStore, describe
+    store = NameSuggestionStore(config.data_dir)
+    if not slug:
+        waiting = store.waiting()
+        if not waiting:
+            print("No step names waiting.", file=out)
+        for s in waiting:
+            print(f"  {s.get('slug')}: {s.get('name')} ({len(s.get('names') or {})} names)", file=out)
+        return OK
+    recipe = (client or client_for(config)).get_recipe(slug)
+    saved = store.get(recipe["id"])
+    if not saved:
+        print(f"No step names waiting for {recipe['name']!r}. Make them with: names suggest {recipe['slug']}", file=out)
+        return REFUSED
+    for line in describe(saved):
+        print(line, file=out)
+    return OK
+
+
+def names_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    from . import step_names
+    from .cleanup_feature import CleanupRefused
+    client = client or client_for(config)
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not config.dry_run:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            recipe = client.get_recipe(slug)
+            step_names.apply(client, SnapshotStore(config.data_dir), step_names.NameSuggestionStore(config.data_dir),
+                             recipe, dry_run=config.dry_run, ai_tag=config.ai_tag)
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
+        return ERROR
+    if config.dry_run:
+        print(f"DRY_RUN is on: nothing is changed in Mealie. {recipe['name']!r} would get the step names. "
+              "The suggestion is kept.", file=out)
+        return OK
+    print(f"Applied: {recipe['name']} has the new step names. Undo with: undo {recipe['slug']}", file=out)
+    return OK
+
+
+def names_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    from . import step_names
+    from .cleanup_feature import CleanupRefused
+    recipe = (client or client_for(config)).get_recipe(slug)
+    try:
+        step_names.reject(step_names.NameSuggestionStore(config.data_dir), recipe)
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    print(f"Rejected: the step names for {recipe['name']!r} are removed; the service will not ask again until the "
+          "steps change. Nothing was changed in Mealie.", file=out)
+    return OK
+
+
 def tags_show_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient | None = None) -> int:
     from .tagging import Picks, TagSuggestionStore, describe
     store = TagSuggestionStore(config.data_dir)

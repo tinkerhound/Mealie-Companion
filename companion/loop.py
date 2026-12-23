@@ -19,7 +19,9 @@ the parse stage finished wait in ``state.json`` for the AI pass. AI tags first: 
 tags from tags.yml, written directly (``write: direct``, undo works) or saved as a suggestion
 (``write: suggest``, and always in a dry run); new names wait for the owner. Before the AI is
 asked, tag clean-up (tag_cleanup.py) takes junk and duplicate tags off the recipe. Then clean-up,
-which saves a suggestion for a person to approve (it never changes the recipe by itself). When the AI does not answer,
+which saves a suggestion for a person to approve (it never changes the recipe by itself). Then step names (``STEP_NAMES``),
+also only suggested. They must fit the steps as they end up, so while new steps wait for an OK, or the measure stage
+still has to change the steps, the recipe waits in ``state.json`` and goes back to the AI stage after that. When the AI does not answer,
 only this stage waits; parsing goes on. ``AI_UNAVAILABLE`` says how long a recipe waits:
 ``wait-then-continue`` (up to ``AI_WAIT_HOURS``), ``wait`` (until the AI is back) or
 ``continue`` (not at all). A recipe that stops waiting is kept for ``AI_CATCH_UP`` (if on)
@@ -67,7 +69,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_r
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone
-from . import ai_pause, measure_feature, tag_cleanup, tagging
+from . import ai_pause, measure_feature, step_names, tag_cleanup, tagging
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -122,7 +124,7 @@ def _parse_settings(config: Config) -> ParseSettings:
 
 
 def _ai_settings(config: Config) -> tuple:
-    return (config.cleanup or config.ai_tags, config.ai_base_url, config.ai_model, config.ai_api_key,
+    return (config.uses_ai, config.ai_base_url, config.ai_model, config.ai_api_key,
             config.ai_timeout_seconds)
 
 
@@ -167,10 +169,11 @@ class Companion:
         self.mealie_version: str | None = None
         self.totals = {"updated": 0, "reviewTagged": 0, "nothingToDo": 0, "skipped": 0, "failed": 0,
                        "suggestions": 0, "stepsApplied": 0, "tagged": 0, "tagSuggestions": 0, "tidied": 0, "tagsDeleted": 0,
-                       "measured": 0}
-        self.ai = (ai or AiClient.from_config(config)) if (config.cleanup or config.ai_tags) else None
+                       "measured": 0, "nameSuggestions": 0}
+        self.ai = (ai or AiClient.from_config(config)) if config.uses_ai else None
         self.suggestions = SuggestionStore(self.data_dir)
         self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
+        self.name_suggestions = step_names.NameSuggestionStore(self.data_dir)
         self.tag_queue = TagQueue(self.data_dir)
         self.previews = PreviewStore(self.data_dir)
         self.gone = GoneRecipes(self.data_dir)
@@ -308,7 +311,7 @@ class Companion:
             self.settings, self.measure = parse_settings, measure
             self._dry_seen.clear()  # after a dry run these recipes are still to do
         if _ai_settings(old) != _ai_settings(new):
-            self.ai = AiClient.from_config(new) if (new.cleanup or new.ai_tags) else None
+            self.ai = AiClient.from_config(new) if new.uses_ai else None
             self.ai_down_since = self._ai_next_try = None  # try the new one at once
             self.ai_last_error = ""
         self.client.leave_alone = new.leave_alone_tag
@@ -331,6 +334,7 @@ class Companion:
             self._run_self_test(now)
 
         self._parse_stage(now, report)
+        self._release_names()
         if self._ai_stage_on:
             self._ai_stage(now, report)
         self._measure_stage()
@@ -468,11 +472,12 @@ class Companion:
         """The parse stage finished this recipe: it waits for the AI pass (CLEANUP only)."""
         if not self._ai_stage_on or self.state.ai_queued(rid) or self.state.ai_done_at(rid) == updated_at:
             return
+        self.state.named(rid)  # a full pass comes now, and it looks at the names too
         self.state.ai_wait(rid, name=name, now=self.now())
 
     @property
     def _ai_stage_on(self) -> bool:
-        """CLEANUP on, and not a dry run with AI_DURING_DRY_RUN=false."""
+        """Something that asks the AI is on, and not a dry run with AI_DURING_DRY_RUN=false."""
         return self.ai is not None and not (self.config.dry_run and not self.config.ai_during_dry_run)
 
     def _ai_stage(self, now: datetime, report: dict) -> None:
@@ -524,11 +529,13 @@ class Companion:
             recipe = self.client.get_recipe(rid)
         except HttpError as exc:
             if exc.kind == NOT_FOUND:
+                self.state.named(rid)
                 self.state.ai_finish(rid, None)  # deleted meanwhile
                 return True
             self._mealie_failed(exc)
             raise _Abort() from None
         if is_left_alone(recipe, self.config.leave_alone_tag):
+            self.state.named(rid)
             self.state.ai_finish(rid, recipe["updatedAt"])
             return True
         if self.config.ai_tags:
@@ -541,14 +548,15 @@ class Companion:
             if recipe is None:
                 return False  # the AI is down
         upd = recipe["updatedAt"]
+        if rid in self.state.to_name:  # it came back only for its step names
+            return self._name_steps(recipe, now)
         if not self.config.cleanup:
-            self._ai_answered(now)
-            self.state.ai_finish(rid, upd)
-            return True
+            if self.config.ai_tags:
+                self._ai_answered(now)
+            return self._name_steps(recipe, now)
         if (is_cleaned(recipe) or follow_recipe(self.suggestions, recipe, now=self.now)
                 or self.suggestions.was_rejected(rid, upd)):
-            self.state.ai_finish(rid, upd)
-            return True
+            return self._name_steps(recipe, now)
         try:
             made = suggest(self.ai, self.suggestions, recipe, level=self.config.cleanup_level, now=self.now)
         except AiUnavailable as exc:
@@ -569,14 +577,66 @@ class Companion:
                 self._ai_answered(now)
                 after = self._apply_steps(recipe)
                 if after:
-                    self.state.ai_finish(rid, after["updatedAt"])
-                    return True
+                    return self._name_steps(after, now)
             self.totals["suggestions"] += 1
             self.state.count("suggestions")
             self._note("suggestion", name, f"Clean-up suggestion waiting: {name} (see it with: show {recipe['slug']})")
             self._tell(SUGGESTION, recipe, f"Clearer steps for {name} wait for your OK.")
             log.info("Clean-up suggestion waiting for %r: see it with `show %s`", name, recipe["slug"])
         self._ai_answered(now)
+        return self._name_steps(recipe, now)
+
+    # --- step names -------------------------------------------------------------------------
+
+    def _names_must_wait(self, rid: str) -> bool:
+        """The steps may still change: new ones wait for an OK, or the other measurements go in first."""
+        if self.suggestions.get(rid) is not None:
+            return True
+        return self.measure.steps and not self.config.dry_run and rid in self.state.to_measure
+
+    def _release_names(self) -> None:
+        """Recipes whose steps are settled now go back to the AI stage for their names."""
+        if self.config.step_names == "off":
+            for rid in self.state.to_name:
+                self.state.named(rid)
+            return
+        if not self._ai_stage_on:
+            return
+        for rid, name in self.state.to_name.items():
+            if not self.state.ai_queued(rid) and not self._names_must_wait(rid):
+                self.state.ai_wait(rid, name=name, now=self.now())
+
+    def _name_steps(self, recipe: dict, now: datetime) -> bool:
+        """The end of a recipe's AI pass: suggest step names (STEP_NAMES). False if the AI did not answer."""
+        rid, name, upd = recipe["id"], recipe.get("name") or recipe["slug"], recipe["updatedAt"]
+        mode, sections = self.config.step_names, self.config.step_sections
+        if (mode == "off" or step_names.is_named(recipe) or self.name_suggestions.get(rid)
+                or not step_names.something_to_name(recipe, mode, sections)
+                or self.name_suggestions.was_rejected(rid, step_names.step_texts(recipe.get("recipeInstructions")))):
+            self.state.named(rid)
+        elif self._names_must_wait(rid):
+            self.state.name_later(rid, name)
+        else:
+            try:
+                step_names.suggest(self.ai, self.name_suggestions, recipe, mode=mode, sections=sections, now=self.now)
+            except AiUnavailable as exc:
+                self.state.name_later(rid, name)  # only the names are left to do
+                self._ai_failed(str(exc), now)
+                return False
+            except (CleanupRefused, AiBadReply) as exc:
+                log.info("Step names for %r: %s", name, exc)
+                if isinstance(exc, AiBadReply):
+                    self._ai_unusable(recipe, "step names", exc)
+            except Exception:  # a bug: never stop the loop for one recipe
+                log.exception("Step names for %r failed", name)
+            else:
+                self.totals["nameSuggestions"] += 1
+                self.state.count("nameSuggestions")
+                self._note("suggestion", name, f"Step names waiting: {name} (see them with: names show {recipe['slug']})")
+                self._tell(SUGGESTION, recipe, f"Step names for {name} wait for your OK.")
+                log.info("Step names waiting for %r: see them with `names show %s`", name, recipe["slug"])
+            self._ai_answered(now)
+            self.state.named(rid)
         self.state.ai_finish(rid, upd)
         return True
 
@@ -908,6 +968,7 @@ class Companion:
                     log.info("%r goes on without the AI; it gets the AI pass when the AI is back",
                              entry.get("name"))
                 else:
+                    self.state.named(rid)
                     self.state.ai_finish(rid, None)
                     self.state.data["aiDone"][rid] = "skipped (AI down, AI_CATCH_UP=false)"
                     log.info("%r goes on without the AI (AI_CATCH_UP is off)", entry.get("name"))
@@ -1256,6 +1317,8 @@ class Companion:
         lines = [f"Since the last summary: {c.get('parsed', 0)} parsed, {c.get('review', 0)} tagged for review, "
                  f"{c.get('foods', 0)} new foods, {c.get('suggestions', 0)} clean-up suggestions, "
                  f"{c.get('skipped', 0)} skipped."]
+        if c.get("nameSuggestions"):
+            lines.append(f"Step names: suggested for {c['nameSuggestions']} recipes.")
         if c.get("stepsApplied"):
             lines.append(f"Steps: {c['stepsApplied']} recipes got clearer steps without asking.")
         if c.get("measured"):
@@ -1269,6 +1332,9 @@ class Companion:
         waiting = len(self.suggestions.waiting())
         if waiting:
             lines.append(f"Waiting for you: {waiting} clean-up suggestion{'s' if waiting != 1 else ''} (see: show).")
+        named = len(self.name_suggestions.waiting())
+        if named:
+            lines.append(f"Waiting for you: step names for {named} recipe{'s' if named != 1 else ''} (see: names show).")
         ai = self._ai_status()
         paused = ai_pause.current(self.data_dir, self.now())
         if ai["stage"] == "on" and paused:
@@ -1324,7 +1390,7 @@ class Companion:
             "waiting": len(self._observed),
             "skipList": len(self.state.skip_list),
             "totalsSinceStart": dict(self.totals),
-            "suggestionsWaiting": len(self.suggestions.waiting()),
+            "suggestionsWaiting": len(self.suggestions.waiting()) + len(self.name_suggestions.waiting()),
             "ai": self._ai_status(),
             "problems": problems_to_json(self.problems),
         }

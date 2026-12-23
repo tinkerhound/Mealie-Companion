@@ -230,7 +230,8 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str)
         "createdAt": created_at,
         "model": model,
         "level": level,
-        "oldSteps": [{"title": s.get("title") or "", "text": s.get("text") or ""} for s in steps],
+        "oldSteps": [{"title": s.get("title") or "", "summary": s.get("summary") or "", "text": s.get("text") or ""}
+                     for s in steps],
         "reply": reply,
         "problems": check.problems,
         "newSteps": [_without_id(s) for s in check.steps],

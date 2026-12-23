@@ -42,6 +42,7 @@ NOTIFY_SWITCHES = ("auto", "on", "off")
 TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
 # CLEANUP_LEVEL: how much a suggestion for clearer steps may change. The same checks for all three.
 CLEANUP_LEVELS = ("light", "normal", "thorough")
+STEP_NAMES_MODES = ("off", "missing", "all")
 # MEASURE_LINES: what goes behind an ingredient line: nothing | what it comes to ("905 g") | the rule ("1 lb = 454 g")
 MEASURE_LINES_MODES = ("off", "amount", "rule")
 NOTIFY_GROUPINGS = ("per-check", "per-recipe")
@@ -150,6 +151,12 @@ OPTIONS: tuple[Option, ...] = (
     Option("CLEANUP_AUTO", CLEANUP, "bool", False, "Apply clearer steps by itself",
            "Put new steps on the recipe without asking, but only when there is nothing to check: no warning, and the "
            "AI added nothing. The rest still waits for you. Each one can be undone."),
+    Option("STEP_NAMES", CLEANUP, "choice", "off", "Suggest step names",
+           "The AI suggests a short name for steps, like Bake, which Mealie shows instead of Step: 8. The step text stays. "
+           "off = never; missing = only steps without a real name; all = every step. You approve each one. Needs the AI.",
+           choices=STEP_NAMES_MODES),
+    Option("STEP_SECTIONS", CLEANUP, "bool", False, "Also suggest section titles",
+           "For recipes with 6 or more steps and clear parts, such as Dough and Filling. Only while step names are on."),
 
     Option("MEASURE_STEPS", MEASURES, "bool", False, "In the steps",
            "Put the other measurement in brackets behind each one in the steps of new recipes: 350°F (175°C), 9x13-inch "

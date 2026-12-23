@@ -28,7 +28,8 @@ from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, read_json, u
 log = get_logger("writer")
 
 MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup", "tags": "mealieCompanionTags",
-           "tidy": "mealieCompanionTidy", "measure": "mealieCompanionMeasure"}
+           "tidy": "mealieCompanionTidy", "measure": "mealieCompanionMeasure",
+           "names": "mealieCompanionNames"}
 WRITABLE = ("recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes")
 
 # Fields that a PATCH of other fields must leave exactly as they were.
