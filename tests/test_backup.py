@@ -14,9 +14,11 @@ from pathlib import Path
 from companion import backup, mealie_backup, tagsettings as ts
 from companion.__main__ import main
 from companion.config import copy_docker_values, load_config, load_saved, save_changes
+from companion.health import BACKUP_RIGHTS, write_status
 from companion.history import ActivityLog
 from companion.my_notify import MySettings
 from companion.people import NO_ACCESS, SEE, SETTINGS, People, PeopleDamaged, person_mark
+from companion.state import STATUS_FILE
 from tests.test_web_people import PeopleWeb
 
 SECRETS = ("tok-123-secret", "topic-secret", "key-secret", "my-own-topic")
@@ -248,6 +250,9 @@ class BackupPage(PeopleWeb):
             return self.after(b, r)
 
         self.assertIn("not an admin", press())  # Companion's own user is not one here
+        write_status(self.data / STATUS_FILE, {"problems": [{"code": BACKUP_RIGHTS, "message": mealie_backup.NOT_ADMIN, "level": "warning"}]})
+        save_changes(self.data, {"MEALIE_BACKUP": "daily"})
+        self.assertIn("choose Connect again", b.get("/backup").text)  # said before anyone presses the button
         self.assertEqual(self.fake.backups, [])
         self.fake.user["admin"] = True
         text = press()

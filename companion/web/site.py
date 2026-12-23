@@ -16,6 +16,7 @@ from .. import access_keys, actor, backup, mealie_backup, people, release, serve
 from ..loop import container_tz
 from ..ai import AiBadReply, AiClient, AiUnavailable
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
+from ..health import BACKUP_RIGHTS, read_status
 from ..history import ACCESS_KEYS, ADMIN, PEOPLE_CHANGED, TAG_LIST_CHANGED, note_change
 from ..httpclient import AUTH, FORBIDDEN, HttpError, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT
 from ..log import add_secrets, get_logger
@@ -24,6 +25,7 @@ from ..my_notify import (SIGNIN, Changed, Courier, MySettings, Note, check_addre
 from ..notify import notify_policy
 from ..options import BY_KEY, check, default
 from ..people import People, PeopleDamaged, PeopleError
+from ..state import STATUS_FILE
 from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
@@ -482,6 +484,9 @@ class Site:
             card["problem"] = f"The last try did not work: {state['lastError']}."
         elif state.get("waiting") and not card["running"]:
             card["problem"] = "Mealie has not finished the last backup yet. Companion looks for it again."
+        elif config.mealie_backup != "off":  # what the service noticed: no rights
+            card["problem"] = next((str(p.get("message")) for p in (read_status(self.data_dir / STATUS_FILE) or {}).get("problems") or []
+                                    if isinstance(p, dict) and p.get("code") == BACKUP_RIGHTS), "")
         made = sorted(reversed(state["made"]), key=lambda m: m["at"], reverse=True)  # same second: the later one first
         return {**card, "made": made, "count": sum(m["by"] == mealie_backup.SCHEDULE for m in made), "last": state.get("lastSuccess") or "", "size": state.get("lastSize") or "",
                 "name": state.get("lastName") or "", "next": mealie_backup._iso(coming) if coming else ""}

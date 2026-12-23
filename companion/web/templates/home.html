@@ -19,7 +19,7 @@
 {% endif %}
 {% if ai_failed %}
 <div class="card list">
-{% for s in ai_failed %}<div><span class="pill">AI</span> <span class="strong">{{ s.name }}</span><div class="sm">No usable answer for {{ s.reason }}</div><div class="soft sm">{{ s.at }} · To ask again: companion suggest {{ s.slug }}</div></div>{% endfor %}
+{% for s in ai_failed %}<div><span class="pill">AI</span> <span class="strong">{{ s.name }}</span><div class="sm">No usable answer for {{ s.reason }}</div><div class="soft sm">{{ s.at }} · To ask again: companion {{ s.again }}</div></div>{% endfor %}
 </div>
 {% endif %}
 {% if connect and not connected %}
