@@ -92,6 +92,21 @@ class WaitingTests(WebTest):
             time.sleep(0.05)
         self.assertEqual(saved["names"], {"1": "Something"})
 
+    def test_step_names_all_at_once_escaped_and_twice(self):
+        b = self.start(DRY_RUN="false", APPROVE_ALL="everything")
+        good, edited = self.names_wait("Pie <i>"), self.names_wait("Jam")
+        self.fake.recipes[edited["slug"]]["recipeInstructions"][0]["text"] = "Something else."
+        page = b.get("/waiting").text
+        self.assertIn("Approve all 2 sets of step names", page)
+        self.assertNotIn("Pie <i>", page)
+        card = self.card(b, "Pie &lt;i&gt;")
+        self.all_of(b, "names")
+        self.wait()
+        self.assertIn("Approved 1 of 2 sets of step names", b.get("/waiting").text)
+        self.assertEqual((self.live(good)["recipeInstructions"][0]["summary"], count_waiting(self.data)), ("Mix", 1))
+        b.raw_post("/waiting", {**card, "do": "approve"})  # the same button again
+        self.assertIn("not waiting any more", b.get("/waiting").text)
+
     def unused_wait(self, *names):
         ts.save(self.data, ts.parse({"remove": list(names), "sorting": "reviewed"}))
         for n in names:

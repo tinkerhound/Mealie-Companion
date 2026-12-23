@@ -538,6 +538,8 @@ class Companion:
             self.state.named(rid)
             self.state.ai_finish(rid, recipe["updatedAt"])
             return True
+        if rid in self.state.to_name:  # it came back only for its step names: nothing else is asked again
+            return self._name_steps(recipe, now)
         if self.config.ai_tags:
             try:
                 recipe = self._tidy_one(recipe)
@@ -548,8 +550,6 @@ class Companion:
             if recipe is None:
                 return False  # the AI is down
         upd = recipe["updatedAt"]
-        if rid in self.state.to_name:  # it came back only for its step names
-            return self._name_steps(recipe, now)
         if not self.config.cleanup:
             if self.config.ai_tags:
                 self._ai_answered(now)
@@ -599,6 +599,7 @@ class Companion:
         if self.config.step_names == "off":
             for rid in self.state.to_name:
                 self.state.named(rid)
+                self.state.ai_finish(rid, None)  # queued only for the names: the other passes are done
             return
         if not self._ai_stage_on:
             return

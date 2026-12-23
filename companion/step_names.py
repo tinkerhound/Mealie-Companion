@@ -80,6 +80,8 @@ _STOP = {"with", "and", "the", "from", "into", "onto", "over", "then", "for", "u
          "this", "after", "before", "again", "together"}
 # Words that only say how far the cook is, so a name may use them although the step does not ("Make the dough").
 _PLAIN = {"make", "prepare", "prep", "assemble", "finish", "combine", "cook", "serve", "shape", "ready"}
+# Chinese, Japanese, Thai and the like write no spaces between words: whole words can't be looked up there.
+_NO_SPACES = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]")
 _MARKUP = re.compile(r"[<>\[\]{}*_`#|\\]|://|www\.", re.I)
 
 
@@ -144,7 +146,11 @@ def _name_problem(name: str, text: str, recipe_text: str = "") -> str:
     def says(source: str, word: str) -> bool:
         return any(_same_word(word, w) for w in _words(source) if len(w) >= 3 and w not in _STOP)
 
-    words = [w for w in _words(name) if len(w) >= 4 and w not in _STOP]
+    # In a script without spaces: at least half of the characters have to be ones the step uses.
+    letters = _NO_SPACES.findall(_norm(name))
+    if letters and 2 * sum(c in _norm(text) for c in letters) < len(letters):
+        return "it is not about this step"
+    words = [w for w in _words(name) if len(w) >= 4 and w not in _STOP and not _NO_SPACES.search(w)]
     new = [w for w in words if w not in _PLAIN and not says(text, w) and not says(recipe_text, w)]
     if new:
         return f"the recipe does not say “{new[0]}”"
@@ -257,7 +263,26 @@ class NameSuggestionStore:
 
     def get(self, recipe_id: str) -> dict | None:
         p = self.path(recipe_id)
-        return read_json(p) if p.exists() else None
+        return self._read(p) if p.exists() else None
+
+    def _read(self, p: Path) -> dict | None:
+        """A damaged file is put aside (``.damaged``), so that it stops nothing else."""
+        try:
+            data = read_json(p)
+            if data["recipeId"] != p.stem:
+                raise ValueError("another recipe's id")
+            steps = data.setdefault("oldSteps", [])  # without them it can only count as outdated
+            numbers = [*data["names"].keys(), *data["sections"].keys()]
+            if not all(isinstance(s, dict) for s in steps) or steps and not all(1 <= int(n) <= len(steps) for n in numbers):
+                raise ValueError("the steps and names do not fit")
+        except OSError as exc:
+            log.warning("Cannot read %s (%s)", p.name, exc)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            log.warning("%s is damaged (%s: %s): put aside as %s.damaged", p.name, type(exc).__name__, exc, p.name)
+            p.replace(p.with_name(p.name + ".damaged"))
+        else:
+            return data
+        return None
 
     def save(self, data: dict) -> Path:
         p = self.path(data["recipeId"])
@@ -275,15 +300,20 @@ class NameSuggestionStore:
     def waiting(self) -> list[dict]:
         if not self.root.is_dir():
             return []
-        return [read_json(p) for p in sorted(self.root.glob("*.json"))]
+        return [data for p in sorted(self.root.glob("*.json")) if (data := self._read(p))]
 
     def was_rejected(self, recipe_id: str, texts: list[str]) -> bool:
         """A person rejected names for these very step texts."""
         folder = self.root / "log"
         if not folder.is_dir():
             return False
-        return any(step_texts(read_json(p).get("oldSteps")) == texts
-                   for p in folder.glob(f"*-{recipe_id}-rejected.json"))
+        for p in folder.glob(f"*-{recipe_id}-rejected.json"):
+            try:
+                if step_texts(read_json(p).get("oldSteps")) == texts:
+                    return True
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                log.warning("Cannot read %s (%s)", p.name, exc)
+        return False
 
 
 # --- the actions --------------------------------------------------------------------------------
