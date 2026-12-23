@@ -136,7 +136,7 @@ class PermissionTests(PeopleWeb):
     def test_settings_come_in_parts(self):
         b = self.start()
         page = b.get("/settings").text
-        parts = ("<h2>Recipes</h2>", ">General<", ">Clearer steps<", "<h2>Connections</h2>", ">Notifications<",
+        parts = ("<h2>Recipes</h2>", ">General<", ">Steps and titles<", "<h2>Connections</h2>", ">Notifications<",
                  "<h2>Access and safety</h2>", ">Sign-in<", ">Backup<")
         self.assertEqual([page.count(p) for p in (parts[0], parts[3], parts[5])], [1, 1, 1])
         order = [page.index(p, page.index("<h1>")) for p in parts]

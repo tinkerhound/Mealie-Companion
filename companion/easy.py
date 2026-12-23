@@ -28,7 +28,7 @@ from .httpclient import NOT_FOUND, HttpError
 from .log import get_logger
 from .mealie import MealieClient
 from .step_names import _same_word, _words
-from .store import _SAFE_ID, FAILED, PENDING, SnapshotStore, file_lock, read_json, utc_now, write_json
+from .store import _SAFE_ID, FAILED, PENDING, SnapshotStore, file_lock, read_checked, utc_now, write_json
 from .writer import (MARKERS, VerifyError, apply_change, find_or_create_tag, refuse_left_alone, with_tag)
 
 log = get_logger("easy")
@@ -539,8 +539,16 @@ class EasyStore:
         return self.root / f"{recipe_id}.json"
 
     def get(self, recipe_id: str) -> dict | None:
-        p = self.path(recipe_id)
-        return read_json(p) if p.exists() else None
+        return self._read(self.path(recipe_id))
+
+    @staticmethod
+    def _read(p: Path) -> dict | None:
+        """A damaged file is put aside, so that it stops nothing else."""
+        def fits(data: dict) -> None:
+            if (data["recipeId"] != p.stem or not isinstance(data["basis"], dict)
+                    or not all(isinstance(i["text"], str) for i in data["items"])):
+                raise ValueError("not a suggestion")
+        return read_checked(p, fits)
 
     def save(self, data: dict) -> Path:
         p = self.path(data["recipeId"])
@@ -558,14 +566,14 @@ class EasyStore:
     def waiting(self) -> list[dict]:
         if not self.root.is_dir():
             return []
-        return [read_json(p) for p in sorted(self.root.glob("*.json"))]
+        return [data for p in sorted(self.root.glob("*.json")) if (data := self._read(p))]
 
     def was_rejected(self, recipe_id: str, made_from: dict) -> bool:
         """A person said no to a version of exactly this recipe, or removed the copy."""
         folder = self.root / "log"
         if not folder.is_dir():
             return False
-        return any(read_json(p).get("basis") == made_from
+        return any((read_checked(p, aside=False) or {}).get("basis") == made_from
                    for kind in ("rejected", "removed") for p in folder.glob(f"*-{recipe_id}-{kind}.json"))
 
     def turned_down(self) -> set[str]:
@@ -578,7 +586,11 @@ class EasyStore:
         return {m.group(1) for m in found if m}
 
     def pairs(self) -> dict[str, dict]:
-        return read_json(self.pairs_file) if self.pairs_file.exists() else {}
+        def fits(data: dict) -> None:
+            if not all(isinstance(x["copyId"], str) for x in data.values()):
+                raise ValueError("not a list of copies")
+        # (strict: a list that can't be read must not be written over; the marker in a copy holds anyway)
+        return read_checked(self.pairs_file, fits, strict=True) or {}
 
     def pair(self, recipe_id: str) -> dict | None:
         return self.pairs().get(recipe_id)

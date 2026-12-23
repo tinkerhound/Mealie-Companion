@@ -17,6 +17,7 @@ from typing import Any, Callable, Iterator
 from .httpclient import BAD_RESPONSE, HttpError, JsonClient, path_part
 
 PAGE_SIZE = 100
+BACKUP_TIMEOUT = 600  # a full backup of a large server takes minutes
 
 
 def _check(data: Any, kind: type, keys: tuple[str, ...], what: str) -> Any:
@@ -105,6 +106,25 @@ class MealieClient:
 
     def delete_api_token(self, token_id: int) -> None:
         self.http.request("DELETE", f"/api/users/api-tokens/{path_part(str(token_id))}", retry=False)
+
+    # --- backups (admins only) ------------------------------------------------------
+
+    def list_backups(self) -> list[dict]:
+        """Mealie's backup files, newest first: name, date, size."""
+        data = _check(self.http.request("GET", "/api/admin/backups"), dict, ("imports",), "backup list")
+        _check(data["imports"], list, (), "backup list")
+        for item in data["imports"]:
+            _check(item, dict, ("name", "date", "size"), "backup list item")
+            _check(item["name"], str, (), "backup name")
+            item["size"] = str(item["size"])
+        return data["imports"]
+
+    def create_backup(self) -> None:
+        """Make a full backup. Never retried: it may still be running."""
+        self.http.request("POST", "/api/admin/backups", retry=False, timeout=max(self.http.timeout, BACKUP_TIMEOUT))
+
+    def delete_backup(self, name: str) -> None:
+        self.http.request("DELETE", f"/api/admin/backups/{path_part(name)}", retry=False)
 
     # --- recipes --------------------------------------------------------------------
 

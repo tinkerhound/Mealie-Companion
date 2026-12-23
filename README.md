@@ -91,6 +91,20 @@ in Mealie. Companion then never changes it: no parsing, no tags, no clearer step
 Approve or runs a command. Only Undo still works. Take the tag off and the recipe counts as any other again. Empty
 (the default) = no such tag.
 
+### Backups of Mealie
+Mealie has no scheduled backups. Companion can ask it for a full one: `MEALIE_BACKUP=daily` or `weekly` (Settings,
+Mealie), at `MEALIE_BACKUP_TIME` (03:30, in the container's time zone). Off by default.
+
+- Companion's Mealie user must be a **Mealie admin**.
+- `MEALIE_BACKUP_KEEP` (7) is how many **scheduled** backups stay; 0 = all. Ones made by hand or another way are never
+  deleted. A backup Mealie never confirmed (no answer in time, or others made at the same moment) is not cleaned up
+  either: delete it in Mealie.
+- A backup made by hand can have a label. Mealie names the files itself, so the label is only in Companion's list.
+- The dry run does not stop backups: a backup changes no recipe.
+- The files are on the same server as Mealie, so copy them somewhere else now and then. Restoring is done in Mealie.
+- **Settings, Backup** shows the last and next one and has "Back up Mealie now". Commands: `mealie-backup now`,
+  `mealie-backup list`; `mealie-backup now --label "Before a big change"`.
+
 ### Backup
 **Settings, Backup** (Mealie admins only) downloads one file with the settings, the tag list, people and groups, and
 everyone's choices for their own messages. Restoring first shows what would change; you choose which parts you want
@@ -465,6 +479,42 @@ A second copy of a recipe where every step is one thing to do, for reading while
   (the copy's ingredient list stays as it was).
 - `EASY_STYLE=adhd` ("ADHD Friendly") asks for even shorter steps. It is a style, not something tested to help.
 - `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.
+### Title clean-up (beta, no AI needed)
+Imported recipes often carry filler words: "Rhubarb Blueberry Basil Mocktail Recipe". List the words in
+`TITLE_REMOVE_WORDS`, with commas (for example `Recipe, Easy, The Best, Homemade`), and Companion takes them out of the
+names of new recipes. Plain rules, no AI. Empty (the default) = off.
+
+**A new name also means a new web address.** Mealie makes a recipe's address from its name, also when you change the name
+in Mealie yourself:
+
+| | Name | End of the address |
+|---|---|---|
+| Before | Easy Pancakes Recipe | `/r/easy-pancakes-recipe` |
+| After | Pancakes | `/r/pancakes` |
+
+- Links saved outside Mealie (browser bookmarks, links you sent to someone) still have the old address and stop working.
+- It is still the same recipe in Mealie, so you find and open it there as before.
+- Mealie has no second address or forwarding for a recipe. Companion does remember the old one, so its own history and
+  `undo` keep working.
+- New recipes are renamed soon after they are added (`auto`) or when you approve the new name (`ask`), usually before
+  anyone saved a link. An older recipe only changes when you run `titles apply` for it.
+
+The rules:
+
+- Whole words only; capitals don't matter. "Easy-Peel Eggs" and "Best-Ever Brownies" stay.
+- `TITLE_REMOVE_WHERE`: `ends` (default) = only at the start or the end of the name; `anywhere` = also in the middle.
+- "Recipe" at the start only goes in "Recipe: ...", "Recipe - ..." or "Recipe for ...", so "Recipe Box Cookies" stays.
+- A word that is part of a sentence stays: "Easy as Pie", "So Easy Pancakes", "Grandma's Recipe". When in doubt, the
+  name is not changed.
+- A name is left as it is when too little would remain, or another recipe already has the new name.
+- `TITLE_APPLY`: `ask` (default) = the new name waits on the Waiting page; `auto` = new recipes get it without asking
+  (never in a dry run). Undo puts the old name back, and with it the old address.
+
+```bash
+docker exec mealie-companion companion titles check                  # what would change, older recipes too
+docker exec mealie-companion companion titles apply <recipe-slug>    # change one (undo works)
+docker exec mealie-companion companion titles reject <recipe-slug>   # keep its name
+```
 
 ### AI tags and categories (beta, AI on)
 With `AI_TAGS=true`, the AI gives each new recipe a category (the course: Main, Dessert,
@@ -645,6 +695,7 @@ does not look at those.
 - **Step suggestions:** the steps now and the suggested ones, side by side, and what the AI added.
 - **Easy to follow:** the old steps next to the new ones, with what to check.
 - **Step names:** for each step the old name, the suggested one and the start of the step.
+- **Titles:** the name now and the suggested one.
 - **Tag suggestions:** switch off the tags you don't want, then **Approve** adds the rest.
 - **New names:** choose which recipes get the new tag or category. With none, it only goes on your list.
 - **Unused tags:** delete them from Mealie, or keep them.

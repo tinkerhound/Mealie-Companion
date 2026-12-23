@@ -15,7 +15,7 @@ from companion.tag_cleanup import look_for_unused
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
 from companion.waiting import TagQueue, count_waiting, list_waiting
 from companion.web import waiting_page
-from companion import step_names
+from companion import step_names, titles
 from tests.fake_ai import FakeAI
 from tests.test_tagging import reply
 from tests.test_web import NOW, WebTest, load_saved
@@ -62,6 +62,49 @@ class WaitingTests(WebTest):
         step_names.suggest(AiClient.from_config(self.config), step_names.NameSuggestionStore(self.data), r)
         return r
 
+    def titles_wait(self, name="Cake Recipe", new="Cake"):
+        r = self.recipe(name)
+        titles.TitleStore(self.data).save(titles.suggestion(r, new, NOW))
+        return r
+
+    def test_title_card_approve_reject_and_outdated(self):
+        b = self.start(ai=False, DRY_RUN="false")
+        r = self.titles_wait()
+        page = b.get("/waiting").text
+        for words in ("New title for", "Now: Cake Recipe", "Suggested:", "old links to it stop working", "kind=titles"):
+            self.assertIn(words, page)
+        self.assertNotIn("Suggest again", page)
+        self.assertEqual(count_waiting(self.data), 1)
+        self.assertIn("is now called Cake", self.click(b, "approve", "Cake Recipe"))
+        self.assertEqual(self.live(r)["slug"], "cake")
+        history = b.get("/history?kind=titles").text
+        for words in ("Title cleaned up", "Was: Cake Recipe", "Now: Cake", "/r/cake"):
+            self.assertIn(words, history)
+        self.titles_wait("Pie Recipe", "Pie")
+        self.assertIn("keeps its name", self.click(b, "reject", "Pie Recipe"))
+        other = self.titles_wait("Tart Recipe", "Tart")
+        self.fake.recipes[other["slug"]]["name"] = "Lemon Tart Recipe"
+        self.assertIn("has another name by now", self.click(b, "approve", "Tart Recipe"))
+        self.assertEqual(count_waiting(self.data), 1)
+
+    def test_two_titles_that_collide_approved_at_once_and_html_in_a_name(self):
+        b = self.start(ai=False, DRY_RUN="false", APPROVE_ALL="everything")
+        self.titles_wait("Easy Stew", "Stew")
+        self.titles_wait("Stew Recipe", "Stew")
+        self.titles_wait("<b>Pie</b> Recipe", "<b>Pie</b>")
+        page = b.get("/waiting").text
+        self.assertNotIn("<b>Pie", page)
+        self.assertIn("&lt;b&gt;Pie&lt;/b&gt; Recipe", page)
+        self.assertEqual(b.raw_post("/waiting", {"do": "approve", "id": "titles:x"}).status_code, 400)  # no form token
+        self.all_of(b, "titles")
+        self.wait()
+        page = b.get("/waiting").text
+        self.assertIn("Approved 2 of 3 new titles", page)
+        self.assertIn("already a recipe with that name", page)
+        names = sorted(r["name"] for r in self.fake.recipes.values())
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(count_waiting(self.data), 1)
+
     def test_step_names_card_approve_reject_and_again(self):
         b = self.start(DRY_RUN="false")
         r = self.names_wait()
@@ -91,6 +134,21 @@ class WaitingTests(WebTest):
                 break
             time.sleep(0.05)
         self.assertEqual(saved["names"], {"1": "Something"})
+
+    def test_step_names_all_at_once_escaped_and_twice(self):
+        b = self.start(DRY_RUN="false", APPROVE_ALL="everything")
+        good, edited = self.names_wait("Pie <i>"), self.names_wait("Jam")
+        self.fake.recipes[edited["slug"]]["recipeInstructions"][0]["text"] = "Something else."
+        page = b.get("/waiting").text
+        self.assertIn("Approve all 2 sets of step names", page)
+        self.assertNotIn("Pie <i>", page)
+        card = self.card(b, "Pie &lt;i&gt;")
+        self.all_of(b, "names")
+        self.wait()
+        self.assertIn("Approved 1 of 2 sets of step names", b.get("/waiting").text)
+        self.assertEqual((self.live(good)["recipeInstructions"][0]["summary"], count_waiting(self.data)), ("Mix", 1))
+        b.raw_post("/waiting", {**card, "do": "approve"})  # the same button again
+        self.assertIn("not waiting any more", b.get("/waiting").text)
 
     def unused_wait(self, *names):
         ts.save(self.data, ts.parse({"remove": list(names), "sorting": "reviewed"}))
@@ -166,12 +224,13 @@ class WaitingTests(WebTest):
         self.assertIn("Show more (5 left)", page)
         self.assertEqual(b.get("/waiting?show=40").text.count('class="card wait"'), 25)
 
-    def test_a_damaged_file_is_said(self):
+    def test_a_damaged_file_is_put_aside(self):
         b = self.start(ai=False)
         (self.data / "suggestions").mkdir()
         (self.data / "suggestions" / "r1.json").write_text("{oops")
-        self.assertIn("The waiting list can't be read", b.get("/waiting").text)
+        self.assertIn("Nothing is waiting for you.", b.get("/waiting").text)
         self.assertEqual(b.get("/").status_code, 200)
+        self.assertEqual((self.data / "suggestions" / "r1.json.damaged").read_text(), "{oops")
 
     # --- steps ---
 

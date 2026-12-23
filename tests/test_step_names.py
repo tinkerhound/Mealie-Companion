@@ -5,10 +5,11 @@ import json
 import unittest
 
 from companion import commands, step_names
-from companion.cleanup_feature import Outdated, SuggestionStore, apply_suggestion, suggest
+from companion.cleanup_feature import Outdated, SuggestionStore, apply_suggestion, reject_suggestion, suggest
 from companion.step_names import NameSuggestionStore, NothingToName, check_names, check_sections, is_generic
 from companion.store import SnapshotStore
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
+from companion.waiting import count_waiting, list_waiting
 from companion.writer import _compare_steps, undo
 from tests import test_loop_ai
 from tests.test_loop_ai import GOOD, STEPS
@@ -216,6 +217,121 @@ class NameLoopTest(test_loop_ai.AiStageTest):
         self.assertEqual(commands.names_apply_cmd(config, recipe["slug"], out, comp.client), commands.OK)
         self.assertEqual(comp.client.get_recipe(recipe["id"])["recipeInstructions"][0]["summary"], "Mix")
         self.assertEqual(commands.names_reject_cmd(config, recipe["slug"], out, comp.client), commands.REFUSED)
+
+    def settle(self, comp, cycles=4):
+        for _ in range(cycles):
+            self.later(comp, 11)
+
+    def asked(self):
+        return [r["body"]["response_format"]["json_schema"]["name"] for r in self.ai.requests
+                if r["path"] == "/v1/chat/completions"]
+
+    def test_names_that_waited_do_not_ask_for_tags_again(self):
+        for reply in ('{"categories": [], "tags": [], "newNames": []}', "not json"):
+            with self.subTest(reply=reply):
+                self.ai.requests.clear()
+                comp = self.names_only(ai_tags=True, measure_steps=True)
+                recipe = self.new_recipe(comp, name=f"Cake {len(reply)}")
+                self.ai.replies += [reply, json.dumps(NAMES)]
+                self.settle(comp)
+                self.assertEqual(self.asked(), ["recipe_tags", "step_names"])
+                self.store.remove(recipe["id"])
+
+    def test_switched_off_while_the_names_wait_for_the_ai_asks_nothing_again(self):
+        comp = self.companion(step_names="missing")
+        self.new_recipe(comp)
+        self.ai.replies += ["not json", (503, {"error": {"message": "loading"}})]
+        self.settle(comp, 1)
+        self.assertEqual(len(comp.state.to_name), 1)
+        off = self.companion()
+        self.settle(off)
+        self.assertEqual((self.chats(), off.state.to_name, off.state.ai_waiting), (2, {}, {}))
+
+    def test_damaged_files_do_not_stop_the_rest(self):
+        comp, recipe = self.made()
+        other = self.fake.add_recipe("Other", steps=STEPS)
+        self.ai.replies.append(json.dumps(NAMES))
+        step_names.suggest(comp.ai, self.store, comp.client.get_recipe(other["id"]))
+        good = self.store.get(recipe["id"])
+        for damaged in ("{broken", "[]", '{"name": "x"}', json.dumps({**good, "names": {"9": "Bake"}}),
+                        json.dumps({k: v for k, v in good.items() if k != "sections"})):
+            with self.subTest(damaged=damaged[:30]):
+                self.store.path(recipe["id"]).write_text(damaged)
+                self.assertEqual([i.kind for i in list_waiting(self.data)], ["names"])
+                self.assertEqual(count_waiting(self.data), 1)
+                self.assertIsNone(self.store.get(recipe["id"]))
+                self.assertEqual(commands.names_show_cmd(comp.config, None, io.StringIO()), commands.OK)
+                self.assertTrue(self.later(comp, 2)["good"])
+
+    def test_a_damaged_log_file_does_not_stop_the_service(self):
+        comp, recipe = self.made()
+        step_names.reject(self.store, recipe)
+        for path in (self.store.root / "log").glob("*-rejected.json"):
+            path.write_text("{broken")
+        comp.state.name_later(recipe["id"], "Butter Cake")
+        self.ai.replies.append(json.dumps(NAMES))
+        self.assertTrue(self.later(comp, 2)["good"])
+        self.assertEqual((len(self.waiting()), comp.state.to_name), (1, {}))
+
+    def test_an_edit_during_the_apply_command_is_refused_in_words(self):
+        comp, recipe = self.made()
+        real, written = comp.client.get_recipe, self.fake.count("PATCH")
+
+        def edited_right_after(slug):
+            out = real(slug)
+            comp.client.get_recipe = real
+            self.fake.recipes[out["slug"]]["updatedAt"] = "2030-01-01T00:00:00+00:00"
+            return out
+
+        comp.client.get_recipe = edited_right_after
+        out = io.StringIO()
+        self.assertEqual(commands.names_apply_cmd(comp.config, recipe["slug"], out, comp.client), commands.REFUSED)
+        self.assertIn("Refused", out.getvalue())
+        self.assertEqual(len(self.waiting()), 1)
+        self.assertEqual(self.fake.count("PATCH"), written)
+
+    def test_scripts_without_spaces_between_words(self):
+        for text, name in (("将黄油和糖搅拌均匀。", "搅拌黄油"), ("オーブンで十分間焼きます。", "オーブンで焼く"),
+                           ("ผัดหัวหอมในกระทะ", "ผัดหัวหอม")):
+            self.assertEqual(check_names(steps(text), [{"step": 1, "name": name}], "missing")[0], {"1": name})
+        names, dropped = check_names(steps("将黄油和糖搅拌均匀。"), [{"step": 1, "name": "油炸鸡腿肉"}], "missing")
+        self.assertEqual((names, len(dropped)), ({}, 1))
+
+    def test_apply_keeps_everything_else_on_a_step_and_writes_once(self):
+        comp = self.names_only()
+        texts = [f"Stir pot {chr(97 + n % 26)}." for n in range(59)] + ["Bake 🎂 <b>the</b> [cake](x). " * 170]
+        recipe = self.fake.add_recipe("Big", steps=texts)
+        extra = {"ingredientReferences": [{"referenceId": "a"}], "noteReferences": [{"referenceId": "b"}],
+                 "durationSeconds": 60}
+        for step in self.fake.recipes[recipe["slug"]]["recipeInstructions"]:
+            step.update(summary=None, title=None, **extra)
+        self.ai.replies.append(json.dumps({"names": [{"step": 1, "name": "Stir"}, {"step": 60, "name": "Bake"}],
+                                           "sections": []}))
+        step_names.suggest(comp.ai, self.store, comp.client.get_recipe(recipe["id"]), sections=True)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        after = self.apply(comp, comp.client.get_recipe(recipe["id"])).recipe["recipeInstructions"]
+        self.assertEqual([s["text"] for s in after], texts)
+        self.assertEqual((after[59]["summary"], {k: after[59][k] for k in extra}), ("Bake", extra))
+        self.assertEqual(self.fake.count("PATCH"), 1)
+
+    def test_a_restart_at_each_stage_asks_nothing_twice(self):
+        def restarted():
+            comp = self.companion(step_names="missing")
+            self.settle(comp)
+            return comp, self.chats(), len(self.waiting()), len(comp.state.to_name)
+
+        comp = self.companion(step_names="missing")
+        recipe = self.new_recipe(comp)
+        self.ai.replies.append(json.dumps(GOOD))
+        comp.cycle()
+        written = self.fake.count("PATCH")
+        self.assertEqual(restarted()[1:], (1, 0, 1))  # new steps wait for an OK
+        reject_suggestion(SuggestionStore(self.data), comp.client.get_recipe(recipe["id"]))
+        self.ai.replies.append(json.dumps(NAMES))
+        self.assertEqual(restarted()[1:], (2, 1, 0))  # the names wait
+        step_names.reject(self.store, recipe)
+        self.assertEqual(restarted()[1:], (2, 0, 0))
+        self.assertEqual(self.fake.count("PATCH"), written)
 
     def test_sections_are_asked_for_long_recipes_only(self):
         comp = self.names_only()

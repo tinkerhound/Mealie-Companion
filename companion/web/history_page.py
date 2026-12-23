@@ -28,12 +28,12 @@ OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and 
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup", "names", "easy")),
-    "measurements": ("Measurements", ("measure",)),
+    "measurements": ("Measurements", ("measure",)), "titles": ("Titles", ("titles",)),
     "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
 SHOWN_LINES = 5
 # what an undo puts back, in this order
-PARTS = {"recipeIngredient": "ingredients", "recipeInstructions": "steps", "notes": "notes", "recipeCategory": "categories", "tags": "tags"}
+PARTS = {"name": "title", "recipeIngredient": "ingredients", "recipeInstructions": "steps", "notes": "notes", "recipeCategory": "categories", "tags": "tags"}
 
 
 class NeedsForce(Exception):
@@ -61,6 +61,11 @@ def change_row(c: Change, link: Callable[[str], str], undo_ids: set[str]) -> dic
             "removed": c.removed if done else (), "link": link(c.slug),
             "state": _first_big(STATUS_WORDS.get(c.status, "")), "undo": c.id in undo_ids,
             "back": c.feature == "undo", "lines": _look(c), "by": by_words(c.by, c.who)}
+
+
+def _titles(snap: dict) -> list[str]:
+    old, sent = snap.get("old") or {}, snap.get("sent") or {}
+    return [f"Was: {old.get('name')}", f"Now: {sent['name']}"] if "name" in sent else []
 
 
 def _look(c: Change) -> list[str]:
@@ -98,7 +103,8 @@ def build(data_dir: Path, *, kind: str, find: str, shown: int, at: Callable[[str
         events = ActivityLog(data_dir).recent(limit=shown + 1, want=lambda e: (
             (not kind or (e.get("kind") in OWN_KINDS) == (kind == OWN)) and sees(e) and _event_has(e, find)))
     buttons = undo_ids(data_dir, [c for c, _ in changes]) if may_undo else set()
-    rows = newest_first([(c.at, {**change_row(c, link, buttons), "parts": before_after(c, snap)}) for c, snap in changes]
+    rows = newest_first([(c.at, {**(row := change_row(c, link, buttons)), "lines": _titles(snap) + row["lines"],
+                                  "parts": before_after(c, snap)}) for c, snap in changes]
                         + [(e.get("at", ""), event_row(e)) for e in events])
     return {"filters": [{"kind": k, "word": word} for k, (word, _) in FILTERS.items()],
             "rows": [{**row, "at": at(t)} for t, row in rows[:shown]], "more": len(rows) > shown}

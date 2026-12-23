@@ -46,6 +46,9 @@ STEP_NAMES_MODES = ("off", "missing", "all")
 # EASY_FOR and EASY_STYLE: which recipes get an Easy to follow version, and how short its steps are
 EASY_FOR_MODES = ("chosen", "new")
 EASY_STYLES = ("standard", "adhd")
+TITLE_WHERE_MODES = ("ends", "anywhere")
+TITLE_APPLY_MODES = ("ask", "auto")
+TITLE_PHRASES_MAX, TITLE_PHRASE_CHARS = 50, 60
 # MEASURE_LINES: what goes behind an ingredient line: nothing | what it comes to ("905 g") | the rule ("1 lb = 454 g")
 MEASURE_LINES_MODES = ("off", "amount", "rule")
 NOTIFY_GROUPINGS = ("per-check", "per-recipe")
@@ -57,6 +60,8 @@ APPROVE_ALL_MODES = ("off", "unused-tags", "everything")
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
+BACKUP_MODES = ("off", "daily", "weekly")
+
 # Groups, in the order they are shown.
 MEALIE, PARSING, CLEANUP, EASY, MEASURES, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED = GROUPS = (
     "Mealie", "Parsing", "Clean-up", "Easy to follow", "Measurements", "Tags", "AI", "Notifications", "Web page", "Running")
@@ -65,7 +70,8 @@ MEALIE, PARSING, CLEANUP, EASY, MEASURES, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED
 # Only Mealie's admins may see and change these on the web page: who gets in, where messages go, and what
 # lets the AI change recipes without anyone's OK.
 ADMIN_GROUPS = (NOTIFICATIONS, WEB)
-ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO", "APPROVE_ALL")
+ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO", "TITLE_APPLY", "APPROVE_ALL",
+              "MEALIE_BACKUP", "MEALIE_BACKUP_TIME", "MEALIE_BACKUP_KEEP")
 
 
 class ConfigError(Exception):
@@ -130,6 +136,14 @@ OPTIONS: tuple[Option, ...] = (
            choices=LINK_MODES),
     Option("MEALIE_LINK_HOME", MEALIE, "url", "", "Home address of Mealie",
            "Only if your browser needs another address at home than Companion does. Empty = the Mealie address."),
+    Option("MEALIE_BACKUP", MEALIE, "choice", "off", "Back up Mealie",
+           "Ask Mealie to make a full backup: off, daily or weekly. Companion's Mealie user must be an admin. The dry run "
+           "does not stop backups: they change no recipe.", choices=BACKUP_MODES),
+    Option("MEALIE_BACKUP_TIME", MEALIE, "time", "03:30", "Time of the backup",
+           "24-hour time, in the container's time zone (TZ)."),
+    Option("MEALIE_BACKUP_KEEP", MEALIE, "int", 7, "Backups to keep",
+           "Of the scheduled backups, this many stay; older ones are deleted. Ones made by hand or another way are never "
+           "deleted. 0 = keep them all.", minimum=0, maximum=1000, unit="backups"),
 
     Option("PARSER", PARSING, "choice", "nlp", "Ingredient parser",
            "The parser Mealie uses: nlp, brute, or openai (Mealie's own AI parser).", choices=PARSERS),
@@ -160,6 +174,16 @@ OPTIONS: tuple[Option, ...] = (
            choices=STEP_NAMES_MODES),
     Option("STEP_SECTIONS", CLEANUP, "bool", False, "Also suggest section titles",
            "For recipes with 6 or more steps and clear parts, such as Dough and Filling. Only while step names are on."),
+    Option("TITLE_REMOVE_WORDS", CLEANUP, "text", "", "Words to take out of names",
+           "Words or phrases to take out of the names of new recipes, with commas, for example: Recipe, Easy, The Best. "
+           "Empty = off. No AI needed. Mealie makes a new web address from a new name, so old links and bookmarks to "
+           "that recipe stop working.", empty_is_off=True),
+    Option("TITLE_REMOVE_WHERE", CLEANUP, "choice", "ends", "Where to look for them",
+           "ends = only at the start or the end of the name; anywhere = also in the middle.", choices=TITLE_WHERE_MODES),
+    Option("TITLE_APPLY", CLEANUP, "choice", "ask", "Change names",
+           "ask = a new name waits for your OK on the Waiting page; auto = new recipes get it without asking, and you "
+           "can undo it. Mealie makes a new web address from a new name, so old links and bookmarks to that recipe "
+           "stop working.", choices=TITLE_APPLY_MODES),
 
     Option("EASY", EASY, "bool", False, "Easy to follow copies",
            "Make a second copy of a recipe with one thing to do in every step. You approve each one; the original is not "
@@ -262,8 +286,8 @@ OPTIONS: tuple[Option, ...] = (
            maximum=3650, unit="days"),
     Option("APPROVE_ALL", ADVANCED, "choice", "unused-tags", "Approve many at once",
            "Buttons on the Waiting page: off = always one by one; unused-tags = also delete all unused tags at once; "
-           "everything = also approve all step suggestions, tag suggestions or new names at once. It asks if you are "
-           "sure first.", choices=APPROVE_ALL_MODES),
+           "everything = also approve all step suggestions, new titles, tag suggestions or new names at once. It asks if "
+           "you are sure first.", choices=APPROVE_ALL_MODES),
     Option("POLL_SECONDS", ADVANCED, "int", 120, "Check every", "Seconds between two checks for new recipes.",
            minimum=10),
     Option("SETTLE_SECONDS", ADVANCED, "int", 60, "Leave new recipes alone for",
@@ -336,9 +360,27 @@ def check(o: Option, raw: str | None) -> Any:
     if o.kind == "servers":
         hosts, types = notify_servers(raw, o.key)
         return ", ".join([*sorted(h if p is None else f"{h}:{p}" for h, p in hosts), *sorted(f"{t}://" for t in types)])
+    if o.key == "TITLE_REMOVE_WORDS":
+        return ", ".join(phrases(raw, o.key))
     if o.key == "NOTIFY_URL" and "://" not in raw:
         raise ValueError("NOTIFY_URL must start with a scheme such as ntfys://, https:// or discord://")
     return raw
+
+
+def phrases(text: str, name: str = "TITLE_REMOVE_WORDS") -> list[str]:
+    """The words and phrases from a list with commas, without empty or double ones."""
+    if "\n" in text or "\r" in text:
+        raise ValueError(f"{name} must be one line, with commas between the words")
+    out: dict[str, str] = {}
+    for part in text.split(","):
+        part = " ".join(part.split())
+        if len(part) > TITLE_PHRASE_CHARS:
+            raise ValueError(f"{name}: one entry is longer than {TITLE_PHRASE_CHARS} characters (put commas between them)")
+        if part:
+            out.setdefault(part.casefold(), part)
+    if len(out) > TITLE_PHRASES_MAX:
+        raise ValueError(f"{name} can have at most {TITLE_PHRASES_MAX} entries, got {len(out)}")
+    return list(out.values())
 
 
 def networks(text: str, name: str = "TRUSTED_PROXY") -> list:

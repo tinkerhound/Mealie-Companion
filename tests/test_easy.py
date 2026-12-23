@@ -7,9 +7,10 @@ import re
 import time
 import unittest
 
-from companion import commands, easy
+from companion import commands, easy, titles
 from companion.cleanup_feature import Outdated, SuggestionRejected
-from companion.store import SnapshotStore
+from companion.store import SnapshotStore, damaged_copies
+from companion.titles import TitleStore
 from companion.writer import LeftAlone, UndoRefused, apply_change, undo
 from tests import test_loop_ai
 from tests.fake_ai import FakeAI
@@ -394,6 +395,42 @@ class EasyTest(test_loop_ai.AiStageTest):
         self.assertEqual(commands.undo_cmd(config, made["slug"], False, out, comp.client), commands.OK)
         self.assertIn("Removed the copy", out.getvalue())
         self.assertEqual(commands.easy_reject_cmd(config, r["slug"], out, comp.client), commands.REFUSED)
+
+
+    def test_the_name_of_a_copy_is_never_cleaned(self):
+        comp, r = self.made()
+        self.apply(comp, r)
+        copy_ = self.the_copy()
+        self.companion(cleanup=False, easy=True, title_remove_words="Easy, follow, Cookies").cycle()
+        self.assertEqual(self.the_copy()["name"], copy_["name"])
+        self.assertNotIn(copy_["id"], [s["recipeId"] for s in TitleStore(self.data).waiting()])
+        out = io.StringIO()
+        config = self.companion(easy=True, title_remove_words="Easy").config
+        self.assertEqual(commands.titles_apply_cmd(config, copy_["slug"], out, client=comp.client), commands.REFUSED)
+        self.assertEqual(titles.clean_title("Pie (Easy to follow)", ["Easy", "follow"], "anywhere"),
+                         "Pie (Easy to follow)")
+
+    def test_a_renamed_original_keeps_its_pair_and_what_waits(self):
+        comp, r = self.made()
+        self.apply(comp, r)
+        rid, original = r["id"], comp.client.get_recipe(r["id"])
+        self.ai.replies.append(answer(GOOD_EASY))
+        easy.suggest(comp.ai, self.store, original)
+        titles.follow_rename(self.data, original, {**original, "slug": "new-name", "name": "New name"})
+        self.assertEqual(self.store.get(rid)["slug"], "new-name")
+        self.assertIsNotNone(self.store.pair(rid))
+
+    def test_damaged_files_are_put_aside(self):
+        comp, r = self.made()
+        self.apply(comp, r)
+        self.store.root.mkdir(exist_ok=True)
+        (self.store.root / ("b" * 8 + ".json")).write_text("{half")
+        self.assertEqual(self.store.waiting(), [])
+        self.assertEqual(len(damaged_copies(self.store.root / ("b" * 8 + ".json"))), 1)
+        self.store.pairs_file.write_text("[]")
+        self.assertEqual(self.store.pairs(), {})
+        self.assertEqual(len(damaged_copies(self.store.pairs_file)), 1)
+        self.assertTrue(self.store.is_copy(self.the_copy()))  # by the marker
 
 
 class EasyPageTest(WebTest):

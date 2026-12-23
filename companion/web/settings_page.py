@@ -17,7 +17,7 @@ from ..plain_words import HELP, plain
 ABOUT = {
     MEALIE: "The connection to Mealie, and where links to recipes go.",
     PARSING: "How Companion turns ingredient lines into amounts, units and foods.",
-    CLEANUP: "Let the AI suggest steps that are easier to follow.",
+    CLEANUP: "Steps that are easier to follow (from the AI), and shorter recipe names.",
     EASY: "A second copy of a recipe with one thing to do in every step. Experimental.",
     MEASURES: "Show the other system too, such as °C with °F and grams with ounces. For new recipes. The original stays in front.",
     AI: "The AI that suggests tags and clearer steps. Ingredients work without it.",
@@ -27,7 +27,7 @@ ABOUT = {
 }
 SLUGS = {g.lower().replace(" ", "-"): g for g in GROUPS if g != TAGS}  # those are on the Tags pages
 # What the pages call a group, where that is plainer than its name in the files. The addresses stay the same.
-NAMES = {ADVANCED: "General", PARSING: "Ingredients", CLEANUP: "Clearer steps", WEB: "Sign-in"}
+NAMES = {ADVANCED: "General", PARSING: "Ingredients", CLEANUP: "Steps and titles", WEB: "Sign-in"}
 # The menu, in parts: what happens to recipes, what Companion talks to, who gets in.
 RECIPES, CONNECTIONS, ACCESS = "Recipes", "Connections", "Access and safety"
 ORDER = {ADVANCED: RECIPES, PARSING: RECIPES, CLEANUP: RECIPES, EASY: RECIPES, MEASURES: RECIPES, MEALIE: CONNECTIONS, AI: CONNECTIONS,
@@ -38,7 +38,7 @@ MENU = [{"slug": _SLUG_OF[g], "group": g, "part": part, "name": NAMES.get(g, g),
 # Set by connecting (the Connect page), never typed into a settings form.
 CONNECTION = ("MEALIE_URL", "MEALIE_TOKEN")
 # What most people never touch: in the closed "Advanced options" box. Everything else is always in view.
-MORE = {"MEALIE_LINK_HOME", "PARSER", "POLL_SECONDS", "SETTLE_SECONDS", "NOTIFY_SERVERS", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_UNAVAILABLE", "AI_WAIT_HOURS",
+MORE = {"MEALIE_LINK_HOME", "PARSER", "TITLE_APPLY", "POLL_SECONDS", "SETTLE_SECONDS", "NOTIFY_SERVERS", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_UNAVAILABLE", "AI_WAIT_HOURS",
         "AI_CATCH_UP", "AI_DURING_DRY_RUN", "STALE_SECONDS", "LOG_LEVEL",
         *(f"NOTIFY_{e.upper()}" for e in NOTIFY_EVENTS)}
 

@@ -18,6 +18,7 @@ from ..mealie import MealieClient
 from ..measure_feature import MeasureSettings, steps_wait
 from ..preview import Changed, PreviewStore, do_for_real, mark
 from ..state import STATUS_FILE
+from ..store import Renames
 from ..writer import LeftAlone
 from .waiting_page import CantDo, _changing
 
@@ -52,7 +53,9 @@ def safe_summary(data_dir: Path) -> dict[str, Any] | None:
 
 def build(data_dir: Path, *, shown: int, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
     entries = PreviewStore(data_dir).all()
-    return {"rows": [card(e, at, link) for e in entries[:shown]], "total": len(entries), "left": max(0, len(entries) - shown),
+    renamed = Renames(data_dir).all()  # a new title since gives a new address
+    return {"rows": [card({**e, "slug": Renames.now_at(renamed, e["recipeId"], e["slug"])}, at, link)
+                     for e in entries[:shown]], "total": len(entries), "left": max(0, len(entries) - shown),
             **{k: v for k, v in summary(data_dir).items() if k in ("text", "foods", "review")}}
 
 

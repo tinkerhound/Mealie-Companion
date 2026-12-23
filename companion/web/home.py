@@ -12,7 +12,7 @@ from ..health import (ADDRESS, HARD, SOFT, TOKEN, UNREACHABLE, evaluate, parse_t
 from ..history import ActivityLog, Change, latest_changes, when
 from ..log import get_logger
 from ..state import STATUS_FILE, State
-from ..store import WRITTEN
+from ..store import WRITTEN, Renames
 from ..waiting import list_waiting
 from . import preview_page
 from .history_page import change_row, event_row, newest_first, undo_ids
@@ -77,12 +77,14 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
         limit=SHOWN_CHANGES, want=sees), [])
     paused = ai_pause.current(data_dir, now)
     ai_card = _ai_card(status, config, paused)
+    renamed = Renames(data_dir).all()
     return {
         "head": _head(status, problems, _done_today(changes, today), now, len(waiting or ()), len(skipped),
                       ai_down=ai_card["tone"] == "bad", paused=paused if ai_card["word"] == PAUSED else None),
         "skipped": [{"name": s["name"], "reason": s["reason"], "at": day_and_time(s["at"], now, tz)}
                     for s in skipped[:SHOWN_SKIPPED]],
-        "ai_failed": [{"name": s["name"], "reason": s["reason"], "slug": s["slug"], "at": day_and_time(s["at"], now, tz)}
+        "ai_failed": [{"name": s["name"], "reason": s["reason"], "slug": Renames.now_at(renamed, s["id"], s["slug"]),
+                       "at": day_and_time(s["at"], now, tz)}
                       for s in ai_failed if f"steps:{s['id']}" not in {i.id for i in waiting or ()}
                       ][:SHOWN_SKIPPED] if config.ai_on else [],
         "skipped_more": max(len(skipped) - SHOWN_SKIPPED, 0),

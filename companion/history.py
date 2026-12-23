@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterable
 
 from . import actor
 from .log import get_logger
-from .store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, read_json, trimmed, utc_now
+from .store import FAILED, PENDING, UNDONE, WRITTEN, Renames, SnapshotStore, read_json, trimmed, utc_now
 
 ACTIVITY_FILE = "activity.jsonl"
 MAX_BYTES = 2_000_000  # then activity.jsonl becomes activity.1.jsonl (one old file kept)
@@ -43,8 +43,10 @@ TAG_LIST_CHANGED = "tag-list-changed"
 PEOPLE_CHANGED = "people-changed"
 RESTORED = "restored"
 ACCESS_KEYS = "access-keys"
+MEALIE_BACKUP = "mealie-backup"
 OWN_KINDS = {SETTINGS_CHANGED: "Settings changed", TAG_LIST_CHANGED: "Tag list changed", PEOPLE_CHANGED: "People changed",
-             RESTORED: "Backup restored", ACCESS_KEYS: "Access keys"}
+             RESTORED: "Backup restored", ACCESS_KEYS: "Access keys",
+             MEALIE_BACKUP: "Mealie backup"}
 ADMIN = "admin"
 KINDS = (TAG_CREATED, TAG_DELETED, NAME_APPROVED, NAME_REJECTED, DELETE_APPROVED, DELETE_REJECTED,
          TAGS_SORTED, *OWN_KINDS)
@@ -155,6 +157,7 @@ def recipe_changes(data_dir: Path, limit: int | None = 100) -> list[Change]:
     if not store.root.is_dir():
         return []
     changes: list[Change] = []
+    slugs = Renames(data_dir).all()
     for folder in store.root.iterdir():
         if not folder.is_dir():
             continue
@@ -168,17 +171,22 @@ def recipe_changes(data_dir: Path, limit: int | None = 100) -> list[Change]:
             next_ = False
             if not marked and snap.get("feature") != "undo" and snap.get("status") == WRITTEN:
                 next_, marked = not trimmed(snap), True
-            rows.append(_change(path, snap, next_))
+            rows.append(_change(path, snap, next_, slugs))
         changes += rows
     changes.sort(key=lambda c: c.at, reverse=True)
     return changes[:limit]
 
 
-def _change(path: Path, snap: dict, undo_next: bool = False) -> Change:
+def _change(path: Path, snap: dict, undo_next: bool = False, slugs: dict | None = None) -> Change:
+    """``slugs``: the renamed recipes (Renames.all)."""
     folder = path.parent.name
     detail, added, removed = _tag_changes(snap)
+    old, sent = snap.get("old") or {}, snap.get("sent") or {}
+    if "name" in sent:
+        detail = f"{old.get('name')} -> {sent['name']}"
     return Change(id=f"{folder}/{path.name}", at=_stamp(path.name), recipe_id=snap.get("recipeId", folder),
-                  slug=snap.get("slug", ""), name=snap.get("name") or "", feature=snap.get("feature", ""),
+                  slug=Renames.now_at(slugs or {}, folder, snap.get("slug", "")),
+                  name=snap.get("name") or "", feature=snap.get("feature", ""),
                   status=snap.get("status", ""), undo_next=undo_next, detail=detail,
                   undoes=_feature_of(snap.get("undoes") or ""), added=added, removed=removed,
                   by=str(snap.get("by") or ""), who=str(snap.get("who") or ""),
@@ -190,6 +198,7 @@ def latest_changes(data_dir: Path, limit: int, *, since: datetime | None = None)
     those files (their names hold the time), so it stays quick with thousands of recipes.
     ``undo_next`` is not filled in."""
     out: list[Change] = []
+    slugs = Renames(data_dir).all()
     for path in sorted(SnapshotStore(data_dir).root.glob("*/*.json"), key=lambda p: p.name, reverse=True):
         if len(out) >= limit:
             at = when(_stamp(path.name))
@@ -200,7 +209,7 @@ def latest_changes(data_dir: Path, limit: int, *, since: datetime | None = None)
         except (OSError, ValueError):
             continue
         if isinstance(snap, dict):
-            out.append(_change(path, snap))
+            out.append(_change(path, snap, slugs=slugs))
     return out
 
 
@@ -212,6 +221,7 @@ def browse(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "",
     The file names hold the time and the feature, so without ``find`` only what is shown is read."""
     out: list[tuple[Change, dict]] = []
     wanted = find.casefold()
+    slugs = Renames(data_dir).all()
     for path in sorted(SnapshotStore(data_dir).root.glob("*/*.json"), key=lambda p: p.name, reverse=True):
         if len(out) >= limit:
             break
@@ -219,7 +229,7 @@ def browse(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "",
             continue
         try:
             snap = read_json(path)
-            change = _change(path, snap) if isinstance(snap, dict) else None
+            change = _change(path, snap, slugs=slugs) if isinstance(snap, dict) else None
         except (OSError, ValueError, AttributeError, TypeError):  # a damaged file: skip it
             continue
         if change and (not wanted or any(wanted in text.casefold() for text in (
@@ -290,7 +300,7 @@ def _tag_changes(snap: dict) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 
 FEATURE_WORDS = {"parse": "ingredients parsed", "cleanup": "steps made clearer", "tags": "tagged",
                  "tidy": "tags tidied", "measure": "other measurements added",
-                 "names": "steps named", "easy": "easy to follow version"}
+                 "names": "steps named", "titles": "title cleaned up", "easy": "easy to follow version"}
 STATUS_WORDS = {UNDONE: "undone since", FAILED: "failed, nothing changed", PENDING: "result unknown"}
 
 
@@ -364,7 +374,7 @@ def timeline(data_dir: Path, *, slug: str | None = None, limit: int = 20) -> tup
     changes = recipe_changes(data_dir, limit=None)
     events: list[dict] = []
     if slug:
-        ids = {c.recipe_id for c in changes if c.slug == slug}
+        ids = {c.recipe_id for c in changes if c.slug == slug} | set(Renames(data_dir).ids_for(slug))
         changes = [c for c in changes if c.recipe_id in ids]
     else:
         events = ActivityLog(data_dir).recent(limit=100_000)
@@ -387,7 +397,7 @@ def snapshot(data_dir: Path, change_id: str) -> dict:
 
 def change_and_snapshot(data_dir: Path, change_id: str) -> tuple[Change, dict]:
     snap = snapshot(data_dir, change_id)
-    return _change(Path(change_id), snap), snap
+    return _change(Path(change_id), snap, slugs=Renames(data_dir).all()), snap
 
 
 __all__ = ["ActivityLog", "Change", "browse", "change_and_snapshot", "recipe_changes", "snapshot", "undoable", "timeline", "describe_change", "describe_event", "by_words",

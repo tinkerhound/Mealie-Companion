@@ -17,7 +17,9 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+from .log import get_logger
 
 # snapshot states
 PENDING = "pending"  # saved before the PATCH; the PATCH may or may not have happened
@@ -110,12 +112,100 @@ def read_json(path: Path) -> Any:
         return json.load(f)
 
 
+def read_checked(path: Path, check: Callable[[dict], object] | None = None, *, aside: bool = True,
+                 strict: bool = False) -> dict | None:
+    """The JSON object in ``path``, or None if it is missing or damaged; ``check`` raises for the wrong shape.
+
+    A damaged file is put aside as ``*.damaged`` (``aside``), never deleted, so that it stops nothing else.
+    ``strict``: a file that can't be read at all raises OSError, so that nobody writes over it.
+    """
+    log = get_logger("files")
+    try:
+        data = read_json(path)
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        if check:
+            check(data)
+        return data
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        if strict:
+            raise
+        log.warning("Cannot read %s (%s)", path.name, exc)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        if not aside:
+            log.warning("%s is damaged and skipped (%s: %s)", path.name, type(exc).__name__, exc)
+            return None
+        target, n = path.with_name(f"{path.name}.damaged"), 1
+        while target.exists():
+            n += 1
+            target = path.with_name(f"{path.name}.{n}.damaged")
+        try:
+            path.replace(target)
+        except FileNotFoundError:  # someone else was first
+            return None
+        log.warning("%s is damaged (%s: %s): put aside as %s", path.name, type(exc).__name__, exc, target.name)
+    return None
+
+
+def damaged_copies(path: Path) -> list[Path]:
+    """What was put aside for this file."""
+    return sorted(path.parent.glob(f"{path.name}*.damaged"))
+
+
+def check_rows(value: object) -> None:
+    """For ``read_checked``: a list of objects."""
+    if not isinstance(value, list) or not all(isinstance(x, dict) for x in value):
+        raise ValueError("not a list of objects")
+
+
 TRIMMED = "trimmed"  # in a snapshot: when its undo data was thrown away (UNDO_DAYS)
 _NAMES = ("tags", "recipeCategory")  # kept by name, so the history still says what went on and off
 
 
 def trimmed(snap: dict) -> bool:
     return bool(snap.get(TRIMMED))
+
+
+class Renames:
+    """The addresses recipes had before Companion changed their names: ``<data>/renames.json``."""
+
+    def __init__(self, data_dir: Path):
+        self.path = Path(data_dir) / "renames.json"
+
+    def all(self) -> dict:
+        try:
+            data = read_json(self.path) if self.path.exists() else {}
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {rid: x for rid, x in data.items() if isinstance(x, dict) and isinstance(x.get("slug"), str)
+                and isinstance(x.get("old"), list)}
+
+    def add(self, recipe_id: str, old_slug: str, new_slug: str) -> None:
+        with file_lock(self.path):
+            data = self.all()
+            old = data.get(recipe_id, {}).get("old", [])
+            old = dict.fromkeys(s for s in [*old, old_slug] if s and s != new_slug)
+            data[recipe_id] = {"slug": new_slug, "old": list(old)}
+            write_json(self.path, data)
+
+    def current(self) -> dict[str, str]:
+        """id -> the address now, for recipes that were renamed."""
+        return {rid: x["slug"] for rid, x in self.all().items()}
+
+    @staticmethod
+    def now_at(renamed: dict, recipe_id: str, slug: str) -> str:
+        """``slug`` as written down once, or the newer one if it is one of the recipe's old addresses. (A slug that
+        is not: someone renamed the recipe in Mealie since, and that one is newer.) ``renamed``: ``all()``."""
+        x = renamed.get(recipe_id)
+        return x["slug"] if x and slug in x["old"] else slug
+
+    def ids_for(self, slug: str) -> list[str]:
+        """The recipes that had this address before."""
+        return [rid for rid, x in self.all().items() if slug in x.get("old", [])]
 
 
 class SnapshotStore:

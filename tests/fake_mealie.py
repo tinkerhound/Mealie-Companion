@@ -29,6 +29,8 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from companion.writer import slugify
+
 TOKEN = "fake-good-token"
 SUMMARY_FIELDS = ("id", "userId", "householdId", "groupId", "name", "slug", "image", "recipeServings",
                   "recipeYieldQuantity", "recipeYield", "description", "recipeCategory", "tags", "tools",
@@ -58,6 +60,8 @@ class FakeMealie:
         self.people: list[dict] = []  # {"user", "password", "wrong", "sso"}: see add_person
         self.tokens: dict[str, dict] = {}  # session and API tokens made here -> the user
         self.api_tokens: dict[int, tuple[str, str]] = {}  # id -> (token, name)
+        self.backups: list[dict] = []
+        self._backup_number = 0
         self.recipes: dict[str, dict] = {}  # by slug
         self.foods: list[dict] = []
         self.units: list[dict] = []
@@ -294,6 +298,8 @@ class FakeMealie:
             gone, name = self.api_tokens.pop(int(m.group(1)))
             self.tokens.pop(gone, None)
             return 200, {"tokenDelete": name}
+        if path == "/api/admin/backups" or path.startswith("/api/admin/backups/"):
+            return self._backups(method, path, user)
         if method == "GET" and path == "/api/recipes":
             items = sorted(self.recipes.values(), key=lambda r: r["createdAt"],
                            reverse=q.get("orderDirection") == "desc")
@@ -373,6 +379,29 @@ class FakeMealie:
                     dateUpdated=stamp, createdAt=stamp, updatedAt=stamp)
         self.recipes[slug] = made
         return copy.deepcopy(made)
+    def add_backup(self, name=None, size="12.3 MB") -> dict:
+        self._backup_number += 1
+        item = {"name": name or f"mealie_2026.01.01.00.00.{self._backup_number:02d}.zip", "date": self.now(), "size": size}
+        self.backups.insert(0, item)  # newest first
+        return item
+
+    def _backups(self, method, path, user):
+        if not user["admin"]:
+            return 403, {"detail": "Forbidden"}
+        if path == "/api/admin/backups":
+            if method == "GET":
+                return 200, {"imports": copy.deepcopy(self.backups), "templates": []}
+            if method == "POST":
+                self.add_backup()
+                return 201, {"message": "Backup created successfully", "error": False}
+        elif method == "DELETE":
+            name = unquote(path.rsplit("/", 1)[1])
+            found = next((b for b in self.backups if b["name"] == name), None)
+            if found is None:
+                return 400, {"detail": {"message": "File not found", "error": True}}
+            self.backups.remove(found)
+            return 200, {"message": f"{name} successfully deleted", "error": False}
+        return 404, {"detail": "not found"}
 
     def _find_recipe(self, key):
         if key in self.recipes:
@@ -391,6 +420,14 @@ class FakeMealie:
         locked = recipe["settings"].get("locked")
         if not self.user["admin"] and recipe["userId"] != self.user["id"] and locked:
             return 403, {"detail": "You do not have permission to edit this recipe."}
+        if "name" in body and body["name"] != recipe["name"]:  # like Mealie: a new name is a new address
+            old = recipe["slug"]
+            new = slugify(body["name"]) or old
+            if any(slug == new and r is not recipe for slug, r in self.recipes.items()):
+                return 400, {"detail": "Recipe already exists"}
+            del self.recipes[old]
+            self.recipes[new] = recipe
+            recipe["slug"] = new
         for key, value in body.items():
             if key in ("id", "groupId", "createdAt", "updatedAt", "update_at"):
                 continue

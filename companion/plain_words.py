@@ -16,6 +16,10 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "public": ("Public address", "Works at home and away."),
         "home": ("Home address", "Only works at home."),
         "auto": ("Automatic", "The home address while you are at home, otherwise the public one.")},
+    "MEALIE_BACKUP": {
+        "off": ("Off", "Companion makes no backups of Mealie."),
+        "daily": ("Every day", "At the time below."),
+        "weekly": ("Every week", "Seven days after the last one, at the time below.")},
     "PARSER": {
         "nlp": ("Standard", "Mealie's normal parser (nlp). Best for most people."),
         "brute": ("Simple", "Mealie's basic parser (brute). Understands less."),
@@ -49,6 +53,12 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
     "EASY_STYLE": {
         "standard": ("Single actions", "One thing to do in every step."),
         "adhd": ("ADHD Friendly", "Very short steps: at most about 12 words, one thing each.")},
+    "TITLE_REMOVE_WHERE": {
+        "ends": ("Start and end", "Only words the name begins or ends with."),
+        "anywhere": ("Anywhere", "Also words in the middle of the name.")},
+    "TITLE_APPLY": {
+        "ask": ("Ask me first", "The new name waits for your OK."),
+        "auto": ("Without asking", "New recipes get the new name by themselves. Undo works.")},
     "TAG_CLEANUP": {
         "off": ("Off", "Tags already in Mealie are left alone."),
         "recipes": ("Tidy recipes only", "Takes junk and double tags off recipes. Never deletes a tag."),
@@ -91,6 +101,8 @@ _SWITCH = {"auto": ("Automatic", ""), "on": ("Always", ""), "off": ("Never", "")
 # Help that differs from the text for Docker and the files: there it has to explain the values.
 HELP = {
     "MEALIE_LINK_USE": "Where the Mealie button and the recipe links take you.",
+    "MEALIE_BACKUP": "Companion's Mealie user must be a Mealie admin. The dry run does not stop backups: they change no recipe.",
+    "MEALIE_BACKUP_TIME": "24-hour time, for example 03:30.",
     "PARSER": "What reads the ingredient lines.",
     "RANGES": "The range itself is kept in the note.",
     "MIN_CONFIDENCE": "From 0 to 1. A line Mealie is less sure about than this stays as text, and the recipe gets the review tag.",
@@ -99,6 +111,10 @@ HELP = {
     "CREATE_FOODS": "Add a food to Mealie when a recipe has one that Mealie does not know. Companion's Mealie user needs "
                     "the right “manage group data”.",
     "CLEANUP_LEVEL": "",
+    "TITLE_REMOVE_WORDS": "With commas, for example: Recipe, Easy, The Best. Empty = names stay. Mealie makes a new web "
+                          "address from a new name, so old links and bookmarks to that recipe stop working.",
+    "TITLE_REMOVE_WHERE": "",
+    "TITLE_APPLY": "Mealie makes a new web address from a new name, so old links and bookmarks to that recipe stop working.",
     "STEP_NAMES": "A short name for a step, like Bake. The step text stays as it is.",
     "MEASURE_STEPS": "350°F (175°C), 9x13-inch (23x33 cm), 1 cup (240 ml). While a suggestion for clearer steps waits for your "
                      "OK, this waits too.",

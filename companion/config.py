@@ -87,6 +87,9 @@ class Config:
     mealie_link: str = default("MEALIE_LINK")
     mealie_link_use: str = default("MEALIE_LINK_USE")
     mealie_link_home: str = default("MEALIE_LINK_HOME")
+    mealie_backup: str = default("MEALIE_BACKUP")
+    mealie_backup_time: str = default("MEALIE_BACKUP_TIME")
+    mealie_backup_keep: int = default("MEALIE_BACKUP_KEEP")
     public_address: str = default("PUBLIC_ADDRESS")
     trusted_proxy: str = default("TRUSTED_PROXY")
     signin_tries: int = default("SIGNIN_TRIES")
@@ -110,6 +113,14 @@ class Config:
     easy_tag: str = default("EASY_TAG")
     easy_cookbook: str = default("EASY_COOKBOOK")
     easy_style: str = default("EASY_STYLE")
+    title_remove_words: str = default("TITLE_REMOVE_WORDS")
+    title_remove_where: str = default("TITLE_REMOVE_WHERE")
+    title_apply: str = default("TITLE_APPLY")
+
+    @property
+    def title_phrases(self) -> list[str]:
+        """The words to take out of recipe names; empty = title clean-up is off."""
+        return [p for p in self.title_remove_words.split(", ") if p]
 
     @property
     def own_tags(self) -> tuple[str, str, str]:
@@ -175,6 +186,9 @@ class Config:
             "EASY_TAG": self.easy_tag,
             "EASY_COOKBOOK": self.easy_cookbook or "(none)",
             "EASY_STYLE": self.easy_style,
+            "TITLE_REMOVE_WORDS": self.title_remove_words or "(off)",
+            "TITLE_REMOVE_WHERE": self.title_remove_where,
+            "TITLE_APPLY": self.title_apply,
             "AI_TAG": self.ai_tag or "(off)",
             "AI_UNAVAILABLE": self.ai_unavailable,
             "AI_WAIT_HOURS": str(self.ai_wait_hours),
@@ -191,6 +205,9 @@ class Config:
             "MEALIE_LINK": self.mealie_link or "(none)",
             "MEALIE_LINK_USE": self.mealie_link_use,
             "MEALIE_LINK_HOME": self.mealie_link_home or "(the Mealie address)",
+            "MEALIE_BACKUP": (self.mealie_backup if self.mealie_backup == "off"
+                              else f"{self.mealie_backup} at {self.mealie_backup_time}"),
+            "MEALIE_BACKUP_KEEP": str(self.mealie_backup_keep) if self.mealie_backup_keep else "0 (all)",
             "PUBLIC_ADDRESS": self.public_address or "(none)",
             "TRUSTED_PROXY": self.trusted_proxy or "(none)",
             "SIGNIN_TRIES": str(self.signin_tries),

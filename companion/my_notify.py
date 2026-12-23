@@ -559,6 +559,8 @@ class Courier:
                  ("suggestions", "suggestion for clearer steps", "suggestions for clearer steps"),
                  ("nameSuggestions", "suggestion for step names", "suggestions for step names"),
                  ("easySuggestions", "Easy to follow version waiting", "Easy to follow versions waiting"),
+                 ("titleSuggestions", "new title to look at", "new titles to look at"),
+                 ("titlesApplied", "recipe got a shorter title", "recipes got a shorter title"),
                  ("stepsApplied", "recipe got clearer steps", "recipes got clearer steps"),
                  ("measured", "recipe got the other measurements too", "recipes got the other measurements too"),
                  ("tagged", "recipe got tags", "recipes got tags"), ("tidied", "recipe with tidier tags", "recipes with tidier tags"),

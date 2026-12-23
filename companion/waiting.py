@@ -6,6 +6,7 @@ Kinds:
 * ``steps``       a step clean-up suggestion   (stored by cleanup_feature.SuggestionStore)
 * ``names``       suggested step names           (stored by step_names.NameSuggestionStore)
 * ``easy``        an Easy to follow version      (stored by easy.EasyStore)
+* ``titles``      a shorter recipe name          (stored by titles.TitleStore)
 * ``tags``        a tag suggestion             (stored by tagging.TagSuggestionStore)
 * ``new-tag``     a tag or category name the AI wants that is not on the list
 * ``delete-tag``  a junk tag or category left on no recipe, to delete from Mealie (TAG_CLEANUP=approve)
@@ -33,12 +34,14 @@ from .cleanup_feature import SuggestionStore
 from .easy import EasyStore
 from .people import APPROVE, DELETE_TAGS
 from .step_names import NameSuggestionStore
-from .store import file_lock, read_json, utc_now, write_json
+from .store import damaged_copies, file_lock, read_checked, utc_now, write_json
 from .tagsettings import name_key
+from .titles import TitleStore
 
 STEPS = "steps"
 NAMES = "names"
 EASY = "easy"
+TITLES = "titles"
 TAGS = "tags"
 NEW_TAG = "new-tag"
 DELETE_TAG = "delete-tag"
@@ -61,6 +64,20 @@ class Item:
         return d
 
 
+def _queue_fits(data: dict) -> None:
+    for part in ("newNames", "deletes", "keepTags", "autoAdded"):
+        if not isinstance(data.get(part, {}), dict):
+            raise ValueError(f"{part} is not an object")
+    for item in data.get("newNames", {}).values():
+        if not isinstance(item["name"], str) or not isinstance(item.get("wantedBy", {}), dict):
+            raise ValueError("a new name is damaged")
+    for item in data.get("deletes", {}).values():
+        if not isinstance(item["name"], str):
+            raise ValueError("a delete is damaged")
+    for count in data.get("autoAdded", {}).values():
+        int(count)
+
+
 class TagQueue:
     """New tag names and tag deletes waiting for the owner."""
 
@@ -68,11 +85,16 @@ class TagQueue:
         self.path = Path(data_dir) / "waiting" / TAGS_FILE
 
     def _load(self) -> dict:
-        data = read_json(self.path) if self.path.exists() else {}
+        # Damaged: put aside, never deleted (it has the keep list), and the queue starts empty.
+        data = read_checked(self.path, _queue_fits, strict=True) or {}
         data.setdefault("newNames", {})
         data.setdefault("deletes", {})
         data.setdefault("keepTags", {})
         return data
+
+    def put_aside(self) -> list[Path]:
+        """Damaged copies nobody has looked at yet: the tags the owner keeps may be only in there."""
+        return damaged_copies(self.path)
 
     def new_names(self) -> dict:
         return self._load()["newNames"]
@@ -173,6 +195,15 @@ class TagQueue:
             if wanting:
                 write_json(self.path, data)
 
+    def renamed(self, recipe_id: str, name: str) -> None:
+        with self._lock():
+            data = self._load()
+            wanting = [n["wantedBy"] for n in data["newNames"].values() if recipe_id in (n.get("wantedBy") or {})]
+            for wanted_by in wanting:
+                wanted_by[recipe_id] = name
+            if wanting:
+                write_json(self.path, data)
+
     def drop_name(self, name: str) -> dict | None:
         """Remove a new-name item (after approve or reject); returns it."""
         return self._drop("newNames", name_key(name))
@@ -215,6 +246,10 @@ def list_waiting(data_dir: Path) -> list[Item]:
                           detail=f"Made by {s.get('model', 'the AI')} ({len(s.get('items') or [])} steps)",
                           since=s.get("createdAt", ""), recipes=(s.get("name") or "",),
                           target=s.get("slug") or ""))
+    for s in TitleStore(data_dir).waiting():
+        items.append(Item(id=f"{TITLES}:{s['recipeId']}", kind=TITLES, title=f"New title for {s.get('name')}",
+                          detail=f"{s.get('name')} -> {s.get('newName')}", since=s.get("createdAt", ""),
+                          recipes=(s.get("name") or "",), target=s.get("slug") or ""))
     from .tagging import TagSuggestionStore  # here: tagging imports this module
     for s in TagSuggestionStore(data_dir).waiting():
         names = (s.get("categories") or []) + (s.get("tags") or [])
@@ -238,17 +273,18 @@ def list_waiting(data_dir: Path) -> list[Item]:
 
 def kinds_for(can: Iterable[str]) -> tuple[str, ...]:
     """The kinds someone with these permissions decides about; the others are not shown to them."""
-    return tuple(k for k in (STEPS, NAMES, EASY, TAGS, NEW_TAG, DELETE_TAG) if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
+    return tuple(k for k in (STEPS, NAMES, TITLES, EASY, TAGS, NEW_TAG, DELETE_TAG) if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
 
 
-def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, NAMES, EASY, TAGS, NEW_TAG, DELETE_TAG)) -> int:
-    """How many things of these kinds wait. Quick (it opens no suggestion), for the number in the menu."""
+def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, NAMES, TITLES, EASY, TAGS, NEW_TAG, DELETE_TAG)) -> int:
+    """How many things of these kinds wait, for the number in the menu. A damaged file does not count."""
     from .tagging import TagSuggestionStore
     queue = TagQueue(data_dir)._load()
-    count = {STEPS: lambda: len(list(SuggestionStore(data_dir).root.glob("*.json"))),
-             NAMES: lambda: len(list(NameSuggestionStore(data_dir).root.glob("*.json"))),
-             EASY: lambda: len(list(EasyStore(data_dir).root.glob("*.json"))),
-             TAGS: lambda: len(list(TagSuggestionStore(data_dir).root.glob("*.json"))),
+    count = {STEPS: lambda: len(SuggestionStore(data_dir).waiting()),
+             NAMES: lambda: len(NameSuggestionStore(data_dir).waiting()),
+             TITLES: lambda: len(TitleStore(data_dir).waiting()),
+             EASY: lambda: len(EasyStore(data_dir).waiting()),
+             TAGS: lambda: len(TagSuggestionStore(data_dir).waiting()),
              NEW_TAG: lambda: len(queue["newNames"]), DELETE_TAG: lambda: len(queue["deletes"])}
     return sum(count[k]() for k in kinds)
 
@@ -258,6 +294,7 @@ COMMANDS = {
     STEPS: ("show", "apply", "reject"),
     NAMES: ("names show", "names apply", "names reject"),
     EASY: ("easy show", "easy apply", "easy reject"),
+    TITLES: ("titles check", "titles apply", "titles reject"),
     TAGS: ("tags show", "tags apply", "tags reject"),
     NEW_TAG: ("", "tags approve", "tags reject"),
     DELETE_TAG: ("", "tags approve", "tags reject"),

@@ -6,9 +6,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from companion.__main__ import main
-from companion.cleanup_feature import TASK, request_data
+from companion.cleanup_feature import TASK, SuggestionStore, request_data
+from companion.mealie import MealieClient
+from companion.waiting import count_waiting, list_waiting
 from companion.writer import MARKERS
 from tests.fake_ai import FakeAI, chat
 from tests.fake_mealie import TOKEN, FakeMealie
@@ -101,6 +104,49 @@ class CleanupCommandTests(unittest.TestCase):
         code, out = self.cli("apply", self.slug, AI_TAG="")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.tag_names(), [])
+
+    def test_damaged_files_stop_nothing(self):
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cli("suggest", self.slug)
+        store = SuggestionStore(self.data)
+        [good] = store.waiting()
+        rid = good["recipeId"]
+        for damaged in ("{broken", "[]", '{"name": "x"}', json.dumps({**good, "oldSteps": "x"}),
+                        json.dumps({**good, "reply": []})):
+            with self.subTest(damaged=damaged[:30]):
+                store.path(rid).write_text(damaged)
+                self.assertEqual(count_waiting(self.data), 0)
+                self.assertEqual(list_waiting(self.data), [])
+                self.assertEqual(self.cli("show"), (0, "No suggestions waiting.\n"))
+        self.assertEqual(len(list(store.root.glob("*.damaged*"))), 5)  # each one kept
+
+        store.save({k: v for k, v in good.items() if k != "newSteps"})
+        code, out = self.cli("apply", self.slug)
+        self.assertEqual((code, self.fake.count("PATCH")), (3, 0), out)
+
+        (store.root / "log").mkdir(exist_ok=True)
+        (store.root / "log" / f"20261201T000000.000000Z-{rid}-rejected.json").write_text("{broken")
+        self.assertFalse(store.was_rejected(rid, good["basedOnUpdatedAt"]))
+        store.save(good)
+        store.moved(rid, good["basedOnUpdatedAt"], "later")
+        self.assertEqual(store.get(rid)["basedOnUpdatedAt"], "later")
+
+    def test_edit_during_apply_is_refused_in_words(self):
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cli("suggest", self.slug)
+        real = MealieClient.get_recipe
+
+        def edited_right_after(client, slug):
+            out = real(client, slug)
+            MealieClient.get_recipe = real
+            self.fake.recipes[self.slug]["updatedAt"] = "2030-01-01T00:00:00+00:00"
+            return out
+
+        with mock.patch.object(MealieClient, "get_recipe", edited_right_after):
+            code, out = self.cli("apply", self.slug)
+        self.assertEqual((code, self.fake.count("PATCH")), (3, 0), out)
+        self.assertIn("Refused", out)
+        self.assertEqual(len(SuggestionStore(self.data).waiting()), 1)
 
     def test_dry_run_apply_creates_no_tag(self):
         self.ai.replies.append(json.dumps(GOOD))

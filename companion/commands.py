@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, TextIO
 
-from . import __version__, ai_pause, release
+from . import __version__, ai_pause, mealie_backup, release
 from .catalog import Catalog
 from .cleanup_feature import SuggestionStore
 from .config import Config
@@ -560,6 +560,11 @@ def apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | Non
     except CleanupRefused as exc:
         print(f"Refused: {exc}", file=out)
         return REFUSED
+    except LeftAlone:
+        raise  # main() says what to do about the tag
+    except EditedMeanwhile as exc:
+        print(f"Refused: {exc}. Try again.", file=out)
+        return REFUSED
     except VerifyError as exc:
         stop_writes(config.data_dir, str(exc), utc_now())
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
@@ -1051,6 +1056,11 @@ def names_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient
     except CleanupRefused as exc:
         print(f"Refused: {exc}", file=out)
         return REFUSED
+    except LeftAlone:
+        raise  # main() says what to do about the tag
+    except EditedMeanwhile as exc:
+        print(f"Refused: {exc}. Try again.", file=out)
+        return REFUSED
     except VerifyError as exc:
         stop_writes(config.data_dir, str(exc), utc_now())
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
@@ -1074,6 +1084,92 @@ def names_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
         return REFUSED
     print(f"Rejected: the step names for {recipe['name']!r} are removed; the service will not ask again until the "
           "steps change. Nothing was changed in Mealie.", file=out)
+    return OK
+
+
+def titles_check_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient | None = None) -> int:
+    """Show which names the rules would change. Changes and saves nothing."""
+    from .titles import TAKEN, clean_title
+    from .easy import EasyStore
+    from .writer import is_left_alone, name_taken
+    if not config.title_phrases:
+        print("Nothing to check: TITLE_REMOVE_WORDS is empty.", file=out)
+        return REFUSED
+    client = client or client_for(config)
+    found, copies = 0, EasyStore(config.data_dir)
+    for r in [client.get_recipe(slug)] if slug else client.iter_recipes():
+        name = r.get("name") or ""
+        new = clean_title(name, config.title_phrases, config.title_remove_where, keep=config.easy_name)
+        if not slug and new != name:  # the list of recipes has no extras, so ask for the whole one
+            r = client.get_recipe(r["slug"])
+        if new == name or copies.is_copy(r):
+            if slug:
+                print(f"{name!r} stays as it is.", file=out)
+            continue
+        found += 1
+        note = "  (left alone: it has your leave alone tag)" if is_left_alone(r, config.leave_alone_tag) else ""
+        if not note and name_taken(client, r, new):
+            note = f"  ({TAKEN.lower()})"
+        print(f"  {r['slug']}: {name} -> {new}{note}", file=out)
+    if not slug:
+        print(f"{found} name{'s' if found != 1 else ''} would change. Change one with: titles apply <slug>", file=out)
+    return OK
+
+
+def titles_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    """Also for older recipes, which the service does not look at."""
+    from . import titles
+    from .cleanup_feature import CleanupRefused
+    from .easy import EasyStore
+    client = client or client_for(config)
+    stopped = writes_stopped(config.data_dir)
+    if stopped and not config.dry_run:
+        print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
+        return REFUSED
+    store = titles.TitleStore(config.data_dir)
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            recipe = client.get_recipe(slug)
+            name = recipe.get("name") or ""
+            if EasyStore(config.data_dir).is_copy(recipe):
+                print(f"Refused: {name!r} is an Easy to follow copy; Companion leaves its name alone.", file=out)
+                return REFUSED
+            saved = store.get(recipe["id"])
+            if not saved or saved.get("name") != name:
+                new = titles.clean_title(name, config.title_phrases, config.title_remove_where, keep=config.easy_name)
+                if new == name:
+                    print(f"Nothing to change: the words in TITLE_REMOVE_WORDS take nothing out of {name!r}.", file=out)
+                    return REFUSED
+                saved = titles.suggestion(recipe, new, utc_now())
+            result = titles.apply(client, SnapshotStore(config.data_dir), store, recipe, saved, dry_run=config.dry_run)
+    except Busy as exc:
+        print(f"Refused: {exc}. Try again in a minute.", file=out)
+        return REFUSED
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except VerifyError as exc:
+        stop_writes(config.data_dir, str(exc), utc_now())
+        print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
+        return ERROR
+    if config.dry_run:
+        print(f"DRY_RUN is on: nothing is changed in Mealie. {name!r} would be called {saved['newName']!r}.", file=out)
+        return OK
+    print(f"Applied: {name} is now called {saved['newName']}. Undo with: undo {result.recipe['slug']}", file=out)
+    return OK
+
+
+def titles_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
+    from . import titles
+    from .cleanup_feature import CleanupRefused
+    recipe = (client or client_for(config)).get_recipe(slug)
+    try:
+        titles.reject(titles.TitleStore(config.data_dir), recipe)
+    except CleanupRefused as exc:
+        print(f"Refused: {exc}", file=out)
+        return REFUSED
+    print(f"Rejected: the new title for {recipe['name']!r} is removed; the service will not ask again until the name "
+          "changes. Nothing was changed in Mealie.", file=out)
     return OK
 
 
@@ -1123,6 +1219,11 @@ def tags_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient 
         return REFUSED
     except TagsRefused as exc:
         print(f"Refused: {exc}", file=out)
+        return REFUSED
+    except LeftAlone:
+        raise  # main() says what to do about the tag
+    except EditedMeanwhile as exc:
+        print(f"Refused: {exc}. Try again.", file=out)
         return REFUSED
     except VerifyError as exc:
         stop_writes(config.data_dir, str(exc), utc_now())
@@ -1388,6 +1489,28 @@ def _mealie_group(config: Config) -> str:
         return str(client.current_user().get("groupId") or "")
     except HttpError:
         return ""  # only used to notice a backup from another Mealie
+
+
+def mealie_backup_cmd(config: Config, action: str, out: TextIO, client: MealieClient | None = None,
+                      *, label: str = "") -> int:
+    client = client or client_for(config)
+    if action == "now":
+        print("Asking Mealie for a backup. This can take a few minutes.", file=out, flush=True)
+        outcome = mealie_backup.backup_now(config.data_dir, client, keep=config.mealie_backup_keep, tz=container_tz(),
+                                           label=label)
+        print(outcome.message, file=out)
+        return REFUSED if outcome.result == mealie_backup.FAILED else OK
+    try:
+        ours = {m["name"]: m["label"] for m in mealie_backup.of_server(mealie_backup.load(config.data_dir), client)["made"]}
+    except mealie_backup.Damaged:
+        print(mealie_backup.DAMAGED, file=out)
+        ours = {}
+    listed = client.list_backups()
+    for item in listed:
+        print(f"{item['name']}  {item['size']}  {'made by Companion: ' + ours[item['name']] if item['name'] in ours else ''}".rstrip(), file=out)
+    if not listed:
+        print("Mealie has no backups.", file=out)
+    return OK
 
 
 def backup_cmd(config: Config, out: TextIO) -> int:

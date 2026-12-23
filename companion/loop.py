@@ -34,6 +34,9 @@ Then the measure stage (``MEASURE_STEPS``, ``MEASURE_LINES``, ``MEASURE_NOTE``; 
 measurement. It comes last, so the AI and the person who checks its steps see the recipe as it was written: a recipe
 waits while the AI still has to look at its steps, or while new steps wait for an OK.
 
+Then title clean-up (``TITLE_REMOVE_WORDS``; no AI), once the other stages of a recipe are over: listed words come
+off the name. The new name waits for an OK (``TITLE_APPLY=ask``, and always in a dry run) or is written (``auto``).
+
 Hourly, the tidy stage (``AI_TAGS=true``, a reviewed tags.yml, ``TAG_CLEANUP`` not off, no dry
 run): older recipes with ``existing_recipes: auto``, then tags left on no recipe, which wait for
 the owner (``approve``) or are deleted (``auto``).
@@ -50,7 +53,8 @@ from . import TESTED_MEALIE_VERSIONS, __version__, release
 from .catalog import Catalog, normalize
 from . import settings as settings_files
 from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
-from .health import (ADDRESS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TOKEN, UNREACHABLE, VERSION,
+from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SETTINGS, SOFT, STATE, TAG_QUEUE,
+                     TOKEN, UNREACHABLE, VERSION,
                      WARNING, WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
 from .gone import GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
@@ -68,8 +72,8 @@ from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_marked, process_recipe
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import SnapshotStore, read_json, utc_now
-from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone
-from . import ai_pause, easy, measure_feature, step_names, tag_cleanup, tagging
+from .writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone, name_taken
+from . import ai_pause, easy, mealie_backup, measure_feature, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -139,7 +143,7 @@ class _TryLater(Exception):
 class Companion:
     def __init__(self, config: Config, client: MealieClient, *, notifier=None, now=utc_now,
                  stop: threading.Event | None = None, ai: AiClient | None = None, tz=None,
-                 make_client=None, check_now: threading.Event | None = None):
+                 make_client=None, check_now: threading.Event | None = None, backup_run=None):
         self.config = config
         self.check_now = check_now or threading.Event()  # set = don't wait for the next check
         self.client = client
@@ -169,12 +173,14 @@ class Companion:
         self.mealie_version: str | None = None
         self.totals = {"updated": 0, "reviewTagged": 0, "nothingToDo": 0, "skipped": 0, "failed": 0,
                        "suggestions": 0, "stepsApplied": 0, "tagged": 0, "tagSuggestions": 0, "tidied": 0, "tagsDeleted": 0,
-                       "measured": 0, "nameSuggestions": 0, "easySuggestions": 0}
+                       "measured": 0, "nameSuggestions": 0, "easySuggestions": 0,
+                       "titleSuggestions": 0, "titlesApplied": 0}
         self.ai = (ai or AiClient.from_config(config)) if config.uses_ai else None
         self.suggestions = SuggestionStore(self.data_dir)
         self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
         self.name_suggestions = step_names.NameSuggestionStore(self.data_dir)
         self.easy = easy.EasyStore(self.data_dir)
+        self.title_suggestions = titles.TitleStore(self.data_dir)
         self.tag_queue = TagQueue(self.data_dir)
         self.previews = PreviewStore(self.data_dir)
         self.gone = GoneRecipes(self.data_dir)
@@ -188,6 +194,7 @@ class Companion:
         self._ai_pause_over = last.over_at if last and not last.active(now()) else None
         self._ai_paused = False
         self.tz = tz or container_tz()  # for NOTIFY_SUMMARY_TIME
+        self.backups = mealie_backup.Scheduler(self.data_dir, now, self.tz, run=backup_run)
         self._notes: list[tuple[str, str, str]] = []  # (event, recipe name, line), sent after the cycle
         self.people = Courier(self.data_dir, now=self.now, tz=self.tz)  # messages to each person's own address
         self._ai_trouble: Problem | None = None  # for people's own messages: recipes wait for the AI
@@ -340,10 +347,23 @@ class Companion:
         if self._ai_stage_on:
             self._ai_stage(now, report)
         self._measure_stage()
+        self._title_stage()
         self._tidy_stage(now)
+        self._check_tag_queue()
         self._drop_deleted(now)
         self._forget_undo_data(now)
+        self._backup_stage()
         return True
+
+    def _backup_stage(self) -> None:
+        """MEALIE_BACKUP: the work itself runs in its own thread."""
+        c = self.config
+        rights, failed = self.backups.tick(c.mealie_backup, c.mealie_backup_time, c.mealie_backup_keep, self.client, self.user)
+        for code, message in ((BACKUP_RIGHTS, rights), (BACKUP, failed)):
+            if message:
+                self._raise(code, WARNING, message)
+            else:
+                self._clear(code)
 
     def _drop_deleted(self, now: datetime) -> None:
         """Suggestions for recipes that were deleted in Mealie go off the Waiting list."""
@@ -468,6 +488,117 @@ class Companion:
             self.state.ai_finish(rid, new)
         return True
 
+    # --- title clean-up (no AI) -----------------------------------------------------------
+
+    def _queue_for_titles(self, recipe: dict) -> None:
+        # (one that has its new name already is looked at again if a suggestion was left behind)
+        if (self.config.title_phrases and not self.easy.is_copy(recipe)
+                and (not titles.is_cleaned(recipe) or self.title_suggestions.get(recipe["id"]))):
+            self.state.title_later(recipe["id"], recipe.get("name") or recipe["slug"])
+
+    def _title_must_wait(self, rid: str) -> bool:
+        """The other stages of this recipe come first."""
+        if self._ai_stage_on and rid in self.state.ai_waiting:
+            return True
+        stopped = self.config.dry_run or any(p.level == HARD for p in self.problems.values())
+        return (not stopped and self.measure.on and rid in self.state.to_measure
+                and not measure_feature.steps_wait(self.suggestions, rid, self.measure))
+
+    def _title_stage(self) -> None:
+        if not self.config.title_phrases:
+            for rid in self.state.to_title:
+                self.state.titled(rid)
+            return
+        done = 0
+        for rid, name in self.state.to_title.items():
+            if done >= MAX_PER_CYCLE or self.stop.is_set():
+                return
+            if self._title_must_wait(rid):
+                continue
+            done += 1
+            try:
+                self._title_one(rid)
+            except Exception as exc:
+                if isinstance(exc, _Abort):
+                    raise
+                log.exception("Looking at the name of %r failed", name)  # a bug: not again and again
+            self.state.titled(rid)
+
+    def _title_one(self, rid: str) -> None:
+        store = self.title_suggestions
+        try:
+            recipe = self.client.get_recipe(rid)
+            name = recipe.get("name") or ""
+            waiting = store.get(rid)
+            if titles.is_cleaned(recipe):
+                if waiting and waiting.get("newName") == name:
+                    titles.finish_lost(self.data_dir, recipe, waiting, self.now())
+                return
+            if self._leave(recipe) or self._locked_for_us(recipe):
+                return
+            unasked = self.config.title_apply == "auto" and not self.config.dry_run  # a save that failed: again
+            if (waiting and waiting.get("name") == name and not unasked) or store.was_rejected(rid, name):
+                return
+            new = titles.clean_title(name, self.config.title_phrases, self.config.title_remove_where,
+                                     keep=self.config.easy_name)
+            if new == name:
+                if waiting:
+                    store.remove(rid)
+                return
+            if name_taken(self.client, recipe, new):
+                log.info("No new name for %r: there is already a recipe called %r", name, new)
+                return
+        except HttpError as exc:
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                self._mealie_failed(exc)
+                raise _Abort() from None
+            if exc.kind != NOT_FOUND:
+                log.warning("Could not look at the name of %s (%s)", rid, exc)
+            return
+        saved = titles.suggestion(recipe, new, self.now())
+        store.save(saved)
+        if self.config.title_apply == "auto" and self._apply_title(recipe, saved):
+            return
+        self.totals["titleSuggestions"] += 1
+        self.state.count("titleSuggestions")
+        self._note("suggestion", name, f"Shorter title waiting: {name} -> {new} (see it with: titles check {recipe['slug']})")
+        self._tell(SUGGESTION, recipe, f"A shorter title for {name} waits for your OK.")
+        log.info("A new title waits for %r: %r (apply with `titles apply %s`)", name, new, recipe["slug"])
+
+    def _apply_title(self, recipe: dict, saved: dict) -> bool:
+        """TITLE_APPLY=auto: write the new name. False if it was not written: it then waits for someone."""
+        name, rid = saved["name"], recipe["id"]
+        if self.config.dry_run or any(p.level == HARD for p in self.problems.values()):
+            return False
+        try:
+            with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                result = titles.apply(self.client, self.store, self.title_suggestions, recipe, saved, unasked=True,
+                                      now=self.now)
+        except (Busy, CleanupRefused, EditedMeanwhile) as exc:
+            log.info("The new title for %r waits for your OK: %s", name, exc)
+            return False
+        except VerifyError as exc:
+            self.state.stop_writes(str(exc), self.now())
+            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            return False
+        except HttpError as exc:
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                self._mealie_failed(exc)
+                raise _Abort() from None
+            log.warning("New title for %r: Mealie refused the edit (%s)", name, exc)
+            return False
+        self.totals["titlesApplied"] += 1
+        self.state.count("titlesApplied")
+        after = result.recipe
+        # Our own edit: not a reason to look at it again.
+        if self.state.seen_at(rid) == recipe["updatedAt"]:
+            self.state.mark_seen(rid, after["updatedAt"])
+        if self.state.ai_done_at(rid) == recipe["updatedAt"]:
+            self.state.ai_finish(rid, after["updatedAt"])
+        self._note("processed", name, f"{name} is now called {after['name']} (undo with: undo {after['slug']})")
+        self._tell(PROCESSED, after, f"{name} is now called {after['name']}. You can undo that under History.")
+        return True
+
     # --- the AI stage -------------------------------------------------------------------
 
     def _queue_for_ai(self, rid: str, name: str, updated_at: str) -> None:
@@ -543,6 +674,8 @@ class Companion:
             self.state.eased(rid)
             self.state.ai_finish(rid, recipe["updatedAt"])
             return True
+        if rid in self.state.to_name:  # it came back only for its step names: nothing else is asked again
+            return self._name_steps(recipe, now)
         if self.config.ai_tags:
             try:
                 recipe = self._tidy_one(recipe)
@@ -606,6 +739,7 @@ class Companion:
         if self.config.step_names == "off":
             for rid in self.state.to_name:
                 self.state.named(rid)
+                self.state.ai_finish(rid, None)  # queued only for the names: the other passes are done
             return
         if not self._ai_stage_on:
             return
@@ -813,6 +947,15 @@ class Companion:
         elif self.tag_queue.deletes():
             self.tag_queue.set_deletes([])  # the mode was changed to: never delete
 
+    def _check_tag_queue(self) -> None:
+        aside = self.tag_queue.put_aside()
+        if not aside:
+            self._clear(TAG_QUEUE)
+            return
+        self._raise(TAG_QUEUE, WARNING, f"The list of waiting tags was damaged and is put aside as waiting/{aside[-1].name} "
+                    "in the data folder. The tags you chose to keep may be only in there, so Companion deletes no tags "
+                    "by itself. Keep the ones you want on the Waiting page, then delete or rename that file.")
+
     def _tidy_existing(self, recipes: list[dict], settings) -> bool:
         """Tidy a few older recipes. True if any was written (or has to wait for the next cycle)."""
         done = 0
@@ -866,7 +1009,8 @@ class Companion:
                 unused = self._call(lambda: tag_cleanup.look_for_unused(self.client, settings, own_tags=self._own_tags))
                 self.tag_queue.set_deletes(unused, now=self.now())
                 waiting = self.tag_queue.deletes()
-                if self.config.tag_cleanup == "auto":
+                # A damaged queue file may have held tags to keep: ask until someone looked.
+                if self.config.tag_cleanup == "auto" and not self.tag_queue.put_aside():
                     self._delete_tags([u for u in unused if u.id in waiting])
                     return
         except Busy as exc:
@@ -1199,6 +1343,7 @@ class Companion:
                 self._done(rid, upd)
                 self._queue_for_ai(rid, name, upd)
                 self._queue_for_measures(recipe)
+                self._queue_for_titles(recipe)
                 return
             if self._locked_for_us(recipe):
                 self._skip(rid, name, upd, "locked by its owner; Companion's user may not edit it")
@@ -1246,17 +1391,20 @@ class Companion:
                 suggestions_after_parse(self.data_dir, recipe, outcome.write.recipe, now=self.now)
                 self._queue_for_ai(rid, name, outcome.write.recipe["updatedAt"])
                 self._queue_for_measures(recipe)
+                self._queue_for_titles(recipe)
             elif outcome.outcome == DONE:  # dry run: report once, remember only in memory
                 report["processed"] += 1
                 self._dry_seen.add((rid, upd))
                 self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures_of(recipe, outcome, self.measure))))
                 self._observed.pop(rid, None)
                 self._queue_for_ai(rid, name, upd)  # a suggestion changes nothing in Mealie
+                self._queue_for_titles(recipe)
             else:
                 self.totals["nothingToDo"] += 1
                 self._done(rid, upd)
                 self._queue_for_ai(rid, name, upd)
                 self._queue_for_measures(recipe)
+                self._queue_for_titles(recipe)
                 measures = measures_of(recipe, outcome, self.measure) if self.config.dry_run else []
                 if measures:  # its ingredients are fine, but this would still change it
                     self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures)))
@@ -1387,6 +1535,9 @@ class Companion:
             lines.append(f"Step names: suggested for {c['nameSuggestions']} recipes.")
         if c.get("easySuggestions"):
             lines.append(f"Easy to follow: versions made for {c['easySuggestions']} recipes.")
+        if c.get("titleSuggestions") or c.get("titlesApplied"):
+            lines.append(f"Titles: {c.get('titleSuggestions', 0)} suggested, {c.get('titlesApplied', 0)} changed "
+                         "without asking.")
         if c.get("stepsApplied"):
             lines.append(f"Steps: {c['stepsApplied']} recipes got clearer steps without asking.")
         if c.get("measured"):
@@ -1407,6 +1558,9 @@ class Companion:
         named = len(self.name_suggestions.waiting())
         if named:
             lines.append(f"Waiting for you: step names for {named} recipe{'s' if named != 1 else ''} (see: names show).")
+        retitled = len(self.title_suggestions.waiting())
+        if retitled:
+            lines.append(f"Waiting for you: {retitled} new title{'s' if retitled != 1 else ''} (see: titles check).")
         ai = self._ai_status()
         paused = ai_pause.current(self.data_dir, self.now())
         if ai["stage"] == "on" and paused:
@@ -1462,8 +1616,8 @@ class Companion:
             "waiting": len(self._observed),
             "skipList": len(self.state.skip_list),
             "totalsSinceStart": dict(self.totals),
-            "suggestionsWaiting": len(self.suggestions.waiting()) + len(self.name_suggestions.waiting())
-                                  + len(self.easy.waiting()),
+            "suggestionsWaiting": (len(self.suggestions.waiting()) + len(self.name_suggestions.waiting())
+                                   + len(self.title_suggestions.waiting()) + len(self.easy.waiting())),
             "ai": self._ai_status(),
             "problems": problems_to_json(self.problems),
         }

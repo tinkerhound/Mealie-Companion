@@ -79,11 +79,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("action", choices=["suggest", "show", "apply", "reject", "list"])
     sp.add_argument("slug", nargs="?")
     sp.add_argument("--replace", action="store_true", help="apply: replace the steps of the copy there already is")
+    sp = sub.add_parser("titles", help="take listed words out of recipe names: check [slug], apply <slug>, reject <slug>")
+    sp.add_argument("action", choices=["check", "apply", "reject"])
+    sp.add_argument("slug", nargs="?")
     sub.add_parser("waiting", help="everything that waits for your OK, with the commands to say yes or no")
     sp = sub.add_parser("history", help="what Companion changed, newest first (all recipes, or one)")
     sp.add_argument("slug", nargs="?")
     sp.add_argument("--limit", type=_positive, default=20, help="how many to show (default 20)")
     sub.add_parser("backup", help="save the settings, tag list, people and their choices in one file (no secrets in it)")
+    sp = sub.add_parser("mealie-backup", help="backups of Mealie itself: now (make one), list (what Mealie has)")
+    sp.add_argument("action", choices=("now", "list"))
+    sp.add_argument("--label", default="", help="now: your own name for it, shown only in Companion")
     sp = sub.add_parser("restore", help="show what a backup would change (changes nothing without --apply)")
     sp.add_argument("file", help="the backup, for example /data/backups/companion-backup-20261220T120000.json")
     sp.add_argument("--only", action="append", choices=("settings", "tags", "people", "messages"),
@@ -364,6 +370,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.history_cmd(config, args.slug, args.limit, out)
         if command == "backup":
             return c.backup_cmd(config, out)
+        if command == "mealie-backup":
+            return c.mealie_backup_cmd(config, args.action, out, label=args.label)
         if command == "restore":
             return c.restore_cmd(config, Path(args.file), args.only, args.apply, out)
         if command == "eval" and args.feature == "tags":
@@ -406,6 +414,12 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             names_cmd = {"suggest": c.names_suggest_cmd, "show": c.names_show_cmd, "apply": c.names_apply_cmd,
                    "reject": c.names_reject_cmd}[args.action]
             return names_cmd(config, args.slug, out)
+        if command == "titles":
+            if args.action != "check" and not args.slug:
+                print(f"titles {args.action} needs a recipe slug, like: titles {args.action} my-recipe", file=sys.stderr)
+                return 2
+            titles_cmd = {"check": c.titles_check_cmd, "apply": c.titles_apply_cmd, "reject": c.titles_reject_cmd}
+            return titles_cmd[args.action](config, args.slug, out)
         if command == "tags" and args.action == "sort":
             return c.tags_sort_cmd(config, args.again, out)
         target = " ".join(args.slug).strip() if command == "tags" else ""
