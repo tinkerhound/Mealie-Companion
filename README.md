@@ -357,6 +357,9 @@ front. Companion does the math itself; no AI is needed. It is off until you say 
 - It rounds as in a kitchen: ovens to 5 degrees, meat temperatures to 1 degree, pans to 1 cm.
 - Only what lacks it gets it. `350°F (175°C)`, `1 cup (120 g) flour` or an ingredient with `900 g` in its name or note stays as it is.
   The same size is never there twice: `1 pound (16 ounces)` becomes `1 pound (16 ounces / 455 g)`.
+- No second bracket next to one of the recipe's writer: `1 cup (8 oz) butter` becomes `1 cup (8 oz / 225 g) butter`. When what is in
+  that bracket is not surely the same amount, as in `1 cup (packed) sugar` or `350°F (375°F for glass)`, nothing is added there.
+  Only a bracket that is clearly about another amount gets a neighbor: `4 cups (960 ml) (1 cup / 240 ml per person)`.
 - When the two sizes do not match, as in `3 pounds (905 g)`, Companion updates only a bracket it wrote itself. Any other
   one stays, without a third size beside it: the dry run, `measure <recipe-slug>` or the log says so.
 - **You change an amount later:** change only the size in front, `350°F (175°C)` to `375°F (175°C)`, and Companion corrects the bracket

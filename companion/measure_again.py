@@ -159,7 +159,11 @@ def _line_again(was: dict, now: dict, pieces: set[str], settings: MeasureSetting
         return new, _put_in(_text(plain, "note"), _text(new, "note"), set())
 
     ways = settings, MeasureSettings(lines=settings.lines)  # as set now; as usual, when that says nothing
-    if all(made(was, how)[1] == made(now, how)[1] for how in ways):
+    then = [made(was, how)[1] for how in ways]
+    # "(8 oz) (240 ml)", from before ``measures.in_own_bracket``: made again it is not there, and it can be wrong now
+    beside = any(x.startswith("(") and not any(x in y for y in then) for x in mine)
+    same = is_amount(now.get("quantity")) and (now["quantity"], line_facts(now)["unit"]) == (was.get("quantity"), line_facts(was)["unit"])
+    if then == [made(now, how)[1] for how in ways] and (same or not beside):
         return now, sorted(mine)
     if not is_amount(now.get("quantity")):  # the amount in front is gone: whose size is it now?
         return now, []

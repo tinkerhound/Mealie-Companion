@@ -520,6 +520,31 @@ class CommandTests(ServiceTest):
         self.assertIn("Nothing to add", self.run_it(slug, for_real=True)[1])
         self.assertEqual(self.now(slug), before)
 
+    def test_never_two_brackets_side_by_side(self):
+        """"1 cup (8 oz) butter" became "1 cup (240 ml) (8 oz / 225 g) butter", in a line "(8 oz) (240 ml)"."""
+        for food, note, want, row in (("butter", "(8 oz)", "(8 oz / 225 g)", "1 cup (240 ml) butter (8 oz)"),
+                                      ("butter", "softened (8 oz)", "softened (8 oz / 225 g)", "1 cup (240 ml) butter, softened (8 oz)"),
+                                      ("butter", "(8 oz each)", "(8 oz each)", "1 cup (240 ml) butter (8 oz each)"),
+                                      ("sugar", "(packed)", "(packed)", "1 cup (240 ml) sugar (packed)"),
+                                      ("butter (8 oz)", "", "", "1 cup (240 ml) butter (8 oz)"),
+                                      (None, "(8 oz) butter", "(8 oz) butter (240 ml)", "1 cup (8 oz / 225 g) butter")):
+            with self.subTest(food=food, note=note):
+                self.setUp()
+                comp = self.companion(measure_steps=True, measure_lines="amount", measure_note=True)
+                slug = self.add(comp, ["1 cup flour"], ["Melt 1 cup (8 oz) butter."])
+                self.fake.recipes[slug]["recipeIngredient"][0].update(
+                    quantity=1, unit=self.fake.add_unit("cup", "cups"), food=self.fake.add_food(food) if food else None, note=note, display="")
+                before = self.now(slug)
+                self.run_it(slug, for_real=True)
+                lines, steps, notes = now = self.now(slug)
+                self.assertEqual((lines, steps), ([want], ["Melt 1 cup (8 oz / 225 g) butter."]))
+                self.assertEqual(self.fake.recipes[slug]["notes"][-1]["text"], row)
+                self.assertIn("Nothing to add", self.run_it(slug, for_real=True)[1])
+                self.assertEqual(self.now(slug), now)
+                undo(self.client, SnapshotStore(self.data), slug)
+                self.assertEqual(self.now(slug), before)
+                self.doCleanups()
+
     def test_an_old_size_without_the_undo_data_is_not_known_to_be_ours(self):
         comp = self.companion()
         slug = self.add(comp, ["2 cups flour"], ["Mix 2 cups flour."])

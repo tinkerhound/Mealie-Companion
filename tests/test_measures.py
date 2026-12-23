@@ -257,6 +257,21 @@ class WhatTests(unittest.TestCase):
         # another amount stays another amount
         self.check(What(), [("8 oz tuna (400 g can)", "8 oz (225 g) tuna (400 g / 14 oz can)"), ("4 cups (1 cup per person, 50 g nuts)", "4 cups (960 ml) (1 cup / 240 ml per person, 50 g / 2 oz nuts)")])
 
+    def test_never_two_brackets_side_by_side(self):
+        belongs = [("Melt 1 cup (8 oz) butter.", "Melt 1 cup (8 oz / 225 g) butter."), ("1 cup (8 oz, softened) butter", "1 cup (8 oz / 225 g, softened) butter"),
+                   ("1 cup (about 8 oz) butter", "1 cup (about 8 oz / 225 g) butter"), ("1 cup (2 sticks, 8 oz) butter", "1 cup (2 sticks, 8 oz / 225 g) butter"),
+                   ("250 ml (225 g) butter", "250 ml (225 g / 8 oz) butter"), ("8 oz. (1 cup) cheese", "8 oz. (1 cup / 240 ml) cheese"),
+                   ("1-2 cups (8-16 oz) milk", "1-2 cups (8-16 oz / 225-455 g) milk"),
+                   ("1 cup (8 oz) butter and 2 cups flour", "1 cup (8 oz / 225 g) butter and 2 cups (480 ml) flour")]
+        nothing = [(t, t) for t in (
+            "1 cup (8 oz each) tubs", "1 cup (from an 8 oz block) cheese", "1 cup (2 lb) feathers", "350°F (375°F for glass)", "1 cup (2 sticks) butter",
+            "1 cup (packed) sugar", "1 cup (4 oz / 113 g) flour", "1 cup (240 g / 8 oz) milk", "1 cup [packed] sugar")]
+        apart = [("1 cup butter (8 oz)", "1 cup (240 ml) butter (8 oz / 225 g)"), ("1 can (14 oz, drained) beans", "1 can (14 oz / 395 g, drained) beans"),
+                 ("1 cup/8 oz butter", "1 cup (240 ml)/8 oz (225 g) butter")]
+        self.check(What(), belongs + nothing + apart)
+        self.check(ALL, [("2 cups (16 oz) milk", "2 cups (16 oz / 1 lb / 455 g) milk"), ("1 lb (2 cups) butter", "1 lb (2 cups / 480 ml) butter")] + nothing[3:])
+        self.check(What(kinds=("volume",)), [("1 cup (8 oz) butter", "1 cup (8 oz) butter")])
+
     def test_never_nothing_as_a_size(self):
         for what in (What(), ALL):
             self.check(what, [("1 g salt", "1 g salt"), ("1 to 2 g yeast", "1 to 2 g yeast"), ("2 g yeast", "2 g (0.1 oz) yeast")])

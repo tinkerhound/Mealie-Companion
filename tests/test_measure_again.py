@@ -6,13 +6,15 @@ from unittest import mock
 
 from companion import easy_sync, mealie_backup
 from companion.history import describe_change, recipe_changes
+from companion.measure_again import _line_again
+from companion.measure_feature import MeasureSettings
 from companion.measures import What, add_other, behind, followed, put_in, taken_back
 from companion.store import SnapshotStore
 from companion.writer import LeftAlone, EditedSince, apply_change, undo
 from tests.test_easy import GOOD_EASY, answer
 from tests.test_easy_sync import SyncTest, frozen
 from tests.test_loop_ai import Ticking
-from tests.test_measure_feature import ServiceTest
+from tests.test_measure_feature import ServiceTest, line
 
 ALL = What(smaller=True, bigger=True)
 OVEN = ("350°F (175°C)", "375°F (175°C)")
@@ -63,6 +65,18 @@ class TextTests(unittest.TestCase):
         # another one than Companion wrote behind that amount
         self.assertEqual(followed("Heat to 360°F (175°C).", "Heat to 400°F (175°C).", {(behind("350°F (175°C)", ["(175°C)"])[0].says, "(175°C)")},
                                   What())[0], "Heat to 400°F (175°C).")
+
+    def test_in_the_bracket_of_the_writer(self):
+        for text, old, new, want in (
+                ("Melt 1 cup (8 oz) butter.", "8 oz", "12 oz", "Melt 1 cup (12 oz / 340 g) butter."),
+                ("Melt 1 cup (8 oz) butter.", "1 cup", "2 cups", "Melt 2 cups (8 oz / 225 g) butter."),
+                ("Melt 1 cup (8 oz) butter.", "(8 oz", "(8 oz each", "Melt 1 cup (8 oz each / 225 g) butter."),
+                ("Melt 1 cup (8 oz) butter.", "8 oz", "200 oz", "Melt 1 cup (200 oz / 5.65 kg) butter.")):
+            self.assertEqual(self.follow(text, old, new), want)
+        # two brackets, from before that was left out: Companion's own is still put right
+        was = "Melt 1 cup (240 ml) (8 oz / 225 g) butter."
+        ours = {(x.says, x.piece) for x in behind(was, ["(240 ml)", "/ 225 g"])}
+        self.assertEqual(followed(was, was.replace("1 cup", "2 cups"), ours, What())[0], "Melt 2 cups (480 ml) (8 oz / 225 g) butter.")
 
     def test_undo_leaves_the_edit(self):
         self.assertEqual(taken_back("Heat to 375°F (175°C) now.", "Heat to 350°F (175°C).", "Heat to 350°F.", ["(175°C)"]), "Heat to 375°F now.")
@@ -358,6 +372,35 @@ class AloneTest(ServiceTest):
             undo(self.client, SnapshotStore(self.data), slug)
             self.cycles(comp)
             self.assertEqual(self.now(slug)[1][0], want)
+
+    def test_a_size_in_the_bracket_of_the_writer(self):
+        comp = self.companion()
+        slug = self.add(comp, ["1 cup butter"], ["Melt 1 cup (8 oz) butter."])
+        self.fake.recipes[slug]["recipeIngredient"][0].update(quantity=1, unit=self.fake.add_unit("cup", "cups"), food=self.fake.add_food("butter"),
+                                                              note="(8 oz)", display="")
+        self.cycles(comp)
+        self.assertEqual(self.now(slug)[:2], (["(8 oz / 225 g)"], ["Melt 1 cup (8 oz / 225 g) butter."]))
+        writes = self.fake.count("PATCH")
+        self.fake.recipes[slug]["recipeIngredient"][0]["quantity"] = 2
+        self.edit(slug, "1 cup", "2 cups")  # the writer's 8 oz is not ours to change
+        self.cycles(comp)
+        self.assertEqual(self.now(slug)[:2], (["(8 oz / 225 g)"], ["Melt 2 cups (8 oz / 225 g) butter."]))
+        self.fake.recipes[slug]["recipeIngredient"][0]["note"] = "(16 oz / 225 g)"
+        self.edit(slug, "8 oz", "16 oz")
+        self.cycles(comp)
+        self.assertEqual(self.now(slug)[:2], (["(16 oz / 455 g)"], ["Melt 2 cups (16 oz / 455 g) butter."]))
+        self.assertGreater(self.fake.count("PATCH"), writes)
+        typed = (["(16 oz / 225 g)"], ["Melt 2 cups (16 oz / 225 g) butter."])
+        for want in (typed, typed, (["(16 oz)"], ["Melt 2 cups (16 oz) butter."])):  # the second one: the note, for 2 cups
+            undo(self.client, SnapshotStore(self.data), slug)
+            self.assertEqual(self.now(slug)[:2], want)
+
+    def test_two_brackets_from_before(self):
+        """"(8 oz) (240 ml)" is no longer made, and is still put right."""
+        settings = MeasureSettings(lines="amount")
+        for note, quantity, want in (("(8 oz) (240 ml)", 2, "(8 oz / 225 g)"), ("(packed) (240 ml)", 2, "(packed)"), ("(8 oz) (240 ml)", 1, "(8 oz) (240 ml)")):
+            was = line(1, "cup", "butter", note)
+            self.assertEqual(_line_again(was, {**was, "quantity": quantity}, {"(240 ml)"}, settings)[0]["note"], want)
 
     def test_an_edit_of_something_else_writes_nothing(self):
         comp = self.companion()

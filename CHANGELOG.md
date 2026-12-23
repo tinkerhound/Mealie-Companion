@@ -64,6 +64,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - **A bracket of Companion's own follows your edit:** change `350°F (175°C)` to `375°F (175°C)`, and Companion makes it
   `375°F (190°C)`, in steps, ingredients, the note and an easy copy. Before, it stayed wrong, and with an easy copy you had to
   correct it by hand. Brackets of the recipe's writer, or ones you changed, are never touched. Undo leaves your edit in place.
+- **No second bracket next to the writer's own:** `1 cup (8 oz) butter` becomes `1 cup (8 oz / 225 g) butter`, no longer
+  `1 cup (240 ml) (8 oz / 225 g) butter`. Where it is not sure that the two are the same amount, nothing is added.
 - Your Mealie profile picture is in the menu, and everyone's is in the People list. Without a picture you see the first
   letter of the name, as before.
 - Home shows recipes that were skipped, and recipes the AI gave no usable answer for, each with the reason.

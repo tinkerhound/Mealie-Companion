@@ -414,8 +414,42 @@ def _own_system(text: str, found: list[_Found | None]) -> tuple[list[tuple[int, 
     return alike, unlike
 
 
-def _additions(text: str, what: What) -> list[tuple[int, str]]:
-    """What to put in, and where."""
+def _in_bracket(text: str, end: int) -> tuple[int, int] | None:
+    """The writer's own bracket right behind an amount that ends here: "1 cup (8 oz)"."""
+    m = re.compile(r"\s*(?:\([^()]*\)?|\[[^\[\]]*\]?)").match(text, end)
+    return m.span() if m else None
+
+
+def _belongs(text: str, first: _Found, this: _Found) -> bool:
+    """The size in the bracket is surely the amount in front of it: "1 cup (8 oz)", "1 cup (2 sticks, 8 oz)". Not
+    "(8 oz each)", "(from an 8 oz block)", or what no food weighs."""
+    gap = text[first.match.end():this.match.start()]
+    behind_it = _behind(text, this)
+    if first.group != "amount" or first.kind == this.kind or first.system != this.system or not this.other \
+            or not (re.fullmatch(rf"\.?\s*[(\[]{_ABOUT}", gap, re.I) or _LISTED.fullmatch(gap)) or _EACH.search(gap + behind_it) or _MORE.search(behind_it):
+        return False
+    weight, volume = (max(x.values) for x in sorted((first, this), key=lambda x: x.kind == "volume"))
+    return 0.05 <= weight / volume <= 2
+
+
+def _side_by_side(text: str, found: list[_Found | None], out: dict[int, tuple[int, str]], ends: dict[int, int]) -> None:
+    """Never a bracket of ours next to one of the writer. When that holds a size of the same amount, only this one gets the
+    other system, "1 cup (8 oz / 225 g)"; else nothing is added there. ``ends``: where a bracket would go, also of those that have
+    their other system already, so that a second time says the same."""
+    for i, end in ends.items():
+        if not (own := _in_bracket(text, end)):
+            continue
+        inside = [n for n, x in enumerate(found) if x and own[0] <= x.match.start() < own[1]]
+        if any(found[n].size and found[n].size == found[i].size and re.match(r"\s*per\b", text[found[n].match.end():], re.I) for n in inside):
+            continue  # "4 cups (1 cup per person)": a share of it, both keep their own
+        out.pop(i, None)
+        for n in inside:
+            if not _belongs(text, found[i], found[n]):
+                out.pop(n, None)
+
+
+def _additions(text: str, what: What, beside: bool = False) -> list[tuple[int, str]]:
+    """What to put in, and where. ``beside``: also next to a bracket of the writer, to correct one that is there already."""
     found = _all(text)
     twice = _said_twice(text, found)
     for i in range(1, len(found)):
@@ -428,9 +462,10 @@ def _additions(text: str, what: What) -> list[tuple[int, str]]:
             twice.update(pair)
     said = {i for pair in alike for i in pair}  # in another unit of the same system
     first = {a for a, _ in alike}  # the other system goes behind the second one, in the same bracket
-    out = []
+    out: dict[int, tuple[int, str]] = {}
+    ends: dict[int, int] = {}
     for i, this in enumerate(found):
-        if this is None or not this.other or i in twice or i in first:
+        if this is None or not this.other or i in first:
             continue
         other = this.other if what.other_of(this.kind, this.system) else ""
         own = "" if i in said or not this.size or _in_a_sum(text, found, i) else _next(this.kind, this.size, list(this.values), what)
@@ -442,8 +477,13 @@ def _additions(text: str, what: What) -> list[tuple[int, str]]:
             end += 1
         before = text[:this.match.start()]
         inside = before.count("(") > before.count(")")
-        out.append((end, f" / {new}" if inside else f" ({new})"))
-    return out
+        if not inside:
+            ends[i] = end
+        if i not in twice:
+            out[i] = (end, f" / {new}" if inside else f" ({new})")
+    if not beside:
+        _side_by_side(text, found, out, ends)
+    return list(out.values())
 
 
 def _in_a_sum(text: str, found: list[_Found | None], i: int) -> bool:
@@ -541,7 +581,7 @@ def renewed(text: str, pieces: Iterable[str], what: What | str, stale: Callable[
     """``pieces`` were put in this text before: "(1400 g / 3.1 lb)", or "/ 395 g" in a bracket of the writer. Now as ``what``
     says. Where that is nothing they stay, unless ``stale`` ("2 kg (1400 g)"): the amount in front is another one now."""
     text, were = _taken_out(text, pieces)
-    new, usual = (dict(_additions(text, x)) for x in (_as_what(what), What()))
+    new, usual = dict(_additions(text, _as_what(what))), dict(_additions(text, What(), beside=True))
     amounts = {f.match.end(): f.match.group() for f in _all(text) if f}
     for at, piece in sorted(were.items(), reverse=True):
         put = new.get(at) or f" {piece}"
@@ -579,7 +619,7 @@ def followed(was: str, now: str, ours: set[tuple], what: What | str) -> tuple[st
     pieces = {piece for _, piece in ours}
     before, after = behind(was, pieces), behind(now, pieces)
     text = _taken_out(now, pieces)[0]
-    new, usual = (dict(_additions(text, x)) for x in (_as_what(what), What()))
+    new, usual = dict(_additions(text, _as_what(what))), dict(_additions(text, What(), beside=True))
     mine: list[str] = []
     for here in reversed(after):
         put = here.piece
@@ -684,6 +724,21 @@ def other_amount(quantity: Any, unit: Mapping[str, Any] | None, what: What | str
     values = [quantity * size]
     return _both(_next(kind, size, values, what),
                  (_metric if system == US else _us)(kind, values) if what.other_of(kind, system) else "")
+
+
+def in_own_bracket(quantity: Any, unit: Mapping[str, Any] | None, note: str, what: What | str = BOTH) -> str | None:
+    """A note that ends with a bracket of the writer, for an amount that would get one of ours: "(8 oz / 225 g)" with 1 cup,
+    or the note as it is when that is not surely the same amount. None: ours goes behind the note."""
+    if not (last := re.search(r"(?:\([^()]*\)|\[[^\[\]]*\])$", note)):
+        return None
+    if not is_amount(quantity) or not (found := _unit_of(unit)):
+        return note
+    if any(x and x.group == "amount" and x.other and x.system != found[1] for x in _all(last[0])):
+        return None  # "(400 g can)", "(50 g extra for the top)": ``says_other`` found that this is another amount
+    # As it would be in a step.
+    front = f"{quantity:.3f} {next(word for word, unit in _OF.items() if unit == found)} "
+    new = add_other(front + last[0], what)
+    return note[:last.start()] + new[len(front):] if new.startswith(front) else note
 
 
 def _on_its_own(text: str, this: _Found) -> bool:

@@ -24,7 +24,7 @@ from .config import Config
 from .easy_values import mismatch
 from .log import get_logger
 from .mealie import MealieClient
-from .measures import (BOTH, KINDS, METRIC, US, What, add_other, is_amount, other_amount, own_pairs, pairs, put_in, renewed, rule_for,
+from .measures import (BOTH, KINDS, METRIC, US, What, add_other, in_own_bracket, is_amount, other_amount, own_pairs, pairs, put_in, renewed, rule_for,
                        says_other, says_own, without)
 from .store import PENDING, WRITTEN, SnapshotStore, utc_now
 from .writer import MARKERS, WriteResult, apply_change, marker_value, with_marker
@@ -277,6 +277,8 @@ def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None
     text = rule_for(unit, what, quantity) if settings.lines == "rule" and is_amount(quantity) else other_amount(quantity, unit, what)
     if not text:
         note = add_other(old, what)  # 1 can, "14 oz": the size of the can stays the same with other servings
+    elif (own := in_own_bracket(quantity, unit, old or (bare.get("food") or {}).get("name") or "", what)) is not None:
+        note = own if old else ""  # never two brackets side by side
     else:
         note = f"{old} ({text})".strip()
     return line if note == (line.get("note") or "") else {**copy.deepcopy(line), "note": note, "display": ""}
@@ -292,6 +294,8 @@ def _notes(recipe: dict, lines: list[dict], notes: list[dict], what: What, ours:
         line = _with_comma(line)
         text = as_read(line)
         new = as_read(line, other) if other else add_other(text, mine)  # no other: only text, or a unit such as a can
+        if other and re.search(rf"{re.escape(f'({other})')}\s*[(\[]", new):  # "1 cup (240 ml) (8 oz) butter"
+            new = add_other(text, mine)
         if new != text:
             rows.append(new)
     others = [n for n in notes if not ours or not (n.get("title") or "").startswith(tuple(TITLES.values()))]
