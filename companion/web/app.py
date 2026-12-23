@@ -289,7 +289,7 @@ def create_app(site: Site) -> Flask:
             do, item, seen = (request.form.get(k, "") for k in ("do", "id", "seen"))
             try:
                 if do == "ask":
-                    ask = preview_page.card(preview_page.find(site.data_dir, item, seen), **words)
+                    ask = preview_page.question(config, item, seen, **words)
                 elif do == "real":
                     g.person.note = site.do_for_real(config, item, seen)
             except waiting_page.CantDo as exc:
@@ -677,6 +677,8 @@ def create_app(site: Site) -> Flask:
         mealie.update(last=day_and_time(mealie["last"]) if mealie["last"] else "",
                       next=day_and_time(mealie["next"]) if mealie["next"] else "",
                       made=[{**m, "at": day_and_time(m["at"])} for m in mealie["made"]])
+        if job and job.error:
+            mealie["problem"] = ""  # the message above says it already; after a reload this line does
         return render_template(
             "backup.html", title="Backup", note=note, mealie=mealie, plan=todo, seen=seen, made=day_and_time(todo.made_at) if todo else "",
             rows=[{"id": p, "name": backup.NAMES[p], "lines": todo.lines.get(p), "problems": todo.problems.get(p),

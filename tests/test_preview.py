@@ -81,6 +81,35 @@ class DryRunPageTests(WebTest):
         self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][0]["note"], "(480 ml)")
         self.assertIn("2 cups flour (480 ml)", b.get("/history?kind=measurements").text)
 
+    def test_the_question_says_that_measurements_wait_for_new_steps(self):
+        b = self.start(MEASURE_LINES="amount")
+        slug = self.recipe()
+        self.loop.cycle()
+        page = b.get("/dry-run").text
+        with mock.patch("companion.web.preview_page.steps_wait", return_value=True), \
+                mock.patch("companion.measure_feature.steps_wait", return_value=True):
+            question = self.press(b, do="ask", **self.button(page))
+            self.assertIn("Not yet: the other measurements.", question)
+            self.assertNotIn("2 cups flour (480 ml)", question)
+            self.assertIn("Yes, change this one", question)
+            self.assertIn("are not in it yet", self.press(b, do="real", **self.button(page)))
+        self.assertTrue(self.marked(slug))
+        self.assertNotIn("480", self.fake.recipes[slug]["recipeIngredient"][0].get("note") or "")
+
+    def test_nothing_to_do_yet_is_not_called_changed(self):
+        b = self.start(MEASURE_LINES="amount")
+        self.recipe()
+        self.loop.cycle()
+        [entry] = self.loop.previews.all()
+        self.loop.previews.save({**entry, "of": 0, "lines": []})
+        which = self.button(b.get("/dry-run").text)
+        with mock.patch("companion.web.preview_page.steps_wait", return_value=True):
+            for do in ("ask", "real"):
+                text = self.press(b, do=do, **which)
+                self.assertIn("only the other measurements are left", text)
+                self.assertNotIn("is changed in Mealie now", text)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+
     def test_turning_it_off_names_what_comes(self):
         b = self.start(CREATE_FOODS="true")
         self.recipe()

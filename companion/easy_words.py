@@ -258,6 +258,29 @@ def is_loose(text: str) -> bool:
     return bool(_LOOSE.match(text) or (_AMOUNT.match(text) and not _DOES.search(text)))
 
 
+_STATE = re.compile(r"^(?:(?:just|still)\s+)?(?:remains?|stays?|looks?|feels?|seems?|appears?|becomes?|(?:begins?|starts?)\s+to)\b", re.I)
+
+
+def rest_of_sign(step_text: str, text: str) -> str:
+    """The second half of an "until", cut off as if it were something to do: "Remain soft in the center." from "until
+    golden at the base but remain soft in the center". Returns how it goes on there ("but remain soft in the center"),
+    "" if it is not one."""
+    found = _STATE.match(text)
+    if not found or not one_sentence(text):
+        return ""
+    words = re.findall(r"[\w'’-]+", text.lower())
+    for sentence in sentences(step_text):
+        until = _UNTIL.search(sentence)
+        if not until:
+            continue
+        sign = sentence[until.end():]
+        for m in re.finditer(rf"\b(and|but|yet)\s+(?={re.escape(found.group(0))}\b)", sign, re.I):
+            there = re.findall(r"[\w'’-]+", sign[m.end():].lower())
+            if sum(w in there for w in words) * 4 >= len(words) * 3:
+                return f"{m.group(1).lower()} {lower_first(text)}"
+    return ""
+
+
 def only_says(text: str) -> bool:
     """Nothing to do: "It will still be hot."."""
     return bool(_SAYS.match(text))

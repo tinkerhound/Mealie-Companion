@@ -116,6 +116,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - What waits for a recipe that you deleted in Mealie goes off the Waiting list by itself, after Mealie said twice that
   the recipe is gone. When Mealie does not answer, everything stays.
 - The Dry run page no longer says that nothing was changed in Mealie right after you did a recipe for real.
+- "Do this one for real" says before you press Yes that the other measurements come later, when new steps for that recipe
+  still wait for your OK.
+- Easy to follow no longer makes a step of the second half of a sign that something is done ("Remain soft in the center.").
+- When "Back up Mealie now" fails before it starts, the Backup page still says why after you load it again.
 - **New recipes are now picked up on a real Mealie.** It writes the same time in two ways, so Companion took every new
   recipe for one that was still being edited and waited forever. Commands for one recipe were not affected.
 - A save that got no answer is no longer sent again over an edit made in the meantime.

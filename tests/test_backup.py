@@ -249,7 +249,10 @@ class BackupPage(PeopleWeb):
                 time.sleep(0.01)
             return self.after(b, r)
 
-        self.assertIn("not an admin", press())  # Companion's own user is not one here
+        text = press()  # Companion's own user is not an admin here
+        self.assertEqual(text.count("not an admin"), 1)
+        for _ in range(2):  # still there after a reload
+            self.assertIn("The last try did not work: Companion", b.get("/backup").text)
         write_status(self.data / STATUS_FILE, {"problems": [{"code": BACKUP_RIGHTS, "message": mealie_backup.NOT_ADMIN, "level": "warning"}]})
         save_changes(self.data, {"MEALIE_BACKUP": "daily"})
         self.assertIn("choose Connect again", b.get("/backup").text)  # said before anyone presses the button
@@ -257,6 +260,7 @@ class BackupPage(PeopleWeb):
         self.fake.user["admin"] = True
         text = press()
         self.assertIn("Made the backup", text)
+        self.assertNotIn("did not work", b.get("/backup").text)
         self.assertIn("(12.3 MB)", text)
         self.assertEqual(len(self.fake.backups), 1)
         self.assertIn("Mealie backup", b.get("/history?kind=companion").text)

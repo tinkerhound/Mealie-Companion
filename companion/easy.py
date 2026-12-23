@@ -367,11 +367,14 @@ def tidy_actions(step_text: str, actions: list[str], lang: str) -> list[str]:
 
 def _joined_pieces(step_text: str, actions: list[str]) -> list[str]:
     """What the AI cut out of its sentence goes back to it: "Until browned.", "After which you ...", the second half of
-    a choice ("or"), and the "until" of a cooking time."""
+    a choice ("or"), the "until" of a cooking time, and the second half of an "until"."""
     out: list[str] = []
     for text in actions:
         text = easy_words.strip_link(text)
-        if out and easy_words.is_loose(text) and easy_words.one_sentence(out[-1]):
+        rest = easy_words.rest_of_sign(step_text, text)
+        if rest and out and re.search(r"\buntil\b", out[-1], re.I) and easy_words.one_sentence(out[-1]):
+            out[-1] = f"{out[-1].rstrip().rstrip('.!')} {rest}"
+        elif out and easy_words.is_loose(text) and easy_words.one_sentence(out[-1]):
             out[-1] = easy_words.attach(out[-1], text)
         elif text:
             out.append(text)
@@ -574,7 +577,7 @@ def step_problems(step_text: str, ingredients: list[dict], actions: list[str], s
         if not any(re.search(r"\buntil\b", a, re.I) and set(wanted) <= set(_times(a)) for a in actions):
             problems.append(f"the time and the \"until\" of the same cooking were cut apart: keep \"{piece[:120]}\" in "
                             "one action")
-    if loose := next((a for a in actions if easy_words.is_loose(a)), ""):
+    if loose := next((a for a in actions if easy_words.is_loose(a) or easy_words.rest_of_sign(step_text, a)), ""):
         problems.append(f"\"{loose[:60]}\" can't stand alone: it belongs to the action before it")
     for warning in easy_words.warnings(step_text):
         words = _content(warning)

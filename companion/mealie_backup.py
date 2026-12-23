@@ -234,6 +234,13 @@ def _failed(data_dir: Path, reason: str, *, forbidden: bool = False) -> Outcome:
     return Outcome(FAILED, f"No backup was made: {reason}.")
 
 
+def _not_tried(data_dir: Path, reason: str) -> Outcome:
+    """It failed before a backup was asked for. Kept to show, but it does not count as a try of the schedule."""
+    _change(data_dir, lambda s: s.update(lastError=reason.rstrip(".")))
+    log.warning("No backup of Mealie was made: %s", reason)
+    return Outcome(FAILED, reason if reason == NOT_ADMIN else f"No backup was made: {reason}.")
+
+
 def _new_files(listed: list[dict], before: list[str]) -> list[dict]:
     return [b for b in listed if b["name"] not in before and b["name"].endswith(".zip")]
 
@@ -351,11 +358,11 @@ def backup_now(data_dir: Path, client, *, keep: int, now: Callable[[], datetime]
             try:
                 user = client.current_user()
             except HttpError as exc:
-                return Outcome(FAILED, f"No backup was made: {_reason(exc)}.")
+                return _not_tried(data_dir, _reason(exc))
             if not server.check(data_dir, user, now()):
                 return Outcome(FAILED, f"No backup was made. {server.question(data_dir)}")
             if not user.get("admin"):
-                return Outcome(FAILED, NOT_ADMIN)
+                return _not_tried(data_dir, NOT_ADMIN)
             if load(data_dir).get("waiting"):
                 outcome = _resolve(data_dir, client, now, keep)
                 if outcome.result == PENDING:

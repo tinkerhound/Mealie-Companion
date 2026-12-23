@@ -13,7 +13,8 @@
 <p>Companion then changes this one recipe in Mealie, exactly as you see it here. The dry run stays on for all others.</p>
 <p>You can undo it on the History page.{% if ask.foods %} Only the new foods stay in Mealie then: {{ ask.foods }}.{% endif %}</p>
 {% if ask.old %}<div class="ba">{{ parts.steps('Now', ask.old) }}{{ parts.steps('In Mealie after this (amount | unit | food)', ask.new) }}</div>{% endif %}
-{{ measures(ask) }}
+{% if ask.later %}<p><span class="strong">Not yet: the other measurements.</span> New steps for this recipe wait for your OK first. The measurements come after that, once the dry run is off.</p>
+{% else %}{{ measures(ask) }}{% endif %}
 <input type="hidden" name="id" value="{{ ask.id }}"><input type="hidden" name="seen" value="{{ ask.seen }}">
 <div class="row end"><a class="b" href="{{ here }}">Cancel</a><button class="b p" name="do" value="real">Yes, change this one</button></div>
 </form>

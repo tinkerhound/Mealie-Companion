@@ -130,6 +130,24 @@ class PiecesTest(unittest.TestCase):
         self.assertEqual(self.tidy(step, "Bake the cake for about 45 minutes.", "Bake the cake until the top is golden."),
                          ["Bake the cake for about 45 minutes, until the top is golden."])
 
+    def test_a_sign_in_two_halves_stays_one_step(self):
+        step = ("Bake for 8 to 9 minutes until the cookies just begin to turn golden at the base but remain soft in the center. "
+                "Cool on the tray.")
+        cut = ["Bake for 8 to 9 minutes until the cookies just begin to turn golden at the base.", "Remain soft in the center.",
+               "Cool on the tray."]
+        whole = [step.split(" Cool")[0], "Cool on the tray."]
+        self.assertTrue(easy.step_problems(step, [], cut))
+        self.assertEqual(self.tidy(step, *cut), whole)
+        self.assertEqual(easy.step_problems(step, [], whole), [])
+        step = "Fry until bubbles form and start to pop."
+        self.assertEqual(self.tidy(step, "Fry until bubbles form.", "Start to pop."), [step])
+
+    def test_something_to_do_after_a_sign_stays_a_step(self):
+        for step, actions in (("Cook until thick and start to add the cheese. Stay near the pan.",
+                               ["Cook until thick.", "Add the cheese.", "Stay near the pan."]),
+                              ("Fry until golden and turn the fish.", ["Fry until golden.", "Turn the fish."])):
+            self.assertEqual(self.tidy(step, *actions), actions)
+
     def test_a_piece_that_stands_alone_is_a_problem(self):
         for actions in (["Roast for 25 minutes, swapping the trays halfway through.",
                          "Roast the vegetables on both of the trays until the edges are browned and the eggplant is soft.",

@@ -25,6 +25,8 @@ from .waiting_page import CantDo, _changing
 
 log = get_logger("web")
 SHOWN_NAMES, SHOWN_FOODS = 5, 30
+ONLY_LATER = ("Nothing was changed: only the other measurements are left to do here, and they wait until you have said yes or "
+              "no to the new steps for this recipe, on the Waiting page.")
 
 
 def recipes(n: int) -> str:
@@ -80,6 +82,20 @@ def find(data_dir: Path, recipe_id: str, seen: str) -> dict:
     return entry
 
 
+def measures_wait(config: Config, entry: dict) -> bool:
+    """Its other measurements are not written with it: they come after the new steps that wait for an OK."""
+    return bool(entry.get("measures")) and steps_wait(SuggestionStore(config.data_dir), entry["recipeId"], MeasureSettings.of(config))
+
+
+def question(config: Config, recipe_id: str, seen: str, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
+    """The card for "Do this one for real?". Raises CantDo."""
+    entry = find(config.data_dir, recipe_id, seen)
+    later = measures_wait(config, entry)
+    if later and not entry["of"]:
+        raise CantDo(ONLY_LATER)
+    return {**card(entry, at, link), "later": later}
+
+
 def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str) -> dict[str, Any]:
     """Write this one recipe while the dry run stays on: {"text", "lines", "bad"}. Raises CantDo or HttpError."""
     if not config.dry_run:
@@ -88,7 +104,9 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str) ->
         raise CantDo(why)
     entry = find(config.data_dir, recipe_id, seen)
     name, measure = entry["name"], MeasureSettings.of(config)
-    later = bool(entry.get("measures")) and steps_wait(SuggestionStore(config.data_dir), recipe_id, measure)
+    later = measures_wait(config, entry)
+    if later and not entry["of"]:
+        raise CantDo(ONLY_LATER)
     status = read_status(Path(config.data_dir) / STATUS_FILE) or {}
     for p in status.get("problems") or []:
         if isinstance(p, dict) and p.get("level") == HARD and p.get("code") != WRITES_STOPPED:  # that one: _changing
