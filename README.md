@@ -23,7 +23,8 @@ by hand. Recipes it isn't sure about get a **Needs review** tag instead of a gue
 - A web page for setup and a look at what Companion is doing (beta).
 
 ## Quick start
-1. In Mealie, create a user for Companion with no extra permissions, and a tag called
+1. In Mealie, create a user for Companion with no extra permissions (only for
+   [backups of Mealie](#backups-of-mealie) does it have to be an admin), and a tag called
    `Needs review`. (Only if Companion should add missing foods (`CREATE_FOODS`) or make tags itself, turn on
    "User can manage group data" for that user. Then it makes the review tag too.)
 2. Copy `env.example` to `.env` (nothing in it is required), then:
