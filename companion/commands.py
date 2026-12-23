@@ -245,7 +245,10 @@ def server_cmd(config: Config, answer: str | None, out: TextIO, client: MealieCl
         print(f"Known:  the Mealie with id {known['id']}, since {known.get('since', 'unknown')}", file=out)
     print(f"Now:    the Mealie at {config.mealie_url} has id {present}: "
           f"{'the same one' if same else 'not the known one'}", file=out)
-    if same:
+    if server.unfinished(config.data_dir):  # nothing to choose any more
+        answer = server.NEW
+        print("A fresh start was cut off half way. Finishing it.", file=out)
+    elif same:
         print("Nothing to answer.", file=out)
         return OK
     if answer is None:
@@ -264,6 +267,12 @@ def server_cmd(config: Config, answer: str | None, out: TextIO, client: MealieCl
     except Busy:
         print(server.BUSY, file=out)
         return REFUSED
+    except OSError as exc:
+        print(f"Companion can't write to its data folder: {exc}", file=out)
+        return ERROR
+    if folder is None:
+        print("This was answered in the meantime. Nothing was moved.", file=out)
+        return OK
     print(f"Saved: Companion starts fresh with this Mealie. What belonged to the old one is in {folder}", file=out)
     return OK
 

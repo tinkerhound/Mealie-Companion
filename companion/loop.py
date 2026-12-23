@@ -231,11 +231,22 @@ class Companion:
     def cycle(self) -> dict:
         try:
             with server.cycle_lock(self.data_dir):  # nothing is moved aside while a check runs
+                self._finish_fresh_start()
                 self._start_again_if_fresh()
                 return self._one_cycle()
         except Busy as exc:
             log.info("The check waits: %s", exc)
             return self.last_cycle
+
+    def _finish_fresh_start(self) -> None:
+        """A fresh start that was cut off (power, full disk) is finished before anything else."""
+        if not server.unfinished(self.data_dir):
+            return
+        try:
+            with server.still(self.data_dir):
+                server.finish(self.data_dir, self.now())
+        except (Busy, OSError) as exc:
+            log.error("The fresh start with another Mealie is not finished yet: %s", exc)
 
     def _start_again_if_fresh(self) -> None:
         """Someone said it is another Mealie: forget everything in memory about the old one."""

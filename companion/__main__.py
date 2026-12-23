@@ -311,9 +311,10 @@ def test_notify(config) -> int:
 
 
 def _changes_something(command: str, args) -> bool:
-    """Commands that write to Mealie, or keep something about its recipes. Not while it may be another Mealie."""
+    """Commands that write to Mealie, ask the AI about its recipes, or keep something about them. Not while it may
+    be another Mealie."""
     action = getattr(args, "action", None)
-    if command in ("process", "measure", "undo", "apply", "suggest", "set-cutoff"):
+    if command in ("process", "measure", "undo", "apply", "suggest", "set-cutoff", "dry-run", "eval"):
         return True
     if command == "mealie-backup":
         return action == "now"

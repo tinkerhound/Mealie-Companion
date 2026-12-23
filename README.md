@@ -58,7 +58,10 @@ When you change it, Companion checks whether it is the same Mealie (by the id of
 - **It looks like another one:** Companion asks, and changes nothing until you answer. **The same Mealie** (set up
   again, or another group) keeps the history, the waiting list and the list of backups it made. **Another Mealie**
   starts fresh: what belongs to the old one moves to `old-servers/` in the data folder (nothing is deleted), only
-  recipes added from then on are new, and people get access again. Settings, the tag list and access keys stay.
+  recipes added from then on are new, and people get access again. Settings, the tag list and access keys stay, except
+  that nothing changes the other Mealie's older recipes without asking: `BACKFILL` is switched off, `TAG_CLEANUP=auto`
+  becomes `approve`, and `existing_recipes: auto` in the tag list becomes `command`. If the power or the disk fails
+  half way, Companion finishes the move at its next check and changes nothing before that.
 
 On the Connect page the question comes before anything is saved. If you changed the address by hand, Companion stops
 writing and making or deleting backups, and asks on Home (admins), or run `companion server` in the container, then

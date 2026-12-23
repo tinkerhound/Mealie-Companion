@@ -254,6 +254,162 @@ class CommandTests(ServerTest):
         self.assert_kept()
 
 
+class Crash(BaseException):
+    """The power went: nothing in the code may catch it."""
+
+
+class HalfWayTests(ServerTest):
+    """A fresh start that is cut off at any point is finished later, or has moved nothing."""
+
+    def switch(self, other):
+        with server.still(self.data):
+            server.start_fresh(self.data, server.identity(other.user), NOW)
+
+    def cut_off_at(self, step, error):
+        """Run the switch and fail at its ``step``-th write or move. False: there was no such step."""
+        count = [0]
+
+        def guard(real):
+            def call(*args, **kwargs):
+                count[0] += 1
+                if count[0] == step:
+                    raise error()
+                return real(*args, **kwargs)
+            return call
+        with mock.patch.object(Path, "rename", guard(Path.rename)), \
+                mock.patch.object(server, "write_json", guard(server.write_json)):
+            try:
+                self.switch(self.other)
+            except (Crash, OSError):
+                return True
+        return count[0] >= step
+
+    def test_cut_off_anywhere(self):
+        import shutil
+        for error in (Crash, OSError):
+            step = 0
+            while True:
+                step += 1
+                with self.subTest(error=error.__name__, step=step):
+                    for child in list(self.data.iterdir()) if self.data.exists() else []:
+                        shutil.rmtree(child) if child.is_dir() else child.unlink()
+                    self.fake.recipes.clear()
+                    self.used()
+                    comp = self.service()  # one that has read what used() left
+                    self.other = self.other_mealie()
+                    self.by_hand(self.other.url)
+                    comp.cycle()
+                    hit = self.cut_off_at(step, error)
+                    comp.cycle()  # the service that was running, with the old Mealie still in memory
+                    self.service().cycle()  # and after a restart
+                    state = State.load(self.data)
+                    if server.question(self.data):
+                        self.assert_kept()
+                    else:
+                        self.assertNotIn(self.skipped, state.skip_list)
+                        folder, = self.moved_folders()
+                        for name in OLD:
+                            self.assertTrue((folder / name).exists(), name)
+                        self.assertIn(self.skipped, read_json(folder / "state.json")["skip"])
+                        self.assertFalse((self.data / "waiting").exists())
+                        self.assertFalse((self.data / "snapshots" / "old-recipe").exists())
+                        self.assertEqual(self.known()["id"], server.identity(self.other.user))
+                    self.assertEqual(self.writes(self.other), [])
+                if not hit:
+                    break
+            self.assertGreater(step, 5)
+
+    def test_same_cannot_be_said_of_a_half_done_switch(self):
+        self.used()
+        self.other = self.other_mealie()
+        self.by_hand(self.other.url)
+        self.service().cycle()
+        self.assertTrue(self.cut_off_at(4, Crash))
+        self.assertTrue(server.question(self.data))
+        out = io.StringIO()
+        server_cmd(load_saved(self.data), "same", out)
+        self.assertEqual(server.question(self.data), "", out.getvalue())
+        self.assertNotIn(self.skipped, State.load(self.data).skip_list)
+        self.assertFalse((self.data / "waiting").exists())
+
+
+class AnswerTests(ServerTest):
+    def open_question(self):
+        self.used()
+        other = self.other_mealie()
+        self.by_hand(other.url)
+        self.service().cycle()
+        return other
+
+    def test_new_twice_moves_once(self):
+        other = self.open_question()
+        for _ in range(2):
+            with server.still(self.data):
+                server.start_fresh(self.data, server.identity(other.user), NOW)
+        self.assert_fresh()
+
+    def test_new_after_same_moves_nothing(self):
+        other = self.open_question()
+        server.accept(self.data, server.identity(other.user), NOW)
+        with server.still(self.data):
+            server.start_fresh(self.data, server.identity(other.user), NOW)
+        self.assert_kept()
+
+    def test_back_to_the_known_one_while_the_question_is_open(self):
+        self.open_question()
+        b = self.signed_in()
+        self.by_hand(self.fake.url)  # before the service has looked again
+        b = self.signed_in()
+        self.assertNotIn("Is this the same Mealie?", b.get("/connect").text)
+        r = b.post("/server", {"choice": "new", "to": server.identity(self.fake.user)}, page="/")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assert_kept()
+
+    def test_no_identity_but_other_calls_work(self):
+        self.used()
+        other = self.other_mealie()
+        del other.user["groupId"]
+        self.by_hand(other.url)
+        env = {"DATA_DIR": str(self.data)}
+        with mock.patch.object(main_mod, "drop_privileges"), mock.patch("sys.stdout", new=io.StringIO()):
+            self.assertNotEqual(main_mod.main(["process", "an-old-one-over-there"], env), 0)
+        self.assertEqual(self.writes(other), [])
+
+    def test_commands_that_ask_the_ai_are_refused(self):
+        self.used()
+        self.by_hand(self.other_mealie().url)
+        env = {"DATA_DIR": str(self.data)}
+        with mock.patch.object(main_mod, "drop_privileges"), mock.patch("sys.stdout", new=io.StringIO()):
+            for command in (["dry-run", "an-old-one-over-there"], ["eval", "parse"]):
+                self.assertEqual(main_mod.main(command, env), REFUSED, command)
+
+    def test_a_job_of_an_access_key_holds_the_switch_off(self):
+        other = self.open_question()
+        b = self.signed_in()
+        with mock.patch.object(self.page.key_jobs, "busy", return_value=True):
+            r = b.post("/server", {"choice": "new", "to": server.identity(other.user)}, page="/")
+        self.assertEqual(r.status_code, 503, r.text)
+        self.assert_kept()
+
+    def test_fresh_leaves_older_recipes_alone(self):
+        from companion import tagsettings
+        from dataclasses import replace
+        self.used(BACKFILL="true", TAG_CLEANUP="auto")
+        (self.data / "tags.yml").unlink()
+        tagsettings.save(self.data, replace(tagsettings.load(self.data), existing_recipes="auto"))
+        other = self.other_mealie()
+        self.by_hand(other.url)
+        with server.still(self.data):
+            server.start_fresh(self.data, server.identity(other.user), NOW)
+        config = load_saved(self.data)
+        self.assertEqual((config.backfill, config.tag_cleanup), (False, "approve"))
+        self.assertEqual(tagsettings.load(self.data).existing_recipes, "command")
+        comp = self.service()
+        comp.cycle()
+        comp.cycle()
+        self.assertEqual(self.writes(other), [])
+
+
 class WebConnectTests(ServerTest):
     def test_first_set_up_asks_nothing(self):
         site = self.site()

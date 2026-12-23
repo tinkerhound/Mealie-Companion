@@ -91,6 +91,7 @@ class Site:
         self.connected = threading.Event()  # set when setup has saved the connection
         self._start = dict(start or {})  # values from Docker, kept until setup saves them
         self._setups: dict[str, dict[str, Any]] = {}  # browser -> {"until", "url", "version"}
+        self.key_jobs: Any = None  # what access keys run, set by the API
         self._moves: dict[str, dict[str, Any]] = {}  # session -> a connection that waits for "same or another?"
         self._lock = threading.Lock()
         self._save_lock = threading.Lock()
@@ -250,6 +251,8 @@ class Site:
             return any(tagsettings.name_key(n) == key for n in names)
 
         def work(job: Job, ai: AiClient, client: MealieClient) -> list[dict]:
+            if why := server.confirm(self.data_dir, client):
+                raise JobFailed(why)
             wanted = list(client.iter_recipes())[-TRY_RECIPES:][::-1]
             job.total, out = len(wanted), []
             for r in wanted:
@@ -946,7 +949,7 @@ class Site:
     @contextmanager
     def _switching(self) -> Iterator[None]:
         """Around moving the old Mealie's files aside: nothing else is busy with them."""
-        if self.jobs.busy() or self.backup_jobs.busy():
+        if self.jobs.busy() or self.backup_jobs.busy() or (self.key_jobs and self.key_jobs.busy()):
             raise Refused(server.BUSY, 503)
         try:
             with server.still(self.data_dir):
@@ -990,15 +993,18 @@ class Site:
         """The same question, for an address that was changed by hand: the settings are saved already."""
         if choice not in (server.SAME, server.NEW):
             raise Refused("Choose one of the two.")
-        if not server.question(self.data_dir):
+        if server.unfinished(self.data_dir) or not server.question(self.data_dir):
             raise Refused("There is nothing to answer any more. Nothing was changed.", 409)
         try:
-            present = server.identity(self._client(config.mealie_url, config.token).current_user())
+            user = self._client(config.mealie_url, config.token).current_user()
         except HttpError as exc:
             raise Refused(f"Companion could not read which Mealie this is, so nothing was changed. "
                           f"{self._mealie_trouble(exc)}", 502) from None
+        present = server.identity(user)
         if not present:
             raise Refused("Companion could not read which Mealie this is. Nothing was changed.", 502)
+        if server.check(self.data_dir, user, self.now()):  # back at the known one since the page was made
+            raise Refused("There is nothing to answer any more. Nothing was changed.", 409)
         if present != seen:
             raise Refused("Nothing was changed: Mealie is another one now than when this page was made. Look again.", 409)
         if choice == server.NEW:
@@ -1015,10 +1021,16 @@ class Site:
         text = server.question(self.data_dir)
         if not text:
             return None
+        if server.unfinished(self.data_dir):
+            return None  # nothing to choose: the service finishes it
         try:
-            present = server.identity(self._client(config.mealie_url, config.token).current_user())
+            user = self._client(config.mealie_url, config.token).current_user()
         except HttpError:
             present = ""
+        else:
+            present = server.identity(user)
+            if server.check(self.data_dir, user, self.now()):
+                return None
         return {"address": config.mealie_url, "to": present, "damaged": "damaged" if text == server.DAMAGED else ""}
 
     @staticmethod
