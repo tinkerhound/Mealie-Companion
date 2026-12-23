@@ -27,10 +27,11 @@ from typing import Any, Iterator, Mapping
 from . import tagsettings
 from .config import ConfigError, load_saved, save_changes
 from .history import ADMIN, MEALIE_SERVER, note_change
+from .health import SERVER, read_status, write_status
 from .httpclient import NETWORK, TIMEOUT, HttpError
 from .log import get_logger
 from .people import NO_ACCESS, People, PeopleDamaged
-from .state import STATE_FILE, STATE_VERSION, iso, write_lock
+from .state import STATE_FILE, STATE_VERSION, STATUS_FILE, iso, write_lock
 from .store import Busy, file_lock, read_json, utc_now, write_json
 
 log = get_logger("server")
@@ -178,6 +179,17 @@ def accept(data_dir: Path, present: str, now: datetime) -> None:
         if data.get("id") != present:
             data.update(id=present, since=iso(now))
         write_json(path, data)
+    _answered(data_dir)
+
+
+def _answered(data_dir: Path) -> None:
+    """The problem is over now, not only after the next check."""
+    path = Path(data_dir) / STATUS_FILE
+    status = read_status(path)
+    if status and isinstance(status.get("problems"), list):
+        left = [p for p in status["problems"] if not (isinstance(p, dict) and p.get("code") == SERVER)]
+        if left != status["problems"]:
+            write_status(path, {**status, "problems": left})
 
 
 def _free(folder: Path) -> Path:
@@ -255,6 +267,7 @@ def _finish(data_dir: Path, moving: Mapping[str, str], now: datetime) -> Path:
     write_json(data_dir / STATE_FILE, {"version": STATE_VERSION, **keep})
     _older_recipes_wait(data_dir)
     write_json(data_dir / SERVER_FILE, {"id": moving["to"], "since": iso(now), "fresh": moving["mark"]})
+    _answered(data_dir)
     text = f"Started fresh with another Mealie. What belonged to the old one is in {FOLDER}/{folder.name}"
     log.warning("%s", text)
     note_change(data_dir, MEALIE_SERVER, [text], need=ADMIN)

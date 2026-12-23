@@ -11,10 +11,11 @@ from companion import mealie_backup, server
 from companion.commands import REFUSED, mealie_backup_cmd, server_cmd
 from companion.config import load_saved, save_changes
 from companion import __main__ as main_mod
+from companion.health import SERVER, read_status
 from companion.history import ActivityLog
 from companion.loop import Companion
 from companion.mealie import MealieClient
-from companion.state import State, write_lock
+from companion.state import STATUS_FILE, State, write_lock
 from companion.store import SnapshotStore, read_json, write_json
 from companion.waiting import TagQueue
 from tests.fake_mealie import TOKEN, FakeMealie
@@ -517,7 +518,19 @@ class WebConnectTests(ServerTest):
         r = b.post("/server", {"choice": "new", "to": to}, page="/")
         self.assertEqual(r.headers["Location"], "/?connected=1&moved=fresh", r.text)
         self.assert_fresh()
-        self.assertNotIn("Is this the same Mealie?", b.get("/").text)
+        home = b.get("/").text  # before the next check
+        self.assertNotIn("Is this the same Mealie?", home)
+        self.assertNotIn(server.ANSWER[:25], home)
+
+    def test_the_answer_ends_the_problem_at_once(self):
+        self.used()
+        other = self.other_mealie()
+        self.by_hand(other.url)
+        self.service().cycle()
+        codes = lambda: [p["code"] for p in read_status(self.data / STATUS_FILE)["problems"]]
+        self.assertIn(SERVER, codes())
+        server.accept(self.data, server.identity(other.user), NOW)
+        self.assertNotIn(SERVER, codes())
 
     def test_only_admins(self):
         self.used()

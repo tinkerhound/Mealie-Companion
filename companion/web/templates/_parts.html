@@ -118,7 +118,7 @@
 {% endmacro %}
 
 {# Asked when Mealie does not look like the one Companion worked for. Nothing is chosen for the person. #}
-{% macro same_mealie(asked, action, cancel=false) %}<form class="card narrow" method="post" action="{{ action }}">{{ token() }}
+{% macro same_mealie(asked, action, cancel=false, wide=false) %}<form class="card{% if not wide %} narrow{% endif %}" method="post" action="{{ action }}">{{ token() }}
 <h2>Is this the same Mealie?</h2>
 <p>{% if asked.damaged %}Companion can't read which Mealie it worked for. {% endif %}The Mealie at {{ asked.address }} does not look like the one Companion worked for, so nothing is changed until you say which it is.</p>
 {% if asked.to is defined and not asked.to %}<p>Companion can't ask Mealie which it is right now. Check the address and Companion's sign-in under Connect again, then reload this page.</p>{% else %}
