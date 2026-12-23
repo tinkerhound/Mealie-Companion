@@ -106,7 +106,8 @@ class LookTests(ApiTest):
         (self.data / "suggestions").mkdir()
         (self.data / "suggestions" / "0a.json").write_text("{")
         r = ask("/api/v1/status")
-        self.assertEqual((r.status_code, r.json["state"], r.json["waiting"]), (200, "starting", None))
+        self.assertEqual((r.status_code, r.json["state"], r.json["waiting"]), (200, "starting", 0))
+        self.assertTrue((self.data / "suggestions" / "0a.json.damaged").exists())
 
     def test_settings_without_secrets(self):
         ask = self.start(AI_BASE_URL="http://user:hidden-pass@ai.local:1/v1")

@@ -31,7 +31,7 @@ from typing import Iterable
 from .cleanup_feature import SuggestionStore
 from .people import APPROVE, DELETE_TAGS
 from .step_names import NameSuggestionStore
-from .store import file_lock, read_json, utc_now, write_json
+from .store import damaged_copies, file_lock, read_checked, utc_now, write_json
 from .tagsettings import name_key
 
 STEPS = "steps"
@@ -58,6 +58,20 @@ class Item:
         return d
 
 
+def _queue_fits(data: dict) -> None:
+    for part in ("newNames", "deletes", "keepTags", "autoAdded"):
+        if not isinstance(data.get(part, {}), dict):
+            raise ValueError(f"{part} is not an object")
+    for item in data.get("newNames", {}).values():
+        if not isinstance(item["name"], str) or not isinstance(item.get("wantedBy", {}), dict):
+            raise ValueError("a new name is damaged")
+    for item in data.get("deletes", {}).values():
+        if not isinstance(item["name"], str):
+            raise ValueError("a delete is damaged")
+    for count in data.get("autoAdded", {}).values():
+        int(count)
+
+
 class TagQueue:
     """New tag names and tag deletes waiting for the owner."""
 
@@ -65,11 +79,16 @@ class TagQueue:
         self.path = Path(data_dir) / "waiting" / TAGS_FILE
 
     def _load(self) -> dict:
-        data = read_json(self.path) if self.path.exists() else {}
+        # Damaged: put aside, never deleted (it has the keep list), and the queue starts empty.
+        data = read_checked(self.path, _queue_fits, strict=True) or {}
         data.setdefault("newNames", {})
         data.setdefault("deletes", {})
         data.setdefault("keepTags", {})
         return data
+
+    def put_aside(self) -> list[Path]:
+        """Damaged copies nobody has looked at yet: the tags the owner keeps may be only in there."""
+        return damaged_copies(self.path)
 
     def new_names(self) -> dict:
         return self._load()["newNames"]
@@ -233,12 +252,12 @@ def kinds_for(can: Iterable[str]) -> tuple[str, ...]:
 
 
 def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, NAMES, TAGS, NEW_TAG, DELETE_TAG)) -> int:
-    """How many things of these kinds wait. Quick (it opens no suggestion), for the number in the menu."""
+    """How many things of these kinds wait, for the number in the menu. A damaged file does not count."""
     from .tagging import TagSuggestionStore
     queue = TagQueue(data_dir)._load()
-    count = {STEPS: lambda: len(list(SuggestionStore(data_dir).root.glob("*.json"))),
-             NAMES: lambda: len(list(NameSuggestionStore(data_dir).root.glob("*.json"))),
-             TAGS: lambda: len(list(TagSuggestionStore(data_dir).root.glob("*.json"))),
+    count = {STEPS: lambda: len(SuggestionStore(data_dir).waiting()),
+             NAMES: lambda: len(NameSuggestionStore(data_dir).waiting()),
+             TAGS: lambda: len(TagSuggestionStore(data_dir).waiting()),
              NEW_TAG: lambda: len(queue["newNames"]), DELETE_TAG: lambda: len(queue["deletes"])}
     return sum(count[k]() for k in kinds)
 

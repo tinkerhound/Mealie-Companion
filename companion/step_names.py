@@ -23,7 +23,7 @@ from .ai import AiBadReply, AiClient
 from .cleanup_feature import CleanupRefused, Outdated
 from .log import get_logger
 from .mealie import MealieClient
-from .store import _SAFE_ID, SnapshotStore, read_json, utc_now, write_json
+from .store import _SAFE_ID, SnapshotStore, check_rows, read_checked, utc_now, write_json
 from .writer import MARKERS, WriteResult, apply_change, find_or_create_tag, marker_value, with_marker, with_tag
 
 log = get_logger("names")
@@ -262,27 +262,19 @@ class NameSuggestionStore:
         return self.root / f"{recipe_id}.json"
 
     def get(self, recipe_id: str) -> dict | None:
-        p = self.path(recipe_id)
-        return self._read(p) if p.exists() else None
+        return self._read(self.path(recipe_id))
 
     def _read(self, p: Path) -> dict | None:
-        """A damaged file is put aside (``.damaged``), so that it stops nothing else."""
-        try:
-            data = read_json(p)
+        def fits(data: dict) -> None:
             if data["recipeId"] != p.stem:
                 raise ValueError("another recipe's id")
             steps = data.setdefault("oldSteps", [])  # without them it can only count as outdated
+            check_rows(steps)
             numbers = [*data["names"].keys(), *data["sections"].keys()]
-            if not all(isinstance(s, dict) for s in steps) or steps and not all(1 <= int(n) <= len(steps) for n in numbers):
+            if steps and not all(1 <= int(n) <= len(steps) for n in numbers):
                 raise ValueError("the steps and names do not fit")
-        except OSError as exc:
-            log.warning("Cannot read %s (%s)", p.name, exc)
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            log.warning("%s is damaged (%s: %s): put aside as %s.damaged", p.name, type(exc).__name__, exc, p.name)
-            p.replace(p.with_name(p.name + ".damaged"))
-        else:
-            return data
-        return None
+
+        return read_checked(p, fits)
 
     def save(self, data: dict) -> Path:
         p = self.path(data["recipeId"])
@@ -308,11 +300,9 @@ class NameSuggestionStore:
         if not folder.is_dir():
             return False
         for p in folder.glob(f"*-{recipe_id}-rejected.json"):
-            try:
-                if step_texts(read_json(p).get("oldSteps")) == texts:
-                    return True
-            except (OSError, ValueError, TypeError, AttributeError) as exc:
-                log.warning("Cannot read %s (%s)", p.name, exc)
+            record = read_checked(p, lambda d: check_rows(d.get("oldSteps")), aside=False)
+            if record and step_texts(record["oldSteps"]) == texts:
+                return True
         return False
 
 

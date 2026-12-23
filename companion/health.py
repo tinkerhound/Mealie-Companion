@@ -38,6 +38,7 @@ CYCLE_ERROR = "cycle_error"
 VERSION = "untested_version"
 SETTINGS = "settings_not_used"
 RIGHTS = "mealie_rights"
+TAG_QUEUE = "tag_queue_damaged"
 
 # The notification event of a problem (see NOTIFY_EVENTS); all others are "errors".
 PROBLEM_EVENTS = {VERSION: "version"}

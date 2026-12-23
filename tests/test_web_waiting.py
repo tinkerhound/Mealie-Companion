@@ -181,12 +181,13 @@ class WaitingTests(WebTest):
         self.assertIn("Show more (5 left)", page)
         self.assertEqual(b.get("/waiting?show=40").text.count('class="card wait"'), 25)
 
-    def test_a_damaged_file_is_said(self):
+    def test_a_damaged_file_is_put_aside(self):
         b = self.start(ai=False)
         (self.data / "suggestions").mkdir()
         (self.data / "suggestions" / "r1.json").write_text("{oops")
-        self.assertIn("The waiting list can't be read", b.get("/waiting").text)
+        self.assertIn("Nothing is waiting for you.", b.get("/waiting").text)
         self.assertEqual(b.get("/").status_code, 200)
+        self.assertEqual((self.data / "suggestions" / "r1.json.damaged").read_text(), "{oops")
 
     # --- steps ---
 

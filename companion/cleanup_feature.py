@@ -24,7 +24,7 @@ from .amounts import amount
 from .cleanup_checks import SUGGESTION_SCHEMA, CheckResult, check_suggestion
 from .log import get_logger
 from .mealie import MealieClient
-from .store import _SAFE_ID, SnapshotStore, read_json, utc_now, write_json
+from .store import _SAFE_ID, SnapshotStore, check_rows, read_checked, utc_now, write_json
 from .writer import WriteResult, apply_change, find_or_create_tag, marker_value, with_marker, with_tag
 
 log = get_logger("cleanup")
@@ -152,8 +152,20 @@ class SuggestionStore:
         return self.root / f"{recipe_id}.json"
 
     def get(self, recipe_id: str) -> dict | None:
-        p = self.path(recipe_id)
-        return read_json(p) if p.exists() else None
+        return self._read(self.path(recipe_id))
+
+    def _read(self, p: Path) -> dict | None:
+        def fits(data: dict) -> None:
+            if data["recipeId"] != p.stem:
+                raise ValueError("another recipe's id")
+            for key in ("oldSteps", "newSteps"):
+                check_rows(data.get(key, []))
+            check_rows((data.get("reply", {})).get("steps", []))
+            for key in ("warnings", "additions", "newWords"):
+                if not isinstance(data.get(key) or [], list):
+                    raise ValueError(f"{key} is not a list")
+
+        return read_checked(p, fits)
 
     def save(self, suggestion: dict) -> Path:
         p = self.path(suggestion["recipeId"])
@@ -171,7 +183,7 @@ class SuggestionStore:
     def waiting(self) -> list[dict]:
         if not self.root.is_dir():
             return []
-        return [read_json(p) for p in sorted(self.root.glob("*.json"))]
+        return [data for p in sorted(self.root.glob("*.json")) if (data := self._read(p))]
 
     def moved(self, recipe_id: str, old_updated_at: str, new_updated_at: str) -> None:
         """Companion changed only the recipe's tags or categories: a suggestion for its steps, or
@@ -180,10 +192,9 @@ class SuggestionStore:
         if (self.root / "log").is_dir():
             paths += (self.root / "log").glob(f"*-{recipe_id}-rejected.json")
         for p in paths:
-            if p.exists():
-                data = read_json(p)
-                if data.get("basedOnUpdatedAt") == old_updated_at:
-                    write_json(p, {**data, "basedOnUpdatedAt": new_updated_at})
+            data = self._read(p) if p.parent == self.root else read_checked(p, aside=False)
+            if data and data.get("basedOnUpdatedAt") == old_updated_at:
+                write_json(p, {**data, "basedOnUpdatedAt": new_updated_at})
 
     def was_rejected(self, recipe_id: str, updated_at: str) -> bool:
         """True if a person rejected a suggestion for this exact version of the recipe."""
@@ -191,7 +202,7 @@ class SuggestionStore:
         if not folder.is_dir():
             return False
         for p in folder.glob(f"*-{recipe_id}-rejected.json"):
-            if read_json(p).get("basedOnUpdatedAt") == updated_at:
+            if (read_checked(p, aside=False) or {}).get("basedOnUpdatedAt") == updated_at:
                 return True
         return False
 
@@ -323,7 +334,11 @@ def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: Su
     saved = suggestions.get(recipe["id"])
     if not saved:
         raise CleanupRefused(f"No suggestion waiting for {recipe.get('name')!r}; run suggest first")
-    if saved["basedOnUpdatedAt"] != recipe["updatedAt"]:
+    if "oldSteps" not in saved or not saved.get("newSteps") or any(
+            "text" not in s for s in [*saved["oldSteps"], *saved["newSteps"]]):
+        raise Outdated(f"The saved suggestion for {recipe.get('name')!r} is incomplete; run suggest again "
+                       "(reject removes it)")
+    if saved.get("basedOnUpdatedAt") != recipe["updatedAt"]:
         raise Outdated(f"{recipe.get('name')!r} changed after the suggestion was made; "
                              "run suggest again (reject removes the old one)")
     old = recipe.get("recipeInstructions") or []
