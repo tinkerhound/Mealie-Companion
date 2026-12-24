@@ -119,6 +119,18 @@ class CertainTests(unittest.TestCase):
         self.assertEqual(links(["butter"], "Melt the butter.", "Mash it.", old=["melt the butter", "mash with butter"]), [[], []])
         self.assertEqual(links(["chicken"], "Brown the chicken.", "Remove the chicken from the pan."), [["chicken"], []])
 
+    def test_a_step_that_uses_some_without_naming_it(self):
+        for first, second in (("Whisk the dry ingredients.", "Sprinkle with sugar."), ("Mix everything else.", "Sprinkle with sugar."),
+                              ("Mix everything in a bowl.", "Sprinkle with sugar."), ("Mix all ingredients except the salt.", "Sprinkle with sugar.")):
+            self.assertEqual(links(["sugar"], first, second, uses=[[], [1]]), [[], []], first)
+        for second in ("Combine all other ingredients in a bowl.", "Mix all the remaining ingredients.", "Top with more.", "Repeat the layers."):
+            self.assertEqual(links(["sugar"], "Sprinkle with sugar.", second), [[], []], second)
+            self.assertEqual(links(["sugar"], "Sprinkle with sugar.", "Mix well.", old=["sprinkle with sugar", second]), [[], []], second)
+        self.assertEqual(links(["salt"], "Add the salt.", "Season to taste."), [[], []])
+        for second in ("Stir everything together.", "Cook for 5 minutes more.", "Cook 2 more minutes.", "Stir once more.", "Season to taste.",
+                       "Repeat with the remaining batter."):
+            self.assertEqual(links(["sugar"], "Add the sugar.", second), [["sugar"], []], second)
+
     PARTS = """Add two thirds of the sugar. | Add three quarters of the sugar. | Add enough of the sugar. | Add as much of the sugar as you like.
         Add several tablespoons of the sugar. | Add a couple tablespoons of the sugar. | Add a couple of tablespoons of the sugar.
         Add the sugar, all but 2 tablespoons. | Add the sugar, minus 2 tablespoons. | Add the sugar, less 2 tablespoons.

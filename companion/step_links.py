@@ -11,6 +11,7 @@ known to be harmless, and one unknown word, number or amount is enough for no li
 - nothing in the step can be about a part of it: "save a handful for the top";
 - no other step names it, except to do something with it afterwards ("remove the chicken"): Mealie would show the full
   amount under one of two steps that each use some;
+- no step speaks of ingredients without naming them: "the dry ingredients", "everything else", "top with more";
 - the line has no note that splits it: "plus more for dusting";
 - no step has a link to it already. Links that are there are never touched.
 
@@ -75,7 +76,11 @@ _SOME = (r"\w*spoons?|\w+fuls?|half|halves|thirds?|quarters?|some|the\s+rest|rem
 _AN_AMOUNT = re.compile(rf"\d|\b(?:{checks._NUMWORD}|{_SOME}|cups?|tbsp|tsp|ounces?|pounds?|grams?|pinch|dash|ladles?)\b")
 _SOME_OTHER = re.compile(rf"\b(?:an?\s+)?(?:{_SOME})\s+(?:of\s+)?(?:the\s+)?{_HOWS}§")
 _SPLIT_LINE = re.compile(rf"\b(?:for|divided|separated|plus|use|{_SOME})\b")
-_THE_REST = re.compile(r"\b(?:the\s+rest|(?:remaining|reserved)(?:\s+half)?|remainder|other\s+half)\s*(?:[.,;:!)]|$|(?:and|then|to|into|in|on|over|for|with|until)\b)")
+_THE_REST = re.compile(r"\b(?:the\s+rest|(?:remaining|reserved)(?:\s+half)?|remainder|other\s+half|(?<!once )more)\s*(?:[.,;:!)]|$|(?:and|then|to|into|in|on|over|for|with|until)\b)"
+                       r"|\bingredients?\b|\b(?:everything|all)\s+else\b|\ball\s+the\s+others?\b"  # which ones? "the dry ingredients" can have some of the sugar
+                       r"|\brepeat(?:ed|ing)?\b(?![^.;!?]*\b(?:batter|dough|mixture|side)\b)")
+_EVERYTHING = re.compile(r"\beverything\b|\ball\s+of\s+it\b|\bit\s+all\b")
+_SEASON = re.compile(r"\b(?:season\w*|to\s+taste)\b")  # with salt and pepper, also when it does not say so
 _UNIT_DOT = re.compile(rf"\b({checks._UNIT_WORDS})\.(?=\s)", re.I)
 # Words that say little: "flour" can only be the all-purpose flour when there is no other flour.
 _KIND = _words("""unsalted salted all-purpose plain granulated white brown light dark caster kosher sea table olive vegetable extra
@@ -92,6 +97,13 @@ def _plain(text: str) -> str:
 def _sentences(text: str) -> list[str]:
     text = _UNIT_DOT.sub(r"\1", checks._clean(text))
     return [_plain(s) for s in re.split(r"(?<=[.!?;])\s+|\n+", text) if s.strip()]
+
+
+def _no_spans(text: str) -> str:
+    """Without "5 minutes more", "2 more minutes"."""
+    for span in _SPANS:
+        text = span.sub("@", text)
+    return _AT_A_SPAN.sub("", text)
 
 
 def _names(line: dict) -> tuple[set[str], set[str]]:
@@ -188,9 +200,7 @@ def _said(text: str, name: re.Pattern, others: re.Pattern, line: dict) -> set[st
     sentences = []
     for sentence in _sentences(text):
         sentence = _TO_CREAM.sub(r"\1beat", sentence)
-        for span in _SPANS:
-            sentence = span.sub("@", sentence)
-        sentence = _AT_A_SPAN.sub("", sentence)
+        sentence = _no_spans(sentence)
         # longest first, so that "brown sugar" is not read as "sugar" when both are there
         sentence = others.sub(lambda m: m.group(0) if name.fullmatch(m.group(0)) else "§", sentence)
         sentences.append(name.sub(lambda m: "one ¤" if m.group(0) == one else "¤", sentence))
@@ -230,7 +240,8 @@ def find(original_steps: list[dict], ingredients: list[dict], new: list[dict], l
     linked = {r.get("referenceId") for s in original_steps for r in s.get("ingredientReferences") or []}
     names = [_names(i) for i in ingredients]
     out: list[list[str]] = [[] for _ in new]
-    if any(_THE_REST.search(_plain(t)) for t in old_texts + texts):  # "add the rest": of what?
+    old_plain, plain = ([_no_spans(_plain(t)) for t in part] for part in (old_texts, texts))
+    if any(_THE_REST.search(t) for t in old_plain + plain):  # "add the rest": of what?
         return out
     for at, (line, ref) in enumerate(zip(ingredients, refs)):
         if ref not in given or ref in linked or refs.count(ref) != 1 or _in_parts(line):
@@ -247,6 +258,12 @@ def find(original_steps: list[dict], ingredients: list[dict], new: list[dict], l
             continue
         [step] = said
         sources = checks._sources(new[step], len(old_texts))
+        # "Mix everything", and sugar on top later: was some of it in there?
+        if any(_EVERYTHING.search(t) for t in plain[:step] + old_plain[:min(sources, default=0)]):
+            continue
+        if re.search(r"\b(?:salt|pepper|seasoning)\b", _line_text(line)) and any(
+                _SEASON.search(t) for part, own in ((plain, [step]), (old_plain, sources)) for k, t in enumerate(part) if k not in own):
+            continue
         here, there = now[step], set().union(*(was[k] for k in sources))
         elsewhere = set().union(*now[:step], *(x - {"later"} for x in now[step + 1:]),
                                 *(x - {"later"} for k, x in enumerate(was) if k not in sources))
