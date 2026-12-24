@@ -103,7 +103,7 @@ def stopped(data_dir: Path) -> Stopped | None:
         return Stopped(data["by"], since)
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return Stopped(damaged=True)
 
 

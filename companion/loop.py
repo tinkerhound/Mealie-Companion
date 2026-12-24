@@ -242,6 +242,8 @@ class Companion:
         self._unused_told: set[str] = set()
         self._ai_known = False  # after a restart: does the AI answer? Not known until it did
         self._was_stopped = background.stopped(self.data_dir) is not None  # by the Stop button on Home
+        self._vanished: set[str] = set()  # were on Mealie's list and are not any more: deleted, so they wait for nothing
+        self._listed_after: str | None = None  # from when on that list was
         self._unread: dict[str, str] = {}  # id -> name: new recipes whose ingredient lines are still to be read
         self._sync_wait: dict[str, str] = {}  # id -> name: pairs of which one was edited, still to be compared
         self._tidy_wait: dict[str, str] = {}  # id -> name: older recipes whose tags are still to be tidied
@@ -304,7 +306,7 @@ class Companion:
         self.alerts.alerted = dict(self.state.alerted)
         self.gone.reset()
         for memory in (self._observed, self._failures, self._foods_left, self._dry_seen, self._tidy_left_alone,
-                       self._unused_told, self._as_is_seen, self._new, self._older, self._unread, self._sync_wait, self._tidy_wait):
+                       self._unused_told, self._as_is_seen, self._new, self._older, self._vanished, self._unread, self._sync_wait, self._tidy_wait):
             memory.clear()
         self._notes.clear()
         self.user = self.mealie_version = self.last_good = None
@@ -526,7 +528,7 @@ class Companion:
         if c.keep_author and not c.dry_run:
             rows[background.AUTHORS] = s.to_author
         rows[background.SYNC], rows[background.TAGS] = dict(self._sync_wait), dict(self._tidy_wait)
-        return rows
+        return {step: {rid: name for rid, name in names.items() if rid not in self._vanished} for step, names in rows.items()}
 
     def _backup_stage(self) -> None:
         """MEALIE_BACKUP: the work itself runs in its own thread."""
@@ -1969,6 +1971,8 @@ class Companion:
             if self.state.seen_at(rid) == upd or self.state.skipped(rid, upd) or (rid, upd) in self._dry_seen:
                 continue
             out.append(s)
+        self._vanished = (self._vanished | self._new) - set(listed) if created_after == self._listed_after else set()
+        self._listed_after = created_after
         self._listed, self._new = listed if self.config.backfill else {}, set(listed)
         self._note_versions(listed)
         self.state.keep_skips(set(listed))
@@ -1976,7 +1980,7 @@ class Companion:
         self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
         if self.config.dry_run and created_after is None:  # also the ones that were put there as older
             self._save_preview(lambda p: p.keep(listed, older=True))
-        self._unread = {s["id"]: s.get("name") or s["slug"] for s in out}
+        self._unread = {s["id"]: s.get("name") or s["slug"] for s in out if not self._leave(s)}
         current = {s["id"] for s in out}
         self._observed = {k: v for k, v in self._observed.items() if k in current}
         return out

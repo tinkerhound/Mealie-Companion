@@ -45,7 +45,7 @@ class Files(unittest.TestCase):
         self.assertEqual((background.go_on(self.data), background.go_on(self.data), background.stopped(self.data)), (True, False, None))
 
     def test_a_damaged_file_is_stopped(self):
-        for text in ("", "{", "[]", "null", "{}", '{"by": 1, "since": "x"}', '{"by": "Alex", "since": "yesterday"}'):
+        for text in ("", "{", "[" * 100_000, "[]", "null", "{}", '{"by": 1, "since": "x"}', '{"by": "Alex", "since": "yesterday"}'):
             (self.data / background.FILE).write_text(text)
             self.assertEqual(background.stopped(self.data), background.Stopped(damaged=True), text)
             self.assertFalse(background.stop(self.data, "Alex", NOW)[1])
@@ -163,6 +163,21 @@ class Stages(test_everything.AllOnTest):
             self.assertIsNone(read_status(self.data / "status.json")["progress"])
             self.assertEqual(self.names()["lines"], 3)
             self.rounds(comp, 6)
+
+    def test_a_deleted_or_left_alone_recipe_does_not_wait(self):
+        comp = self.comp = self.simple(leave_alone_tag="Hands off")
+        recipes = self.three(comp)
+        self.ai.down = True
+        self.later(comp, 3)
+        self.assertEqual(self.names()["ai"], 3)
+        self.stop()
+        del self.fake.recipes[recipes[0]["slug"]]
+        new = self.fake.recipes[self.fake.add_recipe("Tea", ["1 cup water"])["slug"]]
+        new["tags"] = [{"id": "t1", "name": "Hands off", "slug": "hands-off"}]
+        self.later(comp, 3)
+        self.assertEqual(self.names()["ai"], 2)
+        self.assertNotIn("lines", self.names())
+        self.assertNotIn("The Best Cake 1", str(comp.progress.waits))
 
     def test_what_waits_is_known_after_a_restart_without_mealie(self):
         comp = self.comp = self.simple()
