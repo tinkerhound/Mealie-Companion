@@ -46,6 +46,13 @@ class PublishedTests(unittest.TestCase):
         self.assertEqual(pic(["https://example.com/a.jpg", small]), small["url"])
         self.assertEqual(pic([small, {"url": PIC, "width": True, "height": float("nan")}]), small["url"])
 
+    def test_the_largest_copy_of_the_same_picture_by_its_name(self):
+        at = "https://example.com/up/"
+        for names, right in ((["a-225x225.jpeg", "a-260x195.jpeg", "a-320x180.jpeg", "a.jpeg"], "a.jpeg"), (["a-225x225.jpg", "a-1200x900.jpg", "a-480x270.jpg"], "a-1200x900.jpg"),
+                             (["a-225x225.jpg", "b.jpg", "b-900x900.jpg"], "a-225x225.jpg"), (["a.jpg", "b-900x900.jpg"], "a.jpg"),
+                             (["a-225x225.jpg?w=1", "a.jpg?w=1"], "a.jpg?w=1"), (["a-225x225.jpg"], "a-225x225.jpg")):
+            self.assertEqual(published({"image": [at + n for n in names]}, "https://example.com/cake"), at + right, names)
+
     def test_addresses_as_sites_write_them(self):
         self.assertEqual(pic("//cdn.example.com/a.jpg"), "https://cdn.example.com/a.jpg")
         self.assertEqual(pic("/a.jpg"), "https://example.com/a.jpg")

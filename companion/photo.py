@@ -31,6 +31,7 @@ from .writer import PHOTO as FEATURE, WriteResult, add_photo
 
 FILE = "photos.json"
 _RELATIVE = re.compile(r"\.{0,2}/|[^\s:.]+\.(?:jpe?g|png|webp|gif|avif)(?:\?\S*)?$", re.I)  # "/a.jpg", "../a.jpg", "images/a.jpg"
+_SMALLER = re.compile(r"-([1-9]\d{1,4})x([1-9]\d{1,4})(?=\.\w+(?:\?|$))", re.ASCII)  # a smaller copy, by its name
 MOST, DEEP = 50, 4  # pictures looked at in one list, and lists in lists
 
 
@@ -87,9 +88,16 @@ def _pictures(value: Any, source: str, size: float = 0, depth: int = 0) -> Itera
 
 
 def published(data: dict, source: str) -> str:
-    """The picture in a page's recipe data: the largest when it gives sizes, else the first. "" when there is none."""
+    """The picture in a page's recipe data: the largest when it gives sizes, else the first (its largest copy). "" when there is none."""
     found = list(_pictures(data.get("image"), source))
-    return max(found, key=lambda x: x[0])[1] if found else ""  # of equal ones max takes the first
+    if not found:
+        return ""
+    best = max(found, key=lambda x: x[0])[1]  # of equal ones max takes the first
+    if not _SMALLER.search(best):
+        return best
+    # WordPress lists smaller copies first: "a-225x225.jpg", then "a.jpg". Only this same picture, and only addresses that the page gives.
+    same = [url for _, url in found if _SMALLER.sub("", url) == _SMALLER.sub("", best)]
+    return max(same, key=lambda url: int(m[1]) * int(m[2]) if (m := _SMALLER.search(url)) else float("inf"))
 
 
 def mark(recipe: dict, url: str) -> str:
