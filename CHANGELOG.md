@@ -172,7 +172,16 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - An undo names the new foods that stay in Mealie.
 - The image uses fixed versions of Python and its libraries.
 ### Fixed (safer first use)
-- "Why some tags were left out" says the limit in plain words, not the name of the setting.
+- Ingredients under the steps: a later step such as "Pour 1/3 cup (80 ml) of batter per waffle" no longer takes away the links of the step where
+  the ingredients go in. That is an amount of the batter, not of an ingredient.
+- The checks of clearer steps read "2 and 1/2 cups", "2-1/2", "an hour and a half" and "1h 30m" as one amount. Before, a new text could say
+  1/2 cup or 1 hour, and it passed. What can't be read for certain may not change.
+- The checks also refuse a new text that lost "per waffle", "on each side" or "every 10 minutes" next to an amount or a time.
+- A right suggestion is no longer refused for "1 inch" in the place of "1-inch", or for a temperature that is only in a step's summary: the
+  summary stays with its step. The test of clearer steps shows the summaries.
+- "Why some tags were left out" says the limit in plain words, not the name of the setting. Also on cards that were saved by an earlier version.
+- After "Check" on the Backup page it says at once that the backup is being checked, not that one is being made.
+- The Version page shows each heading of a version once.
 - Steps that were joined keep the links to all their notes (before: only the first one), and in an Easy to follow copy a
   step's note link goes to the copy's own note.
 - A fraction sign right after a number ("1½ cups") was read as 11/2 by the checks.

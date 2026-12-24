@@ -171,6 +171,10 @@ def request_data(recipe: dict, settings: TagSettings, *, own_tags=()) -> dict:
 # --- the checks -------------------------------------------------------------------------------
 
 
+# Saved by earlier versions: "13 ingredients (easy_ingredients: 10)".
+_OLD_WORDS = re.compile(r" \((?:easy_minutes|easy_ingredients|weeknight_minutes): (\d+)\)")
+
+
 @dataclass
 class Picks:
     categories: list[str] = field(default_factory=list)  # courses to add, spelled as on the list
@@ -212,7 +216,7 @@ class Picks:
     @classmethod
     def from_data(cls, data: dict) -> "Picks":
         return cls(list(data.get("categories") or []), list(data.get("tags") or []),
-                   list(data.get("newNames") or []), list(data.get("auto") or []), list(data.get("dropped") or []),
+                   list(data.get("newNames") or []), list(data.get("auto") or []), [_OLD_WORDS.sub(r", and the limit is \1", d) for d in data.get("dropped") or []],
                    Times.from_data(data.get("times")))
 
 
@@ -314,7 +318,7 @@ def _check_picks(reply: dict, recipe: dict, settings: TagSettings, *, own_tags, 
 
     if settings.new_names == "never":
         for name, _, _ in candidates:
-            drop(name, "not on the list (new_names: never)")
+            drop(name, "not on your list, and new names are switched off")
         return picks
     for item in reply.get("newNames") or []:
         candidates.append((str(item.get("name", "")).strip(), item.get("kind", "tag"), str(item.get("why", "")).strip()))
