@@ -149,6 +149,40 @@ class LoopTests(ServiceTest):
         undo(self.client, SnapshotStore(self.data), slug)  # the edit of the person stays
         self.assertEqual((self.times(slug)[1], self.now(slug)[1][1]), (1500, "Bake at 350°F for 40 minutes."))
 
+    def test_a_step_that_says_something_else_now(self):
+        """Nothing in the words is as it was: the time Companion gave it may not stay with them."""
+        for text, seconds in (("Add the sugar.", None), ("Simmer the sauce 40 minutes.", 2400), ("Chill 1 hour or overnight.", None)):
+            with self.subTest(text):
+                comp = self.only()
+                slug = self.add(comp, steps=self.STEPS, name=text)
+                self.cycles(comp)
+                self.person(slug, text=text)
+                self.cycles(comp)
+                self.assertEqual((self.times(slug), self.now(slug)[1][1]), ([None, seconds], text))
+                writes = len(self.history(slug))
+                self.cycles(comp)
+                self.assertEqual(len(self.history(slug)), writes)
+                undo(self.client, SnapshotStore(self.data), slug), undo(self.client, SnapshotStore(self.data), slug)
+                self.assertEqual((self.times(slug), self.now(slug)[1][1]), ([None, None], text))
+
+    def test_with_the_words_of_another_step(self):
+        comp = self.only()
+        slug = self.add(comp, steps=("Add the sugar.", "Bake it 45 minutes."))
+        self.cycles(comp)
+        self.person(slug, text="Add the sugar.")
+        self.cycles(comp)
+        self.assertEqual(self.times(slug), [None, None])
+
+    def test_a_step_a_person_took_out_or_moved(self):
+        comp = self.only()
+        slug = self.add(comp, steps=("Boil the potatoes 20 minutes.", "Fry the onions 10 minutes.", "Bake it 45 minutes."))
+        self.cycles(comp)
+        steps = self.fake.recipes[slug]["recipeInstructions"]
+        steps[:] = [steps[2], steps[0]]
+        self.fake.recipes[slug]["updatedAt"] = self.fake.now()
+        self.cycles(comp)
+        self.assertEqual(self.times(slug), [2700, 1200])
+
     def test_a_time_a_person_set_or_took_away_stays(self):
         for seconds in (3000, None):
             with self.subTest(seconds):

@@ -100,6 +100,21 @@ def _matched(was: list[dict], now: list[dict]) -> dict[int, int]:
         *({"text": wording(_text(x))} for x in (was[k], now[n]))) >= CLEAR}
 
 
+def _rewritten(was: list[dict], now: list[dict], same: dict[int, int], times: set[int]) -> dict[int, int]:
+    """new position -> old position, of steps with such new words that only the time Companion gave it still says which one it
+    was. Only for that time: "Bake 25 minutes" became "Add the sugar", and 25 minutes would stay with it. Also when the new words
+    look like those of another step: that one had another time."""
+    same = {n: k for n, k in same.items() if now[n].get(_TIME) == was[k].get(_TIME)}
+    left = [k for k in range(len(was)) if k not in same.values() and was[k].get(_TIME) in times and step_times.says_so(was[k])]
+    out = {}
+    for n, step in enumerate(now):
+        found = [k for k in left if was[k][_TIME] == step.get(_TIME)] if n not in same else []
+        if found:
+            out[n] = min(found, key=lambda k: abs(k - n))
+            left.remove(out[n])
+    return out
+
+
 def _linked_steps(base: dict, side: str, last: list[dict], there: Known) -> list[set]:
     """For each of these steps, what Companion wrote in the steps of the other recipe it belongs to."""
     mine, theirs = base[side]["steps"], base[_OTHER[side]]["steps"]
@@ -133,6 +148,10 @@ def _steps(recipe: dict, settings: MeasureSettings, mine: Known, there: Known, b
         time = now[n].get(_TIME)
         if settings.times and time in mine.times and time == was[k].get(_TIME) and step_times.says_so(was[k]) and step_times.stated(text) != time:
             steps[n][_TIME] = step_times.stated(text)  # "25 minutes" became "30 minutes", or "until golden"
+            out.said.append(f"Step {n + 1}, its time: {step_times.words(steps[n][_TIME]) if steps[n][_TIME] else 'none'}")
+    for n in _rewritten(was, now, same, mine.times) if settings.times else ():
+        steps[n][_TIME] = step_times.stated(_text(now[n]))
+        if steps[n][_TIME] != now[n][_TIME]:
             out.said.append(f"Step {n + 1}, its time: {step_times.words(steps[n][_TIME]) if steps[n][_TIME] else 'none'}")
     if steps != now:
         out.changes[STEPS], out.ours[STEPS] = steps, ours
@@ -281,6 +300,10 @@ def undo_around(store: SnapshotStore, recipe: dict, path: Path, snap: dict) -> d
             for n in here if kind == STEPS else ():
                 if item.get(_TIME) != old[kind][k].get(_TIME) and now[n].get(_TIME) == item.get(_TIME):
                     items[n][_TIME] = old[kind][k].get(_TIME)
+        if kind == STEPS:
+            given = {x[_TIME] for x, before in zip(was, old[kind]) if x.get(_TIME) and x[_TIME] != before.get(_TIME)}
+            for n, k in _rewritten(was, now, same, given).items():
+                items[n][_TIME] = old[kind][k].get(_TIME)
         out[kind] = items
     if NOTES in sent:
         now = recipe.get(NOTES) or []
