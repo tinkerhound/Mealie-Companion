@@ -35,10 +35,10 @@ def to(url, status=301):
 
 class Sites:
     """Web sites in this process. ``pages``: "host/path" -> the answer, a list of answers one after the other, or a function that gets the
-    socket. ``names``: host -> its addresses, or an error; a host that is not in there does not exist."""
+    socket; (that, ip) for only one of the site's addresses. ``names``: host -> its addresses, or an error; a host that is not in there does not exist."""
 
     def __init__(self, test):
-        self.pages, self.names, self.asked, self.connected, self.looked_up = {}, {}, [], [], []
+        self.pages, self.names, self.asked, self.connected, self.looked_up, self.via = {}, {}, [], [], [], {}
         self.listener = socket.create_server(("127.0.0.1", 0))
         test.addCleanup(self.listener.close)
         threading.Thread(target=self._serve, daemon=True).start()
@@ -59,7 +59,9 @@ class Sites:
 
     def connect(self, ip, port, timeout):
         self.connected.append((ip, port))
-        return socket.create_connection(self.listener.getsockname(), timeout)
+        sock = socket.create_connection(self.listener.getsockname(), timeout)
+        self.via[sock.getsockname()] = ip
+        return sock
 
     def _serve(self):
         while True:
@@ -82,7 +84,7 @@ class Sites:
                 text = got.decode("latin-1")
                 url = re.search(r"\r\nHost: (\S+)", text)[1] + text.split(" ")[1]
                 self.asked.append((url, text))
-                answer = self.pages.get(url, says(404))
+                answer = self.pages.get((url, self.via[sock.getpeername()])) or self.pages.get(url, says(404))
                 if isinstance(answer, list):
                     answer = answer.pop(0) if len(answer) > 1 else answer[0]
                 answer(sock) if callable(answer) else sock.sendall(answer)
@@ -130,10 +132,72 @@ class VisitTests(unittest.TestCase):
         self.assertEqual({line.split(":")[0] for line in text.split("\r\n")[1:] if line}, {"Host", "User-Agent", "Accept", "Accept-Language", "Accept-Encoding", "Connection"})
         self.assertNotIn("ealie", text)
         self.assertNotIn("ompanion", text)
-        self.sites.add("a.example.com:8080/x")
+
+    def test_only_the_usual_ports(self):
+        self.sites.add("a.example.com:443/x"), self.sites.add("a.example.com/x")
         self.sites.names["a.example.com"] = [IP]
-        self.assertEqual(self.visit("http://a.example.com:8080/x").result, FINE)
-        self.assertEqual(self.sites.connected[-1], (IP, 8080))
+        for port in (0, 21, 22, 8080, 65535):
+            self.assertEqual(self.visit(f"http://a.example.com:{port}/x"), links.Answer(UNSURE, links.PORT))
+        self.assertEqual((self.sites.connected, self.sites.looked_up), ([], []))
+        self.assertEqual(self.visit("http://a.example.com:80/x").result, FINE)
+        self.assertEqual(self.visit("http://a.example.com:443/x").result, FINE)
+        self.check(to("http://a.example.com:22/x"), UNSURE, links.AWAY)
+
+    def test_addresses_as_a_browser_reads_them(self):
+        for path, asked in (("/a/../p", "/p"), ("/./p", "/p"), ("/../../p", "/p"), ("/a/%2E%2e/p", "/p"), ("/a/b/..", "/a/"), ("/a/.", "/a/"), ("/a//b", "/a//b"), ("", "/"), ("/a..b/...", "/a..b/..."),
+                            ("/my pie?q=a b", "/my%20pie?q=a%20b")):
+            with self.subTest(path):
+                self.sites.names["a.example.com"] = [IP]
+                self.visit(links.address({"orgURL": f" http://a.example.com{path}#x "}))
+                self.assertEqual(self.sites.urls(), [f"a.example.com{asked}"])
+        self.sites.add("a.example.com/new%20pie")
+        self.check(to("/new pie"), FINE, "")
+        self.check(to("/x/.."), UNSURE, links.FRONT)
+        for text, address in (("Grandma's book", ""), (None, ""), ("javascript:alert(1)", ""), ("http://[x/y#z", "http://[x/y#z"), ("HTTP://a.example.com/x#y", "http://a.example.com/x")):
+            self.assertEqual(links.address({"orgURL": text}), address)
+
+    def test_a_name_that_can_be_written_in_two_ways(self):
+        self.sites.names.update({"strasse.example.com": [IP], "xn--caf-dma.example.com": [IP]})
+        for host in ("straße.example.com", "caf%C3%A9.example.com", "a⑴b.example.com", "gone-straße.example.com"):
+            with self.subTest(host):
+                self.assertEqual((self.visit(f"http://{host}/p").result, self.visit(f"http://{host}/p").why), (UNSURE, links.TWO_WAYS))
+        self.assertTrue(all(re.fullmatch(r"[a-z0-9.-]+", host) for host in self.sites.looked_up))
+        self.assertEqual(self.visit("http://café.example.com/p").result, GONE)
+        self.sites.add("strasse.example.com/pie")
+        self.assertEqual(self.visit("http://straße.example.com/pie").result, FINE)
+
+    def test_not_found_after_a_redirect(self):
+        self.sites.names.update({"consent.example.net": [IP], "www.a.example.com": [IP]})
+        self.check(to("http://consent.example.net/c?u=pie"), UNSURE, links.ELSEWHERE)
+        self.check(to("http://www.a.example.com/pie"), GONE, links.NOT_THERE[404])
+        self.sites.add("consent.example.net/back", to("http://a.example.com/gone"))
+        self.check(to("http://consent.example.net/back"), UNSURE, links.ELSEWHERE)
+        self.check(b"HTTP/1.1 301 x\r\nLocation: /cr\xe8me\r\n\r\n", UNSURE, links.ODD)
+        self.check("HTTP/1.1 301 x\r\nLocation: /crème\r\n\r\n".encode(), GONE, links.NOT_THERE[404])
+
+    def test_the_second_time_at_another_of_its_addresses(self):
+        for ips in ([IP2, IP], [IP, IP2], [IP, "93.184.216.35"], [IP]):
+            with self.subTest(ips):
+                self.sites.connected.clear()
+                self.sites.names["a.example.com"] = list(ips)
+                visitor = Visitor(lambda: False)
+                visitor.visit("http://a.example.com/x"), visitor.visit("http://a.example.com/x")
+                self.assertEqual([ip for ip, _ in self.sites.connected], [ips[0], ips[-1]])
+        self.assertEqual(links._in_turn([IP2, "2606::2", "2606::3", IP], ""), [IP2, IP, "2606::2", "2606::3"])
+        self.assertEqual(links._in_turn([IP2, "2606::2", IP], IP2), [IP, "2606::2", IP2])
+
+    def test_a_kind_of_address_that_does_not_work_leaves_time_for_the_other(self):
+        self.sites.add("a.example.com/pie", ips=["2606:2800::1", "2606:2800::2", "2606:2800::3", "2606:2800::4", IP])
+        real = self.sites.connect
+
+        def no_answer(ip, port, timeout):
+            if ":" in ip:
+                time.sleep(timeout)
+                raise TimeoutError
+            return real(ip, port, timeout)
+        self.assertLess(2 * links.CONNECT, links.SECONDS)
+        with mock.patch.object(links, "_connect", no_answer), mock.patch.object(links, "SECONDS", 1), mock.patch.object(links, "CONNECT", 0.3):
+            self.assertEqual(self.visit("http://a.example.com/pie").result, FINE)
 
     def test_only_public_addresses(self):
         for ip in ("127.0.0.1", "10.0.0.5", "192.168.1.1", "172.17.0.2", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255",
@@ -344,6 +408,67 @@ class PageTests(WebTest):
         self.assertEqual(self.rows(self.look(b)), {})
         self.assertEqual(self.unsure(b), {"Then busy": "The site has a problem of its own (503)."})
 
+    def test_the_second_time_is_later_by_a_clock_that_can_not_be_set(self):
+        b = self.start()
+
+        def clock_is_set(sock):
+            self.time += timedelta(hours=1)
+            sock.sendall(OK)
+        self.recipe("Pie", "http://b.example.com/pie", [says(404), OK])
+        self.recipe("Fine", "http://a.example.com/fine", clock_is_set)
+        self.assertEqual(self.rows(self.look(b)), {})
+        self.assertGreater(max(self.waited), links_page.AGAIN - 10)
+
+    def test_a_time_in_the_future_does_not_count(self):
+        b = self.start()
+        self.recipe("Fine", "http://a.example.com/fine", OK)
+        self.recipe("Pie", "http://b.example.com/pie", says(404))
+        self.time = NOW + timedelta(days=900)
+        self.assertEqual(set(self.rows(self.look(b))), {"Pie"})
+        self.time = NOW
+        self.sites.pages["b.example.com/pie"] = OK
+        self.sites.urls()
+        self.assertEqual(self.rows(self.look(b)), {})
+        self.assertEqual(set(self.sites.urls()), {"a.example.com/fine", "b.example.com/pie"})
+
+    def test_gone_at_only_one_of_its_addresses(self):
+        b = self.start()
+        self.recipe("Fine", "http://a.example.com/fine", OK)
+        for name, gone in (("Half", (IP2,)), ("All", (IP, IP2))):
+            url = f"{name.lower()}.example.com/pie"
+            self.recipe(name, f"http://{url}")
+            self.sites.add(url, OK, ips=[IP2, IP])
+            for ip in gone:
+                self.sites.pages[url, ip] = says(404)
+        self.assertEqual(set(self.rows(self.look(b))), {"All"})
+
+    def test_gone_before_is_asked_twice_again(self):
+        b = self.start()
+        self.recipe("Fine", "http://a.example.com/fine", OK)
+        self.recipe("Pie", "http://b.example.com/pie", says(404))
+        self.look(b)
+        self.time += timedelta(days=2)
+        self.sites.pages["b.example.com/pie"] = [says(404), OK]
+        self.assertEqual(self.rows(self.look(b)), {})
+        self.assertEqual(self.unsure(b), {})
+
+    def test_no_recipe_is_silently_left_out(self):
+        b = self.start()
+        self.recipe("Fine", "http://a.example.com/fine", OK)
+        self.recipe("Spaced", "http://b.example.com/my pie")
+        self.sites.add("b.example.com/my%20pie", says(404))
+        for name, url in (("Slash", "http://b.example.com\\x"), ("Bracket", "http://[bad/x"), ("Quote", 'http://b.example.com/"onclick="x'), ("Port", "http://b.example.com:8080/x")):
+            self.recipe(name, url)
+        self.recipe("Grandma", "Grandma's book"), self.recipe("None", None)
+        page = self.look(b)
+        self.assertEqual(set(self.rows(page)), {"Spaced"})
+        self.assertIn("6 web addresses", page)
+        self.assertIn("1 recipe has a source that is not a web address.", page)
+        self.assertEqual(self.unsure(b), {"Slash": links.PRIVATE, "Bracket": links.PRIVATE, "Quote": links.PRIVATE, "Port": links.PORT})
+        raw = b.get(f"{PAGE}?kind=unsure").text
+        self.assertNotIn('"onclick="', raw)
+        self.assertNotIn('href="http://[bad', raw)
+
     def test_stop_and_go_on(self):
         b = self.start()
 
@@ -399,9 +524,18 @@ class PageTests(WebTest):
         for n in range(3):
             self.recipe(f"Soup {n}", f"http://s{n}.example.com/x")
         page = self.look(b)
+        self.assertIn("Nothing could be confirmed", page)  # only dead names, and nothing that works
+        self.assertNotIn("Nobody looked yet", page)
+        self.assertIn("Looked at today", page)
+        self.assertEqual(self.rows(page), {})
+        self.assertEqual(set(self.unsure(b).values()), {links_page.NO_PROOF})
+        (self.data / links_page.FILE).unlink()
+        self.sites.names = {f"s{n}.example.com": socket.gaierror(socket.EAI_AGAIN, "try again") for n in range(3)}
+        page = self.look(b)
         self.assertIn("internet connection or DNS is down", page)
-        self.assertIn("Nobody looked yet", page)
-        self.assertEqual(read_json(self.data / links_page.FILE)["pages"], {})
+        self.assertEqual(set(self.unsure(b).values()), {links.NO_LOOKUP})
+        (self.data / links_page.FILE).unlink()
+        self.sites.names = {}
 
         def last_one(sock):
             sock.sendall(OK)
@@ -519,10 +653,12 @@ class PageTests(WebTest):
         b = self.start()
         self.recipe("Fine", "http://a.example.com/x", OK)
         self.recipe("<script>alert(1)</script>", "http://a.example.com/pie", says(404))
-        good = {"at": "2026-12-15T00:00:00Z", "result": GONE, "why": "", "first": "2026-12-15T00:00:00Z"}
-        for broken in ("{ broken", "[]", "{}", '{"pages": {"x": 1}, "copies": []}', '{"pages": {}, "copies": [1]}',
-                       json.dumps({"pages": {"http://a.example.com/pie": {**good, "first": "x"}}, "copies": []})):
-            with self.subTest(broken):
+        url, good = "http://a.example.com/pie", {"at": "2026-12-15T00:00:00Z", "result": GONE, "why": "", "sure": True}
+        pages = [{"pages": {url: {**good, **odd}}, "copies": [], "at": good["at"]} for odd in (
+            {"at": "x"}, {"at": "0001-01-01T00:00:00+14:00"}, {"at": "0001-01-01T00:00:00Z"}, {"at": "9999-12-31T23:59:59Z"}, {"at": 5}, {"why": 1}, {"why": "\ud800"}, {"result": []})]
+        for broken in ("{ broken", "[]", "{}", "[" * 100_000, *map(json.dumps, (
+                {"pages": {"x": 1}, "copies": []}, {"pages": {}, "copies": [1]}, {"pages": {}, "copies": [], "at": "0001-01-01T00:00:00Z"}, *pages))):
+            with self.subTest(broken[:150]):
                 (self.data / links_page.FILE).write_text(broken)
                 self.assertIn("Nobody looked yet", self.text(b))
         self.look(b)

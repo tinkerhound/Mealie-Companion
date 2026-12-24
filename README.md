@@ -141,9 +141,12 @@ in a dry run.
 - Companion only looks when you press **Look now**, never by itself. You see how far it is and can stop it. One look asks up to 300 addresses;
   the next one goes on with the rest, and does not ask again for what was clear in the last 24 hours. An address on several recipes is asked once.
 - **Gone** means that the site says "not found" (404) or "removed" (410), or that the site's name does not exist any more, twice, at least two
-  minutes apart. When no other page can be opened either, nothing is called gone: then it may be your own internet connection or DNS.
+  minutes apart. A site with several internet addresses is asked at another one the second time. When no other page can be opened either,
+  nothing is called gone: then it may be your own internet connection or DNS.
 - **Not sure** is a list of its own: sites that keep programs out or want you to sign in, sites with a problem, no answer in time, trouble with
-  the certificate, or a site that sends you to its front page. Such pages often work in your browser.
+  the certificate, or a site that sends you to its front page or to another site where the page is not found. Such pages often work in your
+  browser. Addresses that Companion does not visit are here too: not public, or with an unusual port. A source that is no web address
+  ("Grandma's book") is only counted.
 - Open the address yourself before you change anything. A site can answer "not found" to programs only, and a DNS filter at home can hide a site.
   The other way around, a page can be listed as there while the recipe on it is not: Companion does not read the page.
 - **Who visits the sites:** Companion itself, from your server, because Mealie gives the same answer for a page that is gone and a page without a

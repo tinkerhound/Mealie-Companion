@@ -15,7 +15,7 @@
 {% else %}
 {% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result.text %}{{ parts.outcome(job.result) }}{% endif %}
 <form class="card row" method="post" action="{{ here }}">{{ parts.token() }}
-<div class="grow">{% if view %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if not view.count %}No recipe in Mealie has a web address.{% else %}Your recipes have {{ n(view.count, 'web address') }}. {% if view.waiting %}{{ n(view.waiting, 'address') }} {{ 'was' if view.waiting == 1 else 'were' }} not asked yet: look again for {{ 'that one' if view.waiting == 1 else 'those' }}. {% endif %}{% if view.gone %}The page of {{ n(view.gone) }} is gone.{% else %}No page is gone{{ ' so far' if view.waiting }}.{% endif %}{% endif %}</div>
+<div class="grow">{% if view %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if not view.count %}No recipe in Mealie has a web address.{% else %}Your recipes have {{ n(view.count, 'web address') }}. {% if view.waiting %}{{ n(view.waiting, 'address') }} {{ 'was' if view.waiting == 1 else 'were' }} not asked yet: look again for {{ 'that one' if view.waiting == 1 else 'those' }}. {% endif %}{% if view.gone %}The page of {{ n(view.gone) }} is gone.{% else %}No page is gone{{ ' so far' if view.waiting }}.{% endif %}{% endif %}{% if view.other %} {{ n(view.other) }} {{ 'has' if view.other == 1 else 'have' }} a source that is not a web address.{% endif %}</div>
 {% elif away %}<div class="strong">The last look can't be shown while Mealie gives no answer</div>{% else %}<div class="strong">Nobody looked yet</div><div class="soft sm">Companion only looks when you press the button, up to {{ limit }} addresses at a time. This can take a while, and you can stop it.</div>{% endif %}</div>
 <button class="b{{ ' p' if not view and not away }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view or away else 'Look now' }}</button></form>
 <p class="soft sm">Companion visits the sites itself, from your server, because Mealie can't tell whether a page is gone. A site sees your internet address, as when you open its page, and nothing about you or your recipes.</p>
@@ -28,7 +28,7 @@
 <p class="soft sm">{% if kind %}Companion could not tell whether these pages are still there. Many sites keep programs out, so they often work in your browser.{% else %}Companion asked twice, some time apart. Open the address yourself before you change anything: a site can also hide a page from programs.{% endif %}</p>
 {% if view.rows %}
 <div class="card list">
-{% for r in view.rows %}<div><div class="strong">{% if r.link %}{{ out(r.link, r.name) }}{% else %}{{ r.name }}{% endif %}</div><div class="sm">{{ r.why }}</div><div class="sm">{{ out(r.url, r.url) }}</div><div class="soft sm">{{ r.at }}</div></div>
+{% for r in view.rows %}<div><div class="strong">{% if r.link %}{{ out(r.link, r.name) }}{% else %}{{ r.name }}{% endif %}</div><div class="sm">{{ r.why }}</div><div class="sm">{{ out(r.url, r.url) if r.opens else r.url }}</div><div class="soft sm">{{ r.at }}</div></div>
 {% endfor %}
 </div>
 {% else %}
