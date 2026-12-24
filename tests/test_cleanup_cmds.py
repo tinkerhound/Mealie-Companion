@@ -239,7 +239,8 @@ class CleanupCommandTests(unittest.TestCase):
         self.assertTrue(body["messages"][0]["content"].startswith(TASK))
         data = json.loads(body["messages"][1]["content"])["data"]
         self.assertEqual(data["steps"][1], {"number": 2, "title": "Bake", "text": STEPS[1]})
-        self.assertEqual(data["ingredients"], ["1 cup butter", "1 cup sugar", "2 cups flour"])
+        self.assertEqual(data["ingredients"], [{"number": 1, "text": "1 cup butter"}, {"number": 2, "text": "1 cup sugar"},
+                                               {"number": 3, "text": "2 cups flour"}])
         self.assertLessEqual(body["max_tokens"], 2048)
 
     def test_eval_cleanup(self):

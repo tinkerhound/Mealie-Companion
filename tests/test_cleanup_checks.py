@@ -6,7 +6,7 @@ from fractions import Fraction
 from companion.ai import check_schema
 from companion.cleanup_feature import TASKS
 from companion.options import CLEANUP_LEVELS
-from companion.cleanup_checks import (SUGGESTION_SCHEMA, check_suggestion, numbers, temperatures, times)
+from companion.cleanup_checks import (ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, check_suggestion, numbers, temperatures, times)
 
 
 def step(text, title="", refs=(), duration=None, summary=""):
@@ -79,7 +79,11 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(r.steps[0]["noteReferences"], [{"referenceId": n} for n in ("n1", "n2", "n3")])
 
     def test_schema(self):
-        self.assertEqual(check_schema(GOOD, SUGGESTION_SCHEMA), [])
+        self.assertEqual(check_schema(GOOD, ACCEPTED_SCHEMA), [])  # an answer without the ingredients is good enough
+        self.assertEqual(len(check_schema(GOOD, SUGGESTION_SCHEMA)), 4)
+        self.assertEqual(check_schema({**GOOD, "steps": [{**s, "uses": [1]} for s in GOOD["steps"]]}, SUGGESTION_SCHEMA), [])
+        for odd in ("butter", [0, "x", 1.5, None], {"a": 1}, None):
+            self.assertEqual(check_schema({**GOOD, "steps": [{**s, "uses": odd} for s in GOOD["steps"]]}, ACCEPTED_SCHEMA), [])
 
     def test_good_suggestion_passes(self):
         r = self.check(GOOD)

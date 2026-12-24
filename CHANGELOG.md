@@ -4,6 +4,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ## Unreleased (dev branch)
 ### Added
+- **Ingredients under the steps:** with clearer steps, each ingredient gets a link to the step where it goes in, so Mealie shows
+  it there and its amount changes with the servings. The AI proposes, plain rules decide, and only what is certain is linked; the
+  Waiting page shows the links first. Links that are there stay. `CLEANUP_LINKS` (on) switches it off.
 - **What's missing:** a page, linked on Home, that lists the recipes without servings, a photo or a category, and those with
   ingredient lines that are only text, with a link to each one in Mealie. Mealie is read when you
   press "Look now"; the next look only reads the recipes that were changed. When a recipe without servings says them in its own
@@ -101,6 +104,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   updated or its computer being used for something else, and a note in its own words. Home shows it calmly, and no alerts are sent. The pause ends by itself unless it is renewed, and "back" makes
   Companion try the AI at once. Needs an access key with "Say that the AI is paused" on. The README says how.
 ### Changed (easier to use)
+- Clearer steps: an amount that the AI copied from the ingredient list into a step was a warning. Now that step stays as it was,
+  and the rest of the suggestion goes on. (Suggestions that were already waiting keep the warning.)
 - **The top box on Home says what the color means.** Green is "All good". Orange is something for you: "Needs your OK" or
   "Needs a look". Red is something that does not work, and it says what, such as "The AI is not answering".
   Each has its own icon, so it does not depend on the color alone. The Mealie, AI and Notifications boxes open their

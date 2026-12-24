@@ -15,6 +15,9 @@ strict and dumb: they don't trust the model's own list of what it changed.
 - Vague amounts ("a few handfuls", "a pinch", "to taste"), approximate amounts ("about 2
   minutes") and optional wording ("you may need", "if desired") are kept.
 - At the level "light", every step stays one step, in its own place: only the wording changes.
+- No amount in a step that its original step did not have ("the sugar" may not become "1 cup sugar"): step text does not
+  scale when the servings change. An amount that came along from another step is a warning. (Suggestions from before this
+  rule, and Easy to follow copies, get a warning for both: ``amounts_stay``.)
 - Every original step is used; links, titles and durations can be carried over safely:
   a step with a title, links or a duration may not be split over several new steps, and
   two titled (or two timed) steps may not be merged into one.
@@ -47,17 +50,24 @@ SUGGESTION_SCHEMA = {
         "steps": {
             "type": "array", "minItems": 1, "maxItems": MAX_STEPS,
             "items": {
-                "type": "object", "additionalProperties": False, "required": ["text", "from"],
+                "type": "object", "additionalProperties": False, "required": ["text", "from", "uses"],
                 "properties": {
                     "text": {"type": "string"},
                     # 1-based numbers of the original steps this new step comes from
                     "from": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}},
+                    # the numbers of the ingredients that go in at this step: a proposal, see step_links
+                    "uses": {"type": "array", "items": {"type": "integer", "minimum": 1}},
                 },
             },
         },
         "additions": {"type": "array", "items": {"type": "string"}},
     },
 }
+
+# What is accepted: without "uses", or with nonsense in it, the steps are still good.
+ACCEPTED_SCHEMA = copy.deepcopy(SUGGESTION_SCHEMA)
+ACCEPTED_SCHEMA["properties"]["steps"]["items"].update(required=["text", "from"])
+ACCEPTED_SCHEMA["properties"]["steps"]["items"]["properties"]["uses"] = {}
 
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
                 "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30,
@@ -125,6 +135,8 @@ class CheckResult:
     # Not a failure: things the reader should look at before approving.
     warnings: list[str] = field(default_factory=list)
     unchanged: bool = False  # the AI gave back the same steps
+    # New step (from 1) -> the amounts it may not have. Each one is in ``problems`` too.
+    added_amounts: dict[int, list[str]] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -284,7 +296,7 @@ def ingredient_text(ingredients: list[dict]) -> str:
 
 
 def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply: dict, *,
-                     level: str = "normal") -> CheckResult:
+                     level: str = "normal", amounts_stay: bool = False) -> CheckResult:
     """Check the AI's ``reply`` (shape: SUGGESTION_SCHEMA) against the recipe.
 
     Returns the problems, and when there are none, the new steps with titles, links and
@@ -389,7 +401,12 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
     if _URL_RE.search(new_all) and not _URL_RE.search(old_all):
         p.append("the suggestion contains a web address")
 
-    r.warnings = (_added_amounts(original_steps, new, foods) + _moved_facts(old_texts, new)
+    if amounts_stay:
+        r.added_amounts, about_amounts = _amounts_not_there(original_steps, new, _all_names(ingredients))
+        p += [f"step {n}: amount added to the step text: {written}" for n, all_ in r.added_amounts.items() for written in all_]
+    else:
+        about_amounts = _added_amounts(original_steps, new, foods)
+    r.warnings = (about_amounts + _moved_facts(old_texts, new)
                   + _other_partners(old_all, new_all, foods or _food_guesses(ingredients)))
     if new_not > old_not:
         r.warnings.append("a \"not\", \"never\" or \"without\" was added: check that it says the same")
@@ -478,10 +495,12 @@ _HEATS_OVEN = re.compile(r"\bpre-?heat|\bheat\w*\s+(?:(?:the|your|an)\s+)?oven\b
 _ACTIONS = {*_VERBS, "mix", "heat", "warm", "toast", "steam"}
 
 
-def single_changes(original_steps: list[dict], ingredients: list[dict], new: list[dict]) -> list[list[dict]]:
+def single_changes(original_steps: list[dict], ingredients: list[dict], new: list[dict],
+                   linked: frozenset[int] = frozenset()) -> list[list[dict]]:
     """The smallest parts of a checked suggestion that can be left out. A change is a list of parts that belong
     together, each {"old": [numbers of original steps], "new": [numbers of new steps]}; both are always steps in a
-    row, so either side can stand in that place. A part without "old" is a line that was added."""
+    row, so either side can stand in that place. A part without "old" is a line that was added. ``linked``: new steps that get ingredient links; one with the same words
+    is a change too, with "links": True."""
     old_texts = [s.get("text") or "" for s in original_steps]
     texts, froms = [s.get("text") or "" for s in new], [set(_sources(s, len(old_texts))) for s in new]
     extra = [i for i, t in enumerate(texts) if _HEAT_ONLY.fullmatch(t)
@@ -493,7 +512,10 @@ def single_changes(original_steps: list[dict], ingredients: list[dict], new: lis
         extra, parts = [], _in_a_row(list(enumerate(froms)))
     parts = sorted([*parts, *({"old": [], "new": [i + 1]} for i in extra)], key=lambda p: p["new"][0])
     parts = [p for p in parts if len(p["old"]) != 1 or len(p["new"]) != 1
-             or old_texts[p["old"][0] - 1].strip() != texts[p["new"][0] - 1].strip()]
+             or p["new"][0] in linked or old_texts[p["old"][0] - 1].strip() != texts[p["new"][0] - 1].strip()]
+    for p in parts:
+        if len(p["old"]) == len(p["new"]) == 1 and old_texts[p["old"][0] - 1].strip() == texts[p["new"][0] - 1].strip():
+            p["links"] = True
     foods = ingredient_names(ingredients) or _food_guesses(ingredients)
     had = [_facts([old_texts[k - 1] for k in p["old"]], foods) for p in parts]
     has = [_facts([texts[k - 1] for k in p["new"]], foods) for p in parts]
@@ -559,6 +581,92 @@ def _added_amounts(original_steps: list[dict], new: list[dict], foods: list[str]
             out.append(f"step {i}: amount added to the step text: {written}" + (f" {food}" if food else "")
                        + " (step text does not scale when you change the servings)")
     return out
+
+
+_SIZES = ("inch", "cm")  # "1 inch pieces" does not change with the servings
+_HALF_WORDS = "cups?|tablespoons?|tbsp|teaspoons?|tsp|pounds?|lbs?|ounces?|oz|sticks?|pints?|quarts?|gallons?|cans?|cloves?|liters?|litres?"
+_HALF = re.compile(rf"\b(?:a\s+half|half(?:\s+(?:of\s+)?an?)?)\s+(?=(?:{_HALF_WORDS})\b)", re.I)
+_QUARTER = re.compile(rf"\b(?:a\s+)?quarter(?:\s+(?:of\s+)?an?)?\s+(?=(?:{_HALF_WORDS})\b)", re.I)
+_A_UNIT = rf"\ban?\s+(?=(?:{_HALF_WORDS}|pinch|dash)\b"
+_HYPHEN_UNIT = re.compile(rf"(?<=\d)\s*-\s*(?=(?:{_UNIT_WORDS})\b)", re.I)
+_COUNT_RE = re.compile(rf"(?<![\w.,/°-])({_MIXED}(?:\s*(?:-|–|—|to|or)\s*{_MIXED})?)(?![\d.,/°%-]|\s*x\s*\d)", re.I)
+
+
+def _all_names(ingredients: list[dict]) -> list[str]:
+    plural = [((i.get("food") or {}).get("pluralName") or "").strip() for i in ingredients or []]
+    text_lines = _food_guesses([i for i in ingredients or [] if not i.get("food")])
+    names = {n.lower() for n in [*ingredient_names(ingredients), *plural, *text_lines] if n}
+    return sorted(names | {n[:-1] for n in names if n.endswith("s") and len(n) > 3}, key=lambda n: (-len(n), n))
+
+
+def _amounts_said(text: str, names: list[str], *, old: bool = False) -> list[tuple[tuple, str, str, str]]:
+    """Every amount in a step: (values, unit, food, as written). Unit "" is a number of something: "2 eggs", also when
+    it is no food that we know.
+    ``old``: also "a cup", which is no amount in "pour it into a cup"."""
+    text = _HYPHEN_UNIT.sub(" ", _clean(text))
+    text = _QUARTER.sub("1/4 ", _HALF.sub("1/2 ", text))
+    text = re.sub(_A_UNIT + (")" if old else r"\s+of\b)"), "1 ", text, flags=re.I)
+    text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", text)
+    text = re.sub(rf"\b(\d+|{_NUMWORD})\s+and\s+(?=\d+/\d)", lambda m: f"{_value(m.group(1))} ", text, flags=re.I)  # one and a half
+    out, taken = [], []
+    for m in _STEP_QTY_RE.finditer(text):
+        values, unit = _range_key(m.group(1)), _unit(m.group(2))
+        if m.group(2) in ("c", "C") and any(v is not None and v > 20 for v in values):
+            continue  # 180 C is no amount
+        taken.append((m.start(), m.end()))
+        out.append((values, unit, _food_after(text[m.end():m.end() + 60].lower(), names), m.group(0)))
+    taken += [m.span() for found in (_TIME_RE, _TEMP_STRICT) for m in found.finditer(text)]
+    for m in _COUNT_RE.finditer(text):
+        if any(a < m.end() and m.start() < b for a, b in taken):
+            continue
+        if food := _counted(text[m.end():m.end() + 60].lower(), names):
+            out.append((_range_key(m.group(1)), "", food, m.group(0)))
+        elif word := re.match(r"\s+[^\W\d_][\w'-]*", text[m.end():]):
+            out.append((_range_key(m.group(1)), "", "", m.group(0) + word.group(0)))
+    return out
+
+
+def _counted(rest: str, names: list[str]) -> str:
+    """The food in "2 eggs", "3 large ripe bananas", "2 sprigs of thyme"; not in "2 bowls and add eggs"."""
+    for skip in range(3):
+        for n in names:
+            m = re.match(rf"\s+(?:of\s+)?(?:the\s+)?((?:[a-z-]+\s+(?:of\s+)?){{{skip}}}){re.escape(n)}(?:e?s)?\b(?!\s+at\s+a\s+time)", rest)
+            if m and not (set(m.group(1).split()) - {"of"}) & (FILLER | _ACTIONS):
+                return n
+    return ""
+
+
+def _amounts_not_there(original_steps: list[dict], new: list[dict], names: list[str]) -> tuple[dict[int, list[str]], list[str]]:
+    """Amounts a new step has and its own original step(s) did not: (new step -> the ones copied from the ingredient list,
+    warnings for the ones that came along from another step)."""
+    said = [_amounts_said((s.get("title") or "") + "\n" + (s.get("text") or ""), names, old=True) for s in original_steps]
+    now = [_amounts_said(s.get("text") or "", names) for s in new]
+    before, after = (Counter((v, u, f) for step in steps for v, u, f, _ in step if f) for steps in (said, now))
+    anywhere = numbers("\n".join((s.get("title") or "") + "\n" + (s.get("text") or "") for s in original_steps))
+    added: dict[int, list[str]] = {}
+    warnings = []
+    for n, (s, found) in enumerate(zip(new, now), 1):
+        sources = _sources(s, len(original_steps))
+        numbers_there = set().union(*(numbers((original_steps[k].get("title") or "") + "\n" + (original_steps[k].get("text") or ""))
+                                      for k in sources))
+        for values, unit, food, written in found:
+            if unit:
+                there = {f for k in sources for v, u, f, _ in said[k] if (v, u) == (values, unit)}
+                if food in there or "" in there or (there and not food):
+                    continue
+            elif set(values) <= numbers_there or values == (1,) and any(
+                    re.search(r"\ban?\b", original_steps[k].get("text") or "", re.I) for k in sources):
+                continue
+            elif not food and values == (1,):  # "in one layer"
+                continue
+            words = f"{written} {food}".strip()
+            if unit in _SIZES:
+                warnings.append(f"step {n}: size added to the step text: {words}")
+            elif after[values, unit, food] <= before[values, unit, food] if food else not unit and set(values) <= anywhere:
+                warnings.append(f"step {n}: the amount {words} comes from another step")
+            else:
+                added.setdefault(n, []).append(words)
+    return added, warnings
 
 
 def _own_time(step: dict) -> int | None:

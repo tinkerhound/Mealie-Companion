@@ -162,7 +162,8 @@ def _compare_steps(sent: list, got: list) -> list[str]:
         for key in ("text", "title", "summary", "durationSeconds"):
             if (a.get(key) or None) != (b.get(key) or None):
                 problems.append(f"step {i}: {key} differs")
-        refs = lambda s, k: [r.get("referenceId") for r in s.get(k) or []]  # noqa: E731
+        # Their order says nothing, and Mealie does not promise to keep it.
+        refs = lambda s, k: sorted(str(r.get("referenceId")) for r in s.get(k) or [])  # noqa: E731
         for key in ("ingredientReferences", "noteReferences"):
             if refs(a, key) != refs(b, key):
                 problems.append(f"step {i}: {key} differ")

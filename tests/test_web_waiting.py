@@ -285,6 +285,32 @@ class WaitingTests(WebTest):
         self.assertEqual(texts, [STEPS[0], f"{STEPS[1].strip().rstrip('.')}!", *STEPS[2:]])
         self.assertEqual(list_waiting(self.data), [])
 
+    def test_links_are_shown_before_and_written_as_shown(self):
+        b = self.start(DRY_RUN="false")
+        r = self.recipe("Butter <Cake>")
+        lines = self.fake.recipes[r["slug"]]["recipeIngredient"]
+        for row, food in zip(lines, ("butter", "<i>sugar", "flour")):
+            row.update(food=self.fake.add_food(food))
+        n = len(STEPS)
+        reply = {"steps": [{"text": "Mix 1 cup butter in.", "from": [1], "uses": []},
+                           *({"text": t, "from": [k], "uses": []} for k, t in enumerate(STEPS[1:], 2))], "additions": []}
+        old = self.fake.recipes[r["slug"]]["recipeInstructions"]
+        old[0]["text"], old[1]["text"] = "mix the butter in", "stir in the flour"
+        reply["steps"][1].update(text="stir in the flour", uses=[3])
+        reply["steps"][0]["uses"] = [1]
+        reply["steps"][-1]["text"] += " Enjoy!"
+        self.ai.replies = [json.dumps(reply)]
+        suggest(AiClient.from_config(self.config), SuggestionStore(self.data), self.live(r))
+        page = html.unescape(b.get("/waiting").text)
+        for words in ("New links: 1 cup butter</span>", "New links: 2 cups flour</span>", "their amounts change with the servings",
+                      "Step 1 under “Now” keeps the old words: the AI had put in “1 cup butter”", "(same words, only linked ingredients)"):
+            self.assertIn(words, page)
+        self.click(b, "approve", "Butter &lt;Cake&gt;", on=["1"])
+        after = self.live(r)
+        self.assertEqual([[x["referenceId"] for x in s["ingredientReferences"]] for s in after["recipeInstructions"]],
+                         [[], [lines[2]["referenceId"]]] + [[]] * (n - 2))
+        self.assertIn("(1 linked ingredient)", b.get("/history").text)
+
     def test_some_changes_in_a_dry_run_and_a_stale_page(self):
         b = self.start(DRY_RUN="true")
         r = self.changes_wait()

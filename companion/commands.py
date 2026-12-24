@@ -565,7 +565,7 @@ def suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
     recipe = client.get_recipe(slug)
     print(f"Asking the AI about {recipe['name']!r} (this can take a minute)...", file=out)
     try:
-        s = suggest(ai, SuggestionStore(config.data_dir), recipe, level=config.cleanup_level)
+        s = suggest(ai, SuggestionStore(config.data_dir), recipe, level=config.cleanup_level, links=config.cleanup_links)
     except NoChange as exc:
         print(f"{exc}. Nothing to suggest.", file=out)
         return OK
@@ -691,7 +691,7 @@ def eval_cleanup(config: Config, file: Path | None, out: TextIO, *, report_path:
             continue
         print(f"  {recipe['name']}...", file=out)
         try:
-            s = make_suggestion(ai, recipe, level=config.cleanup_level)
+            s = make_suggestion(ai, recipe, level=config.cleanup_level, links=config.cleanup_links)
             result, body = "passed the checks", describe(s.data)
             counts["passed"] += 1
         except SuggestionRejected as exc:

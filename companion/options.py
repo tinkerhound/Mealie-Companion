@@ -169,6 +169,9 @@ OPTIONS: tuple[Option, ...] = (
            "light = only the wording, step by step; normal = also the order, and steps may be joined or split where that "
            "clearly helps; thorough = split long steps and join short ones wherever it reads better.",
            choices=CLEANUP_LEVELS),
+    Option("CLEANUP_LINKS", CLEANUP, "bool", True, "Link ingredients to the steps",
+           "Together with clearer steps, link each ingredient to the step where it goes in. Mealie shows it under that step, and its "
+           "amount changes with the servings. Only where it is certain; links that are there stay. The Waiting page shows them under the new steps."),
     Option("CLEANUP_AUTO", CLEANUP, "bool", False, "Apply clearer steps by itself",
            "Put new steps on the recipe without asking, but only when there is nothing to check: no warning, and the "
            "AI added nothing. The rest still waits for you. Each one can be undone."),

@@ -143,9 +143,10 @@ def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]
                             "model": saved.get("model") or ""}
     if item.kind == STEPS:
         froms = [x.get("from") or [] for x in (saved.get("reply") or {}).get("steps") or []]
-        new = saved.get("newSteps") or []
-        card.update(old=saved.get("oldSteps") or [],
-                    new=[{**s, "from": ", ".join(map(str, froms[n])) if n < len(froms) else ""} for n, s in enumerate(new)],
+        new, linked = saved.get("newSteps") or [], saved.get("linked") or []
+        card.update(old=saved.get("oldSteps") or [], links=any(linked), kept=saved.get("kept") or [],
+                    new=[{**s, "from": ", ".join(map(str, froms[n])) if n < len(froms) else "",
+                          "linked": " · ".join(x["text"] for part in linked[n:n + 1] for x in part)} for n, s in enumerate(new)],
                     warnings=saved.get("warnings") or [], additions=saved.get("additions") or [],
                     words=saved.get("newWords") or [])
         changes = [change_words(change) for change in saved.get("changes") or []]
@@ -452,7 +453,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
         raise CantDo(f"The AI was not asked: {exc}. Take the tag off in Mealie first, or press Reject.") from None
     try:
         if kind == STEPS:
-            suggest(ai, store, recipe, level=config.cleanup_level)
+            suggest(ai, store, recipe, level=config.cleanup_level, links=config.cleanup_links)
         elif kind == EASY:
             easy.suggest(ai, store, recipe, style=config.easy_style)
         elif kind == NAMES:

@@ -1,0 +1,386 @@
+"""Ingredients linked to steps with the clean-up, and amounts that may not be copied into a step. Recipes made up for the tests."""
+
+import contextlib
+import copy
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from companion import step_links
+from companion.__main__ import main
+from companion.cleanup_checks import check_suggestion
+from companion.cleanup_feature import (NoChange, Outdated, SuggestionRejected, SuggestionStore, _checked, apply_suggestion,
+                                       describe, follow_recipe, make_suggestion, nothing_to_check, request_data)
+from companion.ai import AiClient
+from companion.mealie import MealieClient
+from companion.store import SnapshotStore
+from companion.writer import _compare_steps, undo
+from tests.fake_ai import FakeAI
+from tests.fake_mealie import TOKEN, FakeMealie
+
+
+def line(food, quantity=None, unit=None, note="", ref=None, plural=None, title=None):
+    return {"referenceId": ref or f"r-{food}", "food": {"name": food, "pluralName": plural} if food else None, "quantity": quantity,
+            "unit": {"name": unit} if unit else None, "note": note, "title": title, "display": "", "originalText": None}
+
+
+def links(foods, *new, old=None, uses=None, has=()):
+    """The foods that get a link, per step. ``foods``: names or ``line``s; ``uses``: all of them at step 1 unless given."""
+    lines = [f if isinstance(f, dict) else line(f) for f in foods]
+    uses = uses or [list(range(1, len(lines) + 1))] + [[]] * (len(new) - 1)
+    steps = [{"text": t, "ingredientReferences": [{"referenceId": r} for r in has] if n == 0 else []}
+             for n, t in enumerate(old or new)]
+    found = step_links.find(steps, lines, [{"text": t, "from": [n], "uses": u} for n, (t, u) in enumerate(zip(new, uses), 1)],
+                            [x["referenceId"] for x in lines])
+    return [[r.removeprefix("r-") for r in part] for part in found]
+
+
+class CertainTests(unittest.TestCase):
+    def one(self, foods, text):
+        return links(foods, text)[0]
+
+    def test_named_and_said_by_the_ai(self):
+        self.assertEqual(links(["butter", "sugar", "flour"], "Cream the butter and sugar.", "Fold in the flour.", uses=[[1, 2], [3]]),
+                         [["butter", "sugar"], ["flour"]])
+        self.assertEqual(self.one([line("egg", 2, plural="eggs"), "berry"], "Beat 2 large eggs with the berries."), ["egg", "berry"])
+
+    def test_a_whole_recipe(self):
+        old = ["cream butter, sugar and brown sugar", "beat in eggs one at a time and vanilla", "mix flour and salt, add gradually to butter mixture"]
+        new = ["Cream the butter, sugar and brown sugar.", "Beat in the eggs, one at a time, then the vanilla.",
+               "Mix the flour and salt. Gradually add it to the butter mixture."]
+        foods = ["unsalted butter", "sugar", "brown sugar", "eggs", "vanilla extract", "all-purpose flour", "salt"]
+        self.assertEqual(links(foods, *new, old=old, uses=[[1, 2, 3], [4, 5], [1, 6, 7]]), [foods[:3], foods[3:5], foods[5:]])
+
+    def test_the_ai_alone_or_the_words_alone_are_not_enough(self):
+        self.assertEqual(links(["butter"], "Add the mixture."), [[]])
+        self.assertEqual(links(["butter"], "Add the butter.", uses=[[]]), [[]])
+        self.assertEqual(links(["butter"], "Add the butter.", old=["Add the fat."]), [[]])  # the AI's own word for it
+
+    def test_nonsense_from_the_ai_is_dropped(self):
+        for uses in ([[0, 2, 99, -1]], [["1", 1.0, None, True, [1]]], ["butter"], [None], [{"1": 1}], [7]):
+            self.assertEqual(links(["butter"], "Add the butter.", uses=uses), [[]], uses)
+        self.assertEqual(links(["butter"], "Add the butter.", uses=[[1, 1, 9]]), [["butter"]])
+
+    def test_names_in_other_names(self):
+        for food, text in (("butter", "Add the peanut butter."), ("egg", "Slice the eggplant."), ("cream", "Serve with ice cream."),
+                           ("cheese", "Beat the cream cheese."), ("tomato", "Add the tomato paste."), ("milk", "Add the coconut milk."),
+                           ("chicken", "Add the chicken stock."), ("lemon", "Add the lemon juice."), ("rice", "Add the rice vinegar."),
+                           ("egg", "Brush with egg wash."), ("sugar", "Use a sugar-free drink."), ("garlic", "Add the garlic powder."),
+                           ("butter", "Stir in the butterscotch."), ("corn", "Add the popcorn and the corn syrup.")):
+            self.assertEqual(self.one([food], text), [], text)
+        self.assertEqual(self.one(["butter", "peanut butter"], "Melt the peanut butter."), ["peanut butter"])
+        self.assertEqual(self.one(["butter", "peanut butter"], "Melt the butter and the peanut butter."), ["butter", "peanut butter"])
+
+    def test_two_lines_that_could_be_meant(self):
+        self.assertEqual(self.one([line("butter", ref="a"), line("butter", ref="b")], "Melt the butter."), [])
+        self.assertEqual(self.one(["sugar", "brown sugar"], "Add the sugar."), [])
+        self.assertEqual(self.one(["sugar", "brown sugar"], "Add the sugar and the brown sugar."), ["sugar", "brown sugar"])
+        self.assertEqual(self.one(["dried basil", "fresh basil"], "Add the basil."), [])
+        self.assertEqual(self.one(["sugar", "powdered sugar"], "Add the sugar."), [])
+        self.assertEqual(links(["sugar", "powdered sugar"], "Add the sugar.", "Dust with the powdered sugar.", uses=[[1], [2]]),
+                         [["sugar"], ["powdered sugar"]])
+        self.assertEqual(self.one(["milk", "1% milk"], "Add the milk."), [])
+        self.assertEqual(self.one(["milk"], "Add the 1% milk."), [])
+        self.assertEqual(self.one(["black pepper", "red pepper"], "Add the pepper."), [])
+        self.assertEqual(self.one(["butter", line("", note="2 tbsp butter for the pan", ref="t")], "Melt the butter."), [])
+
+    def test_a_shorter_name_when_nothing_else_has_it(self):
+        self.assertEqual(self.one(["all-purpose flour", "olive oil", "garlic clove"], "Mix the flour, oil and garlic."),
+                         ["all-purpose flour", "olive oil", "garlic clove"])
+
+    def test_only_when_all_of_it_goes_in(self):
+        for text in ("Add half of the butter and sugar.", "Add the remaining sugar.", "Add some sugar.", "Add a pinch of sugar.",
+                     "Add 1/4 cup sugar.", "Add a tablespoon of the sugar.", "Add the sugar (2 tbsp).", "Add the sugar, reserving 2 tablespoons.", "Add 2 T sugar.",
+                     "Add a little sugar."):
+            self.assertEqual(self.one([line("sugar", 1, "cup")], text), [], text)
+        for text in ("Add 1 cup sugar.", "Add the 1 cup of sugar.", "Add a cup of sugar.", "Cook for a few minutes, then add the sugar."):
+            self.assertEqual(self.one([line("sugar", 1, "cup")], text), ["sugar"], text)
+        self.assertEqual(self.one([line("butter", note="divided")], "Add the butter."), [])
+        self.assertEqual(self.one([line("flour", 2, "cup", "plus more for dusting")], "Add the flour."), [])
+        self.assertEqual(links(["butter"], "Melt the butter.", "Add the remaining butter."), [[], []])
+        self.assertEqual(links(["butter"], "Add the butter.", old=["Add half the butter."]), [[]])  # the AI lost the "half"
+
+    def test_only_the_first_step_and_only_one(self):
+        self.assertEqual(links(["butter"], "Melt the butter.", "Add the butter.", uses=[[1], [1]]), [[], []])
+        self.assertEqual(links(["butter"], "Melt the butter.", "Add the butter.", uses=[[], [1]]), [[], []])
+        self.assertEqual(links(["butter"], "Melt the butter.", "Add the butter.", uses=[[1], []]), [["butter"], []])
+        self.assertEqual(links(["butter"], "Melt the butter.", "Add the butter mixture.", uses=[[1], [1]]), [["butter"], []])
+
+    def test_not_used(self):
+        for text in ("Mix without the sugar.", "Do not add the sugar yet.", "Do not add the salt, milk or sugar.", "Leave out the sugar.",
+                     "Mix everything except the sugar.", "Use honey instead of sugar.", "Never boil the sugar."):
+            self.assertEqual(self.one(["sugar"], text), [], text)
+
+    def test_a_name_as_something_to_do_or_in_a_mixture(self):
+        for food, text in (("butter", "Butter the pan."), ("flour", "Lightly flour the counter."), ("butter", "Add the butter and sugar mixture."),
+                           ("salt", "Salt the water and salt the rim.")):
+            self.assertEqual(self.one([food], text), [], text)
+
+    def test_what_is_there_is_not_doubled(self):
+        self.assertEqual(links(["butter", "sugar"], "Mix the butter and sugar.", has=["r-butter"]), [["sugar"]])
+        self.assertEqual(links(["butter"], "Heat the oven.", "Melt the butter.", uses=[[], [1]], has=["r-butter"]), [[], []])
+
+    def test_headings_and_text_lines_get_none(self):
+        self.assertEqual(self.one([line("", title="Butter", ref="h"), line("", note="1 cup butter", ref="t")], "Add the butter."), [])
+
+
+class AmountTests(unittest.TestCase):
+    LINES = [line("water", 0.5, "cup"), line("sugar", 1, "cup"), line("egg", 2, plural="eggs"), line("milk", 1, "cup")]
+
+    def check(self, old, new, froms=None):
+        reply = {"steps": [{"text": t, "from": f} for t, f in zip(new, froms or [[n] for n in range(1, len(new) + 1)])], "additions": []}
+        return check_suggestion([{"text": t} for t in old], self.LINES, reply, amounts_stay=True)
+
+    def test_copied_from_the_list(self):
+        for old, new in (("Add the water.", "Add 1/2 cup water."), ("Add the water.", "Add ½ cup of water."), ("Add the water.", "Add half a cup of water."),
+                         ("Add the sugar.", "Add a cup of sugar."), ("Beat the eggs.", "Beat 2 eggs."), ("Beat the eggs.", "Beat two large eggs."),
+                         ("Add the rosemary.", "Add 2 sprigs rosemary."), ("Add the thyme.", "Add 2 thymes."),  # no line we know it by
+                         ("Add 1 cup sugar and the milk.", "Add 1 cup sugar and 1 cup milk."), ("Add the water.", "Add 1/2-cup water.")):
+            r = self.check([old], [new])
+            self.assertEqual(list(r.added_amounts), [1], new)
+            self.assertFalse(r.ok)
+
+    def test_good_clean_ups_are_not_refused(self):
+        for old, new in (("add a cup of sugar", "Add 1 cup of sugar."), ("add half a cup water", "Add 1/2 cup water."),
+                         ("add 1 cup (200 g) sugar", "Add 1 cup (200 g) of sugar."), ("add sugar. bake 180°C 20 minutes", "Add the sugar. Bake at 180 C for 20 minutes."),
+                         ("beat eggs 2 minutes", "Beat the eggs for 2 minutes."), ("add 2 Tbsp. sugar", "Add 2 tablespoons sugar."),
+                         ("beat an egg", "Beat 1 egg."), ("bake in a single layer", "Bake in one layer."), ("add 1-2 cups milk", "Add 1 to 2 cups milk."), ("use a 1-cup measure", "Use a 1 cup measure."),
+                         ("add eggs one at a time", "Add the eggs, one egg at a time."), ("pour in cup", "Pour into a cup.")):
+            r = self.check([old], [new])
+            self.assertEqual(r.added_amounts, {}, new)
+
+    def test_joined_split_and_moved(self):
+        old = ["Add 1 cup sugar. Add 1/2 cup water.", "Beat 2 eggs."]
+        self.assertTrue(self.check(old, ["Add 1 cup sugar and 1/2 cup water. Beat 2 eggs."], [[1, 2]]).ok)
+        self.assertTrue(self.check(old, ["Add 1 cup sugar.", "Add 1/2 cup water.", "Beat 2 eggs."], [[1], [1], [2]]).ok)
+        r = self.check(old, ["Add 1 cup sugar.", "Beat 2 eggs. Add 1/2 cup water."])  # it said so already, in another step
+        self.assertEqual((r.ok, r.warnings), (True, ["step 2: the amount 1/2 cup water comes from another step"]))
+        r = self.check(["Cut into 8 pieces.", "Serve."], ["Cut it up.", "Serve 8 pieces."])  # no food, but some step had the number
+        self.assertEqual((r.added_amounts, r.warnings), ({}, ["step 2: the amount 8 pieces comes from another step"]))
+        r = self.check(["Add 1 cup sugar.", "Add the milk."], ["Add the sugar.", "Add 1 cup milk."])  # the same amount, of something else
+        self.assertEqual(r.added_amounts, {2: ["1 cup milk"]})
+
+    def test_easy_copies_and_old_suggestions_keep_the_warning(self):
+        reply = {"steps": [{"text": "Add 1/2 cup water.", "from": [1]}], "additions": []}
+        r = check_suggestion([{"text": "Add the water."}], self.LINES, reply)
+        self.assertEqual((r.ok, r.added_amounts, len(r.warnings)), (True, {}, 1))
+
+
+STEPS = ["melt butter with sugar", "stir in the flour", "beat the eggs then add them", "bake 12 minutes at 350°F"]
+
+
+def answer(*steps, additions=()):
+    return {"steps": [{"text": t, "from": f if isinstance(f, list) else [f], "uses": u} for t, f, u in steps], "additions": list(additions)}
+
+
+GOOD = answer(("Melt the butter with the sugar.", 1, [2, 3]), ("stir in the flour", 2, [4]), ("Beat the eggs, then add them.", 3, [6]),
+              ("Bake at 350°F for 12 minutes.", 4, []))
+
+
+class RecipeTests(unittest.TestCase):
+    """The whole way: the answer, what is saved and shown, what is written, undo."""
+
+    def setUp(self):
+        self.fake = FakeMealie().start()
+        self.addCleanup(self.fake.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.client = MealieClient(self.fake.url, TOKEN)
+        self.store, self.suggestions = SnapshotStore(self.data), SuggestionStore(self.data)
+        # 1 is a heading, 5 another one
+        self.slug = self.fake.add_recipe("Cake", ["", "1 cup butter", "1 cup sugar", "2 cups flour", "", "2 eggs"], steps=STEPS)["slug"]
+        self.raw = self.fake.recipes[self.slug]
+        self.parse()
+
+    def parse(self):
+        rows = self.raw["recipeIngredient"]
+        rows[0].update(title="Batter", note=""), rows[4].update(title="Last", note="")
+        for n, food, quantity, unit in ((1, "butter", 1, "cup"), (2, "sugar", 1, "cup"), (3, "flour", 2, "cup"), (5, "egg", 2, None)):
+            rows[n].update(food=self.fake.add_food(food), quantity=quantity, note="", unit=self.fake.add_unit(unit, unit + "s") if unit else None)
+
+    def recipe(self):
+        return self.client.get_recipe(self.slug)
+
+    def save(self, reply=GOOD, lines=True, level="normal"):
+        r = self.recipe()
+        s = _checked(r, copy.deepcopy(reply), "m", level, "2026-01-01T00:00:00+00:00",
+                     [i["referenceId"] for i in r["recipeIngredient"]] if lines else None)
+        self.suggestions.save(s.data)
+        return self.suggestions.get(r["id"])
+
+    def apply(self, only=None, **kw):
+        return apply_suggestion(self.client, self.store, self.suggestions, self.recipe(), only=only, **kw)
+
+    def linked(self):
+        """The places in the ingredient list that each step has a link to."""
+        r = self.recipe()
+        at = {i["referenceId"]: n for n, i in enumerate(r["recipeIngredient"], 1)}
+        return [[at.get(x["referenceId"], x["referenceId"]) for x in s["ingredientReferences"]] for s in r["recipeInstructions"]]
+
+    def steps(self):
+        return [{k: v for k, v in s.items() if k != "id"} for s in self.recipe()["recipeInstructions"]]
+
+    def test_the_ai_sees_numbers_and_headings(self):
+        self.assertEqual([x.get("number", x.get("section")) for x in request_data(self.recipe())["ingredients"]],
+                         ["Batter", 2, 3, 4, "Last", 6])
+
+    def test_shown_is_written_and_undo_brings_the_old_links_back(self):
+        self.raw["recipeInstructions"][3]["ingredientReferences"] = [{"referenceId": "a-line-that-is-gone"}]
+        before = self.steps()
+        saved = self.save()
+        self.assertEqual([[x["id"] for x in part] for part in saved["linked"]],
+                         [[r["referenceId"] for r in s["ingredientReferences"]] for s in saved["newSteps"][:3]] + [[]])
+        self.assertIn("     Linked ingredients: 1 cup butter; 1 cup sugar", describe(saved))
+        self.assertTrue(nothing_to_check(saved))
+        self.apply()
+        self.assertEqual(self.linked(), [[2, 3], [4], [6], ["a-line-that-is-gone"]])
+        undo(self.client, self.store, self.slug)
+        self.assertEqual(self.steps(), before)
+
+    def test_a_dry_run_writes_nothing(self):
+        self.save()
+        sent = self.apply(dry_run=True).body["recipeInstructions"]
+        self.assertEqual([len(s["ingredientReferences"]) for s in sent], [2, 1, 1, 0])
+        self.assertEqual((self.fake.count("PATCH"), self.linked()), (0, [[], [], [], []]))
+
+    def test_links_follow_the_changes_that_stay_on(self):
+        saved = self.save()
+        self.assertEqual([c[0].get("links", False) for c in saved["changes"]], [False, True, False, False])
+        want = {"0": [[2, 3], [], [], []], "1": [[], [4], [], []], "2": [[], [], [6], []], "03": [[2, 3], [], [], []], "12": [[], [4], [6], []]}
+        before = self.steps()
+        for only, links_ in want.items():
+            self.save()
+            self.apply(list(only))
+            self.assertEqual(self.linked(), links_, only)
+            after = self.steps()
+            for n in range(4):
+                if str(n) not in only:
+                    self.assertEqual(after[n], before[n])  # word for word, and link for link
+            undo(self.client, self.store, self.slug)
+            self.assertEqual(self.steps(), before)
+
+    def test_links_that_are_there_stay_when_steps_are_joined(self):
+        butter = self.raw["recipeIngredient"][1]["referenceId"]
+        self.raw["recipeInstructions"][1]["ingredientReferences"] = [{"referenceId": butter}]  # a person's own idea
+        self.save(answer(("Melt the butter with the sugar. Stir in the flour.", [1, 2], [2, 3, 4]), ("Beat the eggs, then add them.", 3, [6]),
+                         ("Bake at 350°F for 12 minutes.", 4, [2])))
+        self.apply()
+        self.assertEqual(self.linked(), [[2, 3, 4], [6], []])
+
+    def test_same_words_everywhere_is_no_suggestion(self):
+        with self.assertRaises(NoChange):
+            self.save(answer(*((t, n, [n + 1]) for n, t in enumerate(STEPS, 1))))
+
+    def test_an_answer_from_before_works_as_it_did(self):
+        old_reply = {"steps": [{"text": t, "from": [n]} for n, t in enumerate(
+            ["Melt 1 cup butter with the sugar.", "Stir in the flour.", STEPS[2], STEPS[3]], 1)], "additions": []}
+        saved = self.save(old_reply, lines=False)
+        self.assertFalse({"linked", "lines", "kept"} & set(saved))
+        self.assertIn("does not scale", saved["warnings"][0])
+        self.raw["updatedAt"] = "2030-01-01T00:00:00+00:00"  # parsed after it was made: checked again, by the same rules
+        again = follow_recipe(self.suggestions, self.recipe())
+        self.assertEqual({**again, "basedOnUpdatedAt": 0}, {**saved, "basedOnUpdatedAt": 0})
+        self.apply(["0"])
+        self.assertEqual([s["text"] for s in self.steps()], ["Melt 1 cup butter with the sugar.", *STEPS[1:]])
+        self.assertEqual(self.linked(), [[], [], [], []])
+
+    def test_an_edit_since_then_is_refused(self):
+        self.save()
+        rows = self.raw["recipeIngredient"]
+        gone = rows.pop(3)
+        with self.assertRaises(Outdated):  # even if Mealie's time did not change
+            self.apply()
+        rows.insert(3, gone)
+        self.raw["updatedAt"] = "2030-01-01T00:00:00+00:00"
+        with self.assertRaises(Outdated):
+            self.apply()
+        self.assertEqual(self.fake.count("PATCH"), 0)
+
+    def test_numbers_keep_their_line_when_the_list_changes(self):
+        self.save()
+        rows = self.raw["recipeIngredient"]
+        rows[1], rows[3] = rows[3], rows[1]  # butter and flour changed places
+        del rows[5]
+        self.raw["updatedAt"] = "2030-01-01T00:00:00+00:00"
+        follow_recipe(self.suggestions, self.recipe())
+        self.apply()
+        self.assertEqual(self.linked(), [[3, 4], [2], [], []])
+
+    def test_links_come_when_the_ingredients_are_parsed_later(self):
+        parsed = copy.deepcopy(self.raw["recipeIngredient"])
+        for row, text in zip(self.raw["recipeIngredient"], ("", "1 cup butter", "1 cup sugar", "2 cups flour", "", "2 eggs")):
+            row.update(food=None, unit=None, quantity=0, note=text)
+        self.assertEqual(self.save()["linked"], [[], [], [], []])
+        self.raw.update(recipeIngredient=parsed, updatedAt="2030-01-01T00:00:00+00:00")
+        self.assertEqual([len(x) for x in follow_recipe(self.suggestions, self.recipe())["linked"]], [2, 1, 1, 0])
+
+    def test_an_amount_that_was_copied(self):
+        reply = copy.deepcopy(GOOD)
+        reply["steps"][1]["text"] = "Stir in 2 cups flour."
+        reply["steps"][2]["text"] = "Beat 2 eggs, then add them."
+        saved = self.save(reply)
+        self.assertEqual([s["text"] for s in saved["newSteps"]], ["Melt the butter with the sugar.", STEPS[1], STEPS[2], "Bake at 350°F for 12 minutes."])
+        self.assertEqual([len(x) for x in saved["linked"]], [2, 1, 1, 0])  # the link comes instead
+        self.assertEqual(saved["kept"][0], "Step 2 under “Now” keeps the old words: the AI had put in “2 cups flour”, and an amount in a "
+                                           "step does not change with the servings.")
+        self.assertEqual((saved["warnings"], nothing_to_check(saved)), ([], False))
+        self.apply()
+        self.assertEqual(self.linked(), [[2, 3], [4], [6], []])
+
+    def test_an_amount_in_steps_that_were_joined_or_moved(self):
+        saved = self.save(answer(("Melt the butter with the sugar. Stir in 2 cups flour.", [1, 2], [2, 3, 4]), ("Beat the eggs, then add them.", 3, [6]),
+                                 ("Bake at 350°F for 12 minutes.", 4, [])))
+        self.assertEqual([s["text"] for s in saved["newSteps"]], [*STEPS[:2], "Beat the eggs, then add them.", "Bake at 350°F for 12 minutes."])
+        self.assertIn("Steps 1 and 2 under “Now” keep the old words", saved["kept"][0])
+        saved = self.save(answer(("Beat 2 eggs, then add them.", 3, [6]), ("Melt the butter with the sugar.", 1, [2, 3]), (STEPS[1], 2, [4]), (STEPS[3], 4, [])))
+        self.assertEqual([s["text"] for s in saved["newSteps"]], [STEPS[2], "Melt the butter with the sugar.", *STEPS[1::2]])  # still moved
+
+    def test_nothing_left_or_something_else_wrong(self):
+        only = answer((STEPS[0], 1, []), ("stir in 2 cups flour", 2, []), (STEPS[2], 3, []), (STEPS[3], 4, []))
+        with self.assertRaises(SuggestionRejected) as caught:
+            self.save(only)
+        self.assertEqual(caught.exception.problems, ["step 2: amount added to the step text: 2 cups flour"])
+        wrong = copy.deepcopy(GOOD)
+        wrong["steps"][1]["text"], wrong["steps"][3]["text"] = "Stir in 2 cups flour.", "Bake at 350°F for 15 minutes."
+        with self.assertRaises(SuggestionRejected):
+            self.save(wrong)
+
+    def test_the_ai_forgets_or_makes_up_what_it_uses(self):
+        for uses in (None, "butter", [99, 0, -1, "2"], [1, 5]):  # 1 and 5 are headings
+            reply = copy.deepcopy(GOOD)
+            for s in reply["steps"]:
+                s["uses"] = uses
+                if uses is None:
+                    del s["uses"]
+            with FakeAI() as ai:
+                ai.replies.append(json.dumps(reply))
+                s = make_suggestion(AiClient(ai.url, "m"), self.recipe())
+            self.assertEqual(s.data["linked"], [[], [], [], []], uses)
+
+    def test_switched_off(self):
+        env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": TOKEN, "DRY_RUN": "false", "DATA_DIR": str(self.data), "LOG_LEVEL": "WARNING",
+               "AI_MODEL": "m"}
+        for setting, want in (("false", [[], [], [], []]), ("true", [[2, 3], [4], [6], []])):
+            with FakeAI() as ai, contextlib.redirect_stdout(io.StringIO()) as out:
+                ai.replies.append(json.dumps(GOOD))
+                for command in ("suggest", "apply"):
+                    self.assertEqual(main([command, self.slug], {**env, "AI_BASE_URL": ai.url, "CLEANUP_LINKS": setting}), 0, out.getvalue())
+            self.assertEqual(self.linked(), want)
+            undo(self.client, self.store, self.slug)
+
+
+class VerifyTests(unittest.TestCase):
+    def test_the_order_of_links_says_nothing(self):
+        sent = [{"text": "a", "ingredientReferences": [{"referenceId": "1"}, {"referenceId": "2"}]}]
+        same = [{"text": "a", "ingredientReferences": [{"referenceId": "2"}, {"referenceId": "1"}]}]
+        self.assertEqual(_compare_steps(sent, same), [])
+        for wrong in (["1"], ["1", "3"], ["1", "2", "2"], []):
+            got = [{"text": "a", "ingredientReferences": [{"referenceId": r} for r in wrong]}]
+            self.assertTrue(_compare_steps(sent, got), wrong)
+
+
+if __name__ == "__main__":
+    unittest.main()
