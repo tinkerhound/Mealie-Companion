@@ -12,7 +12,8 @@ Mealie does not show extras to readers. The source link itself stays Mealie's ow
 
 ``<data>/authors.json`` remembers what was asked, so that the service (``KEEP_AUTHOR``) asks once for each recipe, also when it failed:
 
-    {id: {"source", "at", "result": "found" | "none" | "failed", "why"?, "page"?: the title there, "found"?: as above}}
+    {id: {"source", "at", "result": "found" | "none" | "failed", "why"?, "page"?: the title there, "found"?: as above,
+          "more"?: what else the page says (page_data.py)}}
 
 Everything from a web page, and everything read back from Mealie, goes through ``_who``: anyone can have written it.
 """
@@ -66,10 +67,15 @@ def _plain(value: Any) -> list[str]:
     return out
 
 
+def clean(text: str) -> str:
+    """On one line, without what can't be seen."""
+    return " ".join("".join(c for c in " ".join(text[:5000].split()) if c.isprintable() or c in _JOINERS).split())
+
+
 def _name(value: Any) -> str:
     """The name as it is written, or "" when it is not a name: a link, code, or far too long."""
     for text in _texts(value):
-        text = " ".join("".join(c for c in " ".join(text[:5000].split()) if c.isprintable() or c in _JOINERS).split())
+        text = clean(text)
         if 0 < len(text) <= NAME_CHARS and any(c.isalnum() for c in text) and not re.search(r"[<>]|^(?:https?:|www\.)", text, re.I):
             return text
     return ""
@@ -227,6 +233,7 @@ class AuthorStore:
 def ask(client: MealieClient, store: AuthorStore, recipe: dict, now: Callable[[], datetime] = utc_now) -> dict:
     """Have Mealie read the recipe's page, and remember what came of it. Changes nothing in Mealie. Raises HttpError when it is about
     Mealie and not about the page; then it does not count as asked."""
+    from . import page_data  # it imports this module
     source, before = source_of(recipe), store.get(recipe["id"])
     entry = {"source": source, "at": iso(now()), "result": FAILED}
     store.put(recipe["id"], {**entry, "why": CUT_OFF})  # first: a page that brings everything down is not asked again and again
@@ -242,6 +249,6 @@ def ask(client: MealieClient, store: AuthorStore, recipe: dict, now: Callable[[]
             entry["why"] = NO_RECIPE
         else:
             found = published(data, source, now())
-            entry.update({"result": FOUND, "found": found} if found else {"result": NONE}, page=_name(_plain(data.get("name"))))
+            entry.update({"result": FOUND, "found": found} if found else {"result": NONE}, page=_name(_plain(data.get("name"))), more=page_data.taken(data))
     store.put(recipe["id"], entry)
     return entry

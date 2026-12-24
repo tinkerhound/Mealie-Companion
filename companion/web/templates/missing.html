@@ -30,7 +30,7 @@
 {% if view.rows %}
 <div class="card list">
 {% for r in view.rows %}<div><div class="strong">{% if r.link %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</div><div class="sm">{{ r.what }}</div>
-<div class="sm"><a href="{{ url_for('author', id=r.id) }}" aria-label="{{ 'Author' if r.author else 'Author and source' }} of {{ r.name }}">{{ 'By ' ~ r.author if r.author else 'Author and source' }}</a></div>
+<div class="sm"><a href="{{ url_for('author', id=r.id) }}" aria-label="{{ 'Author' if r.author else "From the recipe's page" }} of {{ r.name }}">{{ 'By ' ~ r.author if r.author else "From the recipe's page" }}</a></div>
 {%- if r.says %}<div class="row"><div class="grow soft sm">It says “{{ r.says[1] }}”.{% if dry_run %} With the dry run off you can fill that in here.{% endif %}</div>{% if not dry_run and not busy %}
 <form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="number" value="{{ r.says[0] }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="show" value="{{ shown }}"><button class="b" name="do" value="servings">Fill in {{ r.says[0] }} serving{{ 's' if r.says[0] != 1 }}</button></form>{% endif %}</div>{% endif %}</div>
 {% endfor %}

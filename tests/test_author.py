@@ -1,4 +1,4 @@
-"""Who wrote a recipe: only what the author published, kept with the recipe (author.py, KEEP_AUTHOR, the page Author and source)."""
+"""Who wrote a recipe: only what the author published, kept with the recipe (author.py, KEEP_AUTHOR, the page From the recipe's page)."""
 
 import html
 import json

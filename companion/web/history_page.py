@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import author, server, step_times
+from .. import author, page_data, server, step_times
 from ..cleanup_feature import ingredient_line
 from ..config import Config
 from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, by_words, change_and_snapshot,
@@ -34,7 +34,7 @@ FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
 FIND_MAX = 100
 SHOWN_LINES = 5
 # what an undo puts back, in this order
-PARTS = {"name": "title", "recipeServings": "servings", "recipeIngredient": "ingredients", "recipeInstructions": "steps", "notes": "notes", "recipeCategory": "categories", "tags": "tags"}
+PARTS = {"name": "title", "recipeServings": "servings", "recipeIngredient": "ingredients", "recipeInstructions": "steps", "notes": "notes", "recipeCategory": "categories", "tags": "tags", "nutrition": "nutrition values"}
 
 
 class NeedsForce(Exception):
@@ -114,7 +114,7 @@ def build(data_dir: Path, *, kind: str, find: str, shown: int, at: Callable[[str
         events = ActivityLog(data_dir).recent(limit=shown + 1, want=lambda e: (
             (not kind or (e.get("kind") in OWN_KINDS) == (kind == OWN)) and sees(e) and _event_has(e, find)))
     buttons = undo_ids(data_dir, [c for c, _ in changes]) if may_undo else set()
-    rows = newest_first([(c.at, {**(row := change_row(c, link, buttons)), "lines": _titles(snap) + _servings(snap) + (_author(snap) if c.feature == author.FEATURE else []) + row["lines"],
+    rows = newest_first([(c.at, {**(row := change_row(c, link, buttons)), "lines": _titles(snap) + _servings(snap) + (_author(snap) if c.feature == author.FEATURE else []) + (page_data.lines(snap) if c.feature == page_data.FEATURE else []) + row["lines"],
                                   "parts": before_after(c, snap)}) for c, snap in changes]
                         + [(e.get("at", ""), event_row(e)) for e in events])
     return {"filters": [{"kind": k, "word": word} for k, (word, _) in FILTERS.items()],
@@ -187,7 +187,7 @@ def _in_words(names: list[str]) -> str:
 def question(data_dir: Path, change_id: str, *, edited: bool = False) -> dict[str, Any]:
     """What to ask before an undo. Raises CantDo if there is nothing to undo."""
     change, snap = _look_up(data_dir, change_id)
-    parts = [word for key, word in PARTS.items() if key in (snap.get("old") or {})]
+    parts = [word for key, word in PARTS.items() if key in (snap.get("old") or {})] + (["serving size"] if page_data.changes_size(snap) else [])
     return {"id": change_id, "name": change.name or change.slug or "?", "what": what(change), "edited": edited,
             "removes": bool(snap.get("createdCopyOf")),
             "back": change.feature == "undo", "author": author.FEATURE in (change.feature, change.undoes),

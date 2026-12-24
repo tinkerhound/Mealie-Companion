@@ -33,7 +33,7 @@ MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup",
            "tidy": "mealieCompanionTidy", "measure": "mealieCompanionMeasure",
            "names": "mealieCompanionNames", "titles": "mealieCompanionTitle",
            "easy": "mealieCompanionEasyOf"}  # in an Easy to follow copy: the id of the original
-WRITABLE = ("name", "recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes", "recipeServings")
+WRITABLE = ("name", "recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes", "recipeServings", "nutrition")
 
 # Fields that a PATCH of other fields must leave exactly as they were.
 STABLE_FIELDS = ("id", "slug", "name", "description", "recipeServings", "recipeYield", "recipeYieldQuantity",
@@ -154,6 +154,12 @@ def _compare_notes(sent: list, got: list) -> list[str]:
     return [] if said(sent) == said(got) else ["notes differ"]
 
 
+def _compare_nutrition(sent: dict | None, got: dict | None) -> list[str]:
+    """Mealie may give a recipe without any the full list of empty ones, so nothing and all empty is the same."""
+    said = lambda x: {k: v for k, v in (x or {}).items() if v is not None}  # noqa: E731
+    return [] if said(sent) == said(got) else ["nutrition differs"]
+
+
 def _compare_steps(sent: list, got: list) -> list[str]:
     if len(sent) != len(got):
         return [f"step count {len(got)}, sent {len(sent)}"]
@@ -187,6 +193,8 @@ def verify_answer(sent: dict, before: dict, after: dict) -> list[str]:
                 problems.append("extras differ")
         elif key == "notes":
             problems += _compare_notes(value, got or [])
+        elif key == "nutrition":
+            problems += _compare_nutrition(value, got)
         elif got != value:
             problems.append(f"{key} differs")
     renamed = "name" in sent and sent["name"] != before.get("name")

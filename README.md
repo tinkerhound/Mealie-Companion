@@ -128,11 +128,12 @@ nothing and asks the AI nothing, so it also works in a dry run.
 - Easy to follow copies are left out, because their original is on the list already. Recipes with your `LEAVE_ALONE_TAG`, or with
   "Leave as is", are on it like all others: Companion leaves those alone, but you may still want to know.
 
-### Author and source
-Mealie keeps the link to a recipe's web page, but not who wrote it. The page **Author and source** (linked on Home and on What's missing; it
-needs the right to change settings) keeps the author with the recipe.
+### From the recipe's page (author, nutrition and more)
+Mealie keeps the link to a recipe's web page, but not who wrote it. The page **From the recipe's page** (linked on Home and on What's missing; it
+needs the right to change settings) keeps the author with the recipe, and
+fills in nutrition, cuisine and diet that are still empty in Mealie.
 
-- Find a recipe and press **Look up the author**. Mealie then visits the recipe's source page once. Companion opens no web page itself, and
+- Find a recipe and press **Look at the recipe's page**. Mealie then visits the recipe's source page once. Companion opens no web page itself, and
   asks the AI nothing. You see what the page says, and nothing is changed until you press **Keep with the recipe**. Undo is on the History page.
 - Kept is only what the page publishes in its recipe data: the author's name, their web and social links and email address, and the name of the
   site. Phone numbers and postal addresses are left out. When the page names no author, nothing is kept: Companion never guesses one.
@@ -142,6 +143,15 @@ needs the right to change settings) keeps the author with the recipe.
 - `KEEP_AUTHOR` (Settings, General; default `false`) does this by itself for recipes added from then on, one at each check. Every page is asked
   once: when it fails, Companion does not try again, but you can. Older recipes are never looked up by themselves, also not with
   "Include older recipes". In a dry run it waits.
+- The same look also shows **nutrition, serving size, cuisine and diet** when the page publishes them and Mealie has nothing there yet. Each
+  has its own box to tick; **Add to the recipe** adds only what is ticked, with one undo. This is never done by itself.
+  - Nutrition is filled in only from one clear number (g and mg are converted, kJ becomes kcal). "2-3 g", "<1 g", "1,200 mg", or salt without
+    a unit is left out, and the page says so. A value that is there is never replaced. Mealie shows nutrition only when that is on in the
+    recipe's own settings, which Companion does not change.
+  - The serving size has no place in Mealie, so it is kept in the extra fields, under `mealieCompanionServingSize`. (`mealieCompanionPage`
+    there says when Companion added something.)
+  - Cuisine and diet are offered as tags, by the rules of your tag lists. A tag that Mealie has is ticked; a new one is not, and neither is a
+    diet that the ingredients contradict or that Companion is not sure about.
 - An Easy to follow copy gets the author when the original had one at the moment the copy was made. It is not added to a copy later.
 
 ### Parsing

@@ -394,9 +394,11 @@ class Site:
         if not self.jobs.start(author_page.JOB, run, id=recipe_id):
             raise Refused(STILL_BUSY, 409)
 
-    def keep_author(self, config: Config, recipe_id: str, seen: str) -> dict:
+    def keep_author(self, config: Config, recipe_id: str, seen: str, on: list[str] | None = None) -> dict:
+        """``on``: not the author, but these other things the page says."""
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
         try:
-            note = author_page.keep(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), recipe_id, seen)
+            note = author_page.keep(config, client, recipe_id, seen) if on is None else author_page.add(config, client, recipe_id, seen, on, self.now)
         except waiting_page.CantDo as exc:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
