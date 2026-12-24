@@ -7,6 +7,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - **Ingredients under the steps:** with clearer steps, each ingredient gets a link to the step where it goes in, so Mealie shows
   it there and its amount changes with the servings. The AI proposes, plain rules decide, and only what is certain is linked; the
   Waiting page shows the links first. Links that are there stay. `CLEANUP_LINKS` (on) switches it off.
+  A step like "add the dry ingredients" no longer stops all links of a recipe, only those of ingredients it can really be about.
   A test of clearer steps says so when there can be no links because the ingredient lines are only text.
 - **What's missing:** a page, linked on Home, that lists the recipes without servings, a photo or a category, and those with
   ingredient lines that are only text, with a link to each one in Mealie. Mealie is read when you
