@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 from datetime import timezone
 from pathlib import Path
@@ -367,28 +368,54 @@ def create_app(site: Site) -> Flask:
                                    config, kind=kind, shown=shown, at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                                    link=lambda slug: home.recipe_link(mealie, group, slug)))
 
+    def asked(*what) -> str:
+        """Stands for one question "Do this one for real?": who saw it, in which browser, and what it said."""
+        return json.dumps([g.browser, g.person.user_id, request.endpoint, *what])
+
+    def said_yes(*what) -> bool:
+        """Did this form come from that question? Without one it counts as the normal button, which a dry run refuses. Raises CantDo."""
+        sure = request.form.get("sure", "")
+        if sure:
+            need(SETTINGS in g.can)
+            if not site.asked.ok(asked(*what), sure):
+                raise waiting_page.CantDo(preview_page.DIFFERENT)
+        return bool(sure)
+
+    def refusal(exc: Exception) -> dict:
+        return {"text": site._mealie_trouble(exc) if isinstance(exc, HttpError) else str(exc), "lines": [], "bad": True}
+
     @app.route("/author", methods=["GET", "POST"])
     def author():
         """Who wrote a recipe, and what else its web page says. Looking a page up takes a while, so that is a job; keeping it is a second button."""
         config, rid = g.config, request.values.get("id", "")[:100]
+        client, mealie, group = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
+        words = {"at": lambda t: home.day_and_time(t, site.now(), site.tz or timezone.utc), "link": lambda slug: home.recipe_link(mealie, group, slug)}
         if request.method == "POST":
-            if request.form.get("do") == "look":
+            do, seen, on = request.form.get("do"), request.form.get("seen", ""), request.form.getlist("on")
+            if do == "look":
                 try:
                     site.look_up_author(config, rid)
                 except Refused as exc:
                     g.person.note = {"text": str(exc), "lines": [], "bad": True}
-            elif request.form.get("do") == "keep":
-                g.person.note = site.keep_author(config, rid, request.form.get("seen", ""))
-            elif request.form.get("do") == "add":
-                g.person.note = site.keep_author(config, rid, request.form.get("seen", ""), request.form.getlist("on"))
+            elif do == "ask":
+                need(SETTINGS in g.can)
+                try:
+                    ask = author_page.question(config, client, rid, "add" if request.form.get("what") == "more" else "keep", seen, on, **words)
+                    return render_template("author.html", title="From the recipe's page", ask=ask, sure=site.asked.make(asked(ask["do"], ask["id"], ask["seen"], sorted(ask["on"]))))
+                except (waiting_page.CantDo, HttpError) as exc:
+                    g.person.note = refusal(exc)
+            elif do in ("keep", "add"):
+                try:
+                    g.person.note = site.keep_author(config, rid, seen, on if do == "add" else None, real=said_yes(do, rid, seen, sorted(on)))
+                except waiting_page.CantDo as exc:
+                    g.person.note = refusal(exc)
             return redirect(url_for("author", id=rid or None), 303)
         note, g.person.note = g.person.note, None
         find, view, recipes, why = request.args.get("find", "").strip()[:easy_pages.FIND_MAX], None, [], server.question(config.data_dir)
-        mealie, group, job = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", site.jobs.of(author_page.JOB)
+        job = site.jobs.of(author_page.JOB)
         try:
-            client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
             if rid and not why:
-                view = author_page.build(config, client, rid, at=lambda t: home.day_and_time(t, site.now(), site.tz or timezone.utc), link=lambda slug: home.recipe_link(mealie, group, slug))
+                view = author_page.build(config, client, rid, **words)
             elif find and not why:
                 recipes = author_page.found(client, find)
         except waiting_page.CantDo as exc:
@@ -404,21 +431,33 @@ def create_app(site: Site) -> Flask:
         config, rid = g.config, request.values.get("id", "")[:100]
         if not rid:
             return redirect(url_for("whats_missing", kind="photo"), 303)
+        client, mealie, group = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
+        words = {"link": lambda slug: home.recipe_link(mealie, group, slug)}
         if request.method == "POST":
-            if request.form.get("do") == "look":
+            do, seen = request.form.get("do"), request.form.get("seen", "")
+            if do == "look":
                 try:
                     site.look_up_photo(config, rid)
                 except Refused as exc:
                     g.person.note = {"text": str(exc), "lines": [], "bad": True}
-            elif request.form.get("do") == "add":
-                g.person.note = site.add_photo(config, rid, request.form.get("seen", ""))
+            elif do == "ask":
+                need(SETTINGS in g.can)
+                try:
+                    ask = photo_page.question(config, client, rid, seen, **words)
+                    return render_template("photo.html", title="Missing photo", ask=ask, sure=site.asked.make(asked(ask["id"], ask["seen"])))
+                except (waiting_page.CantDo, HttpError) as exc:
+                    g.person.note = refusal(exc)
+            elif do == "add":
+                try:
+                    g.person.note = site.add_photo(config, rid, seen, real=said_yes(rid, seen))
+                except waiting_page.CantDo as exc:
+                    g.person.note = refusal(exc)
             return redirect(url_for("photo", id=rid), 303)
         note, g.person.note = g.person.note, None
         view, why, job = None, server.question(config.data_dir), site.jobs.of(photo_page.JOB)
-        mealie, group = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
         try:
             if not why:
-                view = photo_page.build(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), rid, link=lambda slug: home.recipe_link(mealie, group, slug))
+                view = photo_page.build(config, client, rid, **words)
         except waiting_page.CantDo as exc:
             note = note or {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:

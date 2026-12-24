@@ -8,11 +8,31 @@
 {% if x.site %}<div class="sm">Site: {% if x.site.links %}{{ out(x.site.links[0].href, x.site.name) }}{% else %}{{ x.site.name }}{% endif %}</div>{% endif %}{% endmacro %}
 {% macro left(items) %}{% if items %}<div class="soft sm">Left out:{% for x in items %}<br>{{ x }}{% endfor %}</div>{% endif %}{% endmacro %}
 {% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
-{% block above %}<p class="above"><a href="{{ url_for('author') if view else url_for('home_page') }}">{{ 'Find another recipe' if view else 'Home' }}</a></p>{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('author') if view or ask else url_for('home_page') }}">{{ 'Find another recipe' if view or ask else 'Home' }}</a></p>{% endblock %}
 {% block content %}
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if why %}
 <div class="card">{{ why }}</div>
+{% elif ask %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ ask.id }}"><input type="hidden" name="seen" value="{{ ask.seen }}"><input type="hidden" name="sure" value="{{ sure }}">
+{% for x in ask.picks %}<input type="hidden" name="on" value="{{ x.id }}">{% endfor %}
+<h2>Do {{ ask.name }} for real?</h2>
+{% if ask.do == 'add' %}
+<p>Companion then adds exactly this to this one recipe in Mealie. The dry run stays on for all others.</p>
+<ul>{% for x in ask.picks %}<li>{{ x.text }}{% if x.new %} <span class="soft sm">New: Mealie does not have this tag yet.</span>{% endif %}{% if x.why %} <span class="soft sm">{{ x.why }}</span>{% endif %}</li>{% endfor %}</ul>
+<p class="soft sm">What is in Mealie already stays as it is. In the recipe's extra fields, which Mealie does not show to readers, Companion also notes what it added and when.</p>
+{% set new = ask.picks | selectattr('new', 'defined') | selectattr('new') | map(attribute='name') | list %}
+<p>You can undo it on the History page.{% if new %} Only {{ 'this new tag stays' if new | length == 1 else 'these new tags stay' }} in Mealie then: {{ new | join(', ') }}.{% endif %}</p>
+{% else %}
+<p>Companion then keeps exactly this with this one recipe in Mealie. The dry run stays on for all others.</p>
+{{ who(ask.new) }}
+<p class="soft sm">Read {{ ask.new.at }} from {{ out(ask.new.source, ask.new.source) }}. It goes in the recipe's extra fields, which Mealie does not show to readers.</p>
+{% if ask.kept %}<p>It replaces what is there now: {{ ask.kept.authors | map(attribute='name') | join(', ') }}.</p>
+{% elif ask.odd %}<p>It replaces what is there now, which Companion can't read.</p>{% endif %}
+<p>You can undo it on the History page.</p>
+{% endif %}
+<div class="row end"><a class="b" href="{{ url_for('author', id=ask.id) }}">Cancel</a><button class="b p" name="do" value="{{ ask.do }}">Yes, change this one</button></div>
+</form>
 {% elif view %}
 <h2>{% if view.link %}{{ out(view.link, view.name) }}{% else %}{{ view.name }}{% endif %}</h2>
 <div class="card"><p><span class="soft sm">Source</span><br>{% if view.source %}{{ out(view.source, view.source) }}{% else %}None{% endif %}</p>
@@ -28,7 +48,8 @@
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><input type="hidden" name="seen" value="{{ view.seen }}">
 <p>The page{% if view.asked.page %} “{{ view.asked.page }}”{% endif %} says:</p>
 {{ who(view.new) }}
-{% if dry_run %}<p class="soft sm">With the dry run off you can keep this with the recipe.</p>
+{% if dry_run %}<p class="soft sm">The dry run is on, but you can keep this with only this recipe. Companion asks first.</p>
+<div class="row end"><input type="hidden" name="what" value="author"><button class="b p" name="do" value="ask" aria-label="Do {{ view.name }} for real: keep the author">Do this one for real</button></div>
 {% else %}<p class="soft sm">Companion keeps exactly this in the recipe's extra fields. Mealie does not show it to readers.{% if view.kept or view.odd %} It replaces what is there now.{% endif %}</p>
 <div class="row end"><button class="b p" name="do" value="keep">{{ 'Replace it' if view.kept or view.odd else 'Keep with the recipe' }}</button></div>{% endif %}</form>
 {% elif view.same and note %}
@@ -39,13 +60,12 @@
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><input type="hidden" name="seen" value="{{ view.more.seen }}">
 <p>The page{% if view.asked.page %} “{{ view.asked.page }}”{% endif %} also says this, and it is not in Mealie yet:</p>
 <div class="checks" role="group" aria-label="What to add to {{ view.name }}">
-{% for x in view.more.list %}<label class="check"><input type="checkbox" name="on" value="{{ x.id }}"{% if x.on %} checked{% endif %}{% if dry_run %} disabled{% endif %}><span>{{ x.text }}{% if x.new %} <span class="soft sm">New: Mealie does not have this tag yet.</span>{% endif %}{% if x.why %} <span class="soft sm">{{ x.why }}</span>{% endif %}</span></label>
+{% for x in view.more.list %}<label class="check"><input type="checkbox" name="on" value="{{ x.id }}"{% if x.on %} checked{% endif %}><span>{{ x.text }}{% if x.new %} <span class="soft sm">New: Mealie does not have this tag yet.</span>{% endif %}{% if x.why %} <span class="soft sm">{{ x.why }}</span>{% endif %}</span></label>
 {% endfor %}</div>
 {% if view.more.nutrition %}<p class="soft sm">Nutrition is for one serving, as the page counts servings. Mealie only shows it when “Show nutrition values” is on in the recipe's own settings{% if view.more.hidden %}, and for this recipe it is off{% endif %}. Companion does not change that.</p>{% endif %}
 {{ left(view.more.left) }}
-{% if dry_run %}<p class="soft sm">With the dry run off you can add these to the recipe.</p>
-{% else %}<p class="soft sm">Only what is ticked is added. What is in Mealie already stays as it is. Mealie does not show the serving size to readers.</p>
-<div class="row end"><button class="b p" name="do" value="add">Add to the recipe</button></div>{% endif %}</form>
+<p class="soft sm">Only what is ticked is added. What is in Mealie already stays as it is. Mealie does not show the serving size to readers.{% if dry_run %} The dry run is on, but you can do only this recipe. Companion asks first.{% endif %}</p>
+<div class="row end">{% if dry_run %}<input type="hidden" name="what" value="more"><button class="b p" name="do" value="ask" aria-label="Do {{ view.name }} for real: add what is ticked">Do this one for real</button>{% else %}<button class="b p" name="do" value="add">Add to the recipe</button>{% endif %}</div></form>
 {% elif view.more %}<div class="card soft"><p>The page says nothing about nutrition, cuisine or diet that can be added to this recipe.</p>{{ left(view.more.left) }}</div>{% endif %}
 {% if view.why %}<p class="soft">{{ view.why }}</p>
 {% else %}<form class="row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><p class="soft sm grow">Mealie visits the source page once, and Companion shows what is published there: the author, nutrition, cuisine and diet. Looking changes nothing.</p><button class="b{{ ' p' if not view.asked and not view.kept }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view.asked or view.kept else "Look at the recipe's page" }}</button></form>

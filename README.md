@@ -96,6 +96,9 @@ While the dry run is on, Companion does all its work on new recipes but writes n
   Undo on the History page if it isn't right. This needs the permission to change settings.
   Under **Leave some lines as text** you can switch off single lines: they stay exactly as they are, and Companion does not read
   them again by itself. Other measurements then come later, once the dry run is off.
+- The pages **Missing photo** and **From the recipe's page** have the same button for one recipe: add its photo, keep its author, or add the
+  nutrition, serving size and tags you ticked. A question first names the recipe and shows exactly what is written. If the recipe or
+  what was found changed since, nothing is written.
 - Amounts are shown as fractions, such as 1/4 or 1 1/3. Mealie stores them as decimals (0.25, 1.333) and shows fractions
   too, unless "fraction" is off for that unit in Mealie. Then Companion shows the decimals as well.
 - When you turn the dry run off, Companion says how many recipes it starts with, and which.
@@ -126,7 +129,8 @@ nothing and asks the AI nothing, so it also works in a dry run.
   its recipe data, you get a link to look at it there, and **Add this photo** has Mealie fetch exactly that picture. Companion downloads
   nothing from that site itself. One recipe at a time, and never over a photo that is there. Undo on the History page removes the photo, but only while it is still
   the one Companion added; that undo can't be taken back, but you can look the photo up again. When Mealie gives no answer, Companion
-  does not try again by itself, and does not count a photo that turns up later as its own.
+  does not try again by itself, and does not count a photo that turns up later as its own. While the dry run is on, the button is
+  **Do this one for real**, with a question first.
 - Mealie is only read when you press **Look now**, one recipe at a time. The first look at a large library takes a while, and
   you can stop it. After that only the recipes that were changed are read again. The result stays until the next look.
 - A yield such as "12 cookies" counts as servings. Section titles, empty lines and links to another recipe don't count as text.
@@ -140,6 +144,7 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 
 - Find a recipe and press **Look at the recipe's page**. Mealie then visits the recipe's source page once. Companion opens no web page itself, and
   asks the AI nothing. You see what the page says, and nothing is changed until you press **Keep with the recipe**. Undo is on the History page.
+  While the dry run is on, the button is **Do this one for real**, with a question first, here and for the other things below.
 - Kept is only what the page publishes in its recipe data: the author's name, their web and social links and email address, and the name of the
   site. Phone numbers and postal addresses are left out. When the page names no author, nothing is kept: Companion never guesses one.
 - It is kept in the recipe's extra fields ("API extras", under `mealieCompanionAuthor`), so it is in Mealie's backups too. Mealie does not show
@@ -156,7 +161,7 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
   - The serving size has no place in Mealie, so it is kept in the extra fields, under `mealieCompanionServingSize`. (`mealieCompanionPage`
     there says when Companion added something.)
   - Cuisine and diet are offered as tags, by the rules of your tag lists. A tag that Mealie has is ticked; a new one is not, and neither is a
-    diet that the ingredients contradict or that Companion is not sure about.
+    diet that the ingredients contradict or that Companion is not sure about. A new tag stays in Mealie after an undo.
 - An Easy to follow copy gets the author when the original had one at the moment the copy was made. It is not added to a copy later.
 
 ### Parsing

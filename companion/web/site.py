@@ -77,6 +77,7 @@ class Site:
         self.messages = Courier(self.data_dir, now=now, tz=tz)  # everyone's own messages
         self._tests: dict[str, list[float]] = {}  # person -> when they sent a test
         self.forms = FormTokens()
+        self.asked = FormTokens()  # for one question "Do this one for real?", as someone saw it
         self.keys = access_keys.AccessKeys(self.data_dir, now=now)
         self.key_limit, self.key_told = TryLimit(clock), TryLimit(clock)  # wrong keys; what the log said about them
         self.key_pace = access_keys.Pace(clock=clock)
@@ -394,16 +395,16 @@ class Site:
         if not self.jobs.start(author_page.JOB, run, id=recipe_id):
             raise Refused(STILL_BUSY, 409)
 
-    def keep_author(self, config: Config, recipe_id: str, seen: str, on: list[str] | None = None) -> dict:
-        """``on``: not the author, but these other things the page says."""
+    def keep_author(self, config: Config, recipe_id: str, seen: str, on: list[str] | None = None, *, real: bool = False) -> dict:
+        """``on``: not the author, but these other things the page says. ``real``: also in a dry run, someone said yes to the question."""
         client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
         try:
-            note = author_page.keep(config, client, recipe_id, seen) if on is None else author_page.add(config, client, recipe_id, seen, on, self.now)
+            note = author_page.keep(config, client, recipe_id, seen, real=real) if on is None else author_page.add(config, client, recipe_id, seen, on, self.now, real=real)
         except waiting_page.CantDo as exc:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
             return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
-        log.info("On the web page%s: %s", self._by(), note["text"])
+        log.info("On the web page%s%s: %s", self._by(), ", during the dry run" if config.dry_run else "", note["text"])
         return note
 
     # --- a missing photo --------------------------------------------------------------------------
@@ -418,16 +419,16 @@ class Site:
         if not self.jobs.start(photo_page.JOB, run, id=recipe_id):
             raise Refused(STILL_BUSY, 409)
 
-    def add_photo(self, config: Config, recipe_id: str, seen: str) -> dict:
+    def add_photo(self, config: Config, recipe_id: str, seen: str, *, real: bool = False) -> dict:
         if self.jobs.busy():  # a look at what is missing would write its own list over this
             return {"text": STILL_BUSY, "lines": [], "bad": True}
         try:
-            note = photo_page.add(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), self.pictures, recipe_id, seen)
+            note = photo_page.add(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), self.pictures, recipe_id, seen, real=real)
         except waiting_page.CantDo as exc:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
             return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
-        log.info("On the web page%s: %s", self._by(), note["text"])
+        log.info("On the web page%s%s: %s", self._by(), ", during the dry run" if config.dry_run else "", note["text"])
         return note
 
     def stop_missing(self) -> None:

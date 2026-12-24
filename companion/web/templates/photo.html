@@ -7,6 +7,14 @@
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if why %}
 <div class="card">{{ why }}</div>
+{% elif ask %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ ask.id }}"><input type="hidden" name="seen" value="{{ ask.seen }}"><input type="hidden" name="sure" value="{{ sure }}">
+<h2>Do {{ ask.name }} for real?</h2>
+<p>Companion then changes this one recipe in Mealie: Mealie fetches exactly this photo and keeps its own copy. The dry run stays on for all others.</p>
+<p><span class="soft sm">Photo</span><br>{{ out(ask.url, ask.url) }}</p>
+<p>You can undo it on the History page: the photo then comes off again. That undo can't be taken back itself, but you can look the photo up again.</p>
+<div class="row end"><a class="b" href="{{ url_for('photo', id=ask.id) }}">Cancel</a><button class="b p" name="do" value="add">Yes, change this one</button></div>
+</form>
 {% elif view %}
 <h2>{% if view.link %}{{ out(view.link, view.name) }}{% else %}{{ view.name }}{% endif %}</h2>
 <div class="card"><p><span class="soft sm">Source</span><br>{% if view.source %}{{ out(view.source, view.source) }}{% else %}None{% endif %}</p>
@@ -21,7 +29,8 @@
 {% if view.url and not view.why %}
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><input type="hidden" name="seen" value="{{ view.seen }}">
 <p>The page has this photo: {{ out(view.url, 'See it on ' ~ view.site) }}</p>
-{% if dry_run %}<p class="soft sm">With the dry run off you can add it to the recipe.</p>
+{% if dry_run %}<p class="soft sm">Look at it first. The dry run is on, but you can add the photo to only this recipe. Companion asks first.</p>
+<div class="row end"><button class="b p" name="do" value="ask" aria-label="Do {{ view.name }} for real: add the photo"{% if busy %} disabled{% endif %}>Do this one for real</button></div>
 {% else %}<p class="soft sm">Look at it first. Mealie then fetches exactly this picture and keeps its own copy.</p>
 <div class="row end"><button class="b p" name="do" value="add"{% if busy %} disabled{% endif %}>Add this photo</button></div>{% endif %}</form>
 {% elif view.asked and view.asked.result == 'none' %}<div class="card">The page names no photo that can be used. Nothing was changed.</div>
