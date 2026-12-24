@@ -34,6 +34,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
+from functools import lru_cache
 
 from . import step_times
 from .easy_words import _VERBS
@@ -78,7 +79,8 @@ _NUM = r"\d+(?:[.,]\d+)?(?:\s*/\s*\d+)?"
 # (whole words only: "Tent" is not "ten t", ten teaspoons)
 _NUMWORD = "(?:" + "|".join(sorted((re.escape(w) for w in NUMBER_WORDS), key=len, reverse=True)) + ")(?![a-z])"
 _AMOUNT = rf"(?:{_NUM}|{_NUMWORD})"
-_RANGE = rf"{_AMOUNT}(?:\s*(?:-|–|—|to|or)\s*{_AMOUNT})?"
+# Also "1 1/2": a time of that is not half an hour.
+_RANGE = rf"(?:{_NUM}\s+\d+\s*/\s*\d+|{_AMOUNT})(?:\s*(?:-|–|—|to|or)\s*(?:{_NUM}\s+\d+\s*/\s*\d+|{_AMOUNT}))?"
 
 TIME_UNITS = {"second": "s", "seconds": "s", "sec": "s", "secs": "s", "s": "s",
               "minute": "min", "minutes": "min", "min": "min", "mins": "min",
@@ -148,7 +150,7 @@ def _clean(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
     for k, v in _VULGAR.items():
         text = text.replace(k, f" {v}")
-    text = re.sub(r"(\d)\s*⁄\s*(\d)", r"\1/\2", text)  # fraction slash
+    text = re.sub(r"(\d)\s*[⁄∕]\s*(\d)", r"\1/\2", text)  # fraction slash, division slash
     return text.replace(" ", " ")
 
 
@@ -169,8 +171,48 @@ def _value(token: str) -> Fraction | None:
     return total
 
 
+_AN_HOUR = "hours?|hrs?|minutes?|mins?"
+_ANY_UNIT = rf"(?:{_UNIT_WORDS}|{'|'.join(sorted(TIME_UNITS, key=len, reverse=True))})"
+_A_FRACTION = r"(?:\d+/\d+(?![\d/])|(?:an?|one)[\s-]+(?:half|quarter|third)\b|half(?=\s+(?:an?\s+)?" + _ANY_UNIT + r"\b))"
+_AND = r"\s*(?:\band\b|&|\+|\bplus\b)\s*"
+_AND_A_PART = re.compile(rf"(?<![\w.,/])(\d+|{_NUMWORD}){_AND}({_A_FRACTION})(?:\s+an?(?=\s+{_ANY_UNIT}\b))?", re.I)  # "2 and 1/2", not "1 egg and 1/2"
+_JOINED_PART = re.compile(r"(?<![\d.,/])(\d+)\s*[-‐–—]\s*(\d+/\d+)(?![\d/])")  # "1-1/2"
+# "1 hour and a half", "a cup and a half"; not "1 cup and 1/2 teaspoon".
+_UNIT_AND_A_PART = re.compile(rf"(?<![\w.,/])(\d+|{_NUMWORD}|an?)\s*-?\s*({_ANY_UNIT}){_AND}({_A_FRACTION})(?!\s*-?\s*(?:an?\s+|of\s+an?\s+)?{_ANY_UNIT}\b)", re.I)
+_PART_OF_AN_HOUR = re.compile(rf"\b(?:(half)(?:\s+an?|\s*-)?|(?:an?\s+)(half|quarter)(?:\s+of)?(?:\s+an?|\s*-)?|(quarter)(?:\s+of)?\s+an?|(\d+/\d+)\s+(?:of\s+)?an?)\s*(?=(?:{_AN_HOUR})\b)", re.I)
+_ONE_HOUR = re.compile(rf"\ban?\s+(?=(?:{_AN_HOUR})\b)", re.I)
+_HOURS_MINUTES = re.compile(r"(?<![\w.,/])(\d+)\s*(?:h|hrs?|hours?)\.?\s*(?:(?:and|&|,)\s*)?(\d+)\s*m\b|(?<![\w.,/])(\d+)\s*h(\d+)\b", re.I)  # "1h 30m", "1h30"
+_ONLY_M = re.compile(r"(?<=\d)\s*m\b(?!\.)")
+# What is left of "and a half" after that: nobody knows what of.
+_UNCLEAR = re.compile(rf"(?:\d|\b{_ANY_UNIT}|\b{_NUMWORD})\s*,?{_AND}(?:an?\s+|one\s+)?(?:half|quarter|third)\b", re.I)
+
+
+@lru_cache(maxsize=256)  # each check reads the same steps
+def _whole(text: str) -> str:
+    """The text with each amount and time written in one way: "2 and 1/2", "2-½", "two and a half" are "2 1/2", "an hour and a half" is
+    "1 1/2 hour" and "8-inch" is "8 inch". Read in parts, "2 and 1/2 cups" would allow 1/2 cup."""
+    def join(whole: str, part: str, as_it_was: str) -> str:
+        if "/" not in part:
+            part = f"1/{_PARTS[re.split(r'[^a-z]+', part.lower())[-1]]}"
+        if whole.lower() == "a dozen" or not 0 < (_value(part) or 0) < 1:
+            return as_it_was
+        return f"{1 if whole.lower() in ('a', 'an') else _value(whole)} {part}"
+
+    text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _digits(text))
+    text = _JOINED_PART.sub(lambda m: join(m.group(1), m.group(2), m.group(0)), text)
+    text = _AND_A_PART.sub(lambda m: join(m.group(1), m.group(2), m.group(0)), text)
+    text = _UNIT_AND_A_PART.sub(lambda m: m.group(0) if (n := join(m.group(1), m.group(3), "")) == "" else f"{n} {m.group(2)}", text)
+    text = _HOURS_MINUTES.sub(lambda m: f"{m.group(1) or m.group(3)} h {m.group(2) or m.group(4)} min", text)
+    text = _ONLY_M.sub(" min", text)
+    text = _PART_OF_AN_HOUR.sub(lambda m: f"{m.group(4) or f'1/{_PARTS[(m.group(1) or m.group(2) or m.group(3)).lower()]}'} ", text)
+    text = _ONE_HOUR.sub("1 ", text)
+    text = _QUARTER.sub("1/4 ", _HALF.sub("1/2 ", text))
+    text = re.sub(r"(?<=\d)x(?=\d)", " x ", text)  # "8x8-inch" is "8 x 8 inch"
+    return _HYPHEN_UNIT.sub(r"\1 ", text)
+
+
 def numbers(text: str) -> set[Fraction]:
-    text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean(text))
+    text = _whole(text)
     out = set()
     for m in _NUMBER_RE.finditer(text):
         v = _value(m.group(1) or m.group(2))
@@ -186,7 +228,7 @@ def _unit(word: str) -> str:
 def quantities(text: str, foods: list[str] = ()) -> set[tuple]:
     """(amount, unit, food) written in text, e.g. "1/2 cup chocolate chips" ->
     (1/2, "cup", "chocolate chips"). food is "" when no known food follows the amount."""
-    text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean(text))
+    text = _whole(text)
     names = sorted({f.lower() for f in foods if f}, key=len, reverse=True)
     out = set()
     for m in _QTY_RE.finditer(text):
@@ -243,7 +285,7 @@ def _range_key(text: str) -> tuple:
 
 def times(text: str) -> set[tuple]:
     out = set()
-    for m in _TIME_RE.finditer(_clean(text)):
+    for m in _TIME_RE.finditer(_whole(text)):
         out.add((_range_key(m.group(1)), TIME_UNITS[m.group(2).lower()]))
     return out
 
@@ -251,7 +293,7 @@ def times(text: str) -> set[tuple]:
 def temperatures(text: str) -> set[tuple]:
     """Oven/liquid temperatures: a number with a degree sign, 'degrees', or F/C after it."""
     out = set()
-    for m in _TEMP_STRICT.finditer(_clean(text)):
+    for m in _TEMP_STRICT.finditer(_whole(text)):
         scale = (m.group(3) or m.group(4) or m.group(5) or "").lower()[:1]
         out.add((_range_key(m.group(1)), scale))
     return out
@@ -314,6 +356,9 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
                         + [s.get("summary") or "" for s in original_steps])
     new_texts = [(s.get("text") or "").strip() for s in new]
     new_all = "\n".join(new_texts)
+    # What the new words must still say. A title stays with its step, and so does a summary, except the second one of joined steps.
+    kept = [next((k for k in _sources(s, len(original_steps)) if (original_steps[k].get("summary") or "").strip()), None) for s in new]
+    must = "\n".join(old_texts + [s.get("summary") or "" for k, s in enumerate(original_steps) if k not in kept])
     source_all = old_all + "\n" + ingredient_text(ingredients)
 
     if not original_steps:
@@ -370,12 +415,12 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
         if not _amount_known(q, known_q):
             p.append(f"amount not in the recipe: {_show(q[0])} {q[1]}" + (f" {q[2]}" if q[2] else ""))
     new_times = times(new_all)
-    for t in sorted(times(old_all) - new_times, key=str):
+    for t in sorted(times(must) - new_times, key=str):
         p.append(f"time lost or changed: {_show_key(t)}")
     for t in sorted(new_times - times(source_all), key=str):
         p.append(f"time not in the recipe: {_show_key(t)}")
     new_temps = temperatures(new_all)
-    for t in sorted(temperatures(old_all), key=str):
+    for t in sorted(temperatures(must), key=str):
         if not _has_temp(new_temps, t):
             p.append(f"temperature lost or changed: {_show_key(t)}")
     old_temps = temperatures(source_all)
@@ -383,25 +428,27 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
         if not _has_temp(old_temps, t):
             p.append(f"temperature not in the recipe: {_show_key(t)}")
     for name in ingredient_names(ingredients):
-        if _mentions(old_all, name) and not _mentions(new_all, name):
+        if _mentions(must, name) and not _mentions(new_all, name):
             p.append(f"ingredient no longer mentioned: {name}")
     for m in _SAFETY_RE.finditer(new_all):
         if not _SAFETY_RE.search(old_all):
             p.append(f"food-safety claim not in the original: {m.group(0)!r}")
             break
     for name, pattern in VAGUE.items():
-        if re.search(rf"\b(?:{pattern})", old_all, re.I) and not re.search(rf"\b(?:{pattern})", new_all, re.I):
+        if re.search(rf"\b(?:{pattern})", must, re.I) and not re.search(rf"\b(?:{pattern})", new_all, re.I):
             p.append(f"vague amount dropped: {name!r}")
-    if len(_APPROX_RE.findall(_clean(new_all))) < len(_APPROX_RE.findall(_clean(old_all))):
+    if len(_APPROX_RE.findall(_whole(new_all))) < len(_APPROX_RE.findall(_whole(must))):
         p.append("an approximate amount (\"about ...\") became exact")
-    old_opt, new_opt = len(_OPTIONAL_RE.findall(old_all)), len(_OPTIONAL_RE.findall(new_all))
+    old_opt, new_opt = len(_OPTIONAL_RE.findall(must)), len(_OPTIONAL_RE.findall(new_all))
     if new_opt < old_opt:
         p.append(f"optional wording dropped: the original has {old_opt} (may, if desired, optional...), "
                  f"the suggestion {new_opt}")
-    old_not, new_not = (len(_NOT_RE.findall(t.replace("’", "'"))) for t in (old_all, new_all))
+    old_not, new_not = (len(_NOT_RE.findall(t.replace("’", "'"))) for t in (must, new_all))
     if new_not < old_not:
         p.append(f"a \"not\" was dropped: the original has {old_not} (not, never, without...), the suggestion {new_not}")
-    p += _changed_places(old_texts, new)
+    if len(_UNCLEAR.findall(_whole(new_all))) < len(_UNCLEAR.findall(_whole(must))):
+        p.append("an amount with \"and a half\" in it can't be read for certain, and it changed")
+    p += _changed_places(old_texts, new) + _lost_each(old_texts, new_texts)
     if _URL_RE.search(new_all) and not _URL_RE.search(old_all):
         p.append("the suggestion contains a web address")
 
@@ -422,7 +469,7 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
 
 
 def _in_order(found: re.Pattern, text: str, key) -> list[tuple]:
-    return list(dict.fromkeys(key(m) for m in found.finditer(_clean(text))))
+    return list(dict.fromkeys(key(m) for m in found.finditer(_whole(text))))
 
 
 def _times_in_order(text: str) -> list[tuple]:
@@ -447,6 +494,76 @@ def _changed_places(old_texts: list[str], new: list[dict]) -> list[str]:
             if [f for f in now if f in had] != [f for f in had if f in now]:
                 out.append(f"the {what} of original step {j + 1} changed places")
     return out
+
+
+# "Per waffle", "on each side", "every 10 minutes", next to an amount or a time.
+_EACH = re.compile(r"\b(?<!\bas )(?:per(?!\s+(?:the\s+|your\s+)?(?:[\w']+\s+){0,2}(?:instructions?|directions?|label|recipe)\b)|each|every|apiece)\b", re.I)
+_BOTH_SIDES = re.compile(r"\b(?:both|either|a)\s+sides?\b", re.I)
+_SAME_SIZE = re.compile(rf"(?<=\w)\s*\(\s*(?:about\s+)?{_MIXED}\s*(?:{_UNIT_WORDS})\s*\)", re.I)  # "1/3 cup (80 ml)"
+_NEAR = 6  # words between the two
+
+
+def _each_said(text: str) -> tuple[list[tuple[tuple, str, set[str]]], list[tuple]]:
+    """(for each "per waffle" with an amount beside it: that amount, "every" when it says how often, and the words "waffle"; all amounts)"""
+    text = _SAME_SIZE.sub("", _whole(text))
+    said, every = [], []
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n", text):
+        amounts: list[tuple[int, int, tuple]] = []
+        for found, units in ((_TIME_RE, TIME_UNITS), (_TEMP_STRICT, None), (_STEP_QTY_RE, MEASURE_UNITS), (_COUNT_RE, None)):
+            for m in found.finditer(sentence):
+                if not any(a < m.end() and m.start() < b for a, b, _ in amounts):
+                    unit = "" if units is None else units.get(m.group(2)) or units.get(m.group(2).lower(), "")
+                    amounts.append((m.start(), m.end(), (_range_key(m.group(1)), unit)))
+        every += [key for _, _, key in amounts]
+        for m in _EACH.finditer(sentence):
+            after = [x for x in amounts if x[0] >= m.end()]
+            if after and not sentence[m.end():min(after)[0]].strip() and min(after)[2][1] in TIME_UNITS.values():
+                said.append((min(after)[2], "every", set()))
+                continue
+            before = [x for x in amounts if x[1] <= m.start()]
+            near = [x for x, between in ((max(before), sentence[max(before)[1]:m.start()]) if before else (None, ""),
+                                         (min(after), sentence[m.end():min(after)[0]]) if after else (None, ""))
+                    if x and len(re.findall(r"[\w'-]+", between)) <= _NEAR]
+            if near:
+                said.append((near[0][2], "", _what_each(sentence[m.end():])))
+    return said, every
+
+
+def _what_each(rest: str) -> set[str]:
+    """The next words, up to one that is no name: "large waffle for 5 minutes" -> large, waffle."""
+    out: set[str] = set()
+    for word in re.findall(r"[^\W\d_][\w'-]*|\S", rest)[:3]:
+        if word.lower() in FILLER | _ACTIONS or not word[0].isalpha():
+            break
+        out.add(re.sub(r"(?<=\w\w)e?s$|(?<=\w\w)e$", "", word.lower()))
+    return out
+
+
+def _lost_each(old_texts: list[str], new_texts: list[str]) -> list[str]:
+    """"1/3 cup of batter per waffle" may not become "1/3 cup of batter": then it is for all of them."""
+    if not any(_EACH.search(t) for t in old_texts):
+        return []
+    was, had = _each_said("\n".join(old_texts))
+    steps = [(set(now), _each_places(text)) for text in new_texts for now in [_each_said(text)[1]]]
+    has = [key for text in new_texts for key in _each_said(text)[1]]
+    out = []
+    for key, often, what in was:
+        if key not in has or not what and has.count(key) > had.count(key):  # "1 tsp each salt and pepper", now written twice
+            continue
+        if {"sid"} & what and has.count(key) > had.count(key):  # "5 minutes, turn it, 5 minutes"
+            continue
+        if any(key in now and any(often == o and (o != "every" or k == key) and (not what or not w or what & w) for k, o, w in places) for now, places in steps):
+            continue
+        out.append(f"\"each\" or \"per\" lost beside an amount: {_show_key(key)}" + (f" per {' '.join(sorted(what))}" if what and not often else ""))
+    return list(dict.fromkeys(out))
+
+
+def _each_places(text: str) -> list[tuple[tuple | None, str, set[str]]]:
+    """Every "per waffle" in a new step, also far from an amount: "For each waffle, pour ... and cook ..."."""
+    often = [x for x in _each_said(text)[0] if x[1]]
+    plain = _whole(text)
+    return often + [(None, "", _what_each(plain[m.end():])) for m in _EACH.finditer(plain) if not re.match(r"\s*\d", plain[m.end():])] + [
+        (None, "", {"sid"}) for _ in _BOTH_SIDES.finditer(plain)]
 
 
 def _moved_facts(old_texts: list[str], new: list[dict]) -> list[str]:
@@ -546,7 +663,7 @@ def _in_a_row(froms: list[tuple[int, set[int]]]) -> list[dict]:
 
 def _facts(texts: list[str], foods: list[str]) -> Counter:
     """How often each thing that may not get lost or doubled is said: also what to do, "stir"."""
-    text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean("\n".join(texts)))
+    text = _whole("\n".join(texts))
     out = Counter(("time", _range_key(m.group(1)), TIME_UNITS[m.group(2).lower()]) for m in _TIME_RE.finditer(text))
     out.update(("temperature", _range_key(m.group(1))) for m in _TEMP_STRICT.finditer(text))
     out.update(("amount", _range_key(m.group(1)), _unit(m.group(2))) for m in _STEP_QTY_RE.finditer(text))
@@ -557,7 +674,7 @@ def _facts(texts: list[str], foods: list[str]) -> Counter:
 
 def _step_amounts(text: str) -> dict[tuple, str]:
     """Amounts with a unit in one step: key (values, unit) -> the words as written."""
-    text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean(text))
+    text = _whole(text)
     return {(_range_key(m.group(1)), _unit(m.group(2))): (m.group(0), m.end())
             for m in _STEP_QTY_RE.finditer(text)}
 
@@ -573,7 +690,7 @@ def _added_amounts(original_steps: list[dict], new: list[dict], foods: list[str]
         for k in srcs:
             st = original_steps[k - 1]
             had |= set(_step_amounts((st.get("title") or "") + "\n" + (st.get("text") or "")))
-        text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", _clean(s.get("text") or ""))
+        text = _whole(s.get("text") or "")
         for key, (written, end) in _step_amounts(text).items():
             if key in had:
                 continue
@@ -593,7 +710,7 @@ _HALF = re.compile(rf"\b(?:a\s+half|half(?:\s+(?:of\s+)?an?)?)\s+(?=(?:{_HALF_WO
 _QUARTER = re.compile(rf"\b(?:a\s+)?quarter(?:\s+(?:of\s+)?an?)?\s+(?=(?:{_HALF_WORDS})\b)", re.I)
 _A_UNIT = rf"\ban?\s+(?=(?:{_HALF_WORDS}|pinch|dash)\b"
 _NO_AMOUNT = re.compile(r"\b(?:mixture|mix|blend|combination|layer|bowl|pan|pot|dish)\b", re.I)  # "a mixture of butter and sugar"
-_HYPHEN_UNIT = re.compile(rf"((?<=\d)|\b{_NUMWORD})\s*-\s*(?=(?:{_UNIT_WORDS})\b)", re.I)
+_HYPHEN_UNIT = re.compile(rf"((?<=\d)|\b{_NUMWORD})\s*[-‐]\s*(?=(?:{_ANY_UNIT})\b)", re.I)
 _COUNT_RE = re.compile(rf"(?<![\w.,/°-])({_MIXED}(?:\s*(?:-|–|—|to|or)\s*{_MIXED})?)(?!\d|[.,/]\d|[°%/-]|\s*x\s*\d)", re.I)
 
 
@@ -638,8 +755,7 @@ def _amounts_said(text: str, names: list[str], *, old: bool = False) -> list[tup
     """Every amount in a step: (values, unit, food, as written). Unit "" is a number of something: "2 eggs", also when
     it is no food that we know.
     ``old``: also "a cup" of something we do not know. Without it that is no amount: "pour it into a cup"."""
-    text = _HYPHEN_UNIT.sub(r"\1 ", _digits(text))
-    text = _QUARTER.sub("1/4 ", _HALF.sub("1/2 ", text))
+    text = _whole(text)
     for pattern, value in _OTHER_WAYS:
         text = pattern.sub(value, text)
     if old:
