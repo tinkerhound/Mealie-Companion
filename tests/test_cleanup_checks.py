@@ -489,5 +489,97 @@ class ReadingTests(unittest.TestCase):
         self.same("Cook 10 minutes, as per the package.", "Cook 10 minutes, like the package says.")
 
 
+class BesideAnAmountTests(unittest.TestCase):
+    """What an amount means is also in the words beside it, and in what it is an amount of."""
+    WRONG = [
+        ("Stir in chopped carrots (3 tablespoons). Then stir in 1/2 cup of grated cheese.", "Pour in grated cheese (3 tablespoons). Add 1/2 cup of chopped carrots."),
+        ("Add 1 and a 1/2 cups milk.", "Add 1/2 cup milk."),
+        ("Add 1 **and 1/2 cups** milk.", "Add 1/2 cup milk."),
+        ("Add 1and 1/2 cups milk.", "Add 1/2 cup milk."),
+        ("Add 1 and a scant 1/2 cups milk.", "Add 1/2 cup milk."),
+        ("Freeze at -18°C.", "Freeze at 18°C."),
+        ("Bake at 180°C.", "Bake at -180°C."),
+        ("Freeze at minus 18°C.", "Freeze at 18°C."),
+        ("Freeze at −18°C.", "Freeze at 18°C."),
+        ("Add 1 cup cheese, saving 1/2 cup for the top.", "Add 1/2 cup cheese, saving 1 cup for the top."),
+        ("Mix 2 cups flour and 1 cup sugar.", "Mix 1 cup flour and 2 cups sugar."),
+        ("Mix 2 cups chopped onions and 1 cup chopped carrots.", "Mix 1 cup chopped onions and 2 cups chopped carrots."),
+        ("Add 2 eggs and 3 onions.", "Add 3 eggs and 2 onions."),
+        ("Chill at least 2 hours.", "Chill at most 2 hours."),
+        ("Chill at least 2 hours.", "Chill 2 hours."),
+        ("Rest at least 5 minutes.", "Rest up to 5 minutes."),
+        ("Chill up to 2 hours.", "Chill 2 hours."),
+        ("Chill no more than 2 hours.", "Chill 2 hours."),
+        ("Use 2 cups minus 2 tablespoons flour.", "Use 2 cups plus 2 tablespoons flour."),
+        ("Use 2 cups plus 2 tablespoons flour.", "Use 2 cups minus 2 tablespoons flour."),
+        ("Use 2 cups plus 2 tablespoons flour.", "Use 2 cups flour."),
+        ("Use 2 cups minus 2 tablespoons flour.", "Use 2 cups flour."),
+        ("Add half of the 2 cups stock.", "Add the 2 cups stock."),
+        ("Add 1/2 cup to 1 cup milk.", "Add 1 cup milk."),
+        ("Add 1/2 to 1 cup milk.", "Add 1 cup milk."),
+        ("Add 3 up to 4 cups milk.", "Add 4 cups milk."),
+        ("Fry 3 minutes a side.", "Fry 3 minutes."),
+        ("Roast 20 minutes a pound.", "Roast 20 minutes."),
+        ("Mix 2 cups flour. Then add 1 cup sugar.", "Mix 1 cup flour. Then add 2 cups sugar."),
+    ]
+    RIGHT = [
+        ("Stir in chopped carrots (3 tablespoons) and 1/2 cup (120 ml) of grated cheese.", "Pour in 1/2 cup (120 ml) grated cheese. Add 3 tablespoons of chopped carrots."),
+        ("Add 1 and a 1/2 cups milk.", "Pour in 1 1/2 cups milk."),
+        ("Mix 2 cups flour and 1 cup sugar.", "Whisk 1 cup sugar and 2 cups flour together."),
+        ("Mix 2 cups flour and 1 cup sugar.", "Whisk flour (2 cups) and sugar (1 cup)."),
+        ("Mix 2 cups flour and 1 cup sugar.", "Put 2 cups of the flour in a bowl. Stir in 1 cup of sugar."),
+        ("Add 1 cup cheese, saving 1/2 cup for the top.", "Add 1 cup cheese. Save 1/2 cup cheese for the top."),
+        ("Add 1 cup cheese, saving 1/2 cup for the top.", "Set aside 1/2 cup for the top and add 1 cup cheese."),
+        ("Chill at least 2 hours.", "Chill for 2 hours or longer."),
+        ("Chill at least 2 hours.", "Chill for a minimum of 2 hours."),
+        ("Chill at least 2 hours.", "Chill no less than 2 hours."),
+        ("Chill for 2 hours or more.", "Chill for at least 2 hours."),
+        ("Chill up to 2 hours.", "Chill for no more than 2 hours."),
+        ("Chill up to 2 hours.", "Chill for 2 hours at most."),
+        ("Rest for a maximum of 5 minutes.", "Rest at most 5 minutes."),
+        ("Use 2 cups minus 2 tablespoons flour.", "Measure 2 cups minus 2 tablespoons of flour."),
+        ("Use 2 cups plus 2 tablespoons flour.", "Measure 2 cups and 2 tablespoons of flour."),
+        ("Use 2 cups less 2 tablespoons flour.", "Use 2 cups minus 2 tablespoons flour."),
+        ("Add half of the 2 cups stock.", "Pour in half of the 2 cups of stock."),
+        ("Add half of the 2 cups stock.", "Pour in half of the stock."),
+        ("Add 1/2 cup to 1 cup milk.", "Add 1/2 to 1 cup milk."),
+        ("Add 1/2-1 cup milk.", "Pour in 1/2 cup to 1 cup of milk."),
+        ("Add 3 up to 4 cups milk.", "Add 3 to 4 cups milk."),
+        ("Cook 1 hour to 2 hours.", "Cook for 1 to 2 hours."),
+        ("Fry 3 minutes a side.", "Fry for 3 minutes per side."),
+        ("Fry 3 minutes a side.", "Fry for 3 minutes on each side."),
+        ("Fry 3 minutes per side.", "Fry 3 minutes a side."),
+        ("Roast 20 minutes a pound.", "Roast for 20 minutes per pound."),
+        ("Roast 20 minutes a pound.", "Roast for 20 minutes for each pound."),
+        ("Freeze at -18°C.", "Freeze it at -18°C or colder."),
+        ("Freeze at −18°C.", "Put in the freezer at -18°C."),
+        ("Freeze at -18°C.", "Freeze at minus 18°C."),
+        ("Preheat oven to 350°F-375°F.", "Heat the oven to 350-375°F."),
+        ("Mix 2 cups flour. Then add 1 cup sugar.", "Mix 2 cups flour. Then add 1 cup sugar and stir."),
+        ("Beat 2 eggs with 3 tablespoons milk, then fold in 1 cup flour.", "Whisk 3 tablespoons milk and 2 eggs. Fold in 1 cup flour."),
+        ("Add 1 cup (240 ml) milk and 2 tablespoons (30 g) butter.", "Add 2 tablespoons (30 g) butter and 1 cup (240 ml) milk."),
+        ("Bake at 180°C for 25 minutes, up to 30 minutes for a dark crust.", "Bake at 180°C for 25 minutes. For a dark crust, bake up to 30 minutes."),
+        ("Combine 2 cups sifted flour, 1 cup white sugar and 1/2 cup brown sugar.", "Combine 1/2 cup brown sugar, 1 cup white sugar and 2 cups flour, sifted."),
+        ("Add **2 cups** milk.", "Pour in 2 cups milk."),
+        ("Cut the dough into 8 pieces, about 2 inches wide.", "Divide the dough into 8 pieces of about 2 inches wide."),
+        ("Stir 1 cup sugar into 2 cups milk.", "To 2 cups milk, add 1 cup sugar and stir."),
+        ("Spread 1/4 cup sauce per pizza and top with 1 cup cheese.", "For each pizza, spread 1/4 cup sauce and add 1 cup cheese."),
+        ("Knead 5 minutes, rest at least 1 hour, bake 30 minutes.", "Knead 5 minutes. Rest for 1 hour or more. Bake 30 minutes."),
+        ("Add the rest of the 3 cups flour.", "Mix in the rest of the 3 cups of flour."),
+        ("Heat 1 tablespoon oil; fry 2 onions and 3 carrots.", "Heat 1 tablespoon oil. Fry 3 carrots and 2 onions."),
+        ("Do not cook more than 5 minutes.", "Do not cook it for more than 5 minutes."),
+        ("Bake 20 minutes, not over 25 minutes.", "Bake 20 minutes and no longer than 25 minutes."),
+    ]
+
+    def test_changed_and_only_said_in_another_way(self):
+        for rows, right in ((self.WRONG, False), (self.RIGHT, True)):
+            for was, now in rows:
+                for foods in ((), ("flour", "sugar", "milk", "butter")):  # also when the foods are not in the ingredient list
+                    for stay in (False, True):
+                        with self.subTest(was=was, now=now, foods=foods, stay=stay):
+                            out = check_suggestion([{"text": was}], [{"food": {"name": x}} for x in foods], {"steps": [{"text": now, "from": [1], "uses": []}], "additions": []}, amounts_stay=stay)
+                            self.assertEqual(out.problems == [], right, out.problems)
+
+
 if __name__ == "__main__":
     unittest.main()

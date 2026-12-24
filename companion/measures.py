@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Mapping
 
-from .mixed_numbers import FRACTION, V as _V, VULGAR as _VULGAR, joined, left_open, named
+from .mixed_numbers import FRACTION, V as _V, VULGAR as _VULGAR, joined, left_open, named, unmarked
 
 METRIC, US, BOTH = "metric", "us", "both"  # which one to add; both = the other one, whichever the recipe has
 DIRECTIONS = (BOTH, METRIC, US)
@@ -110,6 +110,7 @@ _ONE = re.compile(
     rf"(?:[\s-]*(?P<dim>inch(?:es)?|cm|centimet(?:er|re)s?|in\.)(?!\w)|\s*(?P<quote>[\"”″]))"
     rf"|(?P<n1>{_NUM})(?:(?:[\s-]*(?P<u1>{_UNITS})\.?-(?=\d|{_V})|(?P<to>{_TO}))(?P<n2>{_NUM}))?[\s-]*(?P<unit>{_UNITS})(?![\w°º˚])"
     rf")", re.I)
+_UNIT_BEFORE = re.compile(rf"\b({_UNITS})\.?\s*[(\[/=][\s(\[]*(?:about\s+|approx(?:imately)?\.?\s+|roughly\s+|[~≈]\s*)?$", re.I)
 _URL = re.compile(r"(?:https?://|www\.)\S+", re.I)
 _TOGETHER = re.compile(r"(?:\s|[()\[/=~≈+]|\bplus\b|\babout\b|\bapprox(?:imately)?\b\.?|\broughly\b)*", re.I)
 _ABOUT = r"(?:\s|\babout\b|\bapprox(?:imately)?\b\.?|\broughly\b)*"
@@ -189,7 +190,7 @@ def _metric(kind: str, values: list[float]) -> str:
     if kind == "length":
         return _range([_plain(_near(v, 1) if v >= 5 else round(v, 1)) for v in values], "cm")
     small, big = ("g", "kg") if kind == "weight" else ("ml", "l")
-    if top >= 1000:
+    if top >= 1000 and all(abs(_near(v / 1000, 0.05) * 1000 - v) <= 0.05 * v for v in values):  # 80 ml is not "0.1 l"
         return _range([_plain(_near(v / 1000, 0.05)) for v in values], big)
     return _range([_small_or_five(v) for v in values], small)
 
@@ -268,6 +269,7 @@ class _Found:
     values: tuple[float, ...] = ()  # weight in grams, volume in millilitres
     size: float = 0  # one of the unit, in the same
     said: str = ""  # as written
+    ends: tuple[str, ...] = ()  # of a range: the other size of each end alone
 
     @property
     def group(self) -> str:
@@ -303,17 +305,17 @@ def _unclear(m: re.Match) -> bool:
     return False
 
 
-def _look(m: re.Match) -> _Found | None:
-    """None: it is not certain what it means, or it is nothing in a kitchen."""
+def _look(m: re.Match, sure: bool = True) -> _Found | None:
+    """None: it is not certain what it means, or it is nothing in a kitchen. Not ``sure``: what the words alone say."""
     try:
-        if _unclear(m):
+        if sure and _unclear(m):
             return None
         if m["scale"]:
             scale = m["scale"][0].lower()
             values = _values(m["t1"], m["t2"])
             if values[0] < (90 if scale == "f" else 30):  # "2 C sugar" are cups
                 return None
-            return _Found(m, "temperature", US if scale == "f" else METRIC, _degrees(values, scale))
+            return _Found(m, "temperature", US if scale == "f" else METRIC, _degrees(values, scale), ends=_ends(values, lambda v: _degrees(v, scale)))
         if m["a"]:
             sides = [_value(s) for s in (m["a"], m["b"], m["c"]) if s]
             metric = bool(m["dim"]) and m["dim"].lower().startswith("c")
@@ -340,13 +342,75 @@ def _look(m: re.Match) -> _Found | None:
         values = [v * size for v in values]
     except (ValueError, OverflowError, KeyError):
         return None
-    return _Found(m, kind, system, _metric(kind, values) if system == US else _us(kind, values), tuple(values), size)
+    other = _metric if system == US else _us
+    return _Found(m, kind, system, other(kind, values), tuple(values), size, ends=_ends(values, lambda v: other(kind, v)))
+
+
+def _ends(values: list[float], other: Callable[[list[float]], str]) -> tuple[str, ...]:
+    return tuple(other([v]) for v in values) if len(values) > 1 else ()
+
+
+def _scan(text: str) -> list[tuple[re.Match, _Found | None]]:
+    """Everything that looks like a measurement, and what it is when that is certain."""
+    links = [m.span() for m in _URL.finditer(text)]
+    plain, out = unmarked(text), []
+    for m in _ONE.finditer(joined(plain)):
+        here = slice(*m.span())
+        while links and links[0][1] <= m.start():
+            links.pop(0)
+        if links and links[0][0] <= m.start():
+            continue
+        found = _look(m) if _in_one_piece(text, plain, m) else None
+        out.append((m, found and replace(found, said=text[here])))
+    return out
+
+
+def _in_one_piece(text: str, plain: str, m: re.Match) -> bool:
+    """Not "1 **and 1/2 cups**", or a number at the end of a line and one at the start of the next."""
+    here = slice(*m.span())
+    return text[here] == plain[here] and "\n" not in text[here]
 
 
 def _all(text: str) -> list[_Found | None]:
-    links = [m.span() for m in _URL.finditer(text)]
-    found = [_look(m) for m in _ONE.finditer(joined(text)) if not any(a <= m.start() < b for a, b in links)]
-    return [x and replace(x, said=text[slice(*x.match.span())]) for x in found]
+    return [found for _, found in _scan(text)]
+
+
+def _behind_unread(text: str, rows: list[tuple[re.Match, _Found | None]]) -> list[tuple[int, int]]:
+    """(an amount that is not read, the size in the bracket behind it or after the slash): what is in there says nothing about it."""
+    out = []
+    for i, (m, found) in enumerate(rows[:-1]):
+        n = i + 1
+        while not found and n < len(rows):
+            gap = text[m.end():rows[n][0].start()]
+            if len(gap) >= 60 or not re.search(r"[(\[/=]", gap) or not (_BETWEEN.fullmatch(gap.lstrip(".")) or _NEAR.fullmatch(gap) or _LISTED.fullmatch(gap)):
+                break
+            out.append((i, n))
+            n += 1
+    return out
+
+
+def _alone_in_a_bracket(text: str, found: list[_Found | None]) -> set[int]:
+    """Behind a unit that no amount was read with: "two cups (480 ml)", "a scant cup (220 ml)"."""
+    ends = {x.match.end() for x in found if x}
+    return {n for n, x in enumerate(found) if x and (m := _UNIT_BEFORE.search(text[max(x.match.start() - 40, 0):x.match.start()]))
+            and x.match.start() - len(m[0]) + len(m[1]) not in ends}
+
+
+def unread_doubts(text: str) -> list[tuple[str, str]]:
+    """An amount that is not read, and a size behind it that was made for only a part of it: "one and 1/2 cups (120 ml)"."""
+    rows, plain, out = _scan(text), unmarked(text), []
+    for i, n in _behind_unread(plain, rows):
+        m, this = rows[i][0], rows[n][1]
+        if not this or not (alone := _look(m, sure=False)) or alone.system == this.system:
+            continue
+        part = _unclear(m) and _same_words(this.said, alone.other)
+        if part or not _unclear(m) and "\n" not in m[0] and alone.kind == this.kind and alone.values and this.values and not _alike(alone, this, 0.15):
+            out.append((text[max(text.rfind(" ", 0, max(m.start() - 8, 0)) + 1, 0):m.end()].strip(), this.said))
+    return out
+
+
+def _same_words(a: str, b: str) -> bool:
+    return re.sub(r"\s", "", a.lower()) == re.sub(r"\s", "", b.lower())
 
 
 @dataclass(frozen=True)
@@ -356,6 +420,7 @@ class Pair:
     second: str
     at: int  # where the second one starts
     other: str  # what the second one would be if it were made now
+    one_end: bool = False  # the first is a range, and this is only one end of it: "2 to 3 cups", "480 ml"
 
 
 def _behind(text: str, found: _Found) -> str:
@@ -400,6 +465,7 @@ def _listed(text: str, found: list[_Found | None], i: int) -> list[int]:
 def pairs(text: str) -> list[Pair]:
     """The amounts that are there in both systems. Whether the two say the same is not looked at."""
     found, out, second = _all(text), [], -1
+    text = unmarked(text)
     for i, this in enumerate(found):
         before = found[i - 1] if i else None
         if not this or not before or second == i - 1 or this.group != before.group or this.system == before.system:
@@ -413,7 +479,8 @@ def pairs(text: str) -> list[Pair]:
             start -= 1  # "1 cup plus 2 tablespoons (270 ml)"
         judge = not _EACH.search(_behind(text, this)) and not re.search(rf"{_TIMES}$", gap)
         if judge and not re.search(r"(?:\bplus|\+)\s*$", text[:found[start].match.start()], re.I):
-            out.append(Pair(" plus ".join(f.said for f in found[start:i]), this.said, this.match.start(), before.other))
+            out.append(Pair(" plus ".join(f.said for f in found[start:i]), this.said, this.match.start(), before.other,
+                            start == i - 1 and any(_same_words(this.said, end) for end in before.ends)))
     return out
 
 
@@ -497,8 +564,9 @@ def _side_by_side(text: str, found: list[_Found | None], out: dict[int, tuple[in
 
 def _additions(text: str, what: What, beside: bool = False) -> list[tuple[int, str]]:
     """What to put in, and where. ``beside``: also next to a bracket of the writer, to correct one that is there already."""
-    found = _all(text)
-    twice = _said_twice(text, found)
+    rows = _scan(text)
+    found, text = [x for _, x in rows], unmarked(text)
+    twice = _said_twice(text, found) | {n for _, n in _behind_unread(text, rows)} | _alone_in_a_bracket(text, found)
     for i in range(1, len(found)):
         twice.update(_listed(text, found, i))
     alike, unlike = _own_system(text, found)
@@ -707,7 +775,7 @@ def taken_back(now: str, sent: str, old: str, pieces: Iterable[str]) -> str | No
 
 def wording(text: str) -> str:
     """The text without its measurements."""
-    return _ONE.sub(" ", joined(text))
+    return _ONE.sub(" ", joined(unmarked(text)))
 
 
 def holds(text: str, piece: str) -> int:
@@ -718,6 +786,7 @@ def holds(text: str, piece: str) -> int:
 def own_pairs(text: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Two sizes in one system: (those that say the same, "1.4 kg" and "1400 g", those that do not)."""
     found = _all(text)
+    text = unmarked(text)
     alike, unlike = ([(found[a].said, found[b].said) for a, b in rows] for rows in _own_system(text, found))
     return alike, unlike
 

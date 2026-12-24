@@ -10,7 +10,7 @@ import copy
 import html
 import re
 
-from .mixed_numbers import FRACTION, NUMBER_WORDS, joined, left_open, named
+from .mixed_numbers import FRACTION, NUMBER_WORDS, joined, left_open, named, unmarked
 from .timing import _FRACTIONS, _WAITING, _WORKING
 
 LONGEST = 24 * 3600
@@ -56,8 +56,8 @@ _IN_WORDS = [(re.compile(pattern, re.I), plain) for pattern, plain in (
     (rf"{_FROM}(\d+)\s*(?:h|{_H})\.?\s*(\d{{1,2}})\s*(?:m|{_M})\b", lambda m: f"{m[1]} hours {m[2]} minutes"),
     (rf"{_FROM}(\d+)\s*h([0-5]\d)\b", lambda m: f"{m[1]} hours {m[2]} minutes"))]
 _PART_OF = {"half": 0.5, "1/2": 0.5, "½": 0.5, "quarter": 0.25, "1/4": 0.25, "¼": 0.25, "three quarters": 0.75, "3/4": 0.75, "¾": 0.75}
-# "1:30 hours", "1.30 hours", "11/2 hours"
-_NOT_READ = re.compile(rf"\d:\d\d\s*{_UNIT}|\d\.[1-5]0\s*h|(?:\d\d/\d+|\d/\d\d+)[\s-]*{_UNIT}", re.I)
+# "1:30 hours", "1.30 hours", "11/2 hours", "1. 5 hours"
+_NOT_READ = re.compile(rf"(?<![\w.,/])\d{{1,2}}\.\s+(?:5|25|50|75)[\s-]*{_UNIT}|\d:\d\d\s*{_UNIT}|\d\.[1-5]0\s*h|(?:\d\d/\d+|\d/\d\d+)[\s-]*{_UNIT}", re.I)
 # What stands before or behind a time and makes it another one: "2 days and 3 hours", "3 x 20 minutes", "1 hour, plus 20 minutes".
 _ADDS_BEFORE = re.compile(rf"(?:\b(?:days?|nights?|weeks?)\s*,?|\b{_UNIT}\.?)\s*(?:\band\b|&|\bplus\b|\+)?\s*$|(?:\d|\b(?:{NUMBER_WORDS}))\s*(?:[x×&+]|\btimes\b)\s*$", re.I)
 _ADDS_BEHIND = re.compile(rf"\s*,?\s*(?:(?:\band\b|&|\bplus\b|\+)\s*(?:(?:an?|one)[\s-]+)?(?:half|(?:three\s+)?quarters?|{FRACTION})\b(?!\s*[^\W\d_])|(?:\band\b|&)?\s*\d{{1,2}}\s*(?:[.,;)]|$)|"
@@ -109,7 +109,7 @@ def _times(sentence: str) -> tuple[list[tuple[float, bool, bool]], bool]:
 
 def stated(text: str) -> int | None:
     """The time of the step in seconds, or None when it says none or it is not certain which one it is."""
-    text = re.sub(r"<[^>]+>|\*\*|__", " ", joined(html.unescape(text or "")).replace("\u00a0", " "))
+    text = joined(unmarked(html.unescape(text or "")).replace("\u00a0", " "))
     if _MICROWAVE_OR.search(text) or _NOT_READ.search(text):
         return None
     for pattern, plain in _IN_WORDS:

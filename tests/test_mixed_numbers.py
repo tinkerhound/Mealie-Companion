@@ -6,11 +6,11 @@ import re
 import unittest
 from fractions import Fraction as F
 
-from companion import servings
+from companion import measure_again, servings
 from companion.easy_sync import READS, _upgraded, snap
 from companion.easy_values import mismatch, values
 from companion.measure_feature import MeasureSettings, Wrote, _line, _words, plan
-from companion.measures import What, add_other
+from companion.measures import What, add_other, behind
 from companion.mixed_numbers import joined
 from companion.step_times import stated
 
@@ -35,8 +35,17 @@ OPEN = [  # it is not certain what is meant, or it is no amount: no size at all
     "1,5 kg", "1,5 to 2 cups", "1.500 g", "1.500 ml", "2.250 g", "1.500 kg", "1 500 g flour", "12 000 g", "one or 2 cups", "two to 3 cups", "one - 2 cups", "350 and 1/2 cup milk",
     "1 - 8 oz package", "1-8 oz package", "1 – 8 oz block", "2-15 oz cans", "2 - 14.5 oz cans", "1-3 lb roast", "4-1-2 cups", "3-4-1/2 cups", "Step 1 - 2 cups flour", "step 2 1/2 cup",
     "Cut it in 2 and 1/2 cup of it", "the other 2 and 1/2 cup", "steps 1, 2 and 3 to 4 cups", "2 heaping cups", "1 scant cup", "1¹⁄₂ cups", "¹⁄₂ cup", "a cup or 2", "half a cup", "1 half cup",
+    "one and a 1/2 cups", "1 and a scant 1/2 cups", "1and 1/2 cups", "oneand 1/2 cups", "1 an 1/2 cups", "1 adn 1/2 cups", "1 n 1/2 cups", "1,and 1/2 cups", "1, 1/2 cups", "one 1/2 cups", "Add 1. 5 cups flour", "1. 5 cups flour", "1, 5 cups flour",
+    "beat 2 and a 1/2 cup of milk", "1 **and 1/2 cups** flour", "**1** and **1/2 cups**", "[1](https://a.example/b) 1/2 cups", "<b>1</b> <b>1/2 cups</b>", "*1* 1/2 cups", "1\u200b 1/2 cups", "2\n1/2 cups milk",
+    "3 up to 4 cups", "from 4 up to 5 cups", "2 up to 3 pounds", "1 up to 1 1/2 cups", "3, up to 4 cups", "1,5 to about 2 cups", "3 or even 4 cups",
+    # a bracket behind an amount that is not read says nothing about it
+    "Add one and 1/2 cups (120 ml) flour.", "Add 1 plus 1/2 cups (120 ml)", "Add 2 - 1/2 cups (600 ml)", "Add 1 to 1/2 cup (360 ml)", "Stir in 1 - 8 oz (225 g) block.", "Add one and 1/2 cups (360 ml) milk.",
+    "one and 1/2 cups/360 ml milk", "**1** cup (240 ml) milk", "two cups (480 ml) milk", "a scant cup (220 ml)", "3 up to 4 cups (960 ml)",
     "350°F to 375", "350°F - 375°", "350°F-180°C", "350 to 375", "350°", "8 oz-225 g", "1 and 2 and 1/2 cups", "between one and 2 cups", "2 &amp; 1/2 cups", "1&nbsp;1/2 cups", "1 &#8211; 2 cups", "2&frasl;3 cups", "**2** plus 1/2 cups", "1/2 1/4 cup"]
 EXACT = [
+    ("add **2 cups** milk and [1 cup](https://a.example/2) cream", "add **2 cups (480 ml)** milk and [1 cup (240 ml)](https://a.example/2) cream"), ("**2 cups** (480 ml) milk",) * 2, ("up to 4 cups", "up to 4 cups (960 ml)"),
+    ("1 and a 1/2 cups milk", "1 and a 1/2 cups (360 ml) milk"), ("1 and a 1/2 pounds beef", "1 and a 1/2 pounds (680 g) beef"),
+    ("1. 2 cups flour", "1. 2 cups (480 ml) flour"), ("⅓–9 cups", "⅓–9 cups (80-2160 ml)"), ("2 cans (400 g)", "2 cans (400 g / 14 oz)"), ("one 1/2-inch **thick** piece", "one 1/2-inch (1.3 cm) **thick** piece"),
     ("salt and 1/2 cup milk", "salt and 1/2 cup (120 ml) milk"), ("1 egg and 1/2 cup milk", "1 egg and 1/2 cup (120 ml) milk"),
     ("the dough from step 2 and 1/2 cup milk", "the dough from step 2 and 1/2 cup (120 ml) milk"), ("Steps 1 and 2 and 1/2 cup milk", "Steps 1 and 2 and 1/2 cup (120 ml) milk"),
     ("gas mark 4 and 1/2 cup milk", "gas mark 4 and 1/2 cup (120 ml) milk"), ("1 tablespoon and 1/2 cup milk", "1 tablespoon and 1/2 cup (120 ml) milk"),
@@ -147,7 +156,7 @@ class AmountTests(unittest.TestCase):
     def test_every_character_stays_in_its_place(self):
         for text in [x[0] for x in WRITTEN + EXACT] + OPEN:
             self.assertEqual(len(joined(text)), len(text))
-        for text in ("2 and " * 20000, "between 1 " * 10000, "steps 1, " * 10000, "1 & 1/2 " * 5000):
+        for text in ("2 and " * 20000, "1 and a " * 20000, "1 up to " * 20000, "**" * 20000, "[a](" * 20000, "<a " * 20000, "1. " * 20000, "between 1 " * 10000, "steps 1, " * 10000, "1 & 1/2 " * 5000):
             add_other(text)  # quick
 
 
@@ -161,6 +170,38 @@ class ElsewhereTests(unittest.TestCase):
                 todo = plan(recipe, MeasureSettings(steps=True), known)
                 self.assertEqual(todo.changes.get("recipeInstructions", recipe["recipeInstructions"])[0]["text"], want)
                 self.assertEqual(bool(todo.doubts), want == old)
+
+    def test_a_bracket_for_only_a_part_of_the_amount(self):
+        """Ours by the undo data: put right when the amount is read. Else someone has to look."""
+        for text, wrong, right in (("Add 1-1/2 to 2 cups (480 ml) milk.", "(480 ml)", "(360-480 ml)"), ("Bake at 350-375°F (175°C).", "(175°C)", "(175-190°C)"),
+                                   ("Add 1 and a 1/2 cups (120 ml) milk.", "(120 ml)", "(360 ml)"), ("Add one and 1/2 cups (120 ml) flour.", "(120 ml)", None),
+                                   ("Add 1 **and 1/2 cups** (120 ml) flour.", "(120 ml)", None), ("Add 3 up to 4 cups (960 ml) milk.", "(960 ml)", None)):
+            recipe = {"id": "r", "name": "x", "extras": {"mealieCompanionMeasure": "1 added"}, "recipeInstructions": [{"text": text}]}
+            for known in (Wrote(steps={_words(text): {wrong}}), Wrote()):
+                todo = plan(recipe, MeasureSettings(steps=True), known)
+                fixed = right and known.steps
+                self.assertEqual(todo.changes.get("recipeInstructions", recipe["recipeInstructions"])[0]["text"], text.replace(wrong, right) if fixed else text)
+                self.assertEqual(len(todo.doubts), 0 if fixed else 1, text)
+        for text in ("Add one and 1/2 cups (360 ml) milk.", "Stir in 1 - 8 oz (225 g) block.", "Add 1-1/2 to 2 cups (360-480 ml) milk."):
+            self.assertEqual(plan({"id": "r", "recipeInstructions": [{"text": text}]}, MeasureSettings(steps=True)).doubts, [])
+
+    def test_more_of_the_amount_in_the_note_of_a_line(self):
+        cup, pound = {"name": "cup", "pluralName": "cups"}, {"name": "pound", "pluralName": "pounds"}
+        for much, unit, note, stays in ((2, pound, "plus 4 ounces", True), (1, cup, "and 1/2 cups", True), (1, cup, "to 1 1/2 cups", True), (1, cup, "and a half", True), (1, cup, "chopped, plus 2 tablespoons", True),
+                                        (1, cup, "plus more for the pan", False), (1, pound, "cut into 1/2-inch cubes", False), (1, pound, "1/2-inch cubes", False), (1, cup, "half and half", False)):
+            line = {"quantity": much, "unit": unit, "food": {"name": "food"}, "note": note, "referenceId": "a"}
+            todo = plan({"id": "r", "recipeIngredient": [line]}, MeasureSettings(lines="amount", note=True))
+            self.assertEqual(todo.empty, stays, note)
+        old = {**line, "note": "and 1/2 cups (240 ml)"}  # written by an older build
+        self.assertEqual(plan({"id": "r", "extras": {"mealieCompanionMeasure": "1 added"}, "recipeIngredient": [old]}, MeasureSettings(lines="amount"),
+                              Wrote(lines={"a": {"(240 ml)"}})).changes["recipeIngredient"][0]["note"], "and 1/2 cups")
+
+    def test_an_amount_that_a_person_made_a_mixed_one(self):
+        for was, now, piece, want in (("Add 2 cups (480 ml) milk.", "Add 2 and 1/2 cups (480 ml) milk.", "(480 ml)", "(600 ml)"), ("Add 2 and 1/2 cups (600 ml) milk.", "Add 3 cups (600 ml) milk.", "(600 ml)", "(720 ml)"),
+                                      ("Add 2 cups (480 ml) milk.", "Add 2 to 3 cups (480 ml) milk.", "(480 ml)", "(480-720 ml)")):
+            mine = measure_again.Known(steps={_words(was): {(x.says, x.piece) for x in behind(was, [piece])}}, last={"recipeInstructions": [{"text": was}]})
+            todo = measure_again.plan({"id": "r", "extras": {"mealieCompanionMeasure": "1 added"}, "recipeInstructions": [{"text": now}]}, MeasureSettings(steps=True), mine)
+            self.assertEqual(todo.changes["recipeInstructions"][0]["text"], now.replace(piece, want))
 
     def test_easy_copies_read_the_same(self):
         for text, key in (("2 and 1/2 cups milk", "2.5 cup"), ("2 & ½ cups milk", "2.5 cup"), ("1-1/2 to 2 cups milk", "1.5-2 cup"), ("1⁄2 cup milk", "0.5 cup"), ("step 2 and 1/2 cup milk", None)):
@@ -193,7 +234,7 @@ class ElsewhereTests(unittest.TestCase):
 
 M, H = 60, 3600
 TIMES = {
-    1.5 * H: ["1 and 1/2 hours", "1 & 1/2 hours", "1 and ½ hours", "1 1/2 hours", "1½ hours", "1 ½ hrs", "1-1/2 hours", "1–1/2 hours", "1 1⁄2 hours", "1.5 hours", "1-1/2 to 2 hours", "1 1/2-2 hours",
+    1.5 * H: ["1 and 1/2 hours", "1 & 1/2 hours", "1 and ½ hours", "1 and a 1/2 hours", "1 **and 1/2** hours", "<b>1</b> 1/2 hours", "1 1/2 hours", "1½ hours", "1 ½ hrs", "1-1/2 hours", "1–1/2 hours", "1 1⁄2 hours", "1.5 hours", "1-1/2 to 2 hours", "1 1/2-2 hours",
               "1½ to 2 hours", "1 and 1/2 to 2 hours", "an hour and a half", "one hour and a half", "1 hour and a half", "1 hour and one half", "1 hour and 1/2", "1h 30m", "1h30m", "1h30", "1h 30min", "1 hr 30 min",
               "1 hr. 30 min.", "1 hour 30 minutes", "1 hour and 30 minutes", "1 hour, 30 minutes", "1 hour & 30 minutes", "one and a half hours", "1 and a half hours", "one and one-half hours",
               "an hour and a half to 2 hours", "between 1 1/2 and 2 hours", "90 minutes", "ninety minutes"],
@@ -203,7 +244,7 @@ TIMES = {
     15 * M: ["a quarter of an hour", "quarter of an hour", "a quarter hour", "1/4 hour"], 1.25 * H: ["1 hour and a quarter", "1 and 1/4 hours", "1¼ hours", "1h 15m"],
     H: ["1 to 1-1/2 hours", "1 to 1 and 1/2 hours", "an hour to an hour and a half", "1 hour", "an hour", "1h", "one hour"], 2 * H: ["2 to 2 1/2 hours", "2-3 hours", "between 2 and 3 hours"],
     1.5 * M: ["1 and 1/2 minutes", "1-1/2 to 2 minutes", "a minute and a half", "1 minute 30 seconds"],
-    None: ["1:30 hours", "1:30 minutes", "1.30 hours", "1 to 1/2 hour", "1 - 1/2 hours", "2 to 1 hours", "11/2 hours", "1 plus 1/2 hours", "1 hour plus 30 minutes", "1 hour, plus another 20 minutes",
+    None: ["1and 1/2 hours", "one and a 1/2 hours", "1 adn 1/2 hours", "1. 5 hours", "3 up to 4 hours", "1:30 hours", "1:30 minutes", "1.30 hours", "1 to 1/2 hour", "1 - 1/2 hours", "2 to 1 hours", "11/2 hours", "1 plus 1/2 hours", "1 hour plus 30 minutes", "1 hour, plus another 20 minutes",
            "1 hour plus overnight", "2 days and 3 hours", "1 hour 30", "1 hour and 45-60 minutes", "3 x 20 minutes", "2 × 10 minutes", "one to 2 and 1/2 hours and a half", "1,5 to 2,5 to 3 hours", "1-2-1/2 hours",
            "a few hours", "5 minutes/side", "350 - 30 minutes"]}
 

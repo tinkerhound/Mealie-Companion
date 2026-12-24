@@ -6,7 +6,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 ### Fixed
 - **Wrong sizes and times for amounts in fractions:** "2 and 1/2 cups" was read as 1/2 cup, "1⁄2 cup" (with the slash many sites use) as 2 cups, and only one
   end of "1-1/2 to 2 cups" and "350°F-375°F" was seen. All of these are read right now, also for easy copies, step times and servings.
-  Where it is not certain what is meant ("1 - 8 oz package", "1.500 g", "11/2 cups", "1:30 hours") nothing is added. A bracket that an earlier version
+  Where it is not certain what is meant ("1 - 8 oz package", "1.500 g", "11/2 cups", "1:30 hours") nothing is added. The same goes for
+  an amount with bold or a link inside it, "3 up to 4 cups", and an ingredient with more of its amount in the note ("plus 4 ounces"). A size behind an
+  amount that isn't read gets no second one, and one that fits only a part of the amount is reported as not matching. New steps from the AI are
+  refused when amounts trade foods, or when a minus sign, "at least", "up to", "half of", "a side" or one end of a range is lost. A bracket that an earlier version
   wrote stays until the amount in front of it is edited or the measurements of that recipe are made again.
 - **Undo asks first in two more cases:** when Mealie's answer to a change was lost and someone edited the recipe after it, and when someone edited it
   between two changes by Companion. Before, such an edit was gone without a question.
