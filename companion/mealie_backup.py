@@ -5,7 +5,8 @@ files itself), and how the last tries went. Only scheduled ones are ever deleted
 
 A new one that Companion can name as its own is fetched once to see whether it opens (``MEALIE_BACKUP_CHECK``, see
 ``backup_check``); that copy is deleted right after. A damaged one is a failed try: it is not relied on, does not count as
-one that is kept, and no older one is deleted because of it. One that could not be checked counts like any other.
+one that is kept, and no older one is deleted because of it. One that could not be checked counts like any other, but the last
+one that was seen to open is only deleted once a newer one was. While a check runs, or when it was cut off, that one is not relied on.
 
 Mealie does not say which file it made: the list is read before and after. A request that got no
 answer may still be running, so the list is read again later before another one is asked for.
@@ -139,9 +140,9 @@ def fresh_backup_there(data_dir: Path, client, now: datetime, max_age: timedelta
     try:
         if server.confirm(data_dir, client):
             return False
-        made = load(data_dir)["made"]
-        recent = {(m["name"], m["size"]) for m in made
-                  if not is_damaged(m) and (at := _time(m["at"])) and timedelta(0) <= now - at <= max_age}
+        state = load(data_dir)
+        recent = {(m["name"], m["size"]) for m in state["made"]
+                  if not is_damaged(m) and m["name"] != state.get("checking") and (at := _time(m["at"])) and timedelta(0) <= now - at <= max_age}
         return bool(recent) and any((b["name"], b["size"]) in recent for b in client.list_backups())
     except Exception:
         return False
@@ -157,12 +158,16 @@ def running(data_dir: Path) -> bool:
 
 
 def fresh_backup(data_dir: Path, now: datetime, max_age: timedelta = timedelta(hours=24)) -> bool:
-    """True only if Companion made a backup of Mealie itself, and saw it, at most ``max_age`` ago. Not one it found damaged."""
+    """True only if Companion made a backup of Mealie itself, and saw it, at most ``max_age`` ago. Not one it found damaged
+    or is still checking."""
     try:
-        seen = _time(load(data_dir).get("lastSeen"))
+        state = load(data_dir)
+        times = [_time(state.get("lastSeen"))]
+        if state.get("checking") and state["checking"] == state.get("lastName"):
+            times = [_time(m["at"]) for m in state["made"] if not is_damaged(m) and m["name"] != state["checking"]]
     except Damaged:
         return False
-    return seen is not None and timedelta(0) <= now - seen <= max_age
+    return any(seen is not None and timedelta(0) <= now - seen <= max_age for seen in times)
 
 
 # --- when -----------------------------------------------------------------------------
@@ -307,7 +312,9 @@ def _check(data_dir: Path, client, now: Callable[[], datetime], name: str, befor
             state.update(before, damaged=name, failures=before.get("failures", 0) + 1,
                          lastError=f"the new backup {name} can't be relied on. {found.text.rstrip('.')}")
         elif found.result == backup_check.FINE and state.get("damaged") == name:
-            state.update(_as_last(entry), damaged="", failures=0, lastError="")
+            state.update(_as_last(entry), damaged="")
+            if name in state.get("lastError", ""):  # else something else went wrong since
+                state.update(failures=0, lastError="")
     _change(data_dir, change)
     (log.warning if found.result == backup_check.DAMAGED else log.info)("Checked the Mealie backup %s: %s", name, found.text)
     note_change(data_dir, MEALIE_BACKUP, [f"Checked the backup {name}. {found.text}"], need=ADMIN)
@@ -320,19 +327,22 @@ def _as_last(entry: dict) -> dict:
 
 def _clean_up(data_dir: Path, client, keep: int, listed: list[dict]) -> None:
     """Delete the oldest scheduled backups, so that ``keep`` of them stay. Never one made by hand, and never a
-    file Companion did not make. Damaged ones don't count: they go once ``keep`` newer ones are there."""
+    file Companion did not make. Damaged ones don't count: they go once ``keep`` newer ones are there.
+    The newest one that was seen to open stays, whatever ``keep`` says."""
     there = {b["name"]: b["size"] for b in listed}
     state = _change(data_dir, lambda s: s.update(made=[m for m in s["made"] if there.get(m["name"]) == m["size"]]))
     if keep <= 0:
         _change(data_dir, lambda s: s.update(deleteFails=0))
         return
-    old_ones, newer = [], 0
+    old_ones, newer, opens = [], 0, False
     for m in reversed(state["made"]):  # in the order they were made: the clock may jump
         if m["by"] != SCHEDULE:
             continue
-        if newer >= keep:
+        fine = (m.get("check") or {}).get("result") == backup_check.FINE
+        if newer >= keep and (opens or not fine):
             old_ones.insert(0, m)
         newer += not is_damaged(m)
+        opens = opens or fine
     deleted, failed = [], False
     for old in old_ones:
         try:

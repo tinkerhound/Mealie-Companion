@@ -691,13 +691,13 @@ class Site:
     def mealie_backups(self, config: Config) -> dict[str, Any]:
         """For the card on the Backup page. Times are as stored."""
         card: dict[str, Any] = {"mode": config.mealie_backup, "keep": config.mealie_backup_keep, "problem": "",
-                                "count": 0, "made": [], "last": "", "size": "", "name": "", "next": "", "checking": False,
+                                "count": 0, "made": [], "last": "", "size": "", "name": "", "next": "", "checking": "",
                                 "running": self.backup_jobs.busy() or mealie_backup.running(self.data_dir)}
         try:
             state = {"made": []} if server.question(self.data_dir) else mealie_backup.load(self.data_dir)
         except mealie_backup.Damaged:
             return {**card, "problem": mealie_backup.DAMAGED}
-        card["checking"] = bool(card["running"] and state.get("checking"))
+        card["checking"] = state.get("checking", "") if card["running"] else ""  # which one
         now = self.now()
         coming = mealie_backup.next_due(state, config.mealie_backup, config.mealie_backup_time, now, self.tz or container_tz())
         if state.get("lastError"):

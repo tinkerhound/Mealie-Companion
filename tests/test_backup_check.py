@@ -210,8 +210,11 @@ class Following(CheckCase):
         self.later(again, minutes=2)
         self.later(again, hours=2)
         self.assertEqual((self.posts(), self.results()), (1, [None]))
-        self.assertTrue(mb.fresh_backup(self.data, self.clock()))
+        self.assertFalse(mb.fresh_backup(self.data, self.clock()))  # nobody knows what the check would have said
+        self.assertFalse(mb.fresh_backup_there(self.data, self.client(), self.clock()))
         self.assertNotIn(BACKUP, again.problems)
+        mb.check_one(self.data, self.client(), self.names()[0], now=self.clock)
+        self.assertTrue(mb.fresh_backup_there(self.data, self.client(), self.clock()))
 
     def test_a_damaged_one_is_a_failed_try(self):
         comp = self.first()
@@ -257,6 +260,43 @@ class Following(CheckCase):
         self.assertEqual((self.results(), self.posts(), self.fake.count("DELETE", PATH)), (["unknown"], 2, 1))
         self.assertTrue(mb.fresh_backup_there(self.data, self.client(), self.clock()))
         self.assertNotIn(BACKUP, comp.problems)
+
+    def test_not_relied_on_while_it_is_checked(self):
+        def fresh():
+            return (mb.fresh_backup(self.data, self.clock()), mb.fresh_backup_there(self.data, self.client(), self.clock()))
+        seen = []
+        self.fake.during_download = lambda: seen.append(fresh())
+        self.now()
+        self.clock.advance(3600)
+        self.now()
+        self.assertEqual(seen, [(False, False), (True, True)])  # the second time there is the first one
+        self.assertEqual(fresh(), (True, True))
+
+    def test_the_last_one_that_opens_stays(self):
+        comp = self.first(mealie_backup_keep=1)
+        good = self.names()[0]
+        self.fake.fail_next("GET", DOWNLOAD, 500, times=2)
+        self.later(comp, days=1)
+        self.later(comp, days=1)
+        self.assertEqual(self.results(), ["fine", "unknown"])
+        self.assertIn(good, self.names())
+        self.later(comp, days=1)  # this one opens
+        self.assertEqual(self.results(), ["fine"])
+        self.assertNotIn(good, self.names())
+
+    def test_another_failure_since_is_not_forgotten(self):
+        comp = self.first()
+        self.fake.backup_file = b"broken"
+        self.now()
+        bad = self.names()[0]
+        self.fake.fail_next("POST", PATH, 500)
+        self.now()
+        error = self.state()["lastError"]
+        self.assertIn("500", error)
+        self.fake.backup_file = backup_zip()
+        mb.check_one(self.data, self.client(), bad, now=self.clock)
+        self.assertEqual((self.state()["lastError"], self.state()["damaged"]), (error, ""))
+        self.assertGreater(self.state()["failures"], 0)
 
     def test_a_damaged_one_never_costs_a_good_one(self):
         comp = self.first(mealie_backup_keep=2)
@@ -390,6 +430,8 @@ class OnThePage(PeopleWeb):
         b.post("/backup", {"do": "mealie-now"})
         self.wait()
         self.assertIn("Checking the backup", during[0])
+        self.assertIn("Being checked now.", during[0])
+        self.assertIn("Damaged</span> It is not a whole zip file.", b.get("/backup").text)
         self.assertIn('<span class="pill bad">Damaged</span>', b.get("/backup").text)
         name = self.fake.backups[0]["name"]
         self.fake.backup_file = backup_zip(12)

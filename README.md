@@ -229,7 +229,7 @@ Mealie), at `MEALIE_BACKUP_TIME` (03:30, in the container's time zone). Off by d
   too; it is readable by Companion's user only and needs free space in the data folder for one backup, plus 500 MB. A damaged backup
   gives a warning, is made again an hour later (at most 3 tries), does not count as one that is kept, and no older one is
   deleted because of it. If a check can't be done (no answer, no space, over 30 minutes or 20 GB), Companion says why and the
-  backup counts as usual. The check says that the file opens, **not** that a restore will work.
+  backup counts as usual, but the last one that was seen to open is only deleted once a newer one was. The check says that the file opens, **not** that a restore will work.
 - The dry run does not stop backups: a backup changes no recipe.
 - Before many recipes are changed at once, Companion **offers** a backup: in the question when you turn the dry run off, and
   when you switch on "Include older recipes" while it is off. It says when it last made one. You can go on without.
