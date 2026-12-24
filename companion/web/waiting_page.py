@@ -33,7 +33,7 @@ from ..tagsettings import TagSettingsError, load
 from ..titles import TitleStore
 from ..step_names import NameSuggestionStore
 from ..waiting import DELETE_TAG, EASY, EASY_SYNC, NAMES, NEW_TAG, STEPS, TAGS, TITLES, Item, TagQueue, kinds_for, list_waiting
-from ..writer import EditedMeanwhile, LeftAlone, VerifyError, refuse_left_alone
+from ..writer import EditedMeanwhile, LeftAlone, VerifyError, refuse_left_alone, slugify
 
 ABOUT_ONE = (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS)  # the kinds that are about one recipe
 SHOWN = 20  # how many at first, and how many more each time
@@ -159,7 +159,8 @@ def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]
     elif item.kind == EASY_SYNC:
         card.update(easy_sync.card(saved))
     elif item.kind == TITLES:
-        card.update(old=saved.get("name") or "", new=saved.get("newName") or "")
+        card.update(old=saved.get("name") or "", new=saved.get("newName") or "",
+                    moves=slugify(saved.get("newName") or "") != saved.get("slug"))
     elif item.kind == TAGS:
         picks = Picks.from_data(saved)
         card.update(choices=[{"value": n, "name": n, "category": True} for n in picks.categories]

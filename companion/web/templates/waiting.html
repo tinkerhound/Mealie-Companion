@@ -89,7 +89,7 @@
 {% if w.dropped %}<details><summary>Why some were left out</summary><ul class="sm">{% for d in w.dropped %}<li>{{ d }}</li>{% endfor %}</ul></details>{% endif %}
 {% elif w.kind == 'titles' %}
 <p>Now: {{ w.old }}<br>Suggested: <span class="strong">{{ w.new }}</span></p>
-<p class="soft sm">The recipe gets a new web address, so old links to it stop working.</p>
+{% if w.moves %}<p class="soft sm">The recipe gets a new web address, so old links to it stop working.</p>{% endif %}
 {% elif w.kind == 'tags' %}
 {{ choices(w, 'Tags to add to ' ~ w.name) }}
 {% if w.time %}<p class="soft sm">The AI thinks this recipe takes {{ w.time }}.</p>{% endif %}

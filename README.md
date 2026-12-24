@@ -713,6 +713,18 @@ The rules:
 - A word that is part of a sentence stays: "Easy as Pie", "So Easy Pancakes", "Grandma's Recipe". When in doubt, the
   name is not changed.
 - A name is left as it is when too little would remain, or another recipe already has the new name.
+- `TITLE_TIDY=true` (off by default; works with or without the words above) also fixes names that are clearly odd:
+
+  | Before | After |
+  |---|---|
+  | `GRANDMA'S BEST BBQ RIBS` | `Grandma's Best BBQ Ribs` |
+  | `chicken with rice` | `Chicken with Rice` |
+  | `Mac &amp; Cheese  -` | `Mac & Cheese` |
+  | `Best Pie Ever!!!` | `Best Pie Ever!` |
+
+  A name that has both capitals and small letters keeps them all ("iPhone Cake"), and a short one that may be an abbreviation
+  ("BLT") stays. So does a name where the rules aren't certain, such as a German one. No word is ever dropped. If only capitals
+  change, the address stays the same. Each name gets one suggestion for everything together.
 - `TITLE_APPLY`: `ask` (default) = the new name waits on the Waiting page; `auto` = new recipes get it without asking
   (never in a dry run). Undo puts the old name back, and with it the old address.
 

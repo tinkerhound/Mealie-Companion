@@ -128,12 +128,17 @@ class Config:
     easy_sync_where: str = default("EASY_SYNC_WHERE")
     title_remove_words: str = default("TITLE_REMOVE_WORDS")
     title_remove_where: str = default("TITLE_REMOVE_WHERE")
+    title_tidy: bool = default("TITLE_TIDY")
     title_apply: str = default("TITLE_APPLY")
 
     @property
     def title_phrases(self) -> list[str]:
-        """The words to take out of recipe names; empty = title clean-up is off."""
+        """The words to take out of recipe names; empty = none."""
         return [p for p in self.title_remove_words.split(", ") if p]
+
+    @property
+    def titles_on(self) -> bool:
+        return bool(self.title_phrases or self.title_tidy)
 
     @property
     def own_tags(self) -> tuple[str, ...]:
@@ -204,6 +209,7 @@ class Config:
             "EASY_SYNC_WHERE": self.easy_sync_where,
             "TITLE_REMOVE_WORDS": self.title_remove_words or "(off)",
             "TITLE_REMOVE_WHERE": self.title_remove_where,
+            "TITLE_TIDY": str(self.title_tidy).lower(),
             "TITLE_APPLY": self.title_apply,
             "AI_TAG": self.ai_tag or "(off)",
             "AI_UNAVAILABLE": self.ai_unavailable,

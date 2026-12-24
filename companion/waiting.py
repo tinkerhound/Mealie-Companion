@@ -7,7 +7,7 @@ Kinds:
 * ``names``       suggested step names           (stored by step_names.NameSuggestionStore)
 * ``easy``        an Easy to follow version      (stored by easy.EasyStore)
 * ``easy-sync``   a recipe or its easy copy was edited (stored by easy_sync.SyncStore)
-* ``titles``      a shorter recipe name          (stored by titles.TitleStore)
+* ``titles``      a shorter or calmer name       (stored by titles.TitleStore)
 * ``tags``        a tag suggestion             (stored by tagging.TagSuggestionStore)
 * ``new-tag``     a tag or category name the AI wants that is not on the list
 * ``delete-tag``  a junk tag or category left on no recipe, to delete from Mealie (TAG_CLEANUP=approve)

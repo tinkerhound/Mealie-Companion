@@ -85,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("number", nargs="?", type=int, help="sync apply / sync leave: which change, when more than one waits")
     sp.add_argument("--to", choices=["copy", "original"], help="sync apply: which one gets the change, when both were edited")
     sp.add_argument("--replace", action="store_true", help="apply: replace the steps of the copy there already is")
-    sp = sub.add_parser("titles", help="take listed words out of recipe names: check [slug], apply <slug>, reject <slug>")
+    sp = sub.add_parser("titles", help="take listed words out of recipe names, and make names in capitals normal: check [slug], apply <slug>, reject <slug>")
     sp.add_argument("action", choices=["check", "apply", "reject"])
     sp.add_argument("slug", nargs="?")
     sub.add_parser("waiting", help="everything that waits for your OK, with the commands to say yes or no")

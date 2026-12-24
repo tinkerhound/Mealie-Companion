@@ -1,8 +1,9 @@
-"""Title clean-up: take the words the owner listed out of recipe names ("Recipe", "Easy"). Plain rules, no AI.
+"""Title clean-up: take the words the owner listed out of recipe names ("Recipe", "Easy"), and make a title in
+CAPITALS or with odd leftovers a calm one (title_calm.py). Plain rules, no AI.
 
 Mealie makes a new web address (slug) from a new name, so old links to the recipe stop working.
 
-    check    ->  clean_title(name)  ->  no other recipe has that name?  ->  saved suggestion
+    check    ->  new_title(name)  ->  no other recipe has that name?  ->  saved suggestion
     apply    ->  name unchanged since?  ->  still free?  ->  shared write path (snapshot, undo works)
     reject   ->  suggestion removed; not asked again until the name changes
 
@@ -22,6 +23,7 @@ from .httpclient import NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, Renames, SnapshotStore, read_checked, utc_now, write_json
+from .title_calm import calm_title
 from .writer import MARKERS, WriteResult, apply_change, marker_value, name_taken, with_marker
 
 log = get_logger("titles")
@@ -177,12 +179,30 @@ def _cut(text: str, start: int, end: int) -> str:
     return " ".join(out.split())
 
 
+def _is_copy_name(name: str, keep: str) -> bool:
+    return any(end and (name or "").rstrip().casefold().endswith(end.casefold()) for end in (keep.strip(), "(Easy to follow)"))
+
+
+def new_title(name: str, config) -> str:
+    """The one new name that all title settings together give; ``name`` itself if there is nothing to change."""
+    if _is_copy_name(name, config.easy_name):
+        return name
+    text = name
+    for _ in range(4):  # a word that goes can leave something odd, and the other way round
+        before = text
+        if config.title_tidy:
+            text = calm_title(text)
+        text = clean_title(text, config.title_phrases, config.title_remove_where, keep=config.easy_name)
+        if text == before:
+            break
+    return text
+
+
 def clean_title(name: str, phrases: list[str], where: str = "ends", keep: str = "") -> str:
     """``name`` without the listed words and phrases; ``name`` itself if nothing sensible would come of it.
     ``keep``: what a name may end with that is never cut (the words behind an Easy to follow copy's name)."""
-    for end in (keep.strip(), "(Easy to follow)"):
-        if end and (name or "").rstrip().casefold().endswith(end.casefold()):
-            return name
+    if _is_copy_name(name, keep):
+        return name
     if len(name or "") > _LONGEST:
         return name
     wanted = [[w for _, _, w in _words(unicodedata.normalize("NFC", p))] for p in phrases]

@@ -191,6 +191,10 @@ OPTIONS: tuple[Option, ...] = (
            "that recipe stop working.", empty_is_off=True),
     Option("TITLE_REMOVE_WHERE", CLEANUP, "choice", "ends", "Where to look for them",
            "ends = only at the start or the end of the name; anywhere = also in the middle.", choices=TITLE_WHERE_MODES),
+    Option("TITLE_TIDY", CLEANUP, "bool", False, "Fix names in capitals and odd names",
+           "GRANDMA'S BEST BBQ RIBS!!! becomes Grandma's Best BBQ Ribs! in new recipes. Also a name without any capitals, doubled "
+           "spaces, codes like &amp; and a loose dash at the start or the end. Other names stay as they are, and so does one where "
+           "it is not certain. No AI needed. If the words or signs change, old links and bookmarks to that recipe can stop working."),
     Option("TITLE_APPLY", CLEANUP, "choice", "ask", "Change names",
            "ask = a new name waits for your OK on the Waiting page; auto = new recipes get it without asking, and you "
            "can undo it. Mealie makes a new web address from a new name, so old links and bookmarks to that recipe "

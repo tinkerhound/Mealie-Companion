@@ -18,7 +18,7 @@ from ..plain_words import HELP, plain
 ABOUT = {
     MEALIE: "The connection to Mealie, and where links to recipes go.",
     PARSING: "How Companion turns ingredient lines into amounts, units and foods.",
-    CLEANUP: "Steps that are easier to follow (from the AI), and shorter recipe names.",
+    CLEANUP: "Steps that are easier to follow (from the AI), and tidy recipe names.",
     EASY: "A second copy of a recipe with one thing to do in every step. Experimental.",
     MEASURES: "Show each measurement in other units too, in brackets. Choose where, and what to add. For new recipes; "
               "finished ones stay as they are. The original stays in front.",

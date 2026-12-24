@@ -1275,17 +1275,17 @@ def names_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
 
 def titles_check_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient | None = None) -> int:
     """Show which names the rules would change. Changes and saves nothing."""
-    from .titles import TAKEN, clean_title
+    from .titles import TAKEN, new_title
     from .easy import EasyStore
     from .writer import is_left_alone, name_taken
-    if not config.title_phrases:
-        print("Nothing to check: TITLE_REMOVE_WORDS is empty.", file=out)
+    if not config.titles_on:
+        print("Nothing to check: TITLE_REMOVE_WORDS is empty and TITLE_TIDY is off.", file=out)
         return REFUSED
     client = client or client_for(config)
     found, copies = 0, EasyStore(config.data_dir)
     for r in [client.get_recipe(slug)] if slug else client.iter_recipes():
         name = r.get("name") or ""
-        new = clean_title(name, config.title_phrases, config.title_remove_where, keep=config.easy_name)
+        new = new_title(name, config)
         if not slug and new != name:  # the list of recipes has no extras, so ask for the whole one
             r = client.get_recipe(r["slug"])
         if new == name or copies.is_copy(r):
@@ -1322,9 +1322,9 @@ def titles_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
                 return REFUSED
             saved = store.get(recipe["id"])
             if not saved or saved.get("name") != name:
-                new = titles.clean_title(name, config.title_phrases, config.title_remove_where, keep=config.easy_name)
+                new = titles.new_title(name, config)
                 if new == name:
-                    print(f"Nothing to change: the words in TITLE_REMOVE_WORDS take nothing out of {name!r}.", file=out)
+                    print(f"Nothing to change: with TITLE_REMOVE_WORDS and TITLE_TIDY as they are, {name!r} stays.", file=out)
                     return REFUSED
                 saved = titles.suggestion(recipe, new, utc_now())
             result = titles.apply(client, SnapshotStore(config.data_dir), store, recipe, saved, dry_run=config.dry_run)

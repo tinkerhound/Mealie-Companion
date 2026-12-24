@@ -36,8 +36,9 @@ waits while the AI still has to look at its steps, or while new steps wait for a
 Every ``OLDER_EVERY``, older recipes that a person had measured (so not on the list of step 4) are compared by ``updatedAt``:
 in an edited one Companion's own brackets are made right again, and nothing else is done to it.
 
-Then title clean-up (``TITLE_REMOVE_WORDS``; no AI), once the other stages of a recipe are over: listed words come
-off the name. The new name waits for an OK (``TITLE_APPLY=ask``, and always in a dry run) or is written (``auto``).
+Then title clean-up (``TITLE_REMOVE_WORDS``, ``TITLE_TIDY``; no AI), once the other stages of a recipe are over: listed
+words come off the name, and a name in CAPITALS gets normal ones. The new name waits for an OK (``TITLE_APPLY=ask``, and always
+in a dry run) or is written (``auto``).
 
 Then the author (``KEEP_AUTHOR``; no AI, not in a dry run): Mealie reads the page of a new recipe once more, one recipe a cycle and
 once for each, and who wrote it is kept with the recipe (author.py).
@@ -675,7 +676,7 @@ class Companion:
 
     def _queue_for_titles(self, recipe: dict) -> None:
         # (one that has its new name already is looked at again if a suggestion was left behind)
-        if (self.config.title_phrases and not self.easy.is_copy(recipe)
+        if (self.config.titles_on and not self.easy.is_copy(recipe)
                 and (not titles.is_cleaned(recipe) or self.title_suggestions.get(recipe["id"]))):
             self.state.title_later(recipe["id"], recipe.get("name") or recipe["slug"])
 
@@ -688,7 +689,7 @@ class Companion:
                 and not measure_feature.steps_wait(self.suggestions, rid, self.measure))
 
     def _title_stage(self) -> None:
-        if not self.config.title_phrases:
+        if not self.config.titles_on:
             for rid in self.state.to_title:
                 self.state.titled(rid)
             return
@@ -722,8 +723,7 @@ class Companion:
             unasked = self.config.title_apply == "auto" and not self.config.dry_run  # a save that failed: again
             if (waiting and waiting.get("name") == name and not unasked) or store.was_rejected(rid, name):
                 return
-            new = titles.clean_title(name, self.config.title_phrases, self.config.title_remove_where,
-                                     keep=self.config.easy_name)
+            new = titles.new_title(name, self.config)
             if new == name:
                 if waiting:
                     store.remove(rid)
@@ -744,8 +744,8 @@ class Companion:
             return
         self.totals["titleSuggestions"] += 1
         self.state.count("titleSuggestions")
-        self._note("suggestion", name, f"Shorter title waiting: {name} -> {new} (see it with: titles check {recipe['slug']})")
-        self._tell(SUGGESTION, recipe, f"A shorter title for {name} waits for your OK.")
+        self._note("suggestion", name, f"New title waiting: {name} -> {new} (see it with: titles check {recipe['slug']})")
+        self._tell(SUGGESTION, recipe, f"A new title for {name} waits for your OK.")
         log.info("A new title waits for %r: %r (apply with `titles apply %s`)", name, new, recipe["slug"])
 
     def _apply_title(self, recipe: dict, saved: dict) -> bool:
@@ -912,7 +912,7 @@ class Companion:
             self.state.eased(rid)
             if self._ai_stage_on:
                 self.state.ai_wait(rid, name=name, now=self.now())
-            if self.config.title_phrases:
+            if self.config.titles_on:
                 self.state.title_later(rid, name)
             if self.measure.on:
                 self.state.measure_later(rid, name)

@@ -221,7 +221,7 @@ class TitleTest(LoopTest):
         self.assertEqual((saved["name"], saved["newName"]), ("Pancakes Recipe", "Pancakes"))
         self.assertEqual(comp.totals["titleSuggestions"], 1)
         self.assertEqual(self.fake.recipes[slug]["name"], "Pancakes Recipe")
-        self.assertIn("Shorter title waiting: Pancakes Recipe -> Pancakes", " ".join(m for _, m, _ in self.notes.sent))
+        self.assertIn("New title waiting: Pancakes Recipe -> Pancakes", " ".join(m for _, m, _ in self.notes.sent))
         result = self.apply(comp, rid)
         self.assertEqual((result.recipe["name"], result.recipe["slug"]), ("Pancakes", "pancakes"))
         self.assertIn(MARKERS["titles"], result.recipe["extras"])
