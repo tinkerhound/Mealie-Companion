@@ -407,7 +407,7 @@ class GroupTests(unittest.TestCase):
             flour, milk, eggs, oil => Whisk the milk, eggs and oil. / Stir the wet ingredients into the flour. => flour, milk, eggs, oil
             flour, salt, milk, eggs, butter => Whisk the flour and salt. / Whisk the eggs and milk. / Combine the wet and dry ingredients. / Stir in the melted butter. => flour, salt, milk, eggs, butter
             flour, salt, milk, eggs, butter => Whisk the flour and salt. / Whisk the eggs and milk. / Add the liquid ingredients to the dry ingredients. / Stir in the melted butter. => flour, salt, milk, eggs, butter
-            flour, salt, milk, cinnamon => Whisk the flour and salt. Add the milk. Stir until the dry ingredients are moistened. / Sprinkle with the cinnamon. => flour, salt, milk, cinnamon""")
+            flour, salt, milk, walnuts => Whisk the flour and salt. Add the milk. Stir until the dry ingredients are moistened. / Fold in the walnuts. => flour, salt, milk, walnuts""")
 
     def test_named_right_there(self):
         self.check("""
@@ -416,6 +416,33 @@ class GroupTests(unittest.TestCase):
             flour, sugar, salt, milk => Whisk the dry ingredients (flour, sugar, etc.). / Add the milk. / Sprinkle with the salt. => milk
             flour, sugar, salt, milk => Whisk the dry ingredients (flour, sugar and half the salt). / Add the milk. / Sprinkle with the salt. => milk
             flour, sugar, milk, oil => Combine the wet ingredients (milk and oil). / Whisk the dry ingredients. / Fry in the oil. => milk""")
+
+    def test_from_the_first_to_the_last_is_not_a_list(self):
+        for which in ("(flour through salt)", "(flour to salt)", "(flour - salt)", "(flour – salt)", "(flour until salt)", "(from flour to salt)", ": flour through salt", "(flour, sugar, through salt)", "(flour/salt)"):
+            for later in ("Dust with cinnamon.", "Stir in the cinnamon."):
+                self.assertEqual(links(["flour", "sugar", "cinnamon", "salt", "eggs"], f"Whisk the dry ingredients {which}.", "Beat in the eggs.", later, uses=[[1, 2, 4], [5], [3]]), [[], ["eggs"], []], which)
+        self.assertEqual(links(["flour", "cinnamon", "salt", "eggs"], "Whisk the flour through salt together.", "Beat the eggs.", "Add the dry ingredients.", "Stir in the cinnamon.", uses=[[1, 3], [4], [], [2]]),
+                         [[], ["eggs"], [], []])
+
+    def test_until_they_are_moistened_needs_all_of_them_too(self):
+        self.assertEqual(links(["flour", "sugar", "cinnamon", "milk", "eggs", "yeast"], "Mix the cinnamon and sugar in a small bowl.", "Add the eggs and milk, stirring until the dry ingredients are moistened.",
+                               "Stir in the flour.", uses=[[2, 3], [4, 5], [1]]), [[], [], []])
+
+    def test_on_top_can_be_what_the_list_forgot(self):
+        """"Dust with cocoa powder": it can be in the dry ingredients too. What is folded or stirred in later is not."""
+        foods = ["flour", "cocoa powder", "salt", "butter", "eggs"]
+        for words in ("Add the dry ingredients.", "Add the dry mixture.", "Pour the wet into the dry.", "Combine the wet and dry ingredients.", "Mix until the dry ingredients are moistened."):
+            for last in ("Dust with cocoa powder.", "Sprinkle with cocoa powder.", "Sprinkle the pan with cocoa powder.", "Sift the cocoa powder over the top.", "Scatter the cocoa powder over.", "Add the cocoa powder to serve.",
+                         "Bake and dust with cocoa powder.", "Whisk the cocoa powder and sprinkle over.", "Stir the cocoa powder. Roll the balls in the mixture."):
+                self.assertEqual(links(foods, "Whisk the flour and salt.", "Beat the butter and eggs.", words, last, uses=[[1, 3], [4, 5], [], [2]]), [["flour", "salt"], ["butter", "eggs"], [], []], (words, last))
+            for last in ("Fold in the cocoa powder.", "Stir in the cocoa powder.", "Stir in the cocoa powder over low heat."):
+                self.assertEqual(links(foods, "Whisk the flour and salt.", "Beat the butter and eggs.", words, last, uses=[[1, 3], [4, 5], [], [2]])[3][:1], ["cocoa powder"], (words, last))
+        self.assertEqual(links(foods, "Whisk the dry ingredients (flour and salt).", "Beat the butter and eggs.", "Dust with cocoa powder.", uses=[[1, 3], [4, 5], [2]]), [["flour", "salt"], ["butter", "eggs"], []])
+        self.assertEqual(links(foods, "Whisk the flour and salt.", "Beat the butter and eggs.", "Dust with cocoa powder.", uses=[[1, 3], [4, 5], [2]])[2], ["cocoa powder"])  # no such words
+        self.check("""
+            flour, salt, milk, eggs, butter => Whisk the flour and salt. / Whisk the milk and eggs. / Pour the wet into the dry. / Brush with the butter. => flour, salt, milk, eggs
+            flour, brown sugar, sugar, milk, eggs => Whisk the flour and brown sugar. / Whisk the milk and eggs. / Pour the wet into the dry. / Top with the sugar. => flour, milk, eggs
+            flour, salt, milk, eggs, maple syrup => Whisk the flour and salt. / Whisk the milk and eggs. / Pour the wet into the dry. / Serve with the maple syrup. => flour, salt, milk, eggs, maple syrup""")
 
     def test_not_named_stops_only_what_can_be_meant(self):
         self.check("""

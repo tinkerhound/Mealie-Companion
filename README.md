@@ -573,8 +573,8 @@ uses something Companion can't tell ("add the remaining ingredients", "sprinkle 
 that is still text or whose note splits it ("plus more for dusting"), or any word around the name that Companion does not know to
 be harmless ("half of the butter", "enough of the sugar"). "Add the dry ingredients" is fine when an earlier step named them
 ("whisk the flour, salt and baking powder"); a step that only says "mix the dry ingredients" gives no links for what can be dry,
-such as flour, sugar, salt and nuts, but butter, eggs and milk can still have theirs. So some steps that could
-have a link get none. Links that are there already are never changed. A step that gets only links is
+such as flour, sugar, salt and nuts, but butter, eggs and milk can still have theirs. In such recipes, what is
+only dusted or sprinkled on top gets no link either. So some steps that could have a link get none. Links that are there already are never changed. A step that gets only links is
 a change of its own that you can switch off. A recipe whose steps are clear already gets no suggestion, so also no links.
 
 **Without asking** (`CLEANUP_AUTO`, off by default, only an admin can switch it on): new steps go on the recipe at once, but
