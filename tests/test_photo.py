@@ -1,5 +1,6 @@
 """A missing photo from the recipe's own page (photo.py, writer.add_photo, the page Missing photo)."""
 
+import copy
 import html
 import io
 import json
@@ -9,17 +10,19 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from companion import photo, writer
 from companion.commands import undo_cmd
-from companion.config import load_config
+from companion.config import load_config, load_saved, save_changes
+from companion.health import HARD
 from companion.history import recipe_changes, undoable
 from companion.httpclient import HttpError
 from companion.mealie import MealieClient
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, person_mark
 from companion.photo import published, usable
 from companion.state import stop_writes, writes_stopped
-from companion.store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, utc_now
+from companion.store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, utc_now, write_json
 from companion.writer import (EditedMeanwhile, EditedSince, LeftAlone, PhotoUnclear, UndoRefused, VerifyError, add_photo, apply_change, take_back_undo, undo)
 from tests.fake_mealie import TINY_PHOTO, TOKEN, FakeMealie
 from tests.test_web import WebTest
@@ -325,6 +328,17 @@ class PageTests(WebTest):
     def posts(self):
         return self.fake.count("POST", IMAGE)
 
+    def ask(self, b, page):
+        """The question "Do this one for real?", and what its Yes sends."""
+        r = b.post("/photo", {"do": "ask", "id": self.live["id"], "seen": re.search(r'name="seen" value="(\w+)"', page)[1]}, page=self.at)
+        self.assertEqual(r.status_code, 200)
+        card = html.unescape(r.text)
+        return card, {"do": "add", **{k: re.search(rf'name="{k}" value="([^"]*)"', card)[1] for k in ("id", "seen", "sure")}}
+
+    def send(self, b, data):
+        self.assertEqual(b.post("/photo", data, page=self.at).status_code, 303)
+        return self.text(b)
+
     def test_from_whats_missing_to_undo(self):
         b = self.start()
         b.post("/whats-missing", {"do": "look"})
@@ -372,11 +386,94 @@ class PageTests(WebTest):
     def test_a_dry_run(self):
         b = self.start(DRY_RUN="true")
         page = self.look(b)
-        self.assertIn("With the dry run off you can add it", page)
+        self.assertIn("Do this one for real", page)
         self.assertNotIn("Add this photo", page)
         b.post("/photo", {"do": "add", "id": self.live["id"], "seen": photo.mark(self.live, PIC)}, page=self.at)
         self.assertIn("the dry run is on", self.text(b))
         self.assertEqual((self.posts(), recipe_changes(self.data)), (0, []))
+
+    def test_one_for_real_in_a_dry_run(self):
+        b = self.start(DRY_RUN="true")
+        other = self.fake.recipes[self.fake.add_recipe("Plum Pie", ["2 cups flour"], steps=["Bake."])["slug"]]
+        other.update(orgURL=URL, image="no image")
+        before, settings = copy.deepcopy(other), (self.data / "settings.yml").read_text()
+        card, yes = self.ask(b, self.look(b))
+        for words in ("Do Apple Pie for real?", "Mealie fetches exactly this photo", f'href="{PIC}"', "The dry run stays on for all others", "undo can't be taken back itself", "Yes, change this one"):
+            self.assertIn(words, card)
+        self.assertEqual((self.posts(), recipe_changes(self.data)), (0, []))
+        page = self.send(b, yes)
+        for words in ("Apple Pie has a photo now, from img.example.com.", "The dry run is still on for all other recipes."):
+            self.assertIn(words, page)
+        self.assertEqual((self.posts(), other), (1, before))
+        self.assertEqual([r["body"] for r in self.fake.requests if r["method"] == "POST" and r["path"].endswith(IMAGE)], [{"url": PIC, "includeTags": False, "includeCategories": False}])
+        self.assertTrue(load_saved(self.data).dry_run)
+        self.assertEqual((self.data / "settings.yml").read_text(), settings)
+        self.assertIn("has a photo by now", self.send(b, yes))  # pressed twice
+        [change] = recipe_changes(self.data)
+        b.post("/history", {"do": "undo", "id": change.id})  # also in a dry run
+        self.assertIsNone(self.live["image"])
+        self.assertIn("different now from what you saw", self.send(b, yes))  # the old question, from before the undo
+        self.assertEqual(self.posts(), 1)
+
+    def test_for_real_only_as_the_question_said(self):
+        b = self.start(DRY_RUN="true", LEAVE_ALONE_TAG="hands off")
+        page = self.look(b)
+        _, yes = self.ask(b, page)
+        plain = {k: v for k, v in yes.items() if k != "sure"}
+        self.assertIn("the dry run is on", self.send(b, plain))  # no question
+        self.assertIn("the dry run is on", self.send(b, {**plain, "sure": ""}))
+        other = self.fake.recipes[self.fake.add_recipe("Plum Pie", ["2 cups flour"], steps=["Bake."])["slug"]]
+        for change in ({"sure": "x"}, {"sure": self.page.forms.make("x")}, {"seen": "x"}, {"id": other["id"]}):
+            b.post("/photo", {**yes, **change}, page=self.at)
+            self.assertIn("different now from what you saw", self.text(b), change)
+        self.assertIn("different now from what you saw", self.send(self.signed_in(), yes))  # another browser
+        photo.PhotoStore(self.data).put(self.live["id"], {"source": URL, "at": "x", "result": "found", "url": PIC + "?2"})  # looked up again in another window
+        self.assertIn("different now from what you saw", self.send(b, yes))
+        page = self.look(b)
+        _, yes = self.ask(b, page)
+        for change, words in (({"updatedAt": self.fake.now()}, "different now"), ({"orgURL": URL + "2"}, "different now"), ({"image": "mine"}, "has a photo by now"),
+                              ({"tags": [self.fake.add_tag("hands off")]}, "leave it alone")):
+            old = {k: self.live[k] for k in change}
+            self.live.update(change)
+            self.assertIn(words, self.send(b, yes))
+            r = b.post("/photo", {"do": "ask", "id": self.live["id"], "seen": yes["seen"]}, page=self.at)
+            self.assertEqual(r.status_code, 303)  # and no question about it either
+            self.assertIn(words, self.text(b))
+            self.live.update(old)
+        self.assertEqual((self.posts(), recipe_changes(self.data)), (0, []))
+        self.assertIn("has a photo now", self.send(b, yes))  # nothing else was in the way
+
+    def test_for_real_not_while_something_is_wrong(self):
+        b = self.start(DRY_RUN="true")
+        page = self.look(b)
+        _, yes = self.ask(b, page)
+        question = {**yes, "do": "ask", "seen": re.search(r'name="seen" value="(\w+)"', page)[1]}
+        write_json(self.data / "status.json", {"problems": [{"code": "self_test", "level": HARD, "message": "Self-test failed"}]})
+        for data in (question, yes):  # no card either
+            self.assertIn("Self-test failed", self.send(b, data))
+        write_json(self.data / "status.json", {"problems": []})
+        with mock.patch("companion.server.confirm", return_value="Another Mealie?"):
+            self.assertIn("Another Mealie?", self.send(b, yes))
+        stop_writes(self.data, "a test", utc_now())
+        for data in (question, yes):
+            self.assertIn("stopped changing recipes: a test", self.send(b, data))
+        self.assertEqual((self.posts(), recipe_changes(self.data)), (0, []))
+
+    def test_the_dry_run_off_since_the_page_was_opened(self):
+        b = self.start(DRY_RUN="true")
+        page = self.look(b)
+        _, yes = self.ask(b, page)
+        save_changes(self.data, {"DRY_RUN": "false"})
+        b.post("/photo", {"do": "ask", "id": yes["id"], "seen": yes["seen"]}, page=self.at)
+        page = self.text(b)
+        self.assertIn("the dry run is off now", page)
+        self.assertIn("Add this photo", page)
+        self.assertNotIn("Do this one for real", page)
+        self.assertIn("the dry run is off now", self.send(b, yes))  # the card said that it stays on
+        self.assertEqual((self.posts(), recipe_changes(self.data)), (0, []))
+        page = self.add(b, page)
+        self.assertIn("has a photo now", page)
+        self.assertNotIn("dry run is still on", page)
 
     def test_what_goes_wrong(self):
         b = self.start()
@@ -429,7 +526,8 @@ class PageTests(WebTest):
         self.page.people.save_person(rid, NO_ACCESS, {k: k in (SEE, APPROVE) for k in PERMISSIONS}, person_mark(self.page.people.load(), rid))
         for path in (self.at, f"/recipe-photo/{self.live['id']}"):
             self.assertEqual(robin.get(path).status_code, 403)
-        self.assertEqual(robin.post("/photo", {"do": "add", "id": self.live["id"]}, page="/").status_code, 403)
+        for data in ({"do": "add"}, {"do": "ask"}, {"do": "add", "sure": "x"}):
+            self.assertEqual(robin.post("/photo", {**data, "id": self.live["id"]}, page="/").status_code, 403)
         self.assertEqual(self.posts(), 0)
 
 

@@ -186,9 +186,9 @@ def same(a: dict | None, b: dict | None) -> bool:
     return bool(a and b) and {**a, "at": ""} == {**b, "at": ""}
 
 
-def mark(recipe: dict, found: dict) -> str:
-    """Stands for what someone saw: what would be kept, and what it would replace."""
-    return hashlib.sha256(json.dumps([found, raw(recipe), recipe.get("orgURL")]).encode()).hexdigest()[:16]
+def mark(recipe: dict, found: dict, *, version: bool = False) -> str:
+    """Stands for what someone saw: what would be kept, and what it would replace. ``version``: and this version of the recipe."""
+    return hashlib.sha256(json.dumps([found, raw(recipe), recipe.get("orgURL"), *([recipe["updatedAt"]] if version else [])]).encode()).hexdigest()[:16]
 
 
 def apply(client: MealieClient, store: SnapshotStore, recipe: dict, found: dict, *, now: Callable[[], datetime] = utc_now) -> WriteResult:

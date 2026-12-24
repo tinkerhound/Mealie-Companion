@@ -12,14 +12,17 @@ from unittest import mock
 from companion import author, mealie
 from companion.as_is import AsIsStore
 from companion.author import KEY, AuthorStore, kept, published, source_of
-from companion.config import save_changes
+from companion.config import load_saved, save_changes
+from companion.health import HARD
 from companion.history import recipe_changes
 from companion.httpclient import HttpError
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, person_mark
 from companion.state import stop_writes
-from companion.store import SnapshotStore, utc_now
+from companion.loop import Companion
+from companion.store import SnapshotStore, utc_now, write_json
 from companion.web import author_page
 from companion.writer import MARKERS, undo
+from tests.test_loop import Recorder
 from tests.test_measure_feature import ServiceTest
 from tests.test_web import NOW, WebTest
 
@@ -305,6 +308,17 @@ class PageTests(WebTest):
     def patches(self):
         return self.fake.count("PATCH")
 
+    def ask(self, b, what, seen, *on):
+        """The question "Do this one for real?", and what its Yes sends."""
+        r = b.post("/author", {"do": "ask", "what": "more" if what == "add" else "author", "id": self.live["id"], "seen": seen, "on": list(on)}, page=self.at)
+        self.assertEqual(r.status_code, 200)
+        card = html.unescape(r.text)
+        return card, {"do": what, "on": re.findall(r'name="on" value="([^"]*)"', card), **{k: re.search(rf'name="{k}" value="([^"]*)"', card)[1] for k in ("id", "seen", "sure")}}
+
+    def send(self, b, data):
+        self.assertEqual(b.post("/author", data, page=self.at).status_code, 303)
+        return html.unescape(self.text(b))
+
     def test_find_look_keep_and_undo(self):
         b = self.start()
         self.assertIn('href="/author"', self.text(b, "/"))
@@ -404,7 +418,7 @@ class PageTests(WebTest):
     def test_a_dry_run_shows_it_and_writes_nothing(self):
         b = self.start(DRY_RUN="true")
         page = self.look(b)
-        self.assertIn("With the dry run off you can keep this", page)
+        self.assertIn("Do this one for real", page)
         self.assertNotIn('value="keep"', page)
         self.assertIn("the dry run is on", self.keep(b, page))
         self.assertEqual({(r["method"], r["path"]) for r in self.fake.requests if r["method"] != "GET" and r["path"].startswith("/api/recipes")},
@@ -413,6 +427,88 @@ class PageTests(WebTest):
         stop_writes(self.data, "test", NOW)
         self.assertIn("has stopped changing recipes", self.keep(b, page))
         self.assertEqual(self.patches(), 0)
+
+    def test_one_for_real_in_a_dry_run(self):
+        b = self.start(DRY_RUN="true", KEEP_AUTHOR="true", SETTLE_SECONDS="0")
+        config = load_saved(self.data)
+        loop = Companion(config, self.page._client(self.fake.url, config.token), notifier=Recorder(), now=lambda: NOW)
+        loop.cycle()
+        self.live["extras"][KEY] = "by hand"
+        page, settings = self.look(b), (self.data / "settings.yml").read_text()
+        card, yes = self.ask(b, "keep", self.seen(page))
+        for words in ("Do Apple Pie for real?", "Jane Doe", 'href="https://www.instagram.com/jane"', "Pie Site", f">{URL}</a>", "It replaces what is there now", "The dry run stays on for all others", "undo it on the History page"):
+            self.assertIn(words, card)
+        self.assertEqual((self.patches(), recipe_changes(self.data)), (0, []))
+        page = self.send(b, yes)
+        for words in ("Kept with Apple Pie: by Jane Doe.", "The dry run is still on for all other recipes."):
+            self.assertIn(words, page)
+        self.assertEqual({k: v for k, v in kept(self.live).items() if k != "at"}, KEPT)
+        self.assertEqual(self.patches(), 1)
+        self.assertTrue(load_saved(self.data).dry_run)
+        self.assertEqual((self.data / "settings.yml").read_text(), settings)
+        other = self.fake.recipes[self.fake.add_recipe("Plum Pie", ["2 cups flour"], steps=["Bake."])["slug"]]
+        other["orgURL"] = URL
+        before = json.dumps(other)
+        loop.cycle()  # the service still changes nothing
+        self.assertIn("Plum Pie", self.text(b, "/dry-run"))
+        self.assertEqual((self.patches(), json.dumps(other)), (1, before))
+        b.post("/history", {"do": "undo", "id": recipe_changes(self.data)[0].id})  # also in a dry run
+        self.assertEqual(self.live["extras"], {"mine": "stays", KEY: "by hand"})
+        self.assertIn("different now from what you saw", self.send(b, yes))  # the old question, from before the undo
+        self.assertEqual(self.patches(), 2)
+
+    def test_for_real_only_as_the_question_said(self):
+        b = self.start(DRY_RUN="true", LEAVE_ALONE_TAG="Hands off")
+        page = self.look(b)
+        _, yes = self.ask(b, "keep", self.seen(page))
+        plain = {k: v for k, v in yes.items() if k != "sure"}
+        for data in (plain, {**plain, "seen": self.seen(page)}):
+            self.assertIn("the dry run is on", self.send(b, data))  # no question
+        for change in ({"sure": "x"}, {"sure": self.page.forms.make("x")}, {"seen": self.seen(page)}, {"do": "add"}, {"on": ["calories"]}):
+            self.assertIn("different now from what you saw", self.send(b, {**yes, **change}), change)
+        self.assertIn("different now from what you saw", self.send(self.signed_in(), yes))  # another browser
+        for change, words in (({"updatedAt": self.fake.now(), "name": "Pie"}, "different now"), ({"orgURL": URL + "2"}, "different now"), ({"extras": {KEY: "by hand"}}, "different now"),
+                              ({"tags": [self.fake.add_tag("Hands off")]}, "leave it alone"), ({"extras": {MARKERS["easy"]: "x"}}, "Easy to follow copy")):
+            old = {k: self.live[k] for k in change}
+            self.live.update(change)
+            self.assertIn(words, self.send(b, yes))
+            self.live.update(old)
+        self.fake.pages[URL]["author"] = "Bob"
+        self.look(b)  # in another window
+        self.assertIn("different now from what you saw", self.send(b, yes))
+        self.assertEqual(b.post("/author", {"do": "ask", "what": "author", "id": self.live["id"], "seen": self.seen(page)}, page=self.at).status_code, 303)
+        self.assertIn("different now from what you saw", html.unescape(self.text(b)))
+        self.assertEqual((self.patches(), recipe_changes(self.data)), (0, []))
+        _, yes = self.ask(b, "keep", self.seen(self.text(b)))
+        self.assertIn("by Bob", self.send(b, yes))  # nothing else was in the way
+
+    def test_for_real_not_while_something_is_wrong(self):
+        b = self.start(DRY_RUN="true")
+        page = self.look(b)
+        _, yes = self.ask(b, "keep", self.seen(page))
+        questions = [{"do": "ask", "what": what, "id": yes["id"], "seen": seen, "on": ["calories"]} for what, seen in (("author", self.seen(page)), ("more", re.findall(r'name="seen" value="(\w+)"', page)[-1]))]
+        write_json(self.data / "status.json", {"problems": [{"code": "self_test", "level": HARD, "message": "Self-test failed"}]})
+        for data in (*questions, yes):  # no card either
+            self.assertIn("Self-test failed", self.send(b, data))
+        write_json(self.data / "status.json", {"problems": []})
+        with mock.patch("companion.server.confirm", return_value="Another Mealie?"):
+            self.assertIn("Another Mealie?", self.send(b, yes))
+        stop_writes(self.data, "a test", NOW)
+        for data in (*questions, yes):
+            self.assertIn("stopped changing recipes: a test", self.send(b, data))
+        self.assertEqual((self.patches(), recipe_changes(self.data)), (0, []))
+
+    def test_the_dry_run_off_since_the_page_was_opened(self):
+        b = self.start(DRY_RUN="true")
+        page = self.look(b)
+        _, yes = self.ask(b, "keep", self.seen(page))
+        save_changes(self.data, {"DRY_RUN": "false"})
+        for data in ({**yes, "do": "ask", "what": "author", "seen": self.seen(page)}, yes):
+            self.assertIn("the dry run is off now", self.send(b, data))
+        self.assertEqual((self.patches(), recipe_changes(self.data)), (0, []))
+        page = self.keep(b, page)
+        self.assertIn("Kept with Apple Pie", page)
+        self.assertNotIn("dry run is still on", page)
 
     def test_where_it_is_not_offered(self):
         b = self.start(LEAVE_ALONE_TAG="Hands off")
@@ -463,7 +559,8 @@ class PageTests(WebTest):
         b = self.signed_in("robin")
         self.page.people.save_person(robin, NO_ACCESS, {k: k in (SEE, APPROVE) for k in PERMISSIONS}, person_mark(self.page.people.load(), robin))
         self.assertEqual(b.get("/author").status_code, 403)
-        self.assertEqual(b.post("/author", {"do": "look", "id": self.live["id"]}, page="/").status_code, 403)
+        for data in ({"do": "look"}, {"do": "ask"}, {"do": "keep", "sure": "x"}, {"do": "add", "sure": "x"}):
+            self.assertEqual(b.post("/author", {**data, "id": self.live["id"]}, page="/").status_code, 403)
         self.assertEqual(self.fake.count("POST", "/api/recipes"), 0)
 
 

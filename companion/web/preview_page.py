@@ -21,10 +21,13 @@ from ..preview import Changed, PreviewStore, do_for_real, mark
 from ..state import STATUS_FILE, State
 from ..store import Renames
 from ..writer import LeftAlone
-from .waiting_page import CantDo, _changing
+from .waiting_page import CantDo, _changing, refuse_stopped
 
 log = get_logger("web")
 SHOWN_NAMES, SHOWN_FOODS = 5, 30
+STILL_ON = "The dry run is still on for all other recipes."
+DIFFERENT = "Nothing was changed: this is different now from what you saw. Please look again."
+OFF_NOW = "Nothing was changed: the dry run is off now, so the button on this page changes the recipe."
 ONLY_LATER = ("Nothing was changed: only the {} are left to do here, and they wait until you have said yes or "
               "no to the new steps for this recipe, on the Waiting page.")
 
@@ -121,6 +124,28 @@ def problem_first(config: Config) -> str:
     return ""
 
 
+def writing(config: Config, real: bool) -> Config:
+    """For a page about one recipe: the config to write it with. ``real``: a person said yes to "Do this one for real?", which only
+    counts for this one write; the dry run itself stays on. Raises CantDo."""
+    if not config.dry_run:
+        if real:  # the question said that it stays on
+            raise CantDo(OFF_NOW)
+        return config
+    if not real:
+        raise CantDo("Nothing was changed: the dry run is on.")
+    if why := problem_first(config):
+        raise CantDo(f"Nothing was changed, because {why}")
+    return dataclasses.replace(config, dry_run=False)
+
+
+def may_ask(config: Config, client: MealieClient) -> None:
+    """Before the question of such a page: what would refuse the Yes anyway. Raises CantDo or HttpError."""
+    config = writing(config, True)
+    if why := server.confirm(config.data_dir, client):
+        raise CantDo(why)
+    refuse_stopped(config)
+
+
 def _left_as_text(entry: dict, chosen: list[str] | None) -> frozenset[int]:
     """The lines that were switched off. ``chosen``: the ones that are on, None = all."""
     lines = {str(n): n for n, x in enumerate(entry["lines"]) if x["status"] == ACCEPTED}  # it has every line of the recipe
@@ -178,5 +203,5 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str, ch
     elif later:
         lines.append(f"The {measure.name} are not in it yet: new steps for this recipe wait for your OK first. They come "
                      + ("when you do the older recipes again after that." if entry.get("older") else "after that, once the dry run is off."))
-    lines.append("Look at it in Mealie. If it isn't right: History, Undo. The dry run is still on for all other recipes.")
+    lines.append(f"Look at it in Mealie. If it isn't right: History, Undo. {STILL_ON}")
     return {"text": f"{name} is changed in Mealie now.", "lines": lines, "bad": bool(outcome.failed_foods)}
