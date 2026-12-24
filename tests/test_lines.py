@@ -307,10 +307,10 @@ class DecideTests(unittest.TestCase):
                     d = decide(f"1 cup {name}", result(1, CUP, {"name": name}), Rules(create_foods=create))
                     e = decide_line(Pick(0, f"1 cup {name}"), text_line(f"1 cup {name}"),
                                     result(1, CUP, {"name": name}), catalog, Rules(create_foods=create))
-                    for got in (d, e):
-                        self.assertIsNone(got.create_food)
+                    for got in (d, e):  # never the shorter food
+                        self.assertEqual(got.create_food, name if create else None)
                         self.assertIsNone(got.line["food"])
-                        self.assertEqual(got.line["note"], name)
+                        self.assertEqual((got.fallback_line or got.line)["note"], name)
 
     def test_new_food_gets_the_plain_name(self):
         rules = Rules(create_foods=True)

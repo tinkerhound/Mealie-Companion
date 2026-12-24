@@ -120,6 +120,10 @@ HELP = {
                   "may manage group data. Empty = no tag.",
     "CREATE_FOODS": "Add a food to Mealie when a recipe has one that Mealie does not know. Companion's Mealie user needs "
                     "the right “manage group data”.",
+    "NEW_FOODS_PER_RECIPE": "Only while Companion creates missing foods. Lines above the limit stay as text, and the recipe gets the review tag. "
+                            "0 = no limit.",
+    "NEW_FOODS_PER_DAY": "The same for all recipes together. With a Mealie that has no foods yet and many recipes to do, you may want "
+                         "more. 0 = no limit.",
     "CLEANUP_LEVEL": "",
     "TITLE_REMOVE_WORDS": "With commas, for example: Recipe, Easy, The Best. Empty = names stay. Mealie makes a new web "
                           "address from a new name, so old links and bookmarks to that recipe stop working.",

@@ -137,6 +137,8 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
         previews.remove(recipe_id)
         raise Changed("the recipe was edited in Mealie in the meantime. " + (
             "Older recipes, next 10, finds it again" if entry.get("older") else "Companion looks at it again by itself"))
+    moment = now()  # one for both rounds: the limit of new foods in 24 hours must have the same room in the second
+    now = lambda: moment
     dry = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=True)
     again = process_recipe(client, store, recipe, catalog, dry, now=now)
     measures = measures_of(recipe, again, measure, catalog.units)

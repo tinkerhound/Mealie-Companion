@@ -23,6 +23,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   words ("Serves 4 to 6"), a button fills them in, with undo.
 - **New foods:** a page, linked on Home, with the foods and units that came into Mealie since a day you choose, so junk is seen early. For a
   food that Companion made it says for which recipe. "Fine, don't show again" puts one away. It changes nothing in Mealie.
+- **No junk foods:** with `CREATE_FOODS` on, a name that looks like a piece of a line ("2 cups flour", "butter, melted", "salt to taste") does not
+  become a food in Mealie. That line stays as it is and says why, and the recipe gets the review tag. There is a limit too, under Advanced
+  options: 20 new foods from one recipe (`NEW_FOODS_PER_RECIPE`) and 100 in 24 hours (`NEW_FOODS_PER_DAY`). Names such as "hot sauce", "crushed
+  tomatoes" and "bay leaves", which Companion did not add before, now are.
 - **Author and source:** Mealie does not keep who wrote a recipe. On the new page From the recipe's page you look it up for one recipe: Mealie
   reads the recipe's web page once more, Companion shows the author, links, email address and site published there, and a button keeps
   exactly that with the recipe (in its extra fields, which Mealie does not show to readers), with undo. `KEEP_AUTHOR` (off unless you

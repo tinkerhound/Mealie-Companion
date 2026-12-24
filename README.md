@@ -210,7 +210,13 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 | `MIN_CONFIDENCE` | `0.85` | A line the parser is less sure about (0 to 1) stays as text and gets the review tag |
 | `REVIEW_TAG` | `Needs review` | The tag for recipes that need a look. Empty = no tag |
 | `CREATE_FOODS` | `false` | Add foods Mealie does not know yet. Needs "User can manage group data"; without it the name stays in the note, and Home says so |
+| `NEW_FOODS_PER_RECIPE` | `20` | With `CREATE_FOODS`: so many new foods at most from one recipe. Lines above it stay as text and get the review tag. 0 = no limit |
+| `NEW_FOODS_PER_DAY` | `100` | The same for all recipes together in 24 hours. 0 = no limit |
 | `BACKFILL` | `false` | Also work on recipes that were in Mealie before Companion. That can be your whole library: look at the dry run first |
+
+With `CREATE_FOODS` on, Companion does not add a food whose name looks like a piece of a line: with an amount or brackets in it, only a unit, a
+part of a sentence, very long, or with a word about preparing it ("crushed cookies"). Names of products such as "crushed tomatoes" and "hot sauce"
+are fine. Such a line stays as it is, with the reason, and the recipe gets the review tag. The page [New foods](#new-foods) shows what was added.
 
 ### Leave a recipe alone
 Set `LEAVE_ALONE_TAG` (Settings, General) to the name of a tag, for example `Hands off`, and put that tag on a recipe

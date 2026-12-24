@@ -17,12 +17,12 @@ from .cleanup_feature import SuggestionStore
 from .config import Config
 from .health import evaluate, read_status
 from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
-from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED, Rules
+from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED
 from .log import get_logger
 from .loop import container_tz, run_self_test
 from .mealie import MealieClient
 from .measure_feature import MeasureSettings, plan as plan_measures, steps_wait, write as write_measures, wrote
-from .parse_feature import ALREADY_DONE, NOTHING_TO_DO, ParseSettings, process_recipe
+from .parse_feature import ALREADY_DONE, NOTHING_TO_DO, ParseSettings, process_recipe, rules_of
 from .report import all_decisions, describe_line, legend, outcome_lines
 from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes, service_running, stop_writes,
                     write_lock, writes_stopped)
@@ -42,7 +42,7 @@ def client_for(config: Config) -> MealieClient:
 
 
 def settings_for(config: Config, *, dry_run: bool | None = None, parser: str | None = None) -> ParseSettings:
-    return ParseSettings(parser=parser or config.parser, rules=Rules(config.min_confidence, config.create_foods, config.ranges),
+    return ParseSettings(parser=parser or config.parser, rules=rules_of(config),
                          review_tag=config.review_tag, dry_run=config.dry_run if dry_run is None else dry_run)
 
 

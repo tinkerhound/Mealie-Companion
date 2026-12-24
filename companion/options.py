@@ -163,6 +163,12 @@ OPTIONS: tuple[Option, ...] = (
            "Put on recipes that need a look. Make the tag in Mealie first, unless Companion's user may manage group data: then Companion makes it. Empty = no tag.", empty_is_off=True),
     Option("CREATE_FOODS", PARSING, "bool", False, "Create missing foods",
            "Add foods Mealie does not know yet. The Mealie user needs the right to manage group data."),
+    Option("NEW_FOODS_PER_RECIPE", PARSING, "int", 20, "New foods in one recipe, at most",
+           "With Create missing foods. The lines above this limit stay as text and the recipe gets the review tag. 0 = no limit.",
+           minimum=0, maximum=1000, unit="foods"),
+    Option("NEW_FOODS_PER_DAY", PARSING, "int", 100, "New foods in 24 hours, at most",
+           "With Create missing foods. The lines above this limit stay as text and the recipe gets the review tag. 0 = no limit.",
+           minimum=0, maximum=10000, unit="foods"),
     Option("BACKFILL", PARSING, "bool", False, "Include older recipes",
            "Also work on recipes that were in Mealie before Companion."),
 

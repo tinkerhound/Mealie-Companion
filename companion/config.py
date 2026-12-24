@@ -57,6 +57,8 @@ class Config:
     parser: str = default("PARSER")
     min_confidence: float = default("MIN_CONFIDENCE")
     create_foods: bool = default("CREATE_FOODS")
+    new_foods_per_recipe: int = default("NEW_FOODS_PER_RECIPE")
+    new_foods_per_day: int = default("NEW_FOODS_PER_DAY")
     ranges: str = default("RANGES")
     review_tag: str = default("REVIEW_TAG")
     backfill: bool = default("BACKFILL")
@@ -184,6 +186,8 @@ class Config:
             "PARSER": self.parser,
             "MIN_CONFIDENCE": str(self.min_confidence),
             "CREATE_FOODS": str(self.create_foods).lower(),
+            "NEW_FOODS_PER_RECIPE": str(self.new_foods_per_recipe),
+            "NEW_FOODS_PER_DAY": str(self.new_foods_per_day),
             "RANGES": self.ranges,
             "REVIEW_TAG": self.review_tag or "(off)",
             "BACKFILL": str(self.backfill).lower(),
