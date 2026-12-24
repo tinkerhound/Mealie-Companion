@@ -4,6 +4,7 @@ import html
 import json
 import random
 import re
+import threading
 import time
 import unittest
 from unittest import mock
@@ -17,6 +18,7 @@ from companion.httpclient import HttpError
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, person_mark
 from companion.state import stop_writes
 from companion.store import SnapshotStore, utc_now
+from companion.web import author_page
 from companion.writer import MARKERS, undo
 from tests.test_measure_feature import ServiceTest
 from tests.test_web import NOW, WebTest
@@ -332,6 +334,30 @@ class PageTests(WebTest):
         b.post("/history", {"do": "undo", "id": change.id})
         self.assertEqual(self.live["extras"], {"mine": "stays"})
         self.assertIn("Keep with the recipe", self.text(b))
+
+    def test_a_look_that_ends_while_the_page_is_made(self):
+        b, real, go = self.start(), mealie.MealieClient.scrape_page, threading.Event()
+
+        def slow(client, url):
+            go.wait(10)
+            return real(client, url)
+
+        def build(*args, **more):
+            view = built(*args, **more)
+            go.set()
+            for _ in range(500):
+                if not self.page.jobs.busy():
+                    return view
+                time.sleep(0.02)
+            self.fail("the job did not end")
+        built = author_page.build
+        with mock.patch.object(mealie.MealieClient, "scrape_page", slow), mock.patch.object(author_page, "build", build):
+            b.post("/author", {"do": "look", "id": self.live["id"]})
+            page = self.text(b)
+        self.assertIn("Mealie is reading the web page", page)
+        self.assertIn('http-equiv="refresh"', page)  # the next one has the answer
+        self.assertNotIn("busy with something else", page)
+        self.assertIn("Jane Doe", self.text(b))
 
     def test_what_changed_since_is_refused(self):
         b = self.start()

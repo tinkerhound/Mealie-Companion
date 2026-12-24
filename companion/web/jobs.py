@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from ..log import get_logger
@@ -35,8 +35,10 @@ class Jobs:
         self._job: Job | None = None
 
     def of(self, kind: str) -> Job | None:
+        """How it is now. A copy: a job that ends while a page is made would be running at the top of it and not below.
+        So ask before reading what the job writes."""
         job = self._job
-        return job if job is not None and job.kind == kind else None
+        return replace(job) if job is not None and job.kind == kind else None
 
     def busy(self) -> bool:
         return self._job is not None and self._job.running

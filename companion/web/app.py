@@ -382,7 +382,7 @@ def create_app(site: Site) -> Flask:
             return redirect(url_for("author", id=rid or None), 303)
         note, g.person.note = g.person.note, None
         find, view, recipes, why = request.args.get("find", "").strip()[:easy_pages.FIND_MAX], None, [], server.question(config.data_dir)
-        mealie, group = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
+        mealie, group, job = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", site.jobs.of(author_page.JOB)
         try:
             client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
             if rid and not why:
@@ -393,7 +393,6 @@ def create_app(site: Site) -> Flask:
             note = note or {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
             note = note or {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
-        job = site.jobs.of(author_page.JOB)
         return render_template("author.html", title="Author and source", note=note, why=why, view=view, recipes=recipes, find=find, find_max=easy_pages.FIND_MAX,
                                job=job if job and job.about["id"] == rid else None, busy=site.jobs.busy(), dry_run=config.dry_run, always=config.keep_author)
 
