@@ -526,6 +526,9 @@ OpenAI-compatible server, such as a local [Ollama](https://ollama.com). Set `AI_
 `companion status` shows whether the AI can be reached.
 On the web page (Settings, AI), "Show the models on this server" lists what the server offers, if it gives a list.
 
+Companion asks for answers in an exact form (a JSON schema). If a service refuses that, it asks for plain JSON, and else only in
+words. The answer is always checked in the same strict way; one that does not fit is not used. `companion status` says which way is used.
+
 **When the AI is asleep or unreachable**, parsing goes on and only the AI work waits. The
 container stays healthy. `AI_UNAVAILABLE` says what a new recipe does:
 

@@ -1,10 +1,10 @@
-"""Settings, AI: the models the AI server offers, looked up when someone presses "Show models"."""
+"""Settings, AI: how the model is asked, and the models the AI server offers, looked up after a press on the button."""
 
 from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
-from ..ai import AiClient, AiUnavailable
+from ..ai import AiClient, AiUnavailable, way_of
 from ..config import Config, save_changes
 from ..options import ConfigError
 from ..store import Busy
@@ -12,6 +12,12 @@ from .settings_page import in_words
 
 NOT_YET = "not-chosen-yet"  # the address can't be checked without a model, and that is what is looked for
 MOST = 1000
+
+
+def notes(config: Config) -> dict[str, tuple[str, bool]]:
+    """Under the model: how it is asked for its answers, once that is known."""
+    way = way_of(config.ai_base_url, config.ai_model) if config.ai_on else ""
+    return {"AI_MODEL": (f"“{config.ai_model}” is asked for answers {way}.", False)} if way else {}
 
 
 def models(config: Config, typed: Mapping[str, str], key: Mapping[str, str], make_ai: Callable[[Config], AiClient | None]) -> dict[str, Any]:

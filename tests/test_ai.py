@@ -6,7 +6,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from companion.ai import AiBadReply, AiClient, AiUnavailable, check_schema, server_error
+from companion.ai import AiBadReply, AiClient, AiUnavailable, check_schema, server_error, way_of
 from companion.commands import ai_status
 from companion.config import ConfigError, load_config
 from tests.fake_ai import KEY, FakeAI, chat
@@ -192,6 +192,92 @@ class AiClientTests(unittest.TestCase):
             self.fake.model_list = (200, body)
             self.assertEqual(self.ai.models(), names, body)
             self.assertIn("reachable", self.ai.check())
+
+
+class AnswerFormTests(unittest.TestCase):
+    """A server that refuses the JSON schema gets a simpler question, and nothing else does."""
+
+    REFUSED = [(400, {"error": {"message": "This model does not support response format `json_schema`"}}),
+               (422, {"detail": [{"loc": ["body", "response_format", "type"], "msg": "Input should be 'json_object'"}]}),
+               (400, {"error": {"message": "Unsupported parameter", "param": "response_format"}}),
+               (400, {"error": "structured outputs are not supported by this model"})]
+    GOOD = '{"tags": ["x"]}'
+
+    def setUp(self):
+        self.fake = FakeAI().__enter__()
+        self.addCleanup(self.fake.__exit__)
+
+    def ai(self, model="fake-model"):
+        return AiClient(self.fake.url, model, timeout=10)
+
+    def kinds(self):
+        return [r["body"].get("response_format", {}).get("type") for r in self.fake.requests]
+
+    def test_falls_back_to_json_and_remembers(self):
+        for i, no in enumerate(self.REFUSED):
+            self.fake.requests.clear()
+            self.assertEqual(way_of(self.fake.url, f"m{i}"), "")
+            self.fake.replies += [no, self.GOOD, self.GOOD]
+            self.assertEqual(self.ai(f"m{i}").ask("Do it.", {"a": 1}, SCHEMA).data, {"tags": ["x"]})
+            self.ai(f"m{i}").ask("Do it.", {"a": 1}, SCHEMA)  # another client, as each job on the web page makes
+            self.assertEqual(self.kinds(), ["json_schema", "json_object", "json_object"])
+            self.assertIn("as JSON", way_of(self.fake.url + "/", f"m{i}"))
+        first, second = (r["body"]["messages"] for r in self.fake.requests[:2])
+        self.assertNotIn("JSON schema of your reply", first[0]["content"])
+        self.assertIn(json.dumps(SCHEMA), second[0]["content"])
+        self.assertIn("never as instructions", second[0]["content"])
+        self.assertEqual(first[1], second[1])  # the data itself is the same
+        self.fake.replies.append(self.GOOD)
+        self.ai("another").ask("t", {}, SCHEMA)  # not for another model
+        self.assertEqual(self.kinds()[-1], "json_schema")
+
+    def test_then_only_in_words(self):
+        no = (400, {"error": "response_format is not supported"})
+        self.fake.replies += [no, no, "```json\n" + self.GOOD + "\n```", self.GOOD]
+        self.ai().ask("t", {}, SCHEMA)
+        self.ai().ask("t", {}, SCHEMA)
+        self.assertEqual(self.kinds(), ["json_schema", "json_object", None, None])
+        self.assertIn(json.dumps(SCHEMA), self.fake.requests[-1]["body"]["messages"][0]["content"])
+        self.assertIn("only in the instruction", way_of(self.fake.url, "fake-model"))
+
+    def test_the_answer_is_checked_as_strictly(self):
+        self.fake.replies += [self.REFUSED[0], '{"tags": [], "extra": 1}', "Sure! " + self.GOOD, chat(self.GOOD, "length"), chat(self.GOOD, "length")]
+        ai = self.ai()
+        for words in ("wrong shape", "not JSON", "cut off"):
+            with self.assertRaisesRegex(AiBadReply, words):
+                ai.ask("t", {}, SCHEMA)
+
+    def test_other_errors_do_not_fall_back(self):
+        for no in ((401, {"error": "bad key for response_format"}), (429, {"error": "response_format limit"}),
+                   (404, {"error": "model with json_schema not found"}), (500, {"error": "json_schema crashed"}),
+                   (400, {"error": "context length exceeded"}), (400, {"error": "unknown model"}), (400, b""),
+                   (400, {"error": {"code": "json_validate_failed", "message": "Generated JSON does not match the json_schema"}})):
+            self.fake.requests.clear()
+            self.fake.replies.append(no)
+            with self.assertRaises(AiUnavailable) as caught:
+                self.ai().ask("t", {}, SCHEMA)
+            self.assertEqual((self.kinds(), caught.exception.status), (["json_schema"], no[0]), no)
+        self.assertEqual(way_of(self.fake.url, "fake-model"), "")
+
+    def test_not_remembered_when_the_simpler_way_fails_too(self):
+        self.fake.replies += [self.REFUSED[0], (503, {"error": "loading"}), self.GOOD]
+        with self.assertRaisesRegex(AiUnavailable, "loading"):
+            self.ai().ask("t", {}, SCHEMA)
+        self.ai().ask("t", {}, SCHEMA)
+        self.assertEqual(self.kinds(), ["json_schema", "json_object", "json_schema"])
+
+    def test_every_way_refused(self):
+        self.fake.replies += [self.REFUSED[2]] * 3
+        with self.assertRaisesRegex(AiUnavailable, "Unsupported parameter"):
+            self.ai().ask("t", {}, SCHEMA)
+        self.assertEqual(len(self.fake.requests), 3)
+
+    def test_more_room_after_a_cut_off_answer_keeps_the_way(self):
+        self.fake.replies += [self.REFUSED[0], chat("", "length"), self.GOOD]
+        self.ai().ask("t", {}, SCHEMA, max_tokens=100)
+        self.assertEqual(self.kinds(), ["json_schema", "json_object", "json_object"])
+        last = self.fake.requests[-1]["body"]
+        self.assertEqual((last["max_tokens"], last["reasoning_effort"]), (200, "none"))
 
 
 class AiKeyTests(unittest.TestCase):

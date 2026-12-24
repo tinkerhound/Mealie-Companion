@@ -6,6 +6,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 ### Added
 - **Choose the AI model from a list:** Settings, AI has the button "Show the models on this server". Typing the name yourself still works.
   The saved AI key is only used for the address it was entered for; for another address you type it again.
+- **Works with more AI services:** some refuse a request that names the exact form of the answer (a JSON schema). Companion then asks for
+  plain JSON, and if that is refused too, only in words. Every answer is checked as strictly as before. `companion status` and Settings, AI
+  say which way is used. Other errors (key, limit, unknown model) are never tried in another way.
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,
   and deletes its copy. The Backup page and History say what was found. A damaged one gives a warning, is made again, and never costs you an
   older one. The Backup page has "Check" for each backup Companion made. `MEALIE_BACKUP_CHECK` (on) switches the check of new ones off.

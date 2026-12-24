@@ -373,6 +373,8 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
                 "answering" if ai.get("answering") else f"NOT answering since {ai.get('downSince')}"
             print(f"  AI stage:   {line}; waiting {ai.get('waiting', 0)}, catch-up {ai.get('catchUp', 0)} "
                   f"(AI_UNAVAILABLE={ai.get('whenDown')})", file=out)
+            if ai.get("asked"):
+                print(f"  AI answers: asked {ai['asked']}", file=out)
         if service.get("suggestionsWaiting"):
             print(f"  Suggestions waiting for you: {service['suggestionsWaiting']} (see them with: waiting)", file=out)
         from .waiting import TagQueue

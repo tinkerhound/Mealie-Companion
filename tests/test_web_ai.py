@@ -2,6 +2,7 @@
 
 import re
 
+from companion.ai import AiClient
 from companion.config import load_saved, save_changes
 from tests.fake_ai import KEY, FakeAI
 from tests.test_web import WebTest
@@ -97,6 +98,12 @@ class ModelListTests(WebTest):
         r = self.look(AI_MODEL="", AI_API_KEY=KEY)
         self.assertIn("3 models found", r.text)
         self.assertIn('name="AI_MODEL" value=""', r.text)
+
+    def test_says_how_the_model_is_asked(self):
+        self.assertNotIn("is asked for answers", self.b.get("/settings/ai").text)
+        self.ai.replies += [(400, {"error": "json_schema is not supported"}), "{}"]
+        AiClient.from_config(load_saved(self.data)).ask("t", {}, {"type": "object"})
+        self.assertIn("“small:1b” is asked for answers as JSON", self.b.get("/settings/ai").text)
 
     def test_who_may(self):
         self.assertEqual(self.look(form_token="wrong").status_code, 400)
