@@ -588,8 +588,16 @@ _HALF_WORDS = "cups?|tablespoons?|tbsp|teaspoons?|tsp|pounds?|lbs?|ounces?|oz|st
 _HALF = re.compile(rf"\b(?:a\s+half|half(?:\s+(?:of\s+)?an?)?)\s+(?=(?:{_HALF_WORDS})\b)", re.I)
 _QUARTER = re.compile(rf"\b(?:a\s+)?quarter(?:\s+(?:of\s+)?an?)?\s+(?=(?:{_HALF_WORDS})\b)", re.I)
 _A_UNIT = rf"\ban?\s+(?=(?:{_HALF_WORDS}|pinch|dash)\b"
+_NO_AMOUNT = re.compile(r"\b(?:mixture|mix|blend|combination|layer|bowl|pan|pot|dish)\b", re.I)  # "a mixture of butter and sugar"
 _HYPHEN_UNIT = re.compile(rf"(?<=\d)\s*-\s*(?=(?:{_UNIT_WORDS})\b)", re.I)
-_COUNT_RE = re.compile(rf"(?<![\w.,/°-])({_MIXED}(?:\s*(?:-|–|—|to|or)\s*{_MIXED})?)(?![\d.,/°%-]|\s*x\s*\d)", re.I)
+_COUNT_RE = re.compile(rf"(?<![\w.,/°-])({_MIXED}(?:\s*(?:-|–|—|to|or)\s*{_MIXED})?)(?!\d|[.,/]\d|[°%/-]|\s*x\s*\d)", re.I)
+
+
+# 2 tbsp. sugar, a full cup, 2x eggs, eggs x2, three (3) eggs, a couple of eggs.
+_OTHER_WAYS = [(re.compile(pattern, re.I), value) for pattern, value in (
+    (r"\b(tbsp|tsp|oz|lbs?|ml|k?g)\.(?=\s)", r"\1"), (rf"\ba\s+(?:full|whole|heaped|heaping|level|scant|generous|good|large|small)\s+(?=(?:{_HALF_WORDS})\b)", "a "),
+    (r"(?<![\w.,/])(\d+)\s*x\s+(?=[a-z])", r"\1 "), (r"(?<=[a-z]\s)x(?=\d)", "x "),
+    (rf"\b({_NUMWORD})\s*\(\s*\d+\s*\)", r"\1"), (r"\ba\s+(?:couple|pair)\s+(?:of\s+)?", "2 "))]
 
 
 def _all_names(ingredients: list[dict]) -> list[str]:
@@ -602,10 +610,15 @@ def _all_names(ingredients: list[dict]) -> list[str]:
 def _amounts_said(text: str, names: list[str], *, old: bool = False) -> list[tuple[tuple, str, str, str]]:
     """Every amount in a step: (values, unit, food, as written). Unit "" is a number of something: "2 eggs", also when
     it is no food that we know.
-    ``old``: also "a cup", which is no amount in "pour it into a cup"."""
+    ``old``: also "a cup" of something we do not know. Without it that is no amount: "pour it into a cup"."""
     text = _HYPHEN_UNIT.sub(" ", _clean(text))
     text = _QUARTER.sub("1/4 ", _HALF.sub("1/2 ", text))
-    text = re.sub(_A_UNIT + (")" if old else r"\s+of\b)"), "1 ", text, flags=re.I)
+    for pattern, value in _OTHER_WAYS:
+        text = pattern.sub(value, text)
+    text = re.sub(r"\bhalf\s+(?:of\s+)?(?:an?\s+)?", lambda m: "1/2 " if _counted(" " + text[m.end():m.end() + 60].lower(), names) else m.group(0),
+                  text, flags=re.I)
+    text = re.sub(_A_UNIT + r"(\s+of\b)?)", lambda m: "1 " if old or m.group(1) or _counted_before(text[:m.start()].lower(), "", names)
+                  or _food_after(re.sub(r"^\S+", "", text[m.end():m.end() + 60].lower()), names) else m.group(0), text, flags=re.I)
     text = re.sub(r"(\d)\s*/\s*(\d)", r"\1/\2", text)
     text = re.sub(rf"\b(\d+|{_NUMWORD})\s+and\s+(?=\d+/\d)", lambda m: f"{_value(m.group(1))} ", text, flags=re.I)  # one and a half
     out, taken = [], []
@@ -614,16 +627,34 @@ def _amounts_said(text: str, names: list[str], *, old: bool = False) -> list[tup
         if m.group(2) in ("c", "C") and any(v is not None and v > 20 for v in values):
             continue  # 180 C is no amount
         taken.append((m.start(), m.end()))
-        out.append((values, unit, _food_after(text[m.end():m.end() + 60].lower(), names), m.group(0)))
+        out.append((values, unit, _food_of(text[m.end():m.end() + 80].lower(), names), m.group(0)))
     taken += [m.span() for found in (_TIME_RE, _TEMP_STRICT) for m in found.finditer(text)]
     for m in _COUNT_RE.finditer(text):
         if any(a < m.end() and m.start() < b for a, b in taken):
             continue
-        if food := _counted(text[m.end():m.end() + 60].lower(), names):
+        taken.append(m.span())
+        rest = text[m.end():m.end() + 80].lower()
+        if food := _counted(rest, names) or _counted_before(text[:m.start()].lower(), rest, names) or old and _food_of(rest, names):
             out.append((_range_key(m.group(1)), "", food, m.group(0)))
         elif word := re.match(r"\s+[^\W\d_][\w'-]*", text[m.end():]):
             out.append((_range_key(m.group(1)), "", "", m.group(0) + word.group(0)))
+    for m in re.finditer(r"\b(?:an?|another)(?=\s)", text, re.I):  # "an egg", "a handful of eggs"; not "a butter mixture"
+        rest = text[m.end():m.end() + 60]
+        if not any(a <= m.start() < b for a, b in taken) and (food := _counted(rest.lower(), names)):
+            between, after = re.split(rf"\b{re.escape(food)}(?:e?s)?\b", rest, maxsplit=1, flags=re.I)
+            word = re.match(r"\s+([\w'-]+)", after)
+            if not (word and word.group(1).lower() not in FILLER or _NO_AMOUNT.search(between)):
+                out.append(((Fraction(1),), "", food, (m.group(0) + between).strip()))
     return out
+
+
+def _food_of(rest: str, names: list[str]) -> str:
+    """Also in "1 cup (240 ml) milk" and "1 cup very finely chopped fresh parsley", but not in "1 cup water with the milk"."""
+    rest = re.sub(r"^\s*\([^)]*\)", "", rest)
+    if food := _food_after(rest, names):
+        return food
+    near = re.split(rf"[^\w\s'-]|\d|\b(?:{'|'.join(sorted(FILLER - {'of'}))})\b", rest, maxsplit=1)[0]
+    return next((n for n in names if re.search(rf"\b{re.escape(n)}(?:e?s)?\b", near)), "")
 
 
 def _counted(rest: str, names: list[str]) -> str:
@@ -634,6 +665,13 @@ def _counted(rest: str, names: list[str]) -> str:
             if m and not (set(m.group(1).split()) - {"of"}) & (FILLER | _ACTIONS):
                 return n
     return ""
+
+
+def _counted_before(text: str, rest: str, names: list[str]) -> str:
+    """The food in "eggs (2)", "eggs x 2"; not in "eggs, one at a time"."""
+    if re.match(r"\s+(?:[\w-]+\s+)?(?:at\s+a\s+time|by\s+one)\b", rest):
+        return ""
+    return next((n for n in names if re.search(rf"\b{re.escape(n)}(?:e?s)?\s*(?:[(:,–—-]|\bx)\s*(?:all\s+)?$", text)), "")
 
 
 def _amounts_not_there(original_steps: list[dict], new: list[dict], names: list[str]) -> tuple[dict[int, list[str]], list[str]]:
@@ -647,17 +685,18 @@ def _amounts_not_there(original_steps: list[dict], new: list[dict], names: list[
     warnings = []
     for n, (s, found) in enumerate(zip(new, now), 1):
         sources = _sources(s, len(original_steps))
-        numbers_there = set().union(*(numbers((original_steps[k].get("title") or "") + "\n" + (original_steps[k].get("text") or ""))
-                                      for k in sources))
+        there_text = "\n".join((original_steps[k].get("title") or "") + "\n" + (original_steps[k].get("text") or "") for k in sources)
+        numbers_there, there_text = numbers(there_text), there_text.lower()
         for values, unit, food, written in found:
-            if unit:
-                there = {f for k in sources for v, u, f, _ in said[k] if (v, u) == (values, unit)}
-                if food in there or "" in there or (there and not food):
-                    continue
-            elif set(values) <= numbers_there or values == (1,) and any(
-                    re.search(r"\ban?\b", original_steps[k].get("text") or "", re.I) for k in sources):
+            there = {f for k in sources for v, u, f, _ in said[k] if (v, u) == (values, unit)}
+            named = food and re.search(rf"\b{re.escape(food)}(?:e?s)?\b", there_text)
+            if food in there or not unit and not food and (set(values) <= numbers_there or values == (1,)):  # "in one layer"
                 continue
-            elif not food and values == (1,):  # "in one layer"
+            if there and (not food or "" in there and not named):  # "beat 3 big ones", and no eggs are named there
+                continue
+            if re.match(r"an?\b", written, re.I) and {food, *written.lower().split()[1:]} - {"of", "the"} <= set(re.findall(r"[\w'-]+", there_text)):
+                continue  # "beat egg", "add handful parsley"
+            if not unit and not food and values == (2,) and re.search(r"\bin\s+half\b|\bhalve\b", there_text):
                 continue
             words = f"{written} {food}".strip()
             if unit in _SIZES:
