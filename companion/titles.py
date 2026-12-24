@@ -180,7 +180,8 @@ def _cut(text: str, start: int, end: int) -> str:
 
 
 def _is_copy_name(name: str, keep: str) -> bool:
-    return any(end and (name or "").rstrip().casefold().endswith(end.casefold()) for end in (keep.strip(), "(Easy to follow)"))
+    names = [(name or "").rstrip().casefold(), (name or "").rstrip(" -–—|,.:;!").casefold()]
+    return any(end and n.endswith(end.casefold()) for end in (keep.strip(), "(Easy to follow)") for n in names)
 
 
 def new_title(name: str, config) -> str:

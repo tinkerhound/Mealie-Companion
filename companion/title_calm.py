@@ -13,6 +13,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
+from html.entities import html5
 
 _LONGEST = 500  # characters, as in titles.py
 _WORD = re.compile(r"[^\W_]+(?:['’‘´`‐‑-][^\W_]+)*")
@@ -28,7 +29,8 @@ _FRENCH = {"le", "la", "les", "des", "du", "de", "et", "au", "aux", "avec", "un"
 
 
 def _decode(m: re.Match) -> str:
-    c = html.unescape(m.group())
+    name = m.group()[1:]
+    c = html.unescape(m.group()) if name[0] == "#" else html5.get(name, m.group())  # unescape makes "¬real;" of "&notreal;"
     if c == "\xa0":
         return " "
     # "<" and ">" stay as they are written: they could turn a name into a tag
@@ -55,13 +57,13 @@ def _tidy(text: str) -> str:
     text = re.sub(r"([!?¡¿])\1+", r"\1", text)
     text = re.sub(r",{2,}", ",", text)
     start = re.match(rf"[\s{_STRAY}]+", text)
-    if start and not re.match(r":\w+:", text):
+    if start and not re.match(r":\w+:|-ish\b", text):
         rest = text[start.end():]
         # "-18° Ice Cream" has a number there, ":)" a face
         if rest and not (rest[0].isdigit() and text[start.end() - 1] in "-–") and (rest[0] not in "()" or start.group()[-1] == " "):
             text = rest
     end = re.search(rf"[\s{_STRAY}]+$", text)
-    if end and not re.search(r"(?::\w+:|&#?\w+;)$", text):
+    if end and not re.search(r"(?::\w+:|&#?\w+;|(?:^|\s)[A-Z]-)$", text):  # "Grade A-"
         text = text[:end.start()]
     return text
 
@@ -71,14 +73,14 @@ def _tidy(text: str) -> str:
 # Written the same way in every title.
 _AS_IS = {w.casefold(): w for w in (
     "BBQ BLT PB PBJ KFC DIY AIP GF DF USA UK NYC NY KC DC BC NC TV IPA TGI TGIF OMG MSG OJ CBD THC BYOB VIP MVP LCHF WFPB SCD FODMAP "
-    "TVP XL XXL XO HP RV UFO NASA BFF BK DQ KP TJ SOS PSL AC "
-    "iPhone iPad YouTube TikTok KitchenAid HelloFresh 7Up").split()}
+    "TVP XL XXL XO HP RV UFO NASA BFF BK DQ KP TJ SOS PSL AC EVOO IBS PCOS ADHD ABC ACV ATK CSA APA IHOP "
+    "eBay iPhone iPad YouTube TikTok KitchenAid HelloFresh 7Up").split()}
 _ROMAN = {"ii", "iii", "iv", "vi", "vii", "viii", "ix", "xi", "xii", "xiii", "xiv", "xv", "xvi"}
 _SMALL = {
     "a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "nor", "of", "on", "or", "over", "per", "the", "to", "via", "vs",
     "with", "n",
     "à", "au", "aux", "de", "des", "du", "en", "et", "la", "le", "les", "ou", "sans", "sur", "avec",
-    "con", "del", "el", "las", "los", "para", "y", "al", "alla", "alle", "allo", "della", "delle", "dei", "degli", "di", "com"}
+    "ala", "con", "del", "el", "las", "los", "para", "y", "al", "alla", "alle", "allo", "della", "delle", "dei", "degli", "di", "com"}
 _UNITS = {"kg", "g", "mg", "ml", "cl", "dl", "cm", "mm", "lb", "lbs", "oz"}
 _NUMBER = re.compile(r"\d+(?:st|nd|rd|th|s|x\d+(?:x\d+)?|kg|g|mg|ml|cl|dl|cm|mm|lb|lbs|oz)?")
 _NO_VOWEL = re.compile(r"mrs?|dr|[sf]t|[js]r|vs|nth|tbsp|tsp|pt|qt|m+|h+m+|gr+|br+|sh+|pf+t")  # real words, no abbreviation
@@ -87,7 +89,9 @@ _UNSURE = {
     "mit", "und", "der", "das", "vom", "im", "zum", "zur", "nach", "ohne", "für", "ein", "eine", "auf", "aus", "von", "art",
     "omas", "schnelle", "schneller", "schnelles", "einfache", "einfacher", "einfaches", "saftiger", "leckere", "leckerer",
     "met", "een", "het", "voor", "van", "med", "och", "og", "på", "til", "ze", "dla",
-    "nicht", "us", "ai", "dash", "id", "ip", "pos", "gi"}
+    "nicht", "wie", "bei", "beim", "oma", "opa", "gebratene", "us", "ai", "dash", "id", "ip", "pos", "gi",
+    "macdonald", "macarthur", "macgregor", "mackenzie", "macleod", "deluca", "dewitt", "demarco", "leblanc", "leclair", "dimaggio", "rotel"}  # "MacDonald"?
+_BEFORE_LETTER = {"vitamin", "grade", "plan", "letter", "type"}  # "Grade A"
 _GERMAN = re.compile(r".*(?:kuchen|suppe|salat|braten|nudeln|kartoffeln?|eintopf|auflauf|torte|plätzchen|brötchen)$")
 _LONE = {"e", "o", "z", "w", "u"}  # "and", "or", "with" in some languages
 _ACCENTS = set("àâáãçéèêëíìîïñóòôõúùûœæ")
@@ -136,8 +140,10 @@ def _piece(word: str, first: bool) -> str:
     parts = re.split(r"(['’‘´`])", word)
     if len(parts) == 5 and parts[2] == "n":  # "Rock'n'Roll"
         return _capital(parts[0]) + "".join(parts[1:4]) + _capital(parts[4])
-    if len(parts) > 2 and parts[0] in ("o", "d", "l") and len(parts[2]) > 1:  # "O'Brien", "Mousse d'Abricot"
-        head = parts[0].upper() if first or parts[0] == "o" else parts[0]
+    if word.startswith(("xi'an", "xi’an")):  # the city, not 11
+        return "Xi" + word[2:]
+    if len(parts) > 2 and parts[0] in ("o", "d", "l", "all", "dall", "dell", "nell", "sull") and len(parts[2]) > 1:  # "O'Brien", "Mousse d'Abricot"
+        head = parts[0].capitalize() if first or parts[0] == "o" else parts[0]
         return head + parts[1] + _capital(parts[2]) + "".join(parts[3:])
     return _capital(parts[0]) + "".join(parts[1:])
 
@@ -147,7 +153,7 @@ def _with_capitals(text: str) -> str:
     letters = [c for c in text if c.isalpha() and c not in "ªº"]
     if any(c.lower() not in _ACCENTS and not c.isascii() for c in letters):
         return text  # another script, or a language with other rules
-    if re.search(r"&#?\w+;|[@_\\]|://|www\.|[^\W\d]\.\w{2,}|#\D", text, re.I):
+    if re.search(r"&#?\w+;|[@_\\]|&(?:amp|nbsp|quot|apos|lt|gt)\b|://|www\.|[^\W\d]\.\w{2,}|#\D", text, re.I):
         return text
     found = [(m.start(), m.end(), m.group().lower()) for m in _WORD.finditer(text)]
     words = [w for _, _, w in found]
@@ -156,6 +162,8 @@ def _with_capitals(text: str) -> str:
         return text
     if len(words) > 1 and any(_GERMAN.fullmatch(w) for w in words):
         return text
+    if any(re.fullmatch(r"(?:iv|vi|xi)['’]s", w) for w in words):
+        return text  # Vi, or the sixth?
     if words[:1] == ["la"] or "la" in words and any(w in ("galbi", "kalbi", "style") for w in words):
         return text  # Los Angeles, or "the"?
     if text == text.upper():  # "BLT", "PB&J": short ones may be an abbreviation
@@ -167,7 +175,7 @@ def _with_capitals(text: str) -> str:
         gap = text[at:start]
         before, after = gap.rstrip()[-1:], text[end:end + 1]
         first = (i == 0 or (gap.strip() in ("-", "/") and gap != gap.strip()) or (before != "" and before in _STARTS)
-                 or gap[-1:] in ('"', "“", "„", "«") or (before == "." and words[i - 1] not in ("vs", "dr", "mr", "mrs", "st")))
+                 or gap[-1:] in ('"', "“", "„", "«", "'", "‘") or (before == "." and words[i - 1] not in ("vs", "dr", "mr", "mrs", "st")))
         single = len(word) == 1 and word.isalpha()
         glued = single and ((after and after in "&+.") or (gap and gap[-1] in "&+."))  # "A&W", "A.1."
         lone = single and not glued
@@ -183,7 +191,7 @@ def _with_capitals(text: str) -> str:
             new = word
         elif word in _UNITS and not single:
             return text  # "ML" without a number is something else
-        elif word in _SMALL and not first and i < len(found) - 1 and not glued and words[i - 1] != "vitamin":
+        elif word in _SMALL and not first and i < len(found) - 1 and not glued and words[i - 1] not in _BEFORE_LETTER:
             new = word
         else:
             pieces = re.split(r"([‐‑-])", word)
