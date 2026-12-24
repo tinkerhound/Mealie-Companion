@@ -30,7 +30,7 @@ WRITE_LOCK_FILE = "write.lock"  # held while a recipe is being changed (service 
 CUTOFF_REQUEST_FILE = "set-cutoff.json"  # left by set-cutoff while the service runs
 STOP_FILE = "writes-stopped.json"  # present while writing is stopped; resume deletes it
 STATE_VERSION = 1
-_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure", "names", "titles", "easy", "older", "authors")
+_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure", "names", "titles", "easy", "older", "authors", "newest")
 
 # Files that show the data folder has been used before.
 # (Not the lock file: it is created before the state is read.)
@@ -220,6 +220,21 @@ class State:
         if self.data["seen"].get(recipe_id) != updated_at:
             self.data["seen"][recipe_id] = updated_at
             self._dirty = True
+
+    # --- the newest version Companion has read, for the "Outdated" mark ({id: updatedAt}) ---
+
+    def note_versions(self, wanted: set[str], found: dict[str, str]) -> None:
+        """``found``: what was just read. Only recipes in ``wanted`` (something waits that needs it) are kept."""
+        self._set("newest", {rid: upd for rid, upd in {**self.data["newest"], **found}.items() if rid in wanted})
+
+    def versions(self) -> dict[str, str]:
+        """id -> the newest version known: the one last read, or the one last found done."""
+        out: dict[str, str] = {}
+        for known in (self.data["seen"], self.data["newest"]):
+            for rid, upd in known.items():
+                if isinstance(upd, str) and upd > out.get(rid, ""):
+                    out[rid] = upd
+        return out
 
     # --- skip list --------------------------------------------------------------------
 

@@ -450,6 +450,7 @@ class Companion:
         """Suggestions for recipes that were deleted in Mealie go off the Waiting list."""
         try:
             self.gone.check(self.client, now)
+            self._note_versions(self.gone.versions)  # also the older recipes, which the look for new ones leaves out
         except HttpError as exc:
             self._mealie_failed(exc)
             raise _Abort() from None
@@ -1815,6 +1816,7 @@ class Companion:
                 continue
             out.append(s)
         self._listed, self._new = listed if self.config.backfill else {}, set(listed)
+        self._note_versions(listed)
         self.state.keep_skips(set(listed))
         self.state.keep_ai_failed(listed)
         self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
@@ -1823,6 +1825,15 @@ class Companion:
         current = {s["id"] for s in out}
         self._observed = {k: v for k, v in self._observed.items() if k in current}
         return out
+
+    def _note_versions(self, found: dict[str, str]) -> None:
+        """So that the Waiting page can mark steps made for a version before."""
+        try:
+            wanted = {s["recipeId"] for s in self.suggestions.waiting()}
+        except (OSError, ValueError, KeyError, TypeError) as exc:  # a damaged file: never a reason to stop
+            log.warning("Could not read what waits (%s)", type(exc).__name__)
+            return
+        self.state.note_versions(wanted, found)
 
     def _save_preview(self, change) -> None:
         """What a dry run would do, for the web page. Never a reason to stop."""

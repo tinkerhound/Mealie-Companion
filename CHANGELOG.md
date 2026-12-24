@@ -344,6 +344,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   middle (rounded or exact) or high amount, with the original range kept in the note and
   the recipe tagged for review.
 ### Fixed
+- A suggestion for clearer steps now gets the “Outdated” mark on the Waiting page after its recipe was edited in Mealie, also for older recipes and during a dry run (for an older recipe within about an hour).
 - Clean-up checks now read numbers that touch letters ("375F", "9x13"), so a rewritten
   temperature is no longer rejected and a changed pan size is caught.
 - "warm water", "dried oregano" and "ripe bananas" now link to the foods water, oregano and banana,

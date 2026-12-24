@@ -39,6 +39,7 @@ class GoneRecipes:
         self.easy, self.as_is = EasyStore(data_dir), AsIsStore(data_dir)
         self._next: dict[str, datetime] = {}  # id -> when to ask Mealie (again)
         self._missing: dict[str, datetime] = {}  # id -> when Mealie first said it is gone
+        self.versions: dict[str, str] = {}  # id -> updatedAt of those the last check read
 
     def reset(self) -> None:
         """Another Mealie or another user: what the old one said does not count."""
@@ -61,10 +62,12 @@ class GoneRecipes:
         self._next = {rid: at for rid, at in self._next.items() if rid in names}
         self._missing = {rid: at for rid, at in self._missing.items() if rid in names}
         due = sorted((rid for rid in names if self._next.get(rid, now) <= now), key=lambda rid: self._next.get(rid, now))
-        dropped = []
+        dropped, self.versions = [], {}
         for rid in due[:PER_CYCLE]:
             try:
-                self.as_is.holds(client.get_recipe(rid))  # one that was changed since is not left as it is any more
+                recipe = client.get_recipe(rid)
+                self.as_is.holds(recipe)  # one that was changed since is not left as it is any more
+                self.versions[rid] = recipe["updatedAt"]
             except HttpError as exc:
                 if exc.kind in (NETWORK, TIMEOUT, AUTH):
                     raise

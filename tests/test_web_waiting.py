@@ -9,6 +9,7 @@ import unittest
 from companion import tagsettings as ts
 from companion.ai import AiClient
 from companion.cleanup_feature import SuggestionStore, suggest
+from companion.loop import Companion
 from companion.history import DELETE_REJECTED, NAME_APPROVED, NAME_REJECTED, TAG_DELETED, ActivityLog
 from companion.state import stop_writes, write_lock, writes_stopped
 from companion.tag_cleanup import look_for_unused
@@ -17,6 +18,7 @@ from companion.waiting import TagQueue, count_waiting, list_waiting
 from companion.web import waiting_page
 from companion import step_names, titles
 from tests.fake_ai import FakeAI
+from tests.test_loop import Clock
 from tests.test_tagging import reply
 from tests.test_web import NOW, WebTest, load_saved
 
@@ -411,6 +413,71 @@ class WaitingTests(WebTest):
         self.assertIn("There is a new suggestion for Butter Cookies.", page)
         self.assertNotIn("Outdated", page)
         self.assertIn("has the new steps", self.click(b, "approve", "Butter Cookies"))
+
+    def marked(self, b):
+        return "Outdated" in b.get("/waiting").text
+
+    def loop(self):
+        clock = Clock()
+        comp = Companion(load_saved(self.data), self.client, now=clock)
+
+        def cycle():
+            clock.advance(3601)  # past the hour between two reads of an older recipe
+            comp.cycle()
+        cycle()  # the first one chooses what counts as new
+        return cycle
+
+    def test_marked_after_an_edit_without_pressing_anything(self):
+        for dry, older in (("false", True), ("true", True), ("true", False), ("false", False)):
+            with self.subTest(dry=dry, older=older):
+                self.setUp()
+                b = self.start(DRY_RUN=dry)
+                r = self.steps_wait() if older else None
+                cycle = self.loop()
+                if not older:
+                    r = self.recipe()
+                    cycle(), cycle()  # it is done, as far as it ever will be
+                    self.ai.replies = [json.dumps(GOOD)]
+                    suggest(AiClient.from_config(self.config), SuggestionStore(self.data), self.live(r))
+                cycle()
+                self.assertFalse(self.marked(b))
+                self.client.patch_recipe(r["slug"], {"description": "new"})
+                cycle()
+                page = b.get("/waiting").text
+                self.assertIn("Outdated", page)
+                self.assertNotIn('value="approve"', page)
+                self.assertIn('value="again"', page)
+
+    def test_no_mark_after_companions_own_write(self):
+        b = self.start(DRY_RUN="false")
+        r = self.steps_wait()
+        cycle = self.loop()
+        save_suggestion(TagSuggestionStore(self.data), self.live(r), Picks([], ["Easy"]), "m")
+        self.assertIn("got: Easy", self.click(b, "approve", "Tags for"))
+        self.assertFalse(self.marked(b))  # the version read before the write is older
+        cycle()
+        self.assertFalse(self.marked(b))
+        self.assertIn("has the new steps", self.click(b, "approve", "Butter Cookies"))
+
+    def test_only_steps_are_marked_by_the_version(self):
+        b = self.start(DRY_RUN="true")
+        rs = [self.names_wait("Names Cake"), self.tags_wait("Tags Cake"), self.titles_wait("Title Cake", "Cake")]
+        cycle = self.loop()
+        for r in rs:
+            self.client.patch_recipe(r["slug"], {"description": "new"})
+        cycle()
+        self.assertFalse(self.marked(b))  # these can still be approved
+
+    def test_newest_version_unknown_or_damaged(self):
+        b = self.start()
+        r = self.steps_wait()
+        self.client.patch_recipe(r["slug"], {"description": "new"})
+        self.assertFalse(self.marked(b))  # nothing has read it yet
+        for text in ("{", '{"version": 1, "newest": 5}', '{"version": 1, "newest": {"%s": 5}}' % r["id"]):
+            (self.data / "state.json").write_text(text)
+            page = b.get("/waiting")
+            self.assertEqual(page.status_code, 200)
+            self.assertNotIn("Outdated", page.text)
 
     def test_ask_again_finds_nothing_or_fails(self):
         b = self.start()
