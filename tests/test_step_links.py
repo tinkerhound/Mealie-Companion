@@ -318,6 +318,50 @@ class CertainTests(unittest.TestCase):
         for other, text in (("half-and-half", "Add the sugar and half."), ("egg substitute", "Add the sugar, substitute honey."), ("extra firm tofu", "Add extra sugar.")):
             self.assertNotIn("sugar", self.one(["sugar", other], text), text)
 
+    def test_the_last_word_alone_is_a_second_use(self):
+        for food, first, later in (("barbecue sauce", "Brush the dough with the barbecue sauce.", "Serve with extra sauce."), ("pizza sauce", "Spread the pizza sauce over the dough.", "Warm the sauce for dipping."),
+                                   ("breadcrumbs", "Add the breadcrumbs.", "Roll the balls in the crumbs."), ("curry paste", "Fry the curry paste.", "Stir in paste if you like it hotter."),
+                                   ("mango chutney", "Add the mango chutney.", "Serve with chutney on the side."), ("sriracha", "Add the sriracha.", "Drizzle more hot sauce over."),
+                                   ("strawberry jam", "Add the strawberry jam.", "Spread the top with preserves."), ("lemon", "Add the lemon.", "Squeeze over the citrus.")):
+            self.assertEqual(links([food], first, later), [[], []], later)
+            self.assertEqual(links([food], later, first, uses=[[], [1]]), [[], []], later)
+            self.assertEqual(links([food], first, "Serve."), [[food], []], food)
+        self.assertEqual(links(["soy sauce"], "Add the soy sauce.", "Simmer until the sauce is thick.", "Reduce the sauce."), [["soy sauce"], [], []])
+
+    def test_a_kind_can_be_a_food_on_no_list(self):
+        for food, later in (("tomme", "Top with cheese."), ("red leicester", "Serve with extra cheese."), ("brazil nuts", "Press a few nuts on top."), ("lovage", "Garnish with the herbs."), ("ras el hanout", "Add the spices.")):
+            self.assertEqual(links([food, "cheddar", "walnuts", "basil", "cumin", "butter"], f"Add the {food} and butter.", later), [["butter"], []], later)
+            self.assertEqual(links([food, "butter"], f"Add the {food} and butter.", "Serve."), [[food, "butter"], []], food)
+
+    def test_salted_water(self):
+        self.assertEqual(links(["salt", "onion"], "Boil the pasta in salted water.", "Add the onion and salt.", uses=[[], [1, 2]]), [[], ["onion"]])
+
+    def test_put_on_one_of_them(self):
+        for text in ("Scatter the cheese over one tortilla.", "Add the cheese to the first pizza.", "Sprinkle the cheese on half the buns.", "Add the cheese to each cup."):
+            self.assertEqual(self.one(["cheese"], text), [], text)
+
+    def test_only_for_a_wish(self):
+        for text in ("For a kick, add the chili flakes.", "For extra heat, add the chili flakes."):
+            self.assertEqual(self.one(["chili flakes"], text), [], text)
+
+    def test_times_and_halves_that_are_no_ingredient(self):
+        for later in ("Add the rice for the last minute.", "Bake 20 more.", "Simmer half an hour.", "Cook ladlefuls in a pan.", "Add half the rice, stir, then the other half.", "Spread half the batter in the tin, then the rest."):
+            self.assertEqual(links(["cheese", "rice"], "Stir in the cheese.", later, uses=[[1], []])[0], ["cheese"], later)
+        for later in ("Add the last.", "Add 20 more.", "Add the other half.", "Bake, then add the rest.", "Add a splash.", "Finish with a dollop."):
+            self.assertEqual(links(["cheese", "rice"], "Stir in the cheese and rice.", later), [[], []], later)
+
+    def test_until_it_looks_like_this(self):
+        for text in ("Rub the butter into the flour until sandy.", "Fry the flour in the butter until browned."):
+            self.assertEqual(self.one(["butter", "flour"], text), ["butter", "flour"], text)
+        for text in ("Whisk the sugar until sweet.", "Whisk the sugar until needed.", "Add the sugar until sandy."):
+            self.assertEqual(self.one(["sugar"], text), [], text)
+
+    def test_neighbours_in_a_list(self):
+        self.assertIn("avocado", self.one(["avocado", "lime"], "Mash the avocado with lime juice."))
+        self.assertNotIn("lime", self.one(["avocado", "lime"], "Mash the avocado with lime juice."))
+        self.assertEqual(self.one(["butter", "onion"], "Melt butter, fry onion, add paste."), ["butter", "onion"])
+        self.assertEqual(self.one(["butter", "sugar"], "Add the butter and brown sugar mix."), [])
+
     def test_long_texts_are_fast(self):
         for words in ("a few ", "sugar, ", "chips and ", "sprinkle over ", "save some ", "and half the ", "mix the sugar and ", "to a smooth ", "and scoop "):
             start = time.monotonic()
