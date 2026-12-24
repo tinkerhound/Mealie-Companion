@@ -691,12 +691,13 @@ class Site:
     def mealie_backups(self, config: Config) -> dict[str, Any]:
         """For the card on the Backup page. Times are as stored."""
         card: dict[str, Any] = {"mode": config.mealie_backup, "keep": config.mealie_backup_keep, "problem": "",
-                                "count": 0, "made": [], "last": "", "size": "", "name": "", "next": "",
+                                "count": 0, "made": [], "last": "", "size": "", "name": "", "next": "", "checking": False,
                                 "running": self.backup_jobs.busy() or mealie_backup.running(self.data_dir)}
         try:
             state = {"made": []} if server.question(self.data_dir) else mealie_backup.load(self.data_dir)
         except mealie_backup.Damaged:
             return {**card, "problem": mealie_backup.DAMAGED}
+        card["checking"] = bool(card["running"] and state.get("checking"))
         now = self.now()
         coming = mealie_backup.next_due(state, config.mealie_backup, config.mealie_backup_time, now, self.tz or container_tz())
         if state.get("lastError"):
@@ -716,7 +717,7 @@ class Site:
 
         def work(job: Job) -> str:
             outcome = mealie_backup.backup_now(self.data_dir, client, keep=config.mealie_backup_keep, now=self.now,
-                                               tz=self.tz or container_tz(), label=label)
+                                               tz=self.tz or container_tz(), label=label, check=config.mealie_backup_check)
             if outcome.result == mealie_backup.FAILED:
                 raise JobFailed(outcome.message)
             return outcome.message
@@ -726,17 +727,29 @@ class Site:
         log.info("A backup of Mealie was asked for on the web page%s", self._by())
         return self.backup_jobs.start("mealie", work)
 
+    def check_mealie_backup(self, config: Config, name: str) -> bool:
+        """Look whether this one opens. False: a backup is being made or checked already."""
+        client = self._client(config.mealie_url, config.token)
+
+        def work(job: Job) -> str:
+            outcome = mealie_backup.check_one(self.data_dir, client, name, now=self.now)
+            if outcome.result == mealie_backup.FAILED:
+                raise JobFailed(outcome.message)
+            return outcome.message
+
+        return not mealie_backup.running(self.data_dir) and self.backup_jobs.start("mealie", work)
+
     def backup_offer(self, config: Config, at: Callable[[str], str]) -> dict[str, Any]:
         """For a question about many recipes at once: is there a backup of Mealie from the last 24 hours? Only an offer:
         whatever it says, a person may go on without one."""
         job, card = self.backup_jobs.of("mealie"), self.mealie_backups(config)
         fresh = mealie_backup.fresh_backup_there(self.data_dir, self._client(config.mealie_url, config.token), self.now())
-        last = card["made"][0]["at"] if fresh and card["made"] else card["last"]
+        last = next((m["at"] for m in card["made"] if not mealie_backup.is_damaged(m)), card["last"]) if fresh else card["last"]
         problem = card["problem"]
         if job and not job.running:
             problem = job.error or problem
             self.backup_jobs.forget("mealie")
-        return {"fresh": fresh, "running": card["running"], "problem": "" if card["running"] else problem, "last": at(last) if last else ""}
+        return {"fresh": fresh, "running": card["running"], "checking": card["checking"], "problem": "" if card["running"] else problem, "last": at(last) if last else ""}
 
     # --- everyone's own messages ------------------------------------------------------------------
 

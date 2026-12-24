@@ -124,6 +124,12 @@ class MealieClient:
         """Make a full backup. Never retried: it may still be running."""
         self.http.request("POST", "/api/admin/backups", retry=False, timeout=max(self.http.timeout, BACKUP_TIMEOUT))
 
+    def fetch_backup(self, name: str, take: Callable[[Any], Any]) -> Any:
+        """Read a backup file; ``take`` gets the open answer. Mealie gives a token for it, which is good for 30 minutes."""
+        data = _check(self.http.request("GET", f"/api/admin/backups/{path_part(name)}"), dict, ("fileToken",), "backup token")
+        _check(data["fileToken"], str, (), "backup token")
+        return self.http.fetch("/api/utils/download", take, params={"token": data["fileToken"]})
+
     def delete_backup(self, name: str) -> None:
         self.http.request("DELETE", f"/api/admin/backups/{path_part(name)}", retry=False)
 

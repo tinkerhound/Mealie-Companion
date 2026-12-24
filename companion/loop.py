@@ -533,7 +533,8 @@ class Companion:
     def _backup_stage(self) -> None:
         """MEALIE_BACKUP: the work itself runs in its own thread."""
         c = self.config
-        rights, failed = self.backups.tick(c.mealie_backup, c.mealie_backup_time, c.mealie_backup_keep, self.client, self.user)
+        rights, failed = self.backups.tick(c.mealie_backup, c.mealie_backup_time, c.mealie_backup_keep, self.client, self.user,
+                                           check=c.mealie_backup_check)
         for code, message in ((BACKUP_RIGHTS, rights), (BACKUP, failed)):
             if message:
                 self._raise(code, WARNING, message)

@@ -884,6 +884,9 @@ def create_app(site: Site) -> Flask:
                 elif do == "mealie-now":
                     if not site.backup_mealie_now(config, request.form.get("label", "")):
                         said(mealie_backup.BUSY, bad=True)
+                elif do == "mealie-check":
+                    if not site.check_mealie_backup(config, request.form.get("name", "")):
+                        said(mealie_backup.BUSY, bad=True)
                 elif do == "restore" and me.backup is not None:
                     todo, seen = plan()
                     parts = set(request.form.getlist("part")) & set(todo.lines)

@@ -1687,7 +1687,7 @@ def mealie_backup_cmd(config: Config, action: str, out: TextIO, client: MealieCl
     if action == "now":
         print("Asking Mealie for a backup. This can take a few minutes.", file=out, flush=True)
         outcome = mealie_backup.backup_now(config.data_dir, client, keep=config.mealie_backup_keep, tz=container_tz(),
-                                           label=label)
+                                           label=label, check=config.mealie_backup_check)
         print(outcome.message, file=out)
         return REFUSED if outcome.result == mealie_backup.FAILED else OK
     try:

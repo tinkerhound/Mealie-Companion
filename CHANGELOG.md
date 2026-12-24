@@ -4,6 +4,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ## Unreleased (dev branch)
 ### Added
+- **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,
+  and deletes its copy. The Backup page and History say what was found. A damaged one gives a warning, is made again, and never costs you an
+  older one. The Backup page has "Check" for each backup Companion made. `MEALIE_BACKUP_CHECK` (on) switches the check of new ones off.
+  It says that the file opens, not that a restore will work.
 - **See what Companion is doing, and stop it:** while Companion works by itself, Home shows the step, the recipe, a progress bar and
   what still waits. **Stop** finishes the recipe in hand and starts no other until someone presses **Continue**, also after a restart.
   What you do yourself still works. The status for access keys and `status.json` say it too.

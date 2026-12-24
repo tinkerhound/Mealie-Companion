@@ -100,7 +100,7 @@ class Schedule(unittest.TestCase):
         self.assertFalse(mb.is_due(state, "daily", "03:30", utc(2026, 6, 2, 12), CHICAGO))
 
 
-class Service(unittest.TestCase):
+class BackupCase(unittest.TestCase):
     def setUp(self):
         self.fake = FakeMealie().start()
         self.addCleanup(self.fake.stop)
@@ -140,6 +140,8 @@ class Service(unittest.TestCase):
     def state(self):
         return mb.load(self.data)
 
+
+class Service(BackupCase):
     def test_off_asks_nothing(self):
         comp = self.companion(mealie_backup="off")
         comp.cycle()
@@ -160,7 +162,7 @@ class Service(unittest.TestCase):
         self.assertEqual(self.state()["lastSize"], "12.3 MB")
         self.assertTrue(mb.fresh_backup(self.data, self.clock()))
         self.assertFalse(mb.fresh_backup(self.data, self.clock() + timedelta(hours=25)))
-        self.assertEqual(len(ActivityLog(self.data).recent(kind=MEALIE_BACKUP)), 1)
+        self.assertEqual(len(ActivityLog(self.data).recent(kind=MEALIE_BACKUP)), 2)  # made, and checked
         self.later(comp, days=1)
         self.assertEqual(self.posts(), 2)
 
@@ -302,7 +304,7 @@ class Service(unittest.TestCase):
             mb.backup_now(self.data, self.client(), keep=7, now=self.clock, label=label)
         self.assertEqual([(m["by"], m["label"]) for m in self.state()["made"]],
                          [("hand", "Made by hand"), ("hand", "Pasta night")])
-        self.assertIn("label: Pasta night", str(ActivityLog(self.data).recent(limit=1, kind=MEALIE_BACKUP)))
+        self.assertIn("label: Pasta night", str(ActivityLog(self.data).recent(limit=2, kind=MEALIE_BACKUP)))
 
     def test_old_entries_without_labels(self):
         old = self.fake.add_backup("old.zip")

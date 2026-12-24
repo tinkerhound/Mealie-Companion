@@ -35,15 +35,17 @@
 <p>Schedule: <span class="strong">{{ {'off': 'Off', 'daily': 'Every day', 'weekly': 'Every week'}[mealie.mode] }}</span>. <a href="{{ url_for('settings_group', slug='mealie') }}">Change it</a></p>
 <p>Last backup: {% if mealie.last %}<span class="strong">{{ mealie.last }}</span>{% if mealie.name %} ({{ mealie.size }}){% endif %}{% else %}none by Companion yet{% endif %}</p>
 {% if mealie.next %}<p>Next one: {{ mealie.next }}</p>{% endif %}
-{% if mealie.running %}<p role="status">A backup is being made now. This can take a few minutes. Load the page again to see how it went.</p>{% endif %}
+{% if mealie.running %}<p role="status">{{ 'Checking the backup: Companion fetches the file and looks inside.' if mealie.checking else 'A backup is being made now.' }} This can take a few minutes. Load the page again to see how it went.</p>{% endif %}
 {% if mealie.problem %}<p class="error">{{ mealie.problem }}</p>{% endif %}
 <p class="soft sm">{% if mealie.keep %}The newest {{ mealie.keep }} scheduled ones are kept{% else %}All scheduled ones are kept{% endif %} ({{ mealie.count }} now). Backups made by hand or another way stay until you delete them in Mealie. The files are on the same server as Mealie, so copy them somewhere else now and then. Restoring is done in Mealie itself.</p>
 {% if mealie.made %}<h3>Made by Companion</h3>
-{% for m in mealie.made %}<div class="f"><div class="t"><span class="strong">{{ m.label }}</span><div class="soft sm">{{ m.at }}, {{ m.size }}, {{ m.name }}</div></div></div>
-{% endfor %}{% endif %}
+{% for m in mealie.made %}<div class="f"><div class="t"><span class="strong">{{ m.label }}</span><div class="soft sm">{{ m.at }}, {{ m.size }}, {{ m.name }}</div><div class="sm">{% if m.check and m.check.result == 'damaged' %}<span class="pill bad">Damaged</span> {{ m.check.text | replace('Damaged: ', '', 1) }} Don't rely on this one.{% elif m.check %}{{ m.check.text }}{% else %}Not checked.{% endif %}</div></div>
+<div class="c"><button class="b" form="mealie-check" name="name" value="{{ m.name }}" aria-label="Check the backup {{ m.name }}"{% if mealie.running %} disabled{% endif %}>Check</button></div></div>
+{% endfor %}<p class="soft sm">Check: Companion fetches the file, looks whether it opens and has the recipes in it, and deletes its copy. It does not try to restore it.</p>{% endif %}
 <p><label for="mealie-label">Label (optional)</label> <input type="text" id="mealie-label" name="label" maxlength="60" placeholder="Before a big change"></p>
 <p class="soft sm">Mealie names the files itself, so the label is only shown in Companion.</p>
 <div class="row end"><button class="b" name="do" value="mealie-now"{% if mealie.running %} disabled{% endif %}>Back up Mealie now</button></div>
 </form>
+<form id="mealie-check" method="post" action="{{ url_for('backup_page') }}">{{ parts.token() }}<input type="hidden" name="do" value="mealie-check"></form>
 {% endif %}
 {% endblock %}

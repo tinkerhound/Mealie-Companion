@@ -74,7 +74,7 @@ MEALIE, PARSING, CLEANUP, EASY, MEASURES, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED
 # lets the AI change recipes without anyone's OK.
 ADMIN_GROUPS = (NOTIFICATIONS, WEB)
 ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO", "TITLE_APPLY", "APPROVE_ALL", "EASY_SYNC", "EASY_SYNC_WHERE",
-              "MEALIE_BACKUP", "MEALIE_BACKUP_TIME", "MEALIE_BACKUP_KEEP")
+              "MEALIE_BACKUP", "MEALIE_BACKUP_TIME", "MEALIE_BACKUP_KEEP", "MEALIE_BACKUP_CHECK")
 
 
 class ConfigError(Exception):
@@ -148,6 +148,9 @@ OPTIONS: tuple[Option, ...] = (
     Option("MEALIE_BACKUP_KEEP", MEALIE, "int", 7, "Backups to keep",
            "Of the scheduled backups, this many stay; older ones are deleted. Ones made by hand or another way are never "
            "deleted. 0 = keep them all.", minimum=0, maximum=1000, unit="backups"),
+    Option("MEALIE_BACKUP_CHECK", MEALIE, "bool", True, "Check each new backup",
+           "After Companion made a backup, it fetches the whole file from Mealie, looks whether it opens and has the recipes in "
+           "it, and deletes its copy. That needs free space in Companion's data folder for one backup."),
 
     Option("PARSER", PARSING, "choice", "nlp", "Ingredient parser",
            "The parser Mealie uses: nlp, brute, or openai (Mealie's own AI parser).", choices=PARSERS),

@@ -1,7 +1,11 @@
 """Backups of Mealie on a schedule: Companion asks Mealie to make one (only Mealie's admins may).
 
 ``mealie-backups.json`` keeps which backups Companion made, with a label of its own (Mealie names the
-files itself), and how the last tries went. Only scheduled ones are ever deleted (``MEALIE_BACKUP_KEEP``). Nothing is restored, downloaded or uploaded.
+files itself), and how the last tries went. Only scheduled ones are ever deleted (``MEALIE_BACKUP_KEEP``). Nothing is restored or uploaded.
+
+A new one that Companion can name as its own is fetched once to see whether it opens (``MEALIE_BACKUP_CHECK``, see
+``backup_check``); that copy is deleted right after. A damaged one is a failed try: it is not relied on, does not count as
+one that is kept, and no older one is deleted because of it. One that could not be checked counts like any other.
 
 Mealie does not say which file it made: the list is read before and after. A request that got no
 answer may still be running, so the list is read again later before another one is asked for.
@@ -17,8 +21,9 @@ from datetime import datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any, Callable
 
-from . import server
+from . import backup_check, server
 from .history import ADMIN, MEALIE_BACKUP, note_change
+from .backup_check import reason as _reason
 from .httpclient import BAD_RESPONSE, FORBIDDEN, NETWORK, TIMEOUT, HttpError
 from .log import get_logger
 from .store import Busy, file_lock, read_json, utc_now, write_json
@@ -37,7 +42,7 @@ DAMAGED = (f"{STATE_FILE} in Companion's data folder is damaged, so no backups o
            "deleted. Remove that file to start again; the backups in Mealie stay.")
 NOT_DELETED = ("Companion could not delete old backups of Mealie after the last 3 backups, so they may be piling up. "
                "Look at the backups in Mealie.")
-BUSY = "A backup of Mealie is being made right now. Try again in a few minutes."
+BUSY = "A backup of Mealie is being made right now, or checked. Try again in a few minutes."
 
 DONE, PENDING, FAILED = "done", "pending", "failed"
 SCHEDULE, HAND = "schedule", "hand"
@@ -93,13 +98,17 @@ def load(data_dir: Path) -> dict:
             raise Damaged()
         if not all(isinstance(entry.get(k, ""), str) for k in ("label", "by")):
             raise Damaged()
+        looked = entry.get("check")  # none: not checked
+        if looked is not None and not (isinstance(looked, dict) and isinstance(looked.get("text"), str) and _time(looked.get("at"))
+                                       and looked.get("result") in (backup_check.FINE, backup_check.DAMAGED, backup_check.UNKNOWN)):
+            raise Damaged()
         entry.setdefault("by", SCHEDULE)  # written before there were labels
         entry.setdefault("label", SCHEDULED_LABEL if entry["by"] == SCHEDULE else HAND_LABEL)
     waiting = data.get("waiting")
     if waiting is not None and not (isinstance(waiting, dict) and isinstance(waiting.get("before"), list)
                                     and _time(waiting.get("since"))):
         raise Damaged()
-    if not all(isinstance(data.get(k, ""), str) for k in ("lastSuccess", "lastName", "lastSize", "lastError")):
+    if not all(isinstance(data.get(k, ""), str) for k in ("lastSuccess", "lastName", "lastSize", "lastError", "damaged", "checking")):
         raise Damaged()
     if not all(isinstance(data.get(k, 0), int) for k in ("failures", "tries", "deleteFails")):
         raise Damaged()
@@ -115,6 +124,10 @@ def _change(data_dir: Path, change: Callable[[dict], None]) -> dict:
     return state
 
 
+def is_damaged(entry: dict) -> bool:
+    return (entry.get("check") or {}).get("result") == backup_check.DAMAGED
+
+
 def _run_lock(data_dir: Path):
     return file_lock(Path(data_dir) / RUN_FILE, timeout=0)
 
@@ -128,7 +141,7 @@ def fresh_backup_there(data_dir: Path, client, now: datetime, max_age: timedelta
             return False
         made = load(data_dir)["made"]
         recent = {(m["name"], m["size"]) for m in made
-                  if (at := _time(m["at"])) and timedelta(0) <= now - at <= max_age}
+                  if not is_damaged(m) and (at := _time(m["at"])) and timedelta(0) <= now - at <= max_age}
         return bool(recent) and any((b["name"], b["size"]) in recent for b in client.list_backups())
     except Exception:
         return False
@@ -144,7 +157,7 @@ def running(data_dir: Path) -> bool:
 
 
 def fresh_backup(data_dir: Path, now: datetime, max_age: timedelta = timedelta(hours=24)) -> bool:
-    """True only if Companion made a backup of Mealie itself, and saw it, at most ``max_age`` ago."""
+    """True only if Companion made a backup of Mealie itself, and saw it, at most ``max_age`` ago. Not one it found damaged."""
     try:
         seen = _time(load(data_dir).get("lastSeen"))
     except Damaged:
@@ -208,18 +221,6 @@ def next_due(state: dict, mode: str, hhmm: str, now: datetime, tz: tzinfo) -> da
 # --- making one -----------------------------------------------------------------------
 
 
-def _reason(exc: HttpError) -> str:
-    if exc.kind == TIMEOUT:
-        return "Mealie did not answer in time"
-    if exc.kind == NETWORK:
-        return "Mealie could not be reached"
-    if exc.kind == FORBIDDEN:
-        return "Mealie says Companion's user may not do this"
-    if exc.kind == BAD_RESPONSE:
-        return "Mealie's answer was not understood"
-    return f"Mealie answered with an error (HTTP {exc.status})"
-
-
 def _maybe_made(exc: HttpError) -> bool:
     """The request may have reached Mealie, and the backup may still be coming."""
     # 502, 504, 520, 524: a proxy in front of Mealie gave up waiting (520 and 524 are Cloudflare's)
@@ -245,19 +246,28 @@ def _new_files(listed: list[dict], before: list[str]) -> list[dict]:
     return [b for b in listed if b["name"] not in before and b["name"].endswith(".zip")]
 
 
-def _succeeded(data_dir: Path, client, now: datetime, keep: int, new: list[dict], listed: list[dict], *,
-               claim: bool, seen: bool, by: str = SCHEDULE, label: str = SCHEDULED_LABEL) -> Outcome:
+_LAST = ("lastSuccess", "lastName", "lastSize", "lastSeen", "failures")
+
+
+def _succeeded(data_dir: Path, client, now: Callable[[], datetime], keep: int, new: list[dict], listed: list[dict], *,
+               at: datetime, claim: bool, seen: bool, by: str = SCHEDULE, label: str = SCHEDULED_LABEL,
+               check: bool = False) -> Outcome:
     ours = new[0] if claim and len(new) == 1 else None
+    check = check and ours is not None
+    before: dict = {}
 
     def change(state: dict) -> None:
-        state.update(failures=0, lastError="", waiting=None, forbidden=False, lastSuccess=_iso(now),
-                     lastName=ours["name"] if ours else "", lastSize=ours["size"] if ours else "")
+        before.update({k: state[k] for k in _LAST if k in state})
+        state.update(failures=0, lastError="", waiting=None, forbidden=False, damaged="", lastSuccess=_iso(at),
+                     lastName=ours["name"] if ours else "", lastSize=ours["size"] if ours else "",
+                     checking=ours["name"] if check else "")
         if seen:
-            state["lastSeen"] = _iso(now)
+            state["lastSeen"] = _iso(at)
         if ours:
             # one entry a name: an older one of the same name would get the new file deleted
             state["made"] = [m for m in state["made"] if m["name"] != ours["name"]]
-            state["made"].append({"name": ours["name"], "at": _iso(now), "size": ours["size"], "by": by, "label": label})
+            state["made"].append({"name": ours["name"], "at": _iso(at), "size": ours["size"], "by": by, "label": label})
+    # Before the check: after a restart in the middle of that, the backup is known and no second one is made.
     _change(data_dir, change)
     if ours:
         text = f"Made the backup {ours['name']} ({ours['size']}), label: {label}"
@@ -265,21 +275,66 @@ def _succeeded(data_dir: Path, client, now: datetime, keep: int, new: list[dict]
         text = "A backup was made. Companion can't tell which file is its own, so it will not delete any of the new ones"
     log.info("Mealie: %s", text)
     note_change(data_dir, MEALIE_BACKUP, [text], need=ADMIN)
+    if check:
+        found = _check(data_dir, client, now, ours["name"], before)
+        if found.result == backup_check.DAMAGED:  # and nothing older is deleted
+            return Outcome(FAILED, f"The new backup {ours['name']} can't be relied on. {found.text}")
+        text = f"{text}. {found.text.rstrip('.')}"
+        try:  # that took a while: what is there now?
+            listed = [] if server.question(data_dir) else client.list_backups()
+        except HttpError:
+            listed = []
+        if not listed:  # another Mealie, or no answer: the next round deletes
+            return Outcome(DONE, text + ".")
     _clean_up(data_dir, client, keep, listed)
     return Outcome(DONE, text + ".")
 
 
+def _check(data_dir: Path, client, now: Callable[[], datetime], name: str, before: dict) -> backup_check.Check:
+    """Look into this backup and write down what was found. ``before``: what counted as the last one without it."""
+    found = backup_check.check(data_dir, client, name)
+
+    def change(state: dict) -> None:
+        state["checking"] = ""
+        entry = next((m for m in state["made"] if m["name"] == name), None)
+        if entry is None:
+            return
+        if found.result != backup_check.UNKNOWN or (entry.get("check") or {}).get("result") in (None, backup_check.UNKNOWN):
+            entry["check"] = {"result": found.result, "text": found.text, "at": _iso(now())}  # else: what was proven stays
+        if found.result == backup_check.DAMAGED and state.get("lastName") == name:
+            for key in _LAST:
+                state.pop(key, None)
+            state.update(before, damaged=name, failures=before.get("failures", 0) + 1,
+                         lastError=f"the new backup {name} can't be relied on. {found.text.rstrip('.')}")
+        elif found.result == backup_check.FINE and state.get("damaged") == name:
+            state.update(_as_last(entry), damaged="", failures=0, lastError="")
+    _change(data_dir, change)
+    (log.warning if found.result == backup_check.DAMAGED else log.info)("Checked the Mealie backup %s: %s", name, found.text)
+    note_change(data_dir, MEALIE_BACKUP, [f"Checked the backup {name}. {found.text}"], need=ADMIN)
+    return found
+
+
+def _as_last(entry: dict) -> dict:
+    return {"lastSuccess": entry["at"], "lastSeen": entry["at"], "lastName": entry["name"], "lastSize": entry["size"]}
+
+
 def _clean_up(data_dir: Path, client, keep: int, listed: list[dict]) -> None:
     """Delete the oldest scheduled backups, so that ``keep`` of them stay. Never one made by hand, and never a
-    file Companion did not make."""
+    file Companion did not make. Damaged ones don't count: they go once ``keep`` newer ones are there."""
     there = {b["name"]: b["size"] for b in listed}
     state = _change(data_dir, lambda s: s.update(made=[m for m in s["made"] if there.get(m["name"]) == m["size"]]))
     if keep <= 0:
         _change(data_dir, lambda s: s.update(deleteFails=0))
         return
-    ours = [m for m in state["made"] if m["by"] == SCHEDULE]  # in the order they were made: the clock may jump
+    old_ones, newer = [], 0
+    for m in reversed(state["made"]):  # in the order they were made: the clock may jump
+        if m["by"] != SCHEDULE:
+            continue
+        if newer >= keep:
+            old_ones.insert(0, m)
+        newer += not is_damaged(m)
     deleted, failed = [], False
-    for old in ours[:max(len(ours) - keep, 0)]:
+    for old in old_ones:
         try:
             client.delete_backup(old["name"])
             deleted.append(f"Deleted the old backup {old['name']}")
@@ -311,17 +366,17 @@ def _resolve(data_dir: Path, client, now: Callable[[], datetime], keep: int) -> 
         # Mealie never said "done": it may be someone else's, or only half written. So it is never deleted by
         # Companion, and it does not count as a backup to rely on.
         # It counts for when it was asked for, not for today: it may be found weeks later.
-        return _succeeded(data_dir, client, since, keep, new, listed, claim=False, seen=False)
+        return _succeeded(data_dir, client, now, keep, new, listed, at=since, claim=False, seen=False)
     return _failed(data_dir, "the backup did not show up in Mealie's list") if over else later
 
 
 def _attempt(data_dir: Path, client, now: Callable[[], datetime], keep: int, *, slot: datetime | None = None,
-             label: str = "") -> Outcome:
+             label: str = "", check: bool = True) -> Outcome:
     """``slot``: the set time it is for; None: a person asked."""
     started, by_hand = now(), slot is None
 
     def begin(state: dict) -> None:
-        state["lastTry"] = _iso(started)
+        state.update(lastTry=_iso(started), checking="")
         if slot:
             state.update(slot=_iso(slot), tries=state.get("tries", 0) + 1 if state.get("slot") == _iso(slot) else 1)
     _change(data_dir, begin)
@@ -346,12 +401,13 @@ def _attempt(data_dir: Path, client, now: Callable[[], datetime], keep: int, *, 
     new = _new_files(listed, before)
     if not new:
         return _failed(data_dir, "Mealie said it made a backup, but no new file is in its list")
-    return _succeeded(data_dir, client, now(), keep, new, listed, claim=True, seen=True, by=HAND if by_hand else SCHEDULE,
+    return _succeeded(data_dir, client, now, keep, new, listed, at=now(), claim=True, seen=True, check=check,
+                      by=HAND if by_hand else SCHEDULE,
                       label=(clean_label(label) or HAND_LABEL) if by_hand else SCHEDULED_LABEL)
 
 
 def backup_now(data_dir: Path, client, *, keep: int, now: Callable[[], datetime] = utc_now,
-               tz: tzinfo = timezone.utc, label: str = "") -> Outcome:
+               tz: tzinfo = timezone.utc, label: str = "", check: bool = True) -> Outcome:
     """One backup, asked for by a person (web page or command). Waits for Mealie."""
     try:
         with _run_lock(data_dir):
@@ -367,7 +423,35 @@ def backup_now(data_dir: Path, client, *, keep: int, now: Callable[[], datetime]
                 outcome = _resolve(data_dir, client, now, keep)
                 if outcome.result == PENDING:
                     return outcome
-            return _attempt(data_dir, client, now, keep, label=label)
+            return _attempt(data_dir, client, now, keep, label=label, check=check)
+    except Busy:
+        return Outcome(FAILED, BUSY)
+    except Damaged:
+        return Outcome(FAILED, DAMAGED)
+
+
+def check_one(data_dir: Path, client, name: str, *, now: Callable[[], datetime] = utc_now) -> Outcome:
+    """Look into a backup Companion made, asked for by a person. Deletes nothing in Mealie."""
+    try:
+        with _run_lock(data_dir):
+            try:
+                user = client.current_user()
+                if not server.check(data_dir, user, now()):
+                    return Outcome(FAILED, f"Nothing was checked. {server.question(data_dir)}")
+                if not user.get("admin"):
+                    return Outcome(FAILED, NOT_ADMIN)
+                there = {b["name"]: b["size"] for b in client.list_backups()}
+            except HttpError as exc:
+                return Outcome(FAILED, f"The backup could not be checked: {_reason(exc)}.")
+            made = load(data_dir)["made"]
+            entry = next((m for m in made if m["name"] == name), None)
+            if entry is None or there.get(name) != entry["size"]:
+                return Outcome(FAILED, "Nothing was checked: that backup is not in Mealie any more, or it was changed.")
+            good = [m for m in made if m["name"] != name and not is_damaged(m) and _time(m["at"])]
+            before = _as_last(max(good, key=lambda m: _time(m["at"]))) if good else {}
+            before["failures"] = _change(data_dir, lambda s: s.update(checking=name)).get("failures", 0)
+            found = _check(data_dir, client, now, name, before)
+            return Outcome(DONE if found.result == backup_check.FINE else FAILED, f"The backup {name}: {found.text}")
     except Busy:
         return Outcome(FAILED, BUSY)
     except Damaged:
@@ -384,6 +468,13 @@ def _in_thread(work: Callable[[], None]) -> threading.Thread:
     return thread
 
 
+def _damaged_words(state: dict) -> str:
+    """The warning when the last backup turned out damaged; "" if not, or when it is not in the list any more."""
+    entry = next((m for m in state["made"] if m["name"] == state.get("damaged") and is_damaged(m)), None)
+    return (f"The last backup of Mealie that Companion made ({entry['name']}) can't be relied on. {entry['check']['text']} "
+            "Older backups stay.") if entry else ""
+
+
 class Scheduler:
     """The service's side: at most one thread, started when a backup is due."""
 
@@ -391,9 +482,20 @@ class Scheduler:
         self.data_dir, self.now, self.tz = Path(data_dir), now, tz
         self.run = run or _in_thread
         self.thread: Any = None
+        self.said = ("", "")  # the warnings of the last look
+        if backup_check.leftovers(self.data_dir):
+            try:
+                with _run_lock(self.data_dir):  # else a check is running, and it is no leftover
+                    backup_check.remove_leftovers(self.data_dir)
+            except (Busy, OSError):
+                pass
 
-    def tick(self, mode: str, hhmm: str, keep: int, client, user: dict | None) -> tuple[str, str]:
+    def tick(self, mode: str, hhmm: str, keep: int, client, user: dict | None, *, check: bool = True) -> tuple[str, str]:
         """Start what is due. Returns the two warnings: (about rights, about failures); "" = none."""
+        self.said = self._tick(mode, hhmm, keep, client, user, check)
+        return self.said
+
+    def _tick(self, mode: str, hhmm: str, keep: int, client, user: dict | None, check: bool) -> tuple[str, str]:
         try:
             if user and not server.check(self.data_dir, user, self.now()):
                 return "", ""  # another Mealie: the service says so, and nothing is made or deleted
@@ -401,7 +503,7 @@ class Scheduler:
             if mode == "off":
                 if state.get("onSince"):  # switched on again, it waits for the next set time
                     _change(self.data_dir, lambda s: s.pop("onSince", None))
-                return "", ""
+                return self.said if self._checking(state) else ("", _damaged_words(state))
             on = _time(state.get("onSince"))
             if on is None or on - self.now() > CLOCK_AHEAD:
                 state = _change(self.data_dir, lambda s: s.update(onSince=_iso(self.now())))
@@ -409,7 +511,7 @@ class Scheduler:
                 return NOT_ADMIN, ""
             busy = self.thread is not None and self.thread.is_alive()
             if not busy and (state.get("waiting") or is_due(state, mode, hhmm, self.now(), self.tz)):
-                self.thread = self.run(lambda: self._work(mode, hhmm, keep, client))
+                self.thread = self.run(lambda: self._work(mode, hhmm, keep, client, check))
                 state = load(self.data_dir)
         except Damaged:
             return "", DAMAGED
@@ -418,13 +520,20 @@ class Scheduler:
             return "", ""
         if state.get("forbidden"):
             return NOT_ADMIN, ""
+        if self._checking(state):  # not known yet: a warning must not go and come back
+            return self.said
         if state.get("failures", 0) >= 2:
             return "", f"The backup of Mealie failed more than once: {state.get('lastError') or 'unknown reason'}."
+        if damaged := _damaged_words(state):
+            return "", damaged
         if keep > 0 and state.get("deleteFails", 0) >= TRIES:
             return "", NOT_DELETED
         return "", ""
 
-    def _work(self, mode: str, hhmm: str, keep: int, client) -> None:
+    def _checking(self, state: dict) -> bool:
+        return bool(state.get("checking")) and running(self.data_dir)
+
+    def _work(self, mode: str, hhmm: str, keep: int, client, check: bool) -> None:
         try:
             with _run_lock(self.data_dir):
                 if server.question(self.data_dir):
@@ -433,7 +542,8 @@ class Scheduler:
                 if state.get("waiting"):
                     _resolve(self.data_dir, client, self.now, keep)
                 elif is_due(state, mode, hhmm, self.now(), self.tz):
-                    _attempt(self.data_dir, client, self.now, keep, slot=_slot(hhmm, self.now(), self.tz))
+                    _attempt(self.data_dir, client, self.now, keep, slot=_slot(hhmm, self.now(), self.tz),
+                             check=check)
         except (Busy, Damaged):
             pass  # the next check looks again
         except Exception:

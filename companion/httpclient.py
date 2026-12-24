@@ -144,6 +144,15 @@ class JsonClient:
             raise HttpError(BAD_RESPONSE, f"the file is bigger than {limit} bytes", method="GET", path=path)
         return raw
 
+    def fetch(self, path: str, take: Callable[[Any], Any], *, params: Mapping[str, Any] | None = None) -> Any:
+        """A big file, tried once: ``take`` gets the open answer and reads it bit by bit. What ``take`` raises comes through,
+        except network errors. ``params`` may hold a secret, so nothing the server says about it goes into the error."""
+        try:
+            return self._send("GET", path, params, None, self.timeout, take=take)
+        except HttpError as exc:
+            raise HttpError(exc.kind, f"HTTP {exc.status}" if exc.status else "no whole answer", status=exc.status,
+                            method="GET", path=path) from None
+
     def _once(self, method: str, path: str, params, body, timeout: float, form=None) -> Any:
         raw = self._send(method, path, params, body, timeout, form)
         if not raw.strip():
@@ -153,8 +162,9 @@ class JsonClient:
         except (ValueError, RecursionError):
             raise HttpError(BAD_RESPONSE, f"answer is not JSON: {_short(raw, 120)}", method=method, path=path) from None
 
-    def _send(self, method: str, path: str, params, body, timeout: float, form=None, *, limit: int | None = None) -> bytes:
-        """The answer's body; with ``limit`` at most one byte more than that."""
+    def _send(self, method: str, path: str, params, body, timeout: float, form=None, *, limit: int | None = None,
+              take: Callable[[Any], Any] | None = None) -> Any:
+        """The answer's body; with ``limit`` at most one byte more than that; with ``take`` what that makes of the answer."""
         url = self.base_url + path
         if params:
             url += "?" + urlencode({k: v for k, v in params.items() if v is not None}, doseq=True)
@@ -173,6 +183,8 @@ class JsonClient:
 
         try:
             with self._opener.open(req, timeout=timeout) as resp:
+                if take:
+                    return take(resp)
                 return resp.read() if limit is None else resp.read(limit + 1)
         except urllib.error.HTTPError as exc:
             status = exc.code

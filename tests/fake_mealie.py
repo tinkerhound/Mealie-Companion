@@ -25,11 +25,13 @@ from __future__ import annotations
 
 import base64
 import copy
+import io
 import json
 import re
 import threading
 import time
 import uuid
+import zipfile
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -50,6 +52,19 @@ def _summary(recipe: dict) -> dict:
     return out
 
 
+def backup_zip(recipes=3, *, leave_out=(), database=None, more=b"") -> bytes:
+    """A backup as Mealie makes them: not compressed. ``leave_out``: files or tables; ``database``: other bytes for database.json."""
+    tables = {"alembic_version": [{"version_num": "abc123"}], "recipes": [{"id": n} for n in range(recipes)], "users": [{"password": "hash"}]}
+    files = {"database.json": database if database is not None else json.dumps({k: v for k, v in tables.items() if k not in leave_out}).encode(),
+             "data/recipes/1/images/original.webp": b"PHOTO" * 100 + more}
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, raw in files.items():
+            if name.split("/")[0] not in leave_out:
+                z.writestr(name, raw)
+    return out.getvalue()
+
+
 def new_id() -> str:
     return str(uuid.uuid4())
 
@@ -68,6 +83,10 @@ class FakeMealie:
         self.api_tokens: dict[int, tuple[str, str]] = {}  # id -> (token, name)
         self.backups: list[dict] = []
         self._backup_number = 0
+        self.backup_file: bytes = backup_zip()  # what every backup holds when it is fetched
+        self.backup_says: dict[str, str | None] = {}  # other headers for that answer; None = not sent
+        self.during_download = lambda: None  # called when half of it is sent
+        self.file_tokens: dict[str, str] = {}
         self.recipes: dict[str, dict] = {}  # by slug
         self.foods: list[dict] = []
         self.units: list[dict] = []
@@ -251,10 +270,27 @@ class FakeMealie:
                         self.send_header("Content-Length", "0")
                         self.end_headers()
                         return
+                if parts.path == "/api/utils/download":
+                    return self._download(parse_qs(parts.query).get("token", [""])[0])
                 with fake._lock:
                     status, payload = fake.route(self.command, parts.path, parse_qs(parts.query),
                                                  self.headers.get("Authorization"), body)
                 self._send(status, payload)
+
+            def _download(self, token):
+                if token not in fake.file_tokens:
+                    return self._send(400, {"detail": f"bad token {token}"})
+                raw = fake.backup_file
+                self.send_response(200)
+                for name, value in {"Content-Type": "application/octet-stream", "Content-Length": str(len(raw)), **fake.backup_says}.items():
+                    if value is not None:
+                        self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(raw[:len(raw) // 2])
+                self.wfile.flush()
+                fake.during_download()
+                self.wfile.write(raw[len(raw) // 2:])
+                self.close_connection = True
 
             def _send(self, status, payload):
                 self._send_raw(status, payload if isinstance(payload, bytes) else
@@ -421,6 +457,10 @@ class FakeMealie:
             if method == "POST":
                 self.add_backup()
                 return 201, {"message": "Backup created successfully", "error": False}
+        elif method == "GET":
+            name, token = unquote(path.rsplit("/", 1)[1]), f"file-token-{new_id()}"
+            self.file_tokens[token] = name
+            return 200, {"fileToken": token}
         elif method == "DELETE":
             name = unquote(path.rsplit("/", 1)[1])
             found = next((b for b in self.backups if b["name"] == name), None)
