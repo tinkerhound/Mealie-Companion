@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest import mock
 
-from companion import author, mealie
+from companion import author, mealie, release
 from companion.as_is import AsIsStore
 from companion.author import KEY, AuthorStore, kept, published, source_of
 from companion.config import load_saved, save_changes
@@ -277,6 +277,20 @@ class ServiceTests(ServiceTest):
 
 
 class PageTests(WebTest):
+    def test_after_an_update_it_says_that_an_earlier_version_looked(self):
+        said = "looked up with an earlier version"
+        b = self.start()
+        self.assertNotIn(said, self.text(b))  # never looked
+        self.assertNotIn(said, self.look(b))
+        store, visits = AuthorStore(self.data), self.fake.count("POST", "/api/recipes/test-scrape-url")
+        with mock.patch.object(release, "BUILD", release.Build("a/b", "dev", "b" * 40)):
+            self.assertIn(said, self.text(b))
+            self.assertEqual(self.fake.count("POST", "/api/recipes/test-scrape-url"), visits)  # no visit by itself
+            self.assertNotIn(said, self.look(b))
+        entry = {k: v for k, v in store.get(self.live["id"]).items() if k != "build"}
+        store.put(self.live["id"], entry)  # from before this was kept
+        self.assertIn(said, self.text(b))
+
     def start(self, **env):
         self.connected(**env)
         self.live = self.fake.recipes[self.fake.add_recipe("Apple Pie", ["2 cups flour"], steps=["Bake."], extras={"mine": "stays"})["slug"]]

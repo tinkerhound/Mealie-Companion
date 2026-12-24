@@ -41,6 +41,7 @@ from .mealie import MealieClient
 from .state import iso
 from .store import FAILED as NOT_WRITTEN, SnapshotStore, file_lock, read_checked, utc_now, write_json
 from .writer import WriteResult, apply_change
+from . import release
 
 FEATURE = "author"
 KEY = "mealieCompanionAuthor"
@@ -272,6 +273,11 @@ def _fits(data: dict) -> None:
             raise ValueError("an answer is damaged")
 
 
+def by_this_build(entry: dict) -> bool:
+    """False: another version of Companion looked it up, and this one may find more."""
+    return entry.get("build") == (release.BUILD.commit or release.BUILD.version)
+
+
 class AuthorStore:
     def __init__(self, data_dir: Path):
         self.path = Path(data_dir) / FILE
@@ -293,7 +299,7 @@ def ask(client: MealieClient, store: AuthorStore, recipe: dict, now: Callable[[]
     once at most, and only when an author is a reference without a name."""
     from . import page_data  # it imports this module
     source, before = source_of(recipe), store.get(recipe["id"])
-    entry = {"source": source, "at": iso(now()), "result": FAILED}
+    entry = {"source": source, "at": iso(now()), "result": FAILED, "build": release.BUILD.commit or release.BUILD.version}
     store.put(recipe["id"], {**entry, "why": CUT_OFF})  # first: a page that brings everything down is not asked again and again
     try:
         data = client.scrape_page(source)

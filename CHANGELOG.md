@@ -23,6 +23,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   switch it on) does it for each new recipe, once. Nothing is guessed.
   Some pages keep the author's name where Mealie does not pass it on. Companion no longer says that such a page names no author: when you
   press the button, it reads that page once itself to find the name. `KEEP_AUTHOR` never does that.
+  After an update the page says when a look was made with an earlier version, so you know that "Look again" may find more.
 - **Nutrition and more from the recipe's page:** the same look also shows nutrition, serving size, cuisine and diet that the page
   publishes and Mealie does not have yet. You tick what to add, and it is added in one change, with undo. Only clear numbers are used,
   nothing that is there is replaced, and a new tag is only made when you tick it.

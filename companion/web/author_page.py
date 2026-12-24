@@ -76,7 +76,7 @@ def build(config: Config, client: MealieClient, recipe: str | dict, *, at: Calla
         more["nutrition"], more["hidden"] = any(x["kind"] == "nutrition" for x in more["list"]), not (recipe.get("settings") or {}).get("showNutrition")
     return {"id": recipe["id"], "name": recipe["name"] or recipe["slug"], "link": link(recipe["slug"]), "source": source, "why": why, "more": more,
             "kept": _shown(kept, at), "odd": author.raw(recipe) is not None and not kept, "moved": bool(kept) and kept["source"] != source,
-            "asked": entry, "same": author.same(new, kept), "new": None if author.same(new, kept) else _shown(new, at), "seen": author.mark(recipe, new) if new else ""}
+            "asked": entry, "earlier": bool(entry) and not author.by_this_build(entry), "same": author.same(new, kept), "new": None if author.same(new, kept) else _shown(new, at), "seen": author.mark(recipe, new) if new else ""}
 
 
 def _offers(config: Config, client: MealieClient, recipe: dict, entry: dict) -> tuple[dict[str, Any], list[dict], tagsettings.TagSettings]:
