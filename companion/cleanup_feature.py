@@ -301,6 +301,7 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str,
         if check.ok else [],
         # which ingredients each new step gets a link to, and the ids behind the numbers in "uses"
         **({"linked": linked, "lines": lines, "kept": list(kept)} if new_style else {}),
+        **({"textOnly": True} if lines and not any(i.get("food") for i in ingredients) else {}),  # so there are no links
     }
     if not check.ok:
         raise SuggestionRejected(f"The AI's suggestion for {recipe.get('name')!r} failed the checks",
@@ -553,6 +554,8 @@ def describe(saved: dict) -> list[str]:
         out.append(f"  {n}.{where} " + (f"[{s['title']}] " if s.get("title") else "") + s.get("text", ""))
         if n <= len(linked) and linked[n - 1]:
             out.append("     Linked ingredients: " + "; ".join(line["text"] for line in linked[n - 1]))
+    if saved.get("textOnly"):
+        out += ["", "No linked ingredients: the ingredient lines are only text in Mealie. Links need lines with an amount and a food."]
     out += [""] * bool(saved.get("kept")) + [f"  {text}" for text in saved.get("kept") or []]
     adds = saved.get("additions") or []
     out += ["", "Added by the AI: " + ("; ".join(adds) if adds else "nothing listed")]

@@ -526,6 +526,14 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual([x.get("number", x.get("section")) for x in request_data(self.recipe())["ingredients"]],
                          ["Batter", 2, 3, 4, "Last", 6])
 
+    def test_lines_that_are_only_text_say_why_there_are_no_links(self):
+        for i in self.raw["recipeIngredient"]:
+            i.update(food=None, unit=None, quantity=0)
+        saved = self.save()
+        self.assertFalse(any(saved["linked"]))
+        self.assertIn("No linked ingredients: the ingredient lines are only text", "\n".join(describe(saved)))
+        self.assertNotIn("textOnly", self.save(lines=False))  # not asked for
+
     def test_shown_is_written_and_undo_brings_the_old_links_back(self):
         self.raw["recipeInstructions"][3]["ingredientReferences"] = [{"referenceId": "a-line-that-is-gone"}]
         before = self.steps()
@@ -533,6 +541,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual([[x["id"] for x in part] for part in saved["linked"]],
                          [[r["referenceId"] for r in s["ingredientReferences"]] for s in saved["newSteps"][:3]] + [[]])
         self.assertIn("     Linked ingredients: 1 cup butter; 1 cup sugar", describe(saved))
+        self.assertNotIn("No linked ingredients", "\n".join(describe(saved)))
         self.assertTrue(nothing_to_check(saved))
         self.apply()
         self.assertEqual(self.linked(), [[2, 3], [4], [6], ["a-line-that-is-gone"]])
