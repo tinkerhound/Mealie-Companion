@@ -141,6 +141,15 @@ nothing and asks the AI nothing, so it also works in a dry run.
 - Easy to follow copies are left out, because their original is on the list already. Recipes with your `LEAVE_ALONE_TAG`, or with
   "Leave as is", are on it like all others: Companion leaves those alone, but you may still want to know.
 
+### New foods
+The page **New foods** (linked on Home; it needs the right to change settings) lists the foods and units that came into Mealie since a day you
+choose (at first the last 30 days), so you see it early when something odd came in, such as "2 cups flour" as a food. It only shows them, also
+in a dry run: you rename, merge or delete them in Mealie.
+
+- For a food that Companion made (`CREATE_FOODS`), it says for which recipe, with a link. Mealie says of the others when they were made, but not by
+  whom or for which recipe. They came with an import, by hand or from Mealie's own starter list.
+- "Fine, don't show again" puts one away in Companion only. The filter "Put away" shows those, with "Show again".
+
 ### Source links (web pages that are gone)
 Web sites disappear. The page **Source links** (linked on Home and on What's missing; it needs the right to change settings) lists the recipes
 whose web page is gone, with a link to the recipe in Mealie and the address. It only tells you: nothing is changed in Mealie, so it also works

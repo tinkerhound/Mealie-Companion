@@ -48,7 +48,7 @@
 {% endif %}
 {% endif %}
 {% if older %}<p class="soft sm">Companion leaves older recipes alone. <a href="{{ url_for('older_recipes') }}">Do older recipes</a></p>{% endif %}
-{% if 'settings' in can %}<p class="soft sm">Recipes without servings, a photo or a category: <a href="{{ url_for('whats_missing') }}">See what's missing</a><br>Recipes whose web page is gone: <a href="{{ url_for('source_links') }}">Source links</a><br>Who wrote a recipe, its nutrition and more: <a href="{{ url_for('author') }}">From the recipe's page</a></p>{% endif %}
+{% if 'settings' in can %}<p class="soft sm">Recipes without servings, a photo or a category: <a href="{{ url_for('whats_missing') }}">See what's missing</a><br>Recipes whose web page is gone: <a href="{{ url_for('source_links') }}">Source links</a><br>Foods and units that are new in Mealie: <a href="{{ url_for('new_foods') }}">New foods</a><br>Who wrote a recipe, its nutrition and more: <a href="{{ url_for('author') }}">From the recipe's page</a></p>{% endif %}
 <h2>Latest changes</h2>
 {% if changes %}
 <div class="card list">

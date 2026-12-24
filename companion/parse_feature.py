@@ -16,6 +16,7 @@ from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingred
                     needs_review, select_lines)
 from .log import get_logger
 from .mealie import MealieClient
+from .new_foods import NewFoods
 from .store import SnapshotStore, utc_now
 from .writer import MARKERS, WriteResult, apply_change, find_or_create_tag, marker_value, with_marker, with_tag, refuse_left_alone
 
@@ -125,6 +126,7 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
                 catalog.add_food(food)
                 created[d.create_food] = food
                 made.append(food["name"])
+                NewFoods(store.root.parent).add(food, recipe, now())
 
     new_lines = build_ingredients(old_lines, decisions, catalog, created)
     counts = {s: sum(1 for d in decisions if d.status == s) for s in (ACCEPTED, REJECTED, UNCHANGED)}

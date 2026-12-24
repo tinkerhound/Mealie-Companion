@@ -155,13 +155,13 @@ class FakeMealie:
                 "pluralAbbreviation": "", "useAbbreviation": False, "fraction": True, "description": "",
                 "extras": {}, "aliases": [{"name": a} for a in aliases],
                 "standardQuantity": standard[0] if standard else None,
-                "standardUnit": standard[1] if standard else None}
+                "standardUnit": standard[1] if standard else None, "createdAt": self.now()}
         self.units.append(unit)
         return unit
 
     def add_food(self, name, plural=None, aliases=()) -> dict:
         food = {"id": new_id(), "name": name, "pluralName": plural, "description": "", "extras": {},
-                "labelId": None, "aliases": [{"name": a} for a in aliases], "label": None}
+                "labelId": None, "aliases": [{"name": a} for a in aliases], "label": None, "createdAt": self.now()}
         self.foods.append(food)
         return food
 
