@@ -22,6 +22,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - **Missing photo:** for a recipe without a photo, "Look up the photo" on What's missing finds the one that the recipe's own web page
   publishes. You see it on that site first; a button then has Mealie fetch it, with undo. A photo that is there is never replaced or
   removed.
+- **Names in capitals and odd names:** with `TITLE_TIDY` (off unless you switch it on), "GRANDMA'S BEST BBQ RIBS!!!" becomes "Grandma's
+  Best BBQ Ribs!". Also names without any capitals, doubled spaces, codes like `&amp;` and loose dashes. Plain rules, no AI; what is not
+  clearly odd or not certain stays. It goes with the words you take out in one suggestion, waits for your OK in the same way, and
+  can be undone.
 - Approve only some of a suggestion: single changes of clearer steps, single step names, and on "Do this one for real?" single
   ingredient lines can be switched off first. That part of the recipe stays word for word as it is. Steps that were split, joined or
   moved together, or that got something from each other, are one change. (Clearer steps that were already waiting before this

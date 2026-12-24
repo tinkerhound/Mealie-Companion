@@ -124,6 +124,8 @@ HELP = {
     "TITLE_REMOVE_WORDS": "With commas, for example: Recipe, Easy, The Best. Empty = names stay. Mealie makes a new web "
                           "address from a new name, so old links and bookmarks to that recipe stop working.",
     "TITLE_REMOVE_WHERE": "",
+    "TITLE_TIDY": "GRANDMA'S BEST BBQ RIBS!!! becomes Grandma's Best BBQ Ribs! Also doubled spaces, codes like &amp; and loose dashes. "
+                  "Other names stay as they are.",
     "EASY_SYNC": "Counts: ingredients, the order of the steps, times and temperatures. Not wording. Without asking is a "
                  "risk: Companion then changes recipes nobody looked at, the original too. It needs a Mealie backup from the last 24 hours "
                  "that it made itself, and turning this on switches on a daily backup.",
