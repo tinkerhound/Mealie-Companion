@@ -370,6 +370,18 @@ class Site:
         if not self.jobs.start(missing_page.JOB, run, stop=False):
             raise Refused(STILL_BUSY, 409)
 
+    def fill_servings(self, config: Config, recipe_id: str, number: str) -> dict:
+        if self.jobs.busy():  # a look that is on its way would write its own list over this
+            return {"text": STILL_BUSY, "lines": [], "bad": True}
+        try:
+            note = missing_page.fill_servings(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), recipe_id, number)
+        except waiting_page.CantDo as exc:
+            return {"text": str(exc), "lines": [], "bad": True}
+        except HttpError as exc:
+            return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
+        log.info("On the web page%s: %s", self._by(), note["text"])
+        return note
+
     def stop_missing(self) -> None:
         job = self.jobs.of(missing_page.JOB)
         if job and job.running:

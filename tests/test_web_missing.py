@@ -9,6 +9,7 @@ from unittest import mock
 
 from companion import server
 from companion.config import save_changes
+from companion.history import recipe_changes
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, person_mark
 from companion.state import stop_writes
 from companion.store import Renames, read_json, write_json
@@ -258,6 +259,67 @@ class MissingTests(WebTest):
         self.assertEqual(len(self.rows(self.text(b, more))), 25)
         Renames(self.data).add(self.fake.recipes["soup-00"]["id"], "soup-00", "good-soup")
         self.assertIn("/r/good-soup", self.text(b))
+
+    def button(self, page):
+        return re.findall(r'name="id" value="([^"]+)"><input type="hidden" name="number" value="(\d+)"', page)
+
+    def press(self, b, page, n=0):
+        rid, number = self.button(page)[n]
+        self.assertEqual(b.post(PAGE, {"do": "servings", "id": rid, "number": number}).status_code, 303)
+        return self.text(b)
+
+    def test_servings_from_the_recipes_own_words(self):
+        b = self.start()
+        live = self.recipe("Soup", recipeServings=0, description="A warm soup. Serves 4 to 6.")
+        self.recipe("Stew", recipeServings=0)
+        before = {k: v for k, v in live.items() if k not in ("updatedAt", "dateUpdated", "recipeServings")}
+        page = self.look(b)
+        self.assertIn("It says “Serves 4 to 6”.", page)
+        self.assertIn("Fill in 4 servings", page)
+        self.assertEqual(len(self.button(page)), 1)
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        page = self.press(b, page)
+        self.assertIn("Soup has 4 servings now.", page)
+        self.assertEqual(live["recipeServings"], 4)
+        self.assertEqual({k: v for k, v in live.items() if k in before}, before)
+        self.assertEqual(self.rows(page), {"Stew": "No servings"})
+        history = html.unescape(b.get("/history").text)
+        self.assertIn("Servings: 4 (was 0)", history)
+        [change] = recipe_changes(self.data)
+        b.post("/history", {"do": "undo", "id": change.id})
+        self.assertEqual(live["recipeServings"], 0)
+        self.assertIn("Fill in 4 servings", self.look(b))
+
+    def test_what_changed_since_is_not_filled_in(self):
+        b = self.start()
+        for change, said in (({"recipeServings": 8}, "has servings by now"), ({"description": "Serves 6"}, "does not say this any more"),
+                             ({"tags": [self.fake.add_tag("Leave alone")]}, "leave it alone")):
+            with self.subTest(said):
+                save_changes(self.data, {"LEAVE_ALONE_TAG": "Leave alone"})
+                self.fake.recipes.clear()
+                live = self.recipe("Soup", recipeServings=0, description="Serves 4.")
+                page = self.look(b)
+                self.edit(live, **change)
+                self.fake.requests.clear()
+                self.assertIn(said, self.press(b, page))
+                self.assertEqual(self.fake.count("PATCH"), 0)
+        self.fake.recipes.clear()
+        self.assertIn("not in Mealie any more", self.press(b, page))
+        self.assertEqual(b.post(PAGE, {"do": "servings", "id": self.button(page)[0][0], "number": "9"}).status_code, 303)
+        self.assertIn("different now from what you saw", self.text(b))
+
+    def test_servings_wait_for_the_dry_run_and_stopped_writes(self):
+        b = self.start(DRY_RUN="true")
+        live = self.recipe("Soup", recipeServings=0, description="Serves 4.")
+        page = self.look(b)
+        self.assertIn("It says “Serves 4”. With the dry run off", page)
+        self.assertEqual(self.button(page), [])
+        b.post(PAGE, {"do": "servings", "id": live["id"], "number": "4"})
+        self.assertIn("the dry run is on", self.text(b))
+        save_changes(self.data, {"DRY_RUN": "false"})
+        stop_writes(self.data, "test", NOW)
+        self.assertIn("has stopped changing recipes", self.press(b, self.text(b)))
+        self.assertEqual((live["recipeServings"], self.fake.count("PATCH")), (0, 0))
 
     def test_in_a_dry_run_and_with_stopped_writes(self):
         b = self.start(DRY_RUN="true")

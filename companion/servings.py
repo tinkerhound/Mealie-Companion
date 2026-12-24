@@ -1,0 +1,69 @@
+"""How many servings a recipe says it has, in its own words: "Serves 4 to 6" -> 4. Plain rules, no AI.
+
+For recipes without servings, which Mealie can't scale. It is only a suggestion: the page What's missing shows the words, and a
+person presses the button. The lower number of a range, and none when the recipe says two different ones.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Callable
+
+from .cleanup_feature import SuggestionStore
+from .measure_feature import still_fits
+from .mealie import MealieClient
+from .store import SnapshotStore, utc_now
+from .writer import WriteResult, apply_change
+
+FEATURE = "servings"
+MOST = 100
+SHOWN = 80  # characters of the recipe's words
+_WORDS = {w: n for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
+_N = rf"(?P<n>\d+|{'|'.join(_WORDS)})(?![\d.,/]*\d|\s*[½¼¾⅓⅔])"
+_TO = rf"(?:\s*(?:-|–|—|to|or)\s*(?:\d+|{'|'.join(_WORDS)}))?"
+_ABOUT = r"(?:\s+(?:about|around|approximately|up to|at least|roughly))?"
+_PEOPLE = r"(?:people|persons?|adults|guests|servings?|portions?)"
+_SAYS = [re.compile(p, re.I) for p in (
+    rf"\b(?:serves|feeds)\b\s*:?{_ABOUT}\s*{_N}{_TO}\b",
+    rf"\b(?:servings|portions|serving size)\s*[:=]\s*{_N}{_TO}\b(?!\s*(?:g|oz|ml|cups?|grams?|ounces?|tbsp|tsp|tablespoons?|teaspoons?|cookies|pieces?|slices?)\b)",
+    rf"\b(?:makes|yields?|enough for|recipe (?:is )?for)\b\s*:?{_ABOUT}\s*{_N}{_TO}\s+(?:\w+\s+)?{_PEOPLE}\b",
+)]
+# The whole of Mealie's own field for it, "4 servings" or "4-6 people"
+_YIELD = re.compile(rf"^\s*{_N}{_TO}\s+{_PEOPLE}\s*$", re.I)
+_NOT = re.compile(r"\b(?:double|triple|halve|half|doubled|tripled|halved|scale|batch(?:es)?|if)\b|\bper serving\b", re.I)
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
+
+
+def _texts(recipe: dict) -> list[str]:
+    return [recipe.get("description") or "", *((n or {}).get(k) or "" for n in recipe.get("notes") or [] for k in ("title", "text")),
+            *(s.get("text") or "" for s in recipe.get("recipeInstructions") or [])]
+
+
+def missing(recipe: dict) -> bool:
+    return not recipe.get("recipeServings") and not recipe.get("recipeYieldQuantity")
+
+
+def stated(recipe: dict) -> tuple[int, str] | None:
+    """(the number, the recipe's words), or None when it says none, or more than one."""
+    found: list[tuple[int, str]] = []
+    if m := _YIELD.match(recipe.get("recipeYield") or ""):
+        found.append((_number(m["n"]), m[0].strip()))
+    for text in _texts(recipe):
+        for sentence in _SENTENCE.split(re.sub(r"<[^>]+>|\*\*|__", " ", text)):
+            if _NOT.search(sentence):
+                continue
+            found += [(_number(m["n"]), " ".join(m[0].split())) for p in _SAYS for m in p.finditer(sentence)]
+    if len({n for n, _ in found}) != 1 or not 1 <= found[0][0] <= MOST:
+        return None
+    return found[0][0], found[0][1][:SHOWN]
+
+
+def _number(text: str) -> int:
+    return _WORDS.get(text.lower()) or int(text)
+
+
+def apply(client: MealieClient, store: SnapshotStore, recipe: dict, number: int, *, now: Callable = utc_now) -> WriteResult:
+    """Only the servings change; undo works. The caller looked whether the recipe still says ``number``."""
+    result = apply_change(client, store, recipe, {"recipeServings": number}, feature=FEATURE, now=now)
+    still_fits(SuggestionStore(store.root.parent), recipe, result)
+    return result

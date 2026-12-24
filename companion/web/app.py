@@ -351,6 +351,10 @@ def create_app(site: Site) -> Flask:
                     site.stop_missing()
                 elif request.form.get("do") == "look":
                     site.look_for_missing(config)
+                elif request.form.get("do") == "servings":
+                    g.person.note = site.fill_servings(config, request.form.get("id", ""), request.form.get("number", ""))
+                    kind, shown = kind_and_shown(missing_page.KINDS)
+                    return redirect(url_for("whats_missing", kind=kind or None, show=shown if shown > waiting_page.SHOWN else None), 303)
             except Refused as exc:
                 g.person.note = {"text": str(exc), "lines": [], "bad": True}
             return redirect(url_for("whats_missing"), 303)
@@ -358,7 +362,7 @@ def create_app(site: Site) -> Flask:
         mealie, group, now = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", site.now()
         kind, shown = kind_and_shown(missing_page.KINDS)
         why = server.question(config.data_dir)  # the last look was at the Mealie before this one
-        return render_template("missing.html", title="What's missing", note=note, job=site.jobs.of(missing_page.JOB), busy=site.jobs.busy(), why=why, kind=kind,
+        return render_template("missing.html", title="What's missing", note=note, job=site.jobs.of(missing_page.JOB), busy=site.jobs.busy(), why=why, kind=kind, shown=shown, dry_run=config.dry_run,
                                more=shown + waiting_page.SHOWN, view=None if why else missing_page.build(
                                    config, kind=kind, shown=shown, at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                                    link=lambda slug: home.recipe_link(mealie, group, slug)))

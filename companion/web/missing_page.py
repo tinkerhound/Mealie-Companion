@@ -1,13 +1,14 @@
 """The What's missing page: recipes in Mealie without servings, a photo or a category, or with ingredient lines that are only text.
 
-It only shows them, with a link to Mealie: nothing here writes to Mealie or asks the AI, so it also works in a dry run and
-while writes are stopped. Mealie is only read when a person asks. Mealie's list says everything but the ingredients; for
+It shows them, with a link to Mealie, and never asks the AI. Looking writes nothing, so it also works in a dry run and while writes
+are stopped. One thing can be done here: when a recipe without servings says them in its own words, a person can fill them in
+(``fill_servings``). Mealie is only read when a person asks. Mealie's list says everything but the ingredients; for
 those each recipe is read once, and again when it was changed.
 
 ``<data>/whats-missing.json``: the last look that was finished, and what was read of each recipe (also by one that was not):
 
-    {"rule", "at", "count": recipes looked at, "found": [{"id", "name", "slug", "no": [kinds], "lines"}], "unread": [names],
-     "read": {id: {"updatedAt", "no": [kinds], "lines", "copy"}}}
+    {"rule", "at", "count": recipes looked at, "found": [{"id", "name", "slug", "no": [kinds], "lines", "says": [number, words]?}], "unread": [names],
+     "read": {id: {"updatedAt", "no": [kinds], "lines", "copy", "says"}}}
 
 Easy to follow copies are left out: their original is there already. Recipes with the leave-alone tag, or left as they are, do count:
 that is about what Companion changes, and here a person does it.
@@ -20,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import server
+from .. import server, servings
 from ..config import Config
 from ..easy import EasyStore
 from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
@@ -28,9 +29,10 @@ from ..lines import select_lines
 from ..log import get_logger
 from ..mealie import MealieClient
 from ..state import iso
-from ..store import Renames, read_checked, write_json
+from ..store import Renames, SnapshotStore, read_checked, write_json
+from ..writer import LeftAlone
 from .jobs import Job
-from .waiting_page import CantDo
+from .waiting_page import CantDo, _changing
 
 log = get_logger("web")
 JOB = "missing"
@@ -43,14 +45,18 @@ LONGEST_REST = 1.0
 SHOWN_NAMES = 10
 
 
+def _says(x: Any) -> bool:
+    return x is None or isinstance(x, list) and len(x) == 2 and isinstance(x[0], int) and isinstance(x[1], str)
+
+
 def _check(data: dict) -> None:
-    if not isinstance(data["read"], dict) or not all(isinstance(x["no"], list) and isinstance(x["lines"], int) for x in data["read"].values()):
+    if not isinstance(data["read"], dict) or not all(isinstance(x["no"], list) and isinstance(x["lines"], int) and _says(x.get("says")) for x in data["read"].values()):
         raise ValueError("read")
     if "at" in data:
         if not isinstance(data["at"], str) or not isinstance(data["count"], int) or not all(isinstance(n, str) for n in data["unread"]):
             raise ValueError("at")
         for x in data["found"]:
-            if not all(isinstance(x[k], str) for k in ("id", "name", "slug")) or not isinstance(x["lines"], int) or not set(x["no"]) <= set(KINDS):
+            if not all(isinstance(x[k], str) for k in ("id", "name", "slug")) or not isinstance(x["lines"], int) or not set(x["no"]) <= set(KINDS) or not _says(x.get("says")):
                 raise ValueError("found")
 
 
@@ -97,7 +103,8 @@ def look(config: Config, client: MealieClient, job: Job, now: Callable[[], datet
             try:
                 recipe = client.get_recipe(rid)
                 read[rid] = {"updatedAt": recipe["updatedAt"], "no": [k for k, no in {**lacks(summary), **lacks(recipe)}.items() if no],
-                             "lines": len(select_lines(recipe["recipeIngredient"])[0]), "copy": copies.is_copy(recipe)}
+                             "lines": len(select_lines(recipe["recipeIngredient"])[0]), "copy": copies.is_copy(recipe),
+                             "says": list(servings.stated(recipe) or ()) or None}
                 recipes[rid] = recipe  # newer than the list
                 in_a_row = 0
             except HttpError as exc:
@@ -119,7 +126,8 @@ def look(config: Config, client: MealieClient, job: Job, now: Callable[[], datet
             if known.get("copy"):
                 continue
             no = {**dict.fromkeys(known["no"], True), **lacks(r)}
-            item = {"id": rid, "name": r["name"] or r["slug"], "slug": r["slug"], "no": [k for k in KINDS if no.get(k)], "lines": known["lines"]}
+            item = {"id": rid, "name": r["name"] or r["slug"], "slug": r["slug"], "no": [k for k in KINDS if no.get(k)], "lines": known["lines"],
+                    "says": known.get("says") if no.get("servings") else None}
             if item["no"] or item["lines"]:
                 found.append(item)
         if not same():
@@ -130,6 +138,45 @@ def look(config: Config, client: MealieClient, job: Job, now: Callable[[], datet
     finally:
         if same():
             write_json(Path(config.data_dir) / FILE, data)
+
+
+def fill_servings(config: Config, client: MealieClient, recipe_id: str, number: str) -> dict:
+    """Give the recipe the servings it says itself: {"text", "lines", "bad"}. Raises CantDo or HttpError."""
+    if config.dry_run:
+        raise CantDo("Nothing was changed: the dry run is on.")
+    if why := server.confirm(config.data_dir, client):
+        raise CantDo(why)
+    item = next((x for x in load(config.data_dir).get("found", []) if x["id"] == recipe_id and x.get("says")), None)
+    if item is None or str(item["says"][0]) != number:
+        raise CantDo("Nothing was changed: this is different now from what you saw. Please look again.")
+    with _changing(config):
+        try:
+            recipe = client.get_recipe(recipe_id)
+        except HttpError as exc:
+            if exc.kind == NOT_FOUND:
+                raise CantDo("Nothing was changed: that recipe is not in Mealie any more.") from None
+            raise
+        if not servings.missing(recipe):
+            _filled(config, recipe_id)
+            raise CantDo(f"Nothing was changed: {recipe['name']} has servings by now.")
+        if (servings.stated(recipe) or (None,))[0] != item["says"][0]:
+            raise CantDo(f"Nothing was changed: {recipe['name']} was edited in Mealie and does not say this any more. Please look again.")
+        try:
+            servings.apply(client, SnapshotStore(config.data_dir), recipe, item["says"][0])
+        except LeftAlone:
+            raise CantDo(f"Nothing was changed: {recipe['name']} has the tag that tells Companion to leave it alone. You can fill it in in Mealie.") from None
+        _filled(config, recipe_id)
+    return {"text": f"{recipe['name']} has {number} serving{'' if number == '1' else 's'} now. Undo is on the History page.", "lines": [], "bad": False}
+
+
+def _filled(config: Config, recipe_id: str) -> None:
+    """Off the list, without looking at everything again."""
+    data = load(config.data_dir)
+    for x in data.get("found", []):
+        if x["id"] == recipe_id:
+            x["no"], x["says"] = [k for k in x["no"] if k != "servings"], None
+    data["found"] = [x for x in data.get("found", []) if x["no"] or x["lines"]]
+    write_json(Path(config.data_dir) / FILE, data)
 
 
 def in_words(item: dict) -> str:
@@ -151,4 +198,5 @@ def build(config: Config, *, kind: str, shown: int, at: Callable[[str], str], li
             "filters": [{"kind": "", "word": "All", "count": len(data["found"])},
                         *({"kind": k, "word": word, "count": sum(k in x for x in kinds.values())} for k, word in KINDS.items())],
             "unread": len(unread), "unread_names": ", ".join(unread[:SHOWN_NAMES]) + (f" and {len(unread) - SHOWN_NAMES} more" if len(unread) > SHOWN_NAMES else ""),
-            "rows": [{"name": x["name"], "link": link(Renames.now_at(renamed, x["id"], x["slug"])), "what": in_words(x)} for x in wanted[:shown]]}
+            "rows": [{"name": x["name"], "link": link(Renames.now_at(renamed, x["id"], x["slug"])), "what": in_words(x),
+                      "id": x["id"], "says": x.get("says")} for x in wanted[:shown]]}
