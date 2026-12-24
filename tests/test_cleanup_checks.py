@@ -6,7 +6,7 @@ from fractions import Fraction
 from companion.ai import check_schema
 from companion.cleanup_feature import TASKS
 from companion.options import CLEANUP_LEVELS
-from companion.cleanup_checks import (ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, check_suggestion, numbers, temperatures, times)
+from companion.cleanup_checks import (ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, check_suggestion, numbers, quantities, temperatures, times)
 
 
 def step(text, title="", refs=(), duration=None, summary=""):
@@ -407,6 +407,86 @@ class SameMeaningTests(unittest.TestCase):
         lines = [{"note": n} for n in ("1 tsp salt", "2 cups water", "1 cup sugar", "2 eggs, beaten")]
         reply = {"steps": [{"text": new, "from": [1]}], "additions": []}
         self.assertTrue(check_suggestion([step(old)], lines, reply).warnings)  # not parsed yet
+
+
+class ReadingTests(unittest.TestCase):
+    """Amounts and times written in other ways, and what belongs to them."""
+
+    def problems(self, old, new, ingredients=(), **more):
+        olds = old if isinstance(old, list) else [step(old)]
+        news = new if isinstance(new, list) else [{"text": new, "from": [1]}]
+        return check_suggestion(olds, list(ingredients), {"steps": news, "additions": []}, amounts_stay=True, **more).problems
+
+    def same(self, old, *others, ingredients=()):
+        for new in others:
+            with self.subTest(old=old, new=new):
+                self.assertEqual(self.problems(old, new, ingredients), [])
+
+    def refused(self, old, *others, ingredients=()):
+        for new in others:
+            with self.subTest(old=old, new=new):
+                self.assertTrue(self.problems(old, new, ingredients))
+
+    def test_two_and_a_half_is_not_a_half(self):
+        milk = [ing("milk", 0.5, "cup")]  # half a cup is in the list too: still not what the step says
+        for old in ("Add 2 and 1/2 cups milk.", "Add 2 & 1/2 cups milk.", "Add 2 and ½ cups milk.", "Add 2 1\u20442 cups milk.", "Add 2 1\u22152 cups milk.",
+                    "Add 2-1/2 cups milk.", "Add 2 and a half cups milk.", "Add two and one-half cups milk.", "Add 2½ cups milk."):
+            self.refused(old, "Add 1/2 cup of the milk.", "Add half a cup of milk.", "Add 2 cups milk.", ingredients=milk)
+            self.same(old, "Add 2 1/2 cups milk.", "Add 2½ cups of the milk.", ingredients=milk)
+        self.refused("Add 1-1/2 to 2 cups milk.", "Add 1/2 to 2 cups milk.", "Add 1 to 2 cups milk.", ingredients=milk)
+        self.same("Add 1-1/2 to 2 cups milk.", "Add 1½ to 2 cups milk.", ingredients=milk)
+        self.refused("Add 2 cups and half of the milk.", "Add 2 cups of the milk.", ingredients=[ing("milk", 4, "cup")])
+
+    def test_an_egg_and_half_a_cup(self):
+        foods = [ing("egg", 1), ing("milk", 0.5, "cup")]
+        self.same("Beat 1 egg and 1/2 cup milk.", "Beat 1 egg and ½ cup of milk.", ingredients=foods)
+        self.refused("Beat 1 egg and 1/2 cup milk.", "Beat the egg and 1 1/2 cups milk.", ingredients=foods)
+        self.assertEqual(quantities("1 cup and 1/2 teaspoon"), {(Fraction(1), "cup", ""), (Fraction(1, 2), "tsp", "")})
+
+    def test_an_hour_and_a_half(self):
+        for old in ("Simmer for 1 hour and a half.", "Simmer for an hour and a half.", "Simmer for one and a half hours.", "Simmer for 1 1/2 hours.", "Simmer for 1-1/2 hours."):
+            self.refused(old, "Simmer for 1 hour.", "Simmer for an hour.", "Simmer for half an hour.", "Simmer for 1/2 hour.")
+            self.same(old, "Simmer for 1½ hours.", "Simmer for an hour and a half.")
+        self.refused("Simmer for half an hour.", "Simmer for an hour.", "Simmer.")
+        self.same("Simmer for half an hour.", "Simmer for 1/2 hour.")
+        self.refused("Simmer for 1h 30m.", "Simmer for 1h.", "Simmer for 1 hour.")
+        self.same("Simmer for 1h 30m.", "Simmer for 1 hour and 30 minutes.", "Simmer for 1h30.")
+
+    def test_a_hyphen_before_the_unit(self):
+        for old, new in (("Roll rounds about 1-inch in diameter.", "Roll rounds about 1 inch in diameter."), ("Use an 8-inch pan.", "Use a pan of 8 inches."),
+                         ("Cut 1/2-inch cubes.", "Cut cubes of ½ inch."), ("Cut 1½-inch cubes.", "Cut 1 1/2 inch cubes."),
+                         ("Slice it 2-inch-thick.", "Slice it 2 inches thick."), ("Use an 8x8-inch pan.", "Use an 8 x 8 inch pan."), ("Rest it: a 30-minute rest.", "Rest it for 30 minutes.")):
+            self.same(old, new)
+            self.same(new, old)
+        self.refused("Use an 8-inch pan. Bake for 9 minutes.", "Use a 9-inch pan. Bake for 9 minutes.", "Use a 9 inch pan. Bake for 9 minutes.")
+
+    def test_a_summary_stays_with_its_step(self):
+        hot = step("Bake until golden.", summary="Oven at 350F, about 10 minutes, do not open")
+        self.assertEqual(self.problems([hot], "Bake it until it is golden."), [])
+        r = check_suggestion([hot], [], {"steps": [{"text": "Bake it until it is golden.", "from": [1]}], "additions": []})
+        self.assertEqual(r.steps[0]["summary"], hot["summary"])
+        # what the text said must be in the new text, also when the summary says it too
+        both = step("Bake at 350F for 10 minutes.", summary="350F, 10 minutes")
+        self.assertIn("temperature lost or changed: 350 f", self.problems([both], "Bake it."))
+        self.assertTrue(self.problems([hot], "Bake it at 400F until it is golden."))
+        # of two joined steps only the first summary is kept
+        found = self.problems([step("Mix it.", summary="In a bowl"), hot], [{"text": "Mix it and bake until golden.", "from": [1, 2]}])
+        self.assertIn("temperature lost or changed: 350 f", found)
+
+    def test_per_waffle_stays(self):
+        old = "Cook 1/3 cup of batter per waffle for 5 minutes."
+        self.refused(old, "Pour 1/3 cup of batter onto the waffle iron and cook for 5 minutes.",
+                     "Pour 1/3 cup of batter onto the iron. Cook for 5 minutes on each side.")
+        self.same(old, "For each waffle, pour 1/3 cup of batter onto the iron and cook for 5 minutes.", "For every waffle, pour in 1/3 cup of batter. Cook it for 5 minutes.",
+                  "Pour 1/3 cup of batter onto the iron and cook for 5 minutes per waffle.")
+        self.refused("Use 2 eggs per person.", "Use 2 eggs.")
+        self.refused("Add 1/4 cup sugar per batch.", "Add 1/4 cup sugar.")
+        self.refused("Fry for 5 minutes per side.", "Fry for 5 minutes.")
+        self.same("Fry for 5 minutes per side.", "Fry for 5 minutes on each side.", "Fry for 5 minutes on both sides.", "Fry for 5 minutes, turn, and fry for 5 minutes more.")
+        self.refused("Stir every 5 minutes.", "Stir for 5 minutes.")
+        self.same("Bake for 1 hour, turning every 10 minutes.", "Bake for 1 hour. Turn it every 10 minutes.")
+        self.same("Dip each piece in the eggs.", "Dip the pieces in the eggs.")
+        self.same("Cook 10 minutes, as per the package.", "Cook 10 minutes, like the package says.")
 
 
 if __name__ == "__main__":
