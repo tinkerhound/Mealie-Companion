@@ -11,7 +11,7 @@ known to be harmless, and one unknown word, number or amount is enough for no li
 - nothing in the step can be about a part of it: "save a handful for the top";
 - no other step names it, except to do something with it afterwards ("remove the chicken"): Mealie would show the full
   amount under one of two steps that each use some;
-- no step speaks of ingredients without naming them: "the dry ingredients", "everything else", "top with more";
+- no step uses something that it does not name in a way we know: "the dry ingredients", "top with more", "garnish with the herbs";
 - the line has no note that splits it: "plus more for dusting";
 - no step has a link to it already. Links that are there are never touched.
 
@@ -34,7 +34,7 @@ def _words(text: str) -> frozenset[str]:
 _ADD = _words("add pour sprinkle drizzle scatter tip spoon top dust put place")
 _USE = _ADD | _words("""mix stir combine whisk beat blend fold toss sift rub dissolve heat warm melt fry cook boil simmer saute sauté
     roast bake brown sear grill steam poach braise toast season whip knead crack squeeze spread layer arrange coat brush grease
-    dredge marinate mash crush chop dice slice mince peel grate shred cube wash rinse drain soak soften process pulse blitz""")
+    dredge marinate mash crush chop cut dice slice mince scramble stir-fry peel grate shred cube wash rinse drain soak soften process pulse blitz""")
 _LATER = _words("remove flip turn return carve")  # it is in already
 _HOLD = _words("save saving keep keeping reserve reserving hold holding leave leaving set setting retain use using")
 _BACK = _words("aside later back")  # "put a knob aside"
@@ -44,14 +44,15 @@ _HOW = _words("""melted softened soft warm warmed cold hot cool cooled chilled t
     whole ripe finely roughly coarsely thinly lightly freshly slowly gradually gently carefully quickly evenly thoroughly constantly
     well just also then together""")
 _THINGS = _words("""bowl pan pot saucepan frypan skillet casserole dish tin tray sheet jug mixer blender processor oven heat bottom top
-    surface dough mixture batter sauce soup stew meat pasta water""")
+    surface dough mixture batter sauce soup stew meat pasta water wok griddle vegetables""")
 _AROUND = _HOW | _THINGS | _words("""the your all it them in into to with and over on onto through at for from low high while until is
-    are stirring whisking mixing beating folding cool stand simmer covered""") | {",", "&", "@", "§", "§#", ".", "!", "?", ";"}
+    are stirring whisking mixing beating folding cool stand simmer covered pieces chunks strips bite-size bite-sized""") | {",", "&", "@", "§", "§#", ".", "!", "?", ";"}
 _IN = _words("combined incorporated dissolved melted blended mixed absorbed")
 # "Add milk until smooth" can leave some of it: after "add" and "stir in" only the words above.
 _DONE = _IN | _words("""soft softened golden brown browned smooth fluffy creamy pale light fragrant translucent tender crisp thick stiff
-    frothy firm warm hot done""")
-_VERBS_ALL = "|".join(sorted(_USE | _LATER | frozenset(_VERBS)))
+    frothy firm warm hot done al dente wilted""")
+_TOPS = _words("garnish sprinkle dust scatter drizzle sweeten decorate shower dot top brush")
+_VERBS_ALL = "|".join(sorted(_USE | _LATER | _TOPS | frozenset(_VERBS), key=lambda v: (-len(v), v)))
 _CLAUSE = re.compile(rf"\s*(?:[,;:–]|\band\b|\bthen\b|\bbut\b)\s+(?=(?:(?:and|then|but)\s+)*(?:\w+ly\s+)?(?:{_VERBS_ALL})\b)")
 _VERB = re.compile(rf"(?:^|(?<=[,;:–)]\s)|(?<=\band\s)|(?<=\bthen\s)|(?<=\bbut\s)|(?<=ly\s)|(?<=\bbowl\s)|(?<=\bpan\s)|(?<=\bpot\s))({_VERBS_ALL})\b")
 # "Cream the butter", but not "add the milk, cream and salt".
@@ -64,7 +65,7 @@ _AMOUNT = rf"(?<![\w.,/])({_NUMBER}|an?)\b\s*-?\s*(?:({checks._UNIT_WORDS})\b)?\
 _OWN_AMOUNT = re.compile(rf"{_AMOUNT}(?:(?:the|your)\s+)?{_HOWS}$")
 _OTHER_AMOUNT = re.compile(rf"{_AMOUNT}{_HOWS}§")
 _OWN_THE = re.compile(rf"\b(?:the|your|all)\s+{_HOWS}$")
-_A_THING = re.compile(rf"\ban?\s+(?={_HOWS}(?:{'|'.join(sorted(_THINGS))})\b)")
+_A_THING = re.compile(rf"\b(?:an?|another)\s+(?:(?:mixing|baking|serving|separate|second|clean|deep|heavy|non-stick|nonstick|wide)\s+)*(?={_HOWS}(?:{'|'.join(sorted(_THINGS))})\b)")
 _SPANS = [re.compile(x) for x in (  # numbers that say nothing about an ingredient: "@"
     rf"\b(?:one|{_NUMBER}\s*(?:{checks._UNIT_WORDS}))\s+at\s+a\s+time\b|\bone\s+by\s+one\b",
     rf"\b(?:{_NUMBER}|an?|another|(?:a\s+)?few|(?:a\s+)?couple(?:\s+of)?|several)\s*(?:more\s+)?-?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\b",
@@ -73,22 +74,37 @@ _AT_A_SPAN = re.compile(r"\b(?:about|around|another|at\s+least|up\s+to)\s+(?=@)|
 _INTO_PIECES = re.compile(rf"\binto\s+{_NUMBER}\s+(?:equal\s+|even\s+)?\w+")
 # In the rest of the step, and in a note: an amount of something that is not named.
 _SOME = (r"\w*spoons?|\w+fuls?|half|halves|thirds?|quarters?|some|the\s+rest|remaining|remainder|reserved?|bit|few|most|parts?|"
-         r"portions?|more|extra|additional|little|enough|much|several|couple|excess|left|leftovers?|knobs?|scoops?|another|need|stop|all\s+of\s+it|it\s+all|everything")
+         r"portions?|more|extra|additional|little|enough|much|several|couple|excess|left|leftovers?|knobs?|scoops?|need|stop|all\s+of\s+it|it\s+all|everything")
 _AN_AMOUNT = re.compile(rf"\d|\b(?:{checks._NUMWORD}|{_SOME}|cups?|tbsp|tsp|ounces?|pounds?|grams?|pinch|dash|ladles?)\b")
+_MIXTURE = _words("mixture mix batter dough sauce paste blend marinade dressing filling topping glaze syrup crumbs crumb")
 _SOME_OTHER = re.compile(rf"\b(?:an?\s+)?(?:{_SOME})\s+(?:of\s+)?(?:the\s+)?{_HOWS}§")
 _SPLIT_LINE = re.compile(rf"\b(?:for|divided|separated|plus|use|{_SOME})\b")
 # In another step: some of an ingredient that is not named there. "Sprinkle some on top", "top with another handful",
 # "scatter the rest of it over"; not "some foil", "cut it in half" or "let it cool a little".
 _UNNAMED = re.compile(
     rf"(?:(?<![\w-])(?:some|(?<!\bin )(?<!\bby )half|(?<!\bonce )more|extra|(?<!\bcool a )(?<!\bdown a )(?<!\bthicken a )(?<!\bsoften a )(?:little|bit)|few|another|"
-    rf"\w+fuls?|knobs?|scoops?|pinch|dash|thirds?|quarters?|most|plenty|enough|several|couple|additional|excess|leftovers?|remainder|remaining|reserved|(?:the\s+)?rest|"
+    rf"(?<!\bdrop )(?<!\bheaped )(?<!\brounded )\w+fuls?|knobs?|scoops?|pinch|dash|thirds?|quarters?|most|plenty|enough|several|couple|additional|excess|leftovers?|remainder|remaining|reserved|(?:the\s+)?rest|"
     rf"what(?:ever)?(?:'s|\s+is)\s+left|(?<!\bin )(?<!\binto )(?:two|three|four|five|six))|(?<![\w.,/]){_NUMBER}\s*(?:{checks._UNIT_WORDS})\b)"
     r"(?:\s+(?:more|extra|half|spoons?|\w+fuls?|cups?|pieces?|knobs?|scoops?|left))*(?:\s+over(?=\s+(?:on|over|to|for)\b))?(?:\s+(?:of\s+)?(?:it|them|that|this))?\s*"
     r"(?:[.,;:!)]|$|(?:and|then|to|into|in|on|onto|over|for|with|until|aside|back|at|if|before|when|while|as|under|around|between|inside|through|across|"
     r"here|now|later|again|first|off|out|is|are|goes?)\b)")
 _THE_REST = re.compile(r"\bingredients?\b|\b(?:everything|all)\s+else\b|\ball\s+the\s+others?\b"  # which ones? "the dry ingredients" can have some of the sugar
-                       r"|\bother\s+half\b|\brepeat(?:ed|ing)?\b(?![^.;!?]*\b(?:batter|dough|mixture|side)\b)|\bsame\s+again\b|\bdo\s+the\s+same\b"
-                       r"|(?:@|\b(?:second|third|another|next|last|final))\s+layer\b|\blayering\b|\balternat\w+")
+                       r"|\bother\s+(?:half|portion)\b|\byou\s+have\s+left\b|\bwhat\s+remains\b|\bthe\s+last\s+of\b|\brepeat(?:ed|ing)?\b(?![^.;!?]*\b(?:batter|dough|mixture|side)\b)|\bsame\s+(?:again|way|as|amount)\b|\bdo\s+the\s+same\b|\bas\s+(?:above|before)\b|\blikewise\b"
+                       r"|(?:@|\b(?:second|third|another|next|last|final))\s+(?:layer|batch)\b|\blayering\b|\balternat\w+")
+_MIX = "|".join(sorted(_MIXTURE))
+_WET_INTO_DRY = re.compile(r"\b(?:add|pour|fold|stir|mix|whisk|tip)\b[^.;]*\b(?:wet|dry)\b[^.;]*\b(?:into|to|with|and)\b[^.;]*\b(?:wet|dry)\b(?:\s+(?:ingredients?|ones?))?")
+# "Press a few chips on top": a food by a word that we do not know. Not "some foil", "another bowl".
+_FEW_THINGS = re.compile(rf"\b(?:a\s+few|a\s+couple\s+of|some|extra|more|another|(?:a|the)\s+(?:last|final))\s+(?:of\s+)?(?:the\s+|your\s+)?{_HOWS}"
+                         rf"(?!(?:{'|'.join(sorted(_THINGS | _HOW | _MIXTURE))}|{checks._UNIT_WORDS}|foil|paper|parchment|ice|times?|holes|slits|cuts|batches|side|towels?|space|room|heat|steam|"
+                         r"than|or|if|and|then|to|into|in|on|onto|over|for|with|until|of|the|at|as|when|while|before)\b)[^\W\d_]")
+_TOPPING = re.compile(r"(?<!\bthe )(?<!\ba )(?<!\bof )(?<!\bon )(?<!\bfrom )\b(garnish\w*|sprinkl\w+|dust(?:ed|ing)?|scatter\w*|drizzl\w+|sweeten\w*|decorat\w+|shower|dot|top(?:ped)?|"
+                      r"brush(?:ed|ing)?|finish\w*(?:\s+off)?(?=\s+with\b))(?![\w'-])(?!\s+(?:of|rack|shelf|side|down|up)\b)")
+_WITH_A_MIXTURE = re.compile(rf"\s+(?:[\w§'-]+\s+){{0,4}}?with\s+(?:[\w§'-]+\s+){{0,3}}?(?:{_MIX})\b")
+_THE_MIXTURE = re.compile(rf"\s+(?:the\s+|your\s+)?(?:[\w§'-]+\s+){{0,2}}?(?:{_MIX})\b")
+_PUT_IN = re.compile(r"\b(?:add|throw|pour|(?:stir|fold|mix|toss|beat|whisk|blend|tip|work|swirl)\s+(?:in|through))\b(?!-)(.*?)"
+                     r"(?=[.,;:!()]|$|\b(?:in|to|into|on|onto|over|with|until|and|then|for|at|while|when|if|as|from|by|so)\b)")
+_KNOWN = _THINGS | _MIXTURE | _words("it them all back water ice cubes veg veggies lid through together well again @")
+_GROUPS = re.compile(r"\b(?:add|stir|top|garnish|scatter|sprinkle|finish|fold|drizzle|toss|mix|pour)\b[^.;]*\b(?:herbs|spices|seasonings|aromatics|garnishes|toppings|greens|cheeses|nuts)\b")
 _EVERYTHING = re.compile(r"\beverything\b|\ball\s+of\s+it\b|\bit\s+all\b")
 _SEASON = re.compile(r"\b(?:season\w*|to\s+taste)\b")  # with salt and pepper, also when it does not say so
 _LINE_AMOUNT = re.compile(rf"^\W*{_NUMBER}\s*-?\s*(?:(?:heaped|heaping|level|scant|rounded|generous)\s+)?(?:{checks._UNIT_WORDS})\b")
@@ -96,8 +112,12 @@ _UNIT_DOT = re.compile(rf"\b({checks._UNIT_WORDS})\.(?=\s)", re.I)
 # Words that say little: "flour" can only be the all-purpose flour when there is no other flour.
 _KIND = _words("""unsalted salted all-purpose plain granulated white brown light dark caster kosher sea table olive vegetable extra
     virgin extra-virgin large medium small fresh ground black heavy whole red yellow green ripe boneless skinless frozen""")
+# Two words for one food: a step can say the other one.
+_ALSO = [_words(x.replace(" ", "_").replace("|", " ")) for x in (
+    "green onion|scallion|spring onion", "powdered sugar|icing sugar|confectioners' sugar", "parmesan|parmesan cheese|parmigiano|parmigiano-reggiano|parm",
+    "chickpea|garbanzo bean|garbanzo", "yogurt|yoghurt", "chocolate chip|choc chip", "cilantro|fresh coriander|coriander leaf", "eggplant|aubergine",
+    "zucchini|courgette", "arugula|rocket", "cornstarch|cornflour|corn starch", "baking soda|bicarbonate of soda|bicarb", "shrimp|prawn", "heavy cream|double cream|whipping cream")]
 _PIECE = _words("clove cloves breast breasts thigh thighs fillet fillets")  # "garlic clove" is the garlic
-_MIXTURE = _words("mixture mix batter dough sauce paste blend marinade dressing filling topping glaze syrup crumbs crumb")
 
 
 def _plain(text: str) -> str:
@@ -129,6 +149,9 @@ def _names(line: dict) -> tuple[set[str], set[str]]:
         if len(words) > 1 and words[-1] in _PIECE or words == ["vanilla", "extract"]:
             words = words[:-1]
         short.add(" ".join(words))
+        for same in _ALSO:
+            if same & {n.replace(" ", "_") for n in (name, name.removesuffix("s"))}:
+                short |= {n.replace("_", " ") for n in same}
     return full, short - full
 
 
@@ -170,9 +193,11 @@ def _in_parts(line: dict) -> bool:
 
 def _in_a_mixture(after: str) -> bool:
     """"the butter and sugar mixture": that is what was made of it."""
+    last = ""
     for word in re.findall(r"[\w§'-]+|[^\s\w]", after):
         if word in _MIXTURE:
-            return True
+            return last not in ("and", "then", "&", ",", "/")  # "add the sugar and mix"
+        last = word
         if word not in ("and", "or", ",", "/", "&") and (word in checks.FILLER or not (word[0].isalpha() or word[0] == "§")):
             return False
     return False
@@ -209,9 +234,30 @@ def _all_goes_in(verb: str, before: str, after: str, line: dict) -> bool:
 
 def _about_a_part(rest: str) -> bool:
     """Can anything else in the step be about some of it? "Keep a few spoons back for the top"."""
+    rest = re.sub(r"\bladle\s+(?=into\b)", "pour ", rest)
     rest = _INTO_PIECES.sub("@", _SOME_OTHER.sub("§", _OTHER_AMOUNT.sub("§", rest)))
     return bool(_AN_AMOUNT.search(rest)) or any(
         set(re.findall(r"\w+", clause)) & (_HOLD | _BACK) and not _harmless(clause, _HOLD | _BACK | _DONE | _USE | _LATER | {"rest", "a"}) for clause in _CLAUSE.split(rest))
+
+
+def _uses_unnamed(text: str, every: re.Pattern | None) -> bool:
+    """Does this step use something that it does not name in a way we know? It can be some of any ingredient: "sprinkle some
+    on top", "press a few chips in", "garnish with the herbs". Turned round like the rest: what is not known counts."""
+    for sentence in _sentences(text):
+        sentence = _no_spans(_TO_CREAM.sub(r"\1beat", sentence))
+        sentence = _WET_INTO_DRY.sub("", every.sub("§", sentence) if every else sentence)
+        if any(x.search(sentence) for x in (_THE_REST, _UNNAMED, _FEW_THINGS, _GROUPS)):
+            return True
+        for clause in _CLAUSE.split(sentence):
+            for m in _TOPPING.finditer(clause):
+                after = clause[m.end():]
+                if "§" not in after and not _WITH_A_MIXTURE.match(after) and not (m.group(1)[:4] in ("spri", "scat", "driz") and _THE_MIXTURE.match(after)):
+                    return True
+            for m in _PUT_IN.finditer(clause):
+                what = re.findall(r"[\w§@'-]+", m.group(1))
+                if what and "§" not in clause[m.start():] and what[-1] not in _KNOWN and not set(what) <= _AROUND:
+                    return True
+    return False
 
 
 def _said(text: str, name: re.Pattern, others: re.Pattern, line: dict) -> set[str]:
@@ -239,14 +285,19 @@ def _said(text: str, name: re.Pattern, others: re.Pattern, line: dict) -> set[st
             verb, end = verbs[-1], _CLAUSE.search(after)
             inside, rest = after[:end.start()] if end else after, after[end.start():] if end else ""
             rest = " . ".join([*sentences[:n], before[:verb.start()], rest, *sentences[n + 1:]]).replace("¤", "§")
-            if verb.group(1) in _LATER:
+            if verb.group(1) == "grate" and re.search(r"\b(?:lemon|lime|orange)\b", _plain(food.get("name") or "")):
+                out.append("no")  # that is the zest
+            elif verb.group(1) in _LATER:
                 out.append("later")
             elif (verb.group(1) in _USE and not checks._NOT_RE.search(before) and not re.search(r"\b(?:if|unless|optional\w*)\b", before)
-                  and _all_goes_in(verb.group(1), before[verb.end():].replace("¤", "§"), inside.replace("¤", "§"), line) and not _about_a_part(rest)):
+                  and _all_goes_in(verb.group(1), before[verb.end():].replace("¤", "§"), inside.replace("¤", "§"), line) and not _about_a_part(rest)
+                  and not _uses_unnamed(rest, None)):
                 out.append("all")
             else:
                 out.append("no")
-    return set(out) if out.count("all") < 2 else {"no"}  # sugar twice in one step: some of it each time
+            if "no" in out or out.count("all") > 1:  # sugar twice in one step: some of it each time
+                return {"no"}
+    return set(out)
 
 
 def find(original_steps: list[dict], ingredients: list[dict], new: list[dict], lines: list[str | None]) -> list[list[str]]:
@@ -264,7 +315,8 @@ def find(original_steps: list[dict], ingredients: list[dict], new: list[dict], l
     names = [_names(i) for i in ingredients]
     out: list[list[str]] = [[] for _ in new]
     old_plain, plain = ([_no_spans(_plain(t)) for t in part] for part in (old_texts, texts))
-    if any(_THE_REST.search(t) or _UNNAMED.search(t) for t in old_plain + plain):  # "add the rest": of what?
+    every = _find_names({n for both in names for n in both[0] | both[1]})
+    if any(_uses_unnamed(t, every) for t in old_texts + texts):  # "add the rest": of what?
         return out
     for at, (line, ref) in enumerate(zip(ingredients, refs)):
         if ref not in given or ref in linked or refs.count(ref) != 1 or _in_parts(line):
@@ -274,7 +326,7 @@ def find(original_steps: list[dict], ingredients: list[dict], new: list[dict], l
                             if not _could_be_another(n, others, old_texts if n in names[at][0] else [])})
         if not name:
             continue
-        longer = _find_names(names[at][0] | {n for both, _ in others for n in both[0] | both[1]})
+        longer = _find_names(names[at][0] | names[at][1] | {n for both, _ in others for n in both[0] | both[1]})
         was, now = ([_said(t, name, longer, line) for t in part] for part in (old_texts, texts))
         said = [n for n in sorted(given[ref]) if now[n]]  # not a step that only has "the butter mixture"
         if len(said) != 1:

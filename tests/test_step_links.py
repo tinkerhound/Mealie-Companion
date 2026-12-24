@@ -161,6 +161,33 @@ class CertainTests(unittest.TestCase):
         self.assertEqual(self.one([line("egg", 1, plural="eggs")], "Beat in an egg."), ["egg"])
         self.assertEqual(self.one([eggs], "Beat in the eggs, one at a time."), ["egg"])
 
+    def test_a_step_that_adds_something_we_do_not_know(self):
+        """Turned round: what another step adds, sprinkles or tops with has to be known by name."""
+        for second in """Garnish with a sprinkling. | Add a final sprinkle. | Sprinkle over what remains. | Scatter any you have left on top. | Use the last of it for the top.
+                Sprinkle again. | Dust again. | Garnish. | Add the other portion. | Press a few chips on top. | Scatter a few leaves on top. | Garnish with the herbs. | Stir in the spices.
+                Top with the nuts. | Brush with the yolk. | Sweeten the berries. | Make a second batch the same way. | Sauce: as above. | Dust with icing sugar. | Add the scallions.""".replace("\n", "|").split("|"):
+            self.assertEqual(links(["cheese", "rice"], "Stir in the cheese and rice.", second.strip()), [[], []], second)
+        for second in """Pour the mixture into the tin. | Drizzle the glaze over the cake. | Add to the slow cooker. | Pour over the pasta. | Drop spoonfuls onto a baking sheet. | Add a little water.
+                Brush with the sauce. | Add the vegetables. | In another bowl, beat it well. | Press some foil on top. | Add 2 cups water. | Add the dough to the bowl.""".replace("\n", "|").split("|"):
+            self.assertEqual(links(["cheese", "rice"], "Stir in the cheese and rice.", second.strip()), [["cheese", "rice"], []], second)
+
+    def test_mix_can_be_a_verb(self):
+        for text in ("Add the sugar and mix well.", "Add the sugar and mix until just combined.", "Add the sugar, then mix."):
+            self.assertEqual(self.one(["sugar"], text), ["sugar"], text)
+            self.assertEqual(links(["sugar"], text, "Sprinkle the sugar over the top.", uses=[[1], [1]]), [[], []], text)
+        self.assertEqual(self.one(["butter", "sugar"], "Pour in the butter and sugar mix."), [])
+
+    def test_two_words_for_one_food(self):
+        self.assertEqual(self.one([line("green onion", 3, plural="green onions")], "Stir in the scallions."), ["green onion"])
+        for food, first, second in (("green onion", "Fry the green onion.", "Top with the scallions."), ("powdered sugar", "Beat in the powdered sugar.", "Dust with icing sugar."),
+                                    ("parmesan", "Stir in the parmesan.", "Top with parmigiano.")):
+            self.assertEqual(links([food, "sugar"], first, second), [[], []], second)
+
+    def test_wet_into_dry(self):
+        foods = ["flour", "salt", "milk", "oil"]
+        self.assertEqual(links(foods, "Whisk the flour and salt.", "In another bowl, whisk the milk and oil.", "Pour the wet ingredients into the dry and stir.",
+                               uses=[[1, 2], [3, 4], []]), [foods[:2], foods[2:], []])
+
     def test_a_part_kept_back_or_another_thing_with_the_name(self):
         for text in ("Add the cheese. Put a knob aside.", "Add the cheese. Take out a scoop for later.", "Add the cheese water.", "Stir in the cheese soup.",
                      "Drain, then add the cheese water to the sauce."):
@@ -246,7 +273,8 @@ class AmountTests(unittest.TestCase):
                          ("add eggs one at a time", "Add the eggs, one egg at a time."), ("beat egg", "Beat an egg."), ("beat eggs x2", "Beat 2 eggs."),
                          ("beat 2 hen eggs", "Beat 2 eggs."), ("beat 3 big ones", "Beat 3 eggs."), ("beat a couple eggs", "Beat a couple of eggs."),
                          ("add 1 cup (240 ml) milk", "Add 1 cup of milk (240 ml)."), ("add 1 cup very finely ground white sugar", "Add 1 cup sugar."),
-                         ("cut the dough in half", "Cut the dough into 2 pieces."), ("mix sugar, water", "Make a mixture of sugar and water."), ("pour in cup", "Pour into a cup.")):
+                         ("cut the dough in half", "Cut the dough into 2 pieces."), ("mix sugar, water", "Make a mixture of sugar and water."), ("pour in cup", "Pour into a cup."),
+                         ("add 1 c. sugar", "Add 1 cup sugar."), ("add 3 cloves sugar", "Add 3 cloves of sugar.")):
             r = self.check([old], [new])
             self.assertEqual(r.added_amounts, {}, new)
 

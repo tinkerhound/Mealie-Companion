@@ -600,6 +600,7 @@ _COUNT_RE = re.compile(rf"(?<![\w.,/°-])({_MIXED}(?:\s*(?:-|–|—|to|or)\s*{_
 # 2 tbsp. sugar, a full cup, 2x eggs, eggs x2, three (3) eggs, a couple of eggs.
 _OTHER_WAYS = [(re.compile(pattern, re.I), value) for pattern, value in (
     (r"(?<![a-z])(tbsps?|tsps?|oz|lbs?|ml|k?g)\.(?=\s)", r"\1"), (rf"\ba\s+(?:full|whole|heaped|heaping|level|scant|generous|good|large|small)\s+(?=(?:{_HALF_WORDS})\b)", "a "),
+    (r"(?<=\d)\s*c\.(?=\s+[a-z])", " cup"), (r"(?<=\d)\s+garlic\s+(cloves?)\b", r" \1 garlic"),
     (r"(?<![\w.,/])(\d+)\s*x\s+(?=[a-z])", r"\1 "), (r"(?<=[a-z]\s)x(?=\d)", "x "),
     (rf"\b({_NUMWORD})\s*\(\s*\d+\s*\)", r"\1"), (r"\ba\s+(?:couple|pair)\s+(?:of\s+)?", "2 "))]
 
