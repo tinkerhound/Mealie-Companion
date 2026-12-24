@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import easy, easy_prep, easy_words, step_times
+from . import easy, easy_notes, easy_prep, easy_words, step_times
 from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .easy_values import UNIT_WORDS, UNITS, Value, amounts_said, differ, is_size, left, mismatch, same, values
@@ -1118,6 +1118,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     if [(s.get("title") or "", s["text"]) for s in out] != [(s.get("title") or "", s.get("text") or "")
                                                             for s in current] or changes:
         changes["recipeInstructions"] = step_times.follow(current, out)
+        easy_notes.follow(current, changes["recipeInstructions"])
     return {**plan, **({"changes": changes} if changes else {"nothing": True})}
 
 
@@ -1642,7 +1643,7 @@ def _sign(offer: dict) -> str:
 
 def _shown(recipe: dict) -> dict:
     return {"lines": [ingredient_line(i) for i in recipe.get("recipeIngredient") or []],
-            "steps": [{"title": s.get("title") or "", "text": s.get("text") or ""}
+            "steps": [{"title": s.get("title") or "", "text": s.get("text") or "", **({"summary": s["summary"]} if s.get("summary") else {})}
                       for s in recipe.get("recipeInstructions") or []]}
 
 

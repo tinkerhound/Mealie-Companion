@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import easy_prep, easy_words
+from . import easy_notes, easy_prep, easy_words
 from .ai import AiBadReply, AiClient
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .httpclient import NOT_FOUND, HttpError
@@ -857,7 +857,7 @@ def line_pairs(original: dict, target: dict) -> dict[str, tuple[str, dict]]:
 def build_steps(original: dict, items: list[dict], target: dict) -> list[dict]:
     """``recipeInstructions`` for the copy ``target``: the items, with the ingredient links, times and note links of
     the old steps. Lines are matched by position, or by what they say if the copy's list differs."""
-    new = [{"title": i["title"], "summary": "", "text": i["text"], "ingredientReferences": [], "noteReferences": [],
+    new = [{"title": i["title"], "summary": i.get("note") or "", "text": i["text"], "ingredientReferences": [], "noteReferences": [],
             "durationSeconds": None} for i in items]
     lines = line_pairs(original, target)
     notes = {a.get("referenceId"): b.get("referenceId")
@@ -1128,6 +1128,7 @@ def followed(saved: dict, before: dict, after: dict) -> dict | None:
 def follow_own_write(data_dir: Path, before: dict, after: dict) -> None:
     """Called after each of Companion's writes. Never a reason for the write to fail."""
     try:
+        easy_notes.own_write(data_dir, before, after)
         if not (data_dir / "easy-suggestions").is_dir():
             return
         store = EasyStore(data_dir)
@@ -1313,7 +1314,7 @@ class EasyStore:
 # --- the actions ------------------------------------------------------------------------------------------
 
 
-def suggest(ai: AiClient, store: EasyStore, recipe: dict, *, style: str = "standard",
+def suggest(ai: AiClient, store: EasyStore, recipe: dict, *, style: str = "standard", notes: tuple[str, ...] = (),
             now: Callable[[], datetime] = utc_now) -> dict:
     """Ask the AI, check, save. Raises NothingToEase, SuggestionRejected, AiBadReply or AiUnavailable."""
     name = recipe.get("name") or recipe.get("slug")
@@ -1343,6 +1344,7 @@ def suggest(ai: AiClient, store: EasyStore, recipe: dict, *, style: str = "stand
     finally:
         writes = (read_checked(busy, aside=False) or {}).get("writes") or []
         busy.unlink(missing_ok=True)
+    easy_notes.add(made["items"], _plain_recipe(recipe), notes, easy_notes.known_times(store.data_dir, recipe))
     pair = store.pair(recipe["id"])
     data = {**base, "createdAt": now().isoformat(), "style": style,
             "replaces": bool(pair) and not pair.get("unfinished"),
@@ -1586,7 +1588,7 @@ def card(saved: dict) -> dict:
     """What the page, the commands and programs show."""
     return {"note": "" if saved.get("language", "en") == "en" else LANGUAGE_NOTE,
             "old": saved.get("oldSteps") or [], "kept": kept_extras(saved.get("oldSteps")),
-            "new": [{"title": i.get("title") or "", "text": i["text"]} for i in saved.get("items") or []],
+            "new": [{"title": i.get("title") or "", "text": i["text"], **({"summary": i["note"]} if i.get("note") else {})} for i in saved.get("items") or []],
             "own": own_words_note(saved.get("ownWords") or []),
             "warnings": saved.get("warnings") or [], "words": saved.get("newWords") or [],
             "replaces": bool(saved.get("replaces")),
@@ -1605,6 +1607,8 @@ def describe(saved: dict) -> list[str]:
     for n, item in enumerate(saved.get("items") or [], 1):
         if item.get("title"):
             out.append(f"  == {item['title']} ==")
+        if item.get("note"):
+            out.append(f"  ({item['note']})")
         out.append(f"  {n}. {item['text']}")
     if card(saved)["own"]:
         out += ["", card(saved)["own"]]

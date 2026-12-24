@@ -691,6 +691,10 @@ A second copy of a recipe where every step is one thing to do, for reading while
   temperatures, warnings and the sign that something is done stay. Plain rules cut and shorten the steps; the AI may
   make a line shorter still, and its line is only used when nothing that counts is lost. It is a style, not something
   tested to help.
+- `EASY_TIMES=true` puts a line above the first step of a new copy: "Whole recipe: about 1 hour 30 minutes, hands-on about 25
+  minutes". The total is the recipe's own total time, or else what the AI said when it chose the tags, checked against
+  the steps. The hands-on time comes from the tags only. When a wait has no time ("rise until doubled") and the recipe gives no
+  total, there is no line. Syncing leaves the line alone, and takes it off when a time in the steps changes.
 - `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.
 - Where a step happens at the same time as another thing, it says what with: "At the same time (while the rice cooks):
   chop the onion."

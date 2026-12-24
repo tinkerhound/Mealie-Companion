@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from .. import easy, easy_sync, server, step_names, titles
+from .. import easy, easy_notes, easy_sync, server, step_names, titles
 from ..ai import AiClient
 from ..as_is import AsIsStore
 from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
@@ -460,7 +460,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
         if kind == STEPS:
             suggest(ai, store, recipe, level=config.cleanup_level, links=config.cleanup_links)
         elif kind == EASY:
-            easy.suggest(ai, store, recipe, style=config.easy_style)
+            easy.suggest(ai, store, recipe, style=config.easy_style, notes=config.easy_notes)
         elif kind == NAMES:
             on = config.step_names != "off"
             step_names.suggest(ai, store, recipe, mode=config.step_names if on else "missing",
@@ -469,6 +469,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
             settings, queue = load(data_dir), TagQueue(data_dir)
             picks, model = make_picks(ai, recipe, settings, own_tags=config.own_tags,
                                       auto_left=queue.auto_left(settings.new_names_per_day))
+            easy_notes.remember(data_dir, recipe, picks.times)
             queue_new_names(queue, recipe, picks)
             save_suggestion(store, recipe, picks, model)
     except SuggestionRejected:

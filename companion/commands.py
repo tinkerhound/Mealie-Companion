@@ -810,6 +810,7 @@ def tags_suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
     """Ask the AI for categories and tags for one recipe and save them as a suggestion.
     Changes nothing in Mealie (new names go on the waiting list)."""
     from .ai import AiBadReply, AiUnavailable
+    from . import easy_notes
     from .tagging import NothingToAdd, TagSuggestionStore, describe, make_picks, queue_new_names, save_suggestion
     from .waiting import TagQueue
     if ai is None and not config.ai_on:
@@ -832,6 +833,7 @@ def tags_suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
     except AiBadReply as exc:
         print(f"Thrown away: {exc}. Try again.", file=out)
         return REFUSED
+    easy_notes.remember(config.data_dir, recipe, picks.times)
     queue_new_names(queue, recipe, picks)
     for line in describe(recipe["name"], picks, model=model):
         print(line, file=out)
@@ -968,7 +970,7 @@ def easy_suggest_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
     recipe = client.get_recipe(slug)
     print(f"Asking the AI about {recipe['name']!r} (this can take a minute)...", file=out)
     try:
-        saved = easy.suggest(ai, easy.EasyStore(config.data_dir), recipe, style=config.easy_style)
+        saved = easy.suggest(ai, easy.EasyStore(config.data_dir), recipe, style=config.easy_style, notes=config.easy_notes)
     except AiUnavailable as exc:
         print(f"Not now: {exc}", file=out)
         return ERROR
