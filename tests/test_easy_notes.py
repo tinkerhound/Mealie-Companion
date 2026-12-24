@@ -15,6 +15,63 @@ from tests.test_easy import EasyTest, answer, recipe
 CAKE = ["Mix the flour and butter.", "Bake at 350°F for 45 minutes."]
 KNOWN = Times(20, 65, 65, False)
 
+SIT = (
+    "Bake for 45 minutes, until golden brown.",
+    "Bake at 350°F (175°C) for 25 to 30 minutes, until golden and puffed.",
+    "Chill the dough for 1 hour 30 minutes.",
+    "Let the dough rise for 1 hour, until doubled.",
+    "Rest the meat for 10 minutes.",
+    "Let the cake cool in the pan for 15 minutes.",
+    "Roast the potatoes 40 minutes.",
+    "Marinate the chicken in the fridge for at least 2 hours.",
+    "Pour into pan and bake 25-30 minutes, until golden.",
+    "Refrigerate for 30 minutes.",
+    "Leave to stand for 20 minutes.",
+    "Bake about 1 hour.",
+    "Cover and let rise in a warm place for 45 minutes.",
+)
+STOP = (
+    "Refrigerate overnight.",
+    "The dough can be made a day ahead.",
+    "Cover and chill for 4 hours or overnight.",
+    "This can be prepared up to 2 days in advance.",
+    "Soak the beans overnight.",
+)
+NOTHING = (
+    "Bake for 9 minutes.",
+    "Bake for 45 minutes, turning once.",
+    "Bake for 45 minutes, basting every 15 minutes.",
+    "Simmer for 2 hours.",
+    "Fry for 10 minutes.",
+    "Stir for 10 minutes.",
+    "Bake until golden.",
+    "Bake for 30 minutes and chop the parsley.",
+    "Let stand up to 2 hours.",
+    "Do not let it sit for 20 minutes.",
+    "Bake 20 minutes covered and 15 minutes uncovered.",
+    "Chill, stirring occasionally, for 30 minutes.",
+    "At the same time: bake the bread for 30 minutes.",
+    "Bake for 40 minutes, rotating the pan halfway.",
+    "Bake 30 minutes, then remove the foil and bake 10 minutes more.",
+    "Chill for 30 minutes if the dough is soft.",
+    "Heat the oven 30 minutes before baking.",
+    "Mix the dough. Bake for 40 minutes.",
+    "Bake for 40 minutes, watching closely.",
+    "This cannot be made ahead.",
+    "Cook in the slow cooker overnight.",
+    "Drain the soaked beans.",
+    "Leftovers keep overnight in the fridge.",
+    "Refrigerate overnight, turning the meat twice.",
+    "Do not refrigerate overnight.",
+    "Store in the fridge for 3 days.",
+    "Add the rest of the milk and wait 10 minutes.",
+    "Serve the next day.",
+    "Bake, brushing with glaze, for 20 minutes.",
+    "Leave the pan on low heat for 20 minutes.",
+    "Bake with 1 tsp baking soda.",
+    "Let the oil cool while you chop for 10 minutes.",
+)
+
 
 class WholeRecipeTest(unittest.TestCase):
     def line(self, steps, times=KNOWN, total=None):
@@ -42,16 +99,61 @@ class WholeRecipeTest(unittest.TestCase):
         old = recipe(CAKE)["recipeInstructions"]
         old[0]["summary"] = "Whole recipe: about 1 hour"
         new = [recipe(["Take out: a bowl."])["recipeInstructions"][0], *[dict(s) for s in old]]
-        easy_notes.follow(old, new)
+        easy_notes.follow(old, new, [None, 0, 1], [0, 1, 2], recipe(CAKE))
         self.assertEqual([s["summary"] for s in new], ["Whole recipe: about 1 hour", "", ""])
         new = [dict(s) for s in old]
         new[1]["text"] = "Bake at 350°F for 50 minutes."
-        easy_notes.follow(old, new)
+        easy_notes.follow(old, new, [0, 1], [1, 2], recipe([CAKE[0], new[1]["text"]]))
         self.assertEqual([s["summary"] for s in new], ["", ""])
 
 
+class BreakTest(unittest.TestCase):
+    def line(self, text, source=None, later=(), after=None):
+        items = [{"text": text, "from": 1, "kind": "action"}] + ([{"text": after, "from": 2, "kind": "action"}] if after else [])
+        return easy_notes.break_at(items, 0, [source or text, *later])
+
+    def test_only_a_wait_with_a_time_or_the_recipes_own_words(self):
+        for text in SIT:
+            self.assertTrue(self.line(text).startswith("You can sit down for about "), text)
+        for text in STOP:
+            self.assertEqual(self.line(text), "You can stop here and go on later", text)
+        for text in NOTHING:
+            self.assertEqual(self.line(text), "", text)
+        self.assertEqual(self.line("Bake for 25 to 30 minutes, until golden brown."), "You can sit down for about 25 minutes")
+
+    def test_nothing_when_something_happens_meanwhile(self):
+        bake = "Bake for 45 minutes."
+        self.assertTrue(self.line(bake, "Stir the milk in. Bake for 45 minutes. Let it cool.", ["Serve while warm."]))
+        self.assertEqual(self.line(bake, "Bake for 45 minutes. Baste every 10 minutes."), "")
+        self.assertEqual(self.line(bake, "Bake for 50 minutes."), "")  # not what the recipe says
+        self.assertEqual(self.line(bake, after="At the same time: chop the parsley."), "")
+        for later in (["Meanwhile, make the icing."], ["Mix.", "While the cake bakes, make the icing."], ["Mix.", "10 minutes before it is done, add the cheese."]):
+            self.assertEqual(self.line(bake, later=later), "", later)
+
+    def test_not_on_the_lines_of_the_code(self):
+        for item in ({"text": "Bake for 45 minutes.", "from": 0, "kind": "prepare"}, {"text": "Bake for 45 minutes.", "from": 1, "kind": "oven"}):
+            self.assertEqual(easy_notes.break_at([item], 0, ["Bake for 45 minutes."]), "")
+
+    def test_two_lines_above_the_first_step_and_what_syncing_does_with_them(self):
+        r = recipe(["Soak the beans overnight.", "Bake for 45 minutes.", "Chill for 30 minutes."], totalTime="10 hours")
+        items = [{"text": s["text"], "from": n, "kind": "action"} for n, s in enumerate(r["recipeInstructions"], 1)]
+        easy_notes.add(items, r, ("times", "breaks"), None)
+        both = "Whole recipe: about 10 hours · You can stop here and go on later"
+        self.assertEqual([i["note"] for i in items], [both, "You can sit down for about 45 minutes", "You can sit down for about 30 minutes"])
+        old = [{"text": i["text"], "summary": i["note"]} for i in items]
+        old[2]["summary"] = ""  # a person took it off
+        now = recipe([old[0]["text"], "Bake for 55 minutes.", old[2]["text"]])
+        new = [{**o, "text": s["text"]} for o, s in zip(old, now["recipeInstructions"])]
+        easy_notes.follow(old, new, [0, 1, 2], [1, 2, 3], now)
+        self.assertEqual([s["summary"] for s in new], ["You can stop here and go on later", "You can sit down for about 55 minutes", ""])
+        now = recipe([old[0]["text"], "Bake for 45 minutes, turning once.", old[2]["text"]])
+        new = [{**old[0]}, {**old[1], "text": now["recipeInstructions"][1]["text"]}, {**old[2], "summary": "Mine"}]
+        easy_notes.follow(old, new, [0, 1, 2], [1, 2, 3], now)
+        self.assertEqual([s["summary"] for s in new], [both, "", "Mine"])
+
+
 class CopyTest(EasyTest):
-    """A recipe with a version waiting, made with EASY_TIMES."""
+    """A recipe with a version waiting, made with EASY_TIMES or EASY_BREAKS."""
 
     def version(self, notes=("times",), total="1 hour 30 minutes"):
         comp = self.easy_only(easy_for="chosen", easy_sync="ask")
@@ -111,6 +213,21 @@ class CopyTest(EasyTest):
         self.assertIn("55 minutes", " ".join(s["text"] for s in steps))
         self.assertEqual({s["summary"] for s in steps}, {""})
 
+
+    def test_a_break_follows_a_synced_time(self):
+        comp, saved = self.version(notes=("breaks",))
+        rid, queue = saved["recipeId"], SyncStore(self.data)
+        self.apply(comp, comp.client.get_recipe(rid))
+        self.assertEqual(self.the_copy()["recipeInstructions"][-1]["summary"], "You can sit down for about 45 minutes")
+        original = next(r for r in self.fake.recipes.values() if r["id"] == rid)
+        original["recipeInstructions"][1]["text"] = "Bake at 350°F for 55 minutes."
+        original["updatedAt"] = "2099-01-01T00:00:00+00:00"
+        [item] = easy_sync.look(self.store, queue, comp.client.get_recipe(rid), comp.client.get_recipe(self.the_copy()["id"]), ai=None,
+                                style="standard", now=self.clock)
+        self.assertEqual(easy_sync.card(item)["ways"][0]["new"]["steps"][-1]["summary"], "You can sit down for about 55 minutes")
+        easy_sync.approve(comp.client, SnapshotStore(self.data), self.store, queue, item["key"], now=self.clock)
+        self.assertEqual(self.the_copy()["recipeInstructions"][-1]["summary"], "You can sit down for about 55 minutes")
+        self.assertEqual(self.the_copy()["recipeInstructions"][-1]["text"], "Bake at 350°F for 55 minutes.")
 
     def test_a_new_recipe_gets_the_hands_on_time_from_its_tags(self):
         comp = self.companion(cleanup=False, easy=True, easy_for="new", easy_times=True, ai_tags=True)

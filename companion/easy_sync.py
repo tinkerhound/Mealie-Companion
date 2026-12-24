@@ -1118,7 +1118,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     if [(s.get("title") or "", s["text"]) for s in out] != [(s.get("title") or "", s.get("text") or "")
                                                             for s in current] or changes:
         changes["recipeInstructions"] = step_times.follow(current, out)
-        easy_notes.follow(current, changes["recipeInstructions"])
+        easy_notes.follow(current, changes["recipeInstructions"], came, [n for _, n, _ in result], original)
     return {**plan, **({"changes": changes} if changes else {"nothing": True})}
 
 

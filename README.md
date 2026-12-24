@@ -695,6 +695,10 @@ A second copy of a recipe where every step is one thing to do, for reading while
   minutes". The total is the recipe's own total time, or else what the AI said when it chose the tags, checked against
   the steps. The hands-on time comes from the tags only. When a wait has no time ("rise until doubled") and the recipe gives no
   total, there is no line. Syncing leaves the line alone, and takes it off when a time in the steps changes.
+- `EASY_BREAKS=true` shows where you can take a break. "You can sit down for about 45 minutes" stands above a step that only waits (bake,
+  roast, chill, cool, rise, rest, marinate, soak) for a stated time of 10 minutes or more. It does not when the step says stir, turn,
+  baste or the like, or when another step happens meanwhile. "You can stop here and go on later" is only there when the recipe
+  itself says overnight or that it can be made ahead; how long it keeps is what the step says, Companion adds nothing. Plain rules, no AI.
 - `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.
 - Where a step happens at the same time as another thing, it says what with: "At the same time (while the rice cooks):
   chop the onion."
