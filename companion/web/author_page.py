@@ -1,7 +1,8 @@
-"""The page Author and source: who wrote a recipe, as the author published it on the recipe's own web page (see ``author.py``).
+"""The page "From the recipe's page": who wrote a recipe, as the author published it on the recipe's own web page (see ``author.py``), and
+what else that page says and Mealie does not have yet: nutrition, serving size, cuisine and diet (see ``page_data.py``).
 
 Looking it up has Mealie visit that web page and changes nothing, so it also works in a dry run. What it finds is shown first; it is
-only kept with the recipe when a person says so, exactly as shown.
+only kept with the recipe when a person says so, exactly as shown: the author with one button, the rest with another.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Callable
 
-from .. import author, server
+from .. import author, page_data, server, tagsettings
 from ..config import Config
 from ..easy import EasyStore
 from ..httpclient import NOT_FOUND, HttpError
@@ -58,9 +59,26 @@ def build(config: Config, client: MealieClient, recipe_id: str, *, at: Callable[
     if entry and entry["source"] != source:  # about another page
         entry = None
     new = entry["found"] if entry and entry["result"] == author.FOUND else None
-    return {"id": recipe["id"], "name": recipe["name"] or recipe["slug"], "link": link(recipe["slug"]), "source": source, "why": why_not(config, recipe),
+    why, more = why_not(config, recipe), None
+    if entry and "more" in entry and not why:
+        more = _offers(config, client, recipe, entry)[0]
+        more["seen"] = page_data.mark(recipe, more)
+        more["nutrition"], more["hidden"] = any(x["kind"] == "nutrition" for x in more["list"]), not (recipe.get("settings") or {}).get("showNutrition")
+    return {"id": recipe["id"], "name": recipe["name"] or recipe["slug"], "link": link(recipe["slug"]), "source": source, "why": why, "more": more,
             "kept": _shown(kept, at), "odd": author.raw(recipe) is not None and not kept, "moved": bool(kept) and kept["source"] != source,
             "asked": entry, "same": author.same(new, kept), "new": None if author.same(new, kept) else _shown(new, at), "seen": author.mark(recipe, new) if new else ""}
+
+
+def _offers(config: Config, client: MealieClient, recipe: dict, entry: dict) -> tuple[dict[str, Any], list[dict], tagsettings.TagSettings]:
+    """What else can be added, with the tags and tag settings it was made with."""
+    more, tags, settings, trouble = entry["more"], [], tagsettings.TagSettings(), []
+    if page_data.wants_tags(more):
+        try:
+            settings, tags = tagsettings.load(config.data_dir, create=False), client.list_tags()
+        except tagsettings.TagSettingsError:
+            more, trouble = {**more, "cuisine": [], "diet": []}, ["Cuisine and diet: there is a mistake in tags.yml. Fix it in a text editor first"]
+    offered = page_data.offers(recipe, more, tags, settings, (*config.own_tags, config.leave_alone_tag))
+    return {**offered, "left": offered["left"] + trouble}, tags, settings
 
 
 def look(config: Config, client: MealieClient, recipe_id: str, now: Callable[[], datetime]) -> None:
@@ -91,3 +109,29 @@ def keep(config: Config, client: MealieClient, recipe_id: str, seen: str) -> dic
         except LeftAlone:
             raise CantDo("Nothing was changed: this recipe has the tag that tells Companion to leave it alone.") from None
     return {"text": f"Kept with {recipe['name']}: by {author.names(entry['found'])}. Undo is on the History page.", "lines": [], "bad": False}
+
+
+def add(config: Config, client: MealieClient, recipe_id: str, seen: str, on: list[str], now: Callable[[], datetime]) -> dict[str, Any]:
+    """Write what was ticked of the other things the page showed. As ``keep``."""
+    if config.dry_run:
+        raise CantDo("Nothing was changed: the dry run is on.")
+    if not on:
+        raise CantDo("Nothing was changed: nothing was ticked.")
+    if why := server.confirm(config.data_dir, client):
+        raise CantDo(why)
+    with _changing(config):
+        recipe = _read(client, recipe_id)
+        if why := why_not(config, recipe):
+            raise CantDo(f"Nothing was changed. {why}")
+        entry, chosen = author.AuthorStore(config.data_dir).get(recipe["id"]), []
+        if entry and "more" in entry and entry["source"] == author.source_of(recipe):
+            offered, tags, settings = _offers(config, client, recipe, entry)
+            if page_data.mark(recipe, offered) == seen:
+                chosen = [x for x in offered["list"] if x["id"] in on]
+        if not chosen or len(chosen) != len(set(on)):
+            raise CantDo("Nothing was changed: this is different now from what you saw. Please look again.")
+        try:
+            page_data.apply(client, SnapshotStore(config.data_dir), recipe, chosen, tags, settings, now=now)
+        except LeftAlone:
+            raise CantDo("Nothing was changed: this recipe has the tag that tells Companion to leave it alone.") from None
+    return {"text": f"Added to {recipe['name']}. Undo is on the History page.", "lines": [x["text"] for x in chosen], "bad": False}

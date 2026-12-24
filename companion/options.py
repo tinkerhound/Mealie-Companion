@@ -325,7 +325,7 @@ OPTIONS: tuple[Option, ...] = (
     Option("KEEP_AUTHOR", ADVANCED, "bool", False, "Keep the author of new recipes",
            "Mealie does not keep who wrote a recipe. true = Mealie reads the web page of each new recipe once more, and Companion keeps the "
            "author there with the recipe: the name, and the links and email address the author published. Mealie does not show it to "
-           "readers; Companion does. Not in a dry run. For one recipe at a time: the page Author and source."),
+           "readers; Companion does. Not in a dry run. For one recipe at a time: the page “From the recipe's page”."),
     Option("APPROVE_ALL", ADVANCED, "choice", "unused-tags", "Approve many at once",
            "Buttons on the Waiting page: off = always one by one; unused-tags = also delete all unused tags at once; "
            "everything = also approve all step suggestions, new titles, tag suggestions or new names at once. It asks if "

@@ -369,7 +369,7 @@ def create_app(site: Site) -> Flask:
 
     @app.route("/author", methods=["GET", "POST"])
     def author():
-        """Who wrote a recipe. Looking a page up takes a while, so that is a job; keeping it is a second button."""
+        """Who wrote a recipe, and what else its web page says. Looking a page up takes a while, so that is a job; keeping it is a second button."""
         config, rid = g.config, request.values.get("id", "")[:100]
         if request.method == "POST":
             if request.form.get("do") == "look":
@@ -379,6 +379,8 @@ def create_app(site: Site) -> Flask:
                     g.person.note = {"text": str(exc), "lines": [], "bad": True}
             elif request.form.get("do") == "keep":
                 g.person.note = site.keep_author(config, rid, request.form.get("seen", ""))
+            elif request.form.get("do") == "add":
+                g.person.note = site.keep_author(config, rid, request.form.get("seen", ""), request.form.getlist("on"))
             return redirect(url_for("author", id=rid or None), 303)
         note, g.person.note = g.person.note, None
         find, view, recipes, why = request.args.get("find", "").strip()[:easy_pages.FIND_MAX], None, [], server.question(config.data_dir)
@@ -393,7 +395,7 @@ def create_app(site: Site) -> Flask:
             note = note or {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
             note = note or {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
-        return render_template("author.html", title="Author and source", note=note, why=why, view=view, recipes=recipes, find=find, find_max=easy_pages.FIND_MAX,
+        return render_template("author.html", title="From the recipe's page", note=note, why=why, view=view, recipes=recipes, find=find, find_max=easy_pages.FIND_MAX,
                                job=job if job and job.about["id"] == rid else None, busy=site.jobs.busy(), dry_run=config.dry_run, always=config.keep_author)
 
     @app.route("/connect", methods=["GET", "POST"])
