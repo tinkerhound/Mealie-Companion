@@ -229,11 +229,11 @@ def time_problem(tag: str, times: Times | None, ingredients: int, settings: TagS
         return f"does not fit the times ({times.words()})"
     if is_(EASY):
         if times.hands_on > settings.easy_minutes:
-            return f"about {times.hands_on} min of work (easy_minutes: {settings.easy_minutes})"
+            return f"about {times.hands_on} min of work, and the limit is {settings.easy_minutes}"
         if ingredients > settings.easy_ingredients:
-            return f"{ingredients} ingredients (easy_ingredients: {settings.easy_ingredients})"
+            return f"{ingredients} ingredients, and the limit is {settings.easy_ingredients}"
     if is_(WEEKNIGHT) and times.evening > settings.weeknight_minutes:
-        return f"{times.evening} min on the evening itself (weeknight_minutes: {settings.weeknight_minutes})"
+        return f"{times.evening} min on the evening itself, and the limit is {settings.weeknight_minutes}"
     return ""
 
 

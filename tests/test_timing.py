@@ -71,7 +71,7 @@ class Scenarios(unittest.TestCase):
         soup = recipe("Boil then cook 40 minute.", "Add rice, cook 20 minute.")
         self.assertEqual(self.tags(soup, tags=["Quick", "Weeknight"], hands_on=20, total=25), [])
         self.assertIn("Quick: does not fit the times", self.picks.dropped[0])
-        self.assertEqual(self.picks.dropped[1], "Weeknight: 60 min on the evening itself (weeknight_minutes: 45)")
+        self.assertEqual(self.picks.dropped[1], "Weeknight: 60 min on the evening itself, and the limit is 45")
         bread = recipe("Stir.", "Leave 12 to 18 hours, or overnight.", "Shape. Let rise 1-2 hours.", "Bake 30 minutes.")
         self.assertEqual(self.tags(bread, tags=["Easy", "Weeknight"], hands_on=15, total=900, evening=30),
                          ["Quick Prep", "Overnight", "Easy"])
@@ -80,8 +80,8 @@ class Scenarios(unittest.TestCase):
     def test_lasagna_is_not_easy_or_weeknight(self):
         r = recipe("Cook 10 minutes.", "Bake 25 minutes.", ingredients=12)
         self.assertEqual(self.tags(r, tags=["Easy", "Weeknight"], hands_on=30, total=95, evening=30), [])
-        self.assertEqual(self.picks.dropped, ["Easy: 12 ingredients (easy_ingredients: 10)",
-                                              "Weeknight: 95 min on the evening itself (weeknight_minutes: 45)"])
+        self.assertEqual(self.picks.dropped, ["Easy: 12 ingredients, and the limit is 10",
+                                              "Weeknight: 95 min on the evening itself, and the limit is 45"])
 
     def test_mealies_own_total_time_counts(self):
         r = recipe("Cook it.", totalTime="1 hour 15 minutes")
@@ -196,7 +196,7 @@ class StepsAddUp(unittest.TestCase):
         self.assertEqual(self.tags(self.ROASTED_SOUP, tags=["Weeknight", "Make Ahead"], hands_on=10, total=45),
                          ["Quick Prep", "Make Ahead"])
         self.assertEqual(self.picks.times.total, 55)
-        self.assertEqual(self.picks.dropped, ["Weeknight: 55 min on the evening itself (weeknight_minutes: 45)"])
+        self.assertEqual(self.picks.dropped, ["Weeknight: 55 min on the evening itself, and the limit is 45"])
 
     def test_numbers_that_were_right_stay(self):
         # lasagna: all times + all work = 117, the AI's 180 is under twice that
