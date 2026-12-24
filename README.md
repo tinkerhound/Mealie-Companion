@@ -168,8 +168,9 @@ Mealie keeps the link to a recipe's web page, but not who wrote it. The page **F
 needs the right to change settings) keeps the author with the recipe, and
 fills in nutrition, cuisine and diet that are still empty in Mealie.
 
-- Find a recipe and press **Look at the recipe's page**. Mealie then visits the recipe's source page once. Companion opens no web page itself, and
-  asks the AI nothing. You see what the page says, and nothing is changed until you press **Keep with the recipe**. Undo is on the History page.
+- Find a recipe and press **Look at the recipe's page**. Mealie then visits the recipe's source page once. Some pages keep the author's
+  name in a place that Mealie does not pass on. Only then Companion visits that page once itself, as carefully as for
+  [Source links](#source-links-web-pages-that-are-gone): only a public address, without cookies or anything about you. The AI is asked nothing. You see what the page says, and nothing is changed until you press **Keep with the recipe**. Undo is on the History page.
   While the dry run is on, the button is **Do this one for real**, with a question first, here and for the other things below.
 - Kept is only what the page publishes in its recipe data: the author's name, their web and social links and email address, and the name of the
   site. Phone numbers and postal addresses are left out. When the page names no author, nothing is kept: Companion never guesses one.
@@ -179,6 +180,8 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 - `KEEP_AUTHOR` (Settings, General; default `false`) does this by itself for recipes added from then on, one at each check. Every page is asked
   once: when it fails, Companion does not try again, but you can. Older recipes are never looked up by themselves, also not with
   "Include older recipes". In a dry run it waits.
+  Companion never visits a site itself for this: an author's name that Mealie does not pass on is left out, and so is a list of authors that is
+  not complete. You can still look such a recipe up yourself.
 - The same look also shows **nutrition, serving size, cuisine and diet** when the page publishes them and Mealie has nothing there yet. Each
   has its own box to tick; **Add to the recipe** adds only what is ticked, with one undo. This is never done by itself.
   - Nutrition is filled in only from one clear number (g and mg are converted, kJ becomes kcal). "2-3 g", "<1 g", "1,200 mg", or salt without

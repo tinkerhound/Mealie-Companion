@@ -368,7 +368,7 @@ class PageTests(WebTest):
         with mock.patch.object(mealie.MealieClient, "scrape_page", slow), mock.patch.object(author_page, "build", build):
             b.post("/author", {"do": "look", "id": self.live["id"]})
             page = self.text(b)
-        self.assertIn("Mealie is reading the web page", page)
+        self.assertIn("The web page is being read", page)
         self.assertIn('http-equiv="refresh"', page)  # the next one has the answer
         self.assertNotIn("busy with something else", page)
         self.assertIn("Jane Doe", self.text(b))
@@ -402,7 +402,7 @@ class PageTests(WebTest):
 
     def test_pages_without_an_author_and_failures(self):
         b = self.start()
-        self.fake.pages[URL] = {"publisher": {"name": "Pie Site"}, "author": {"@id": "#jane"}}
+        self.fake.pages[URL] = {"publisher": {"name": "Pie Site"}, "author": {"@type": "Person"}}
         self.assertIn("does not say who wrote the recipe", self.look(b))
         self.fake.pages.clear()
         self.assertIn(author.NO_RECIPE, self.look(b))

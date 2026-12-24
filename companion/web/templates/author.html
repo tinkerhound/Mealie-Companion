@@ -28,6 +28,7 @@
 {% else %}
 <p>Companion then keeps exactly this with this one recipe in Mealie. The dry run stays on for all others.</p>
 {{ who(ask.new) }}
+{% if ask.asked.why %}<p class="soft sm">{{ ask.asked.why }}</p>{% endif %}
 <p class="soft sm">Read {{ ask.new.at }} from {{ out(ask.new.source, ask.new.source) }}. It goes in the recipe's extra fields, which Mealie does not show to readers.</p>
 {% if ask.kept %}<p>It replaces what is there now: {{ ask.kept.authors | map(attribute='name') | join(', ') }}.</p>
 {% elif ask.odd %}<p>It replaces what is there now, which Companion can't read.</p>{% endif %}
@@ -43,19 +44,20 @@
 {% elif view.odd %}<p>There is something in the recipe's extra field for the author that Companion can't read. It stays as it is, unless you replace it.</p>
 {% else %}<p>Not kept yet.</p>{% endif %}</div>
 {% if job and job.running %}
-<p class="card tint" role="status">Mealie is reading the web page. This can take a minute or two.</p>
+<p class="card tint" role="status">The web page is being read. This can take a minute or two.</p>
 {% else %}
 {% if job and job.error %}{{ parts.problem(job.error) }}{% endif %}
 {% if view.new and not view.why %}
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><input type="hidden" name="seen" value="{{ view.seen }}">
 <p>The page{% if view.asked.page %} “{{ view.asked.page }}”{% endif %} says:</p>
 {{ who(view.new) }}
+{% if view.asked.why %}<p class="soft sm">{{ view.asked.why }}</p>{% endif %}
 {% if dry_run %}<p class="soft sm">The dry run is on, but you can keep this with only this recipe. Companion asks first.</p>
 <div class="row end"><input type="hidden" name="what" value="author"><button class="b p" name="do" value="ask" aria-label="Do {{ view.name }} for real: keep the author">Do this one for real</button></div>
 {% else %}<p class="soft sm">Companion keeps exactly this in the recipe's extra fields. Mealie does not show it to readers.{% if view.kept or view.odd %} It replaces what is there now.{% endif %}</p>
 <div class="row end"><button class="b p" name="do" value="keep">{{ 'Replace it' if view.kept or view.odd else 'Keep with the recipe' }}</button></div>{% endif %}</form>
 {% elif view.same and note %}
-{% elif view.same %}<p class="soft">The page says the same as what is kept.</p>
+{% elif view.same %}<p class="soft">The page says the same as what is kept.{% if view.asked.why %} {{ view.asked.why }}{% endif %}</p>
 {% elif view.asked and view.asked.result == 'none' %}<div class="card">The page does not say who wrote the recipe, so there is no author to keep.</div>
 {% elif view.asked and view.asked.why %}<div class="card">{{ view.asked.why }} Nothing was changed.</div>{% endif %}
 {% if view.more and view.more.list %}
@@ -70,7 +72,7 @@
 <div class="row end">{% if dry_run %}<input type="hidden" name="what" value="more"><button class="b p" name="do" value="ask" aria-label="Do {{ view.name }} for real: add what is ticked">Do this one for real</button>{% else %}<button class="b p" name="do" value="add">Add to the recipe</button>{% endif %}</div></form>
 {% elif view.more %}<div class="card soft"><p>The page says nothing about nutrition, cuisine or diet that can be added to this recipe.</p>{{ left(view.more.left) }}</div>{% endif %}
 {% if view.why %}<p class="soft">{{ view.why }}</p>
-{% else %}<form class="row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><p class="soft sm grow">Mealie visits the source page once, and Companion shows what is published there: the author, nutrition, cuisine and diet. Looking changes nothing.</p><button class="b{{ ' p' if not view.asked and not view.kept }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view.asked or view.kept else "Look at the recipe's page" }}</button></form>
+{% else %}<form class="row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><p class="soft sm grow">Mealie visits the source page once, and Companion shows what is published there: the author, nutrition, cuisine and diet. If the author's name is missing in Mealie's answer, Companion visits the page once too. Looking changes nothing.</p><button class="b{{ ' p' if not view.asked and not view.kept }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view.asked or view.kept else "Look at the recipe's page" }}</button></form>
 {% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}{% endif %}
 {% endif %}
 {% else %}

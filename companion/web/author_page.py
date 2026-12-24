@@ -1,7 +1,8 @@
 """The page "From the recipe's page": who wrote a recipe, as the author published it on the recipe's own web page (see ``author.py``), and
 what else that page says and Mealie does not have yet: nutrition, serving size, cuisine and diet (see ``page_data.py``).
 
-Looking it up has Mealie visit that web page and changes nothing, so it also works in a dry run. What it finds is shown first; it is
+Looking it up has Mealie visit that web page and changes nothing, so it also works in a dry run. When the author's name is missing in
+Mealie's answer, Companion visits the page once too (``page_itself.py``). What it finds is shown first; it is
 only kept with the recipe when a person says so, exactly as shown: the author with one button, the rest with another. In a dry run
 that button is "Do this one for real", with a question first (``question``).
 """
@@ -11,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Callable
 
-from .. import author, page_data, server, tagsettings
+from .. import author, page_data, page_itself, server, tagsettings
 from ..config import Config
 from ..easy import EasyStore
 from ..httpclient import NOT_FOUND, HttpError
@@ -97,7 +98,7 @@ def look(config: Config, client: MealieClient, recipe_id: str, now: Callable[[],
     recipe = _read(client, recipe_id)
     if why := why_not(config, recipe):
         raise CantDo(why)
-    author.ask(client, author.AuthorStore(config.data_dir), recipe, now)
+    author.ask(client, author.AuthorStore(config.data_dir), recipe, now, page_itself.look)
 
 
 def question(config: Config, client: MealieClient, recipe_id: str, what: str, seen: str, on: list[str], *, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:

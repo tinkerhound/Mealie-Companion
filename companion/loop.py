@@ -41,7 +41,7 @@ words come off the name, and a name in CAPITALS gets normal ones. The new name w
 in a dry run) or is written (``auto``).
 
 Then the author (``KEEP_AUTHOR``; no AI, not in a dry run): Mealie reads the page of a new recipe once more, one recipe a cycle and
-once for each, and who wrote it is kept with the recipe (author.py).
+once for each, and who wrote it is kept with the recipe (author.py). Companion never visits the page itself here.
 
 Hourly, the tidy stage (``AI_TAGS=true``, a reviewed tags.yml, ``TAG_CLEANUP`` not off, no dry
 run): older recipes with ``existing_recipes: auto``, then tags left on no recipe, which wait for
@@ -821,7 +821,7 @@ class Companion:
                     or author.raw(recipe) is not None or not author.source_of(recipe) or author.kept_before(self.store, rid)):
                 return True
             answer = self.authors.get(rid) or author.ask(self.client, self.authors, recipe, self.now)
-            if answer["result"] != author.FOUND or answer["source"] != author.source_of(recipe):
+            if answer["result"] != author.FOUND or answer["source"] != author.source_of(recipe) or answer.get("why"):  # why: not all of them; a person can decide
                 log.info("No author for %r: %s", name, answer.get("why") or "the page does not say who wrote it")
                 return True
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):

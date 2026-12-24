@@ -1,8 +1,12 @@
 """Who wrote a recipe: what the author published about themselves on the recipe's own page, kept with the recipe.
 
 Mealie has no field for the author and throws the name away on import. Companion asks Mealie to read the page of the recipe's
-source link (``orgURL``) once more (``MealieClient.scrape_page``; Companion opens no web page itself) and takes the author from the
-recipe data (schema.org) in it. Nothing is guessed: no name, no author. The site that published it is kept as the site.
+source link (``orgURL``) once more (``MealieClient.scrape_page``) and takes the author from the recipe data (schema.org) in it. Nothing is
+guessed: no name, no author. The site that published it is kept as the site.
+
+Mealie only passes the recipe's own part of that data on. In some pages the author there is just a reference ({"@id": ...}) to a person
+elsewhere in the page. When a person asked, Companion then reads the page itself, once (``page_itself.py``, handed to ``ask`` as ``visit``).
+The service never does: it has no ``visit``, and only says that there is a name it did not get.
 
 It is kept in the recipe's ``extras``, under ``KEY``, as text:
 
@@ -12,7 +16,8 @@ Mealie does not show extras to readers. The source link itself stays Mealie's ow
 
 ``<data>/authors.json`` remembers what was asked, so that the service (``KEEP_AUTHOR``) asks once for each recipe, also when it failed:
 
-    {id: {"source", "at", "result": "found" | "none" | "failed", "why"?, "page"?: the title there, "found"?: as above,
+    {id: {"source", "at", "result": "found" | "none" | "failed", "why"? (with "found": not every author could be read),
+          "page"?: the title there, "found"?: as above,
           "more"?: what else the page says (page_data.py)}}
 
 Everything from a web page, and everything read back from Mealie, goes through ``_who``: anyone can have written it.
@@ -27,7 +32,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from .cleanup_feature import SuggestionStore
 from .httpclient import AUTH, FORBIDDEN, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
@@ -43,8 +48,13 @@ FILE = "authors.json"
 FOUND, NONE, FAILED = "found", "none", "failed"
 AUTHORS, LINKS = 5, 8
 NAME_CHARS, LINK_CHARS, SOURCE_CHARS, SAVED_CHARS = 120, 300, 2000, 30_000
-CUT_OFF, TOO_LONG = "Companion was stopped while Mealie read the page.", "The page took too long to answer."
+CUT_OFF, TOO_LONG = "Companion was stopped while the page was being read.", "The page took too long to answer."
 NOT_READ, NO_RECIPE = "Mealie could not read the page.", "Mealie found no recipe on the page."
+NOT_PASSED = "The page names an author, but Mealie does not pass the name on."
+NO_VISIT, NOT_THERE = "Companion tried to look at the page itself:", "Companion looked at the page itself and could not find the name there either."
+PARTLY = "The page names another author whose name could not be read."
+NODES = 100_000  # of a page's data, at most
+_NO_ONE = re.compile(r"(?:WebSite|Page|Article|Posting|Recipe|Object)$")  # their name is a title
 _EMAIL = re.compile(r"[A-Za-z0-9._+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}")
 _JOINERS = "\u200c\u200d"  # not to be seen, but some scripts need them
 
@@ -121,12 +131,58 @@ def _published_who(data: Any) -> dict | None:
     return _who(_plain(data.get("name")), _texts(data.get("url")) + same, _texts(data.get("email")) + same)
 
 
-def published(data: dict, source: str, now: datetime) -> dict | None:
-    """What to keep of a page's recipe data. None: it does not say who wrote it."""
+def _given(data: dict) -> list:
     given = data.get("author")
+    return (given if isinstance(given, list) else [given])[:50]
+
+
+def _reference(one: Any) -> str:
+    """The "@id" of an author who is only a reference, without a name that can be read; else ""."""
+    ref = one.get("@id") if isinstance(one, dict) else None
+    return ref if isinstance(ref, str) and 0 < len(ref) <= SOURCE_CHARS and not _published_who(one) else ""
+
+
+def references(data: dict) -> list[str]:
+    return list(dict.fromkeys(filter(None, map(_reference, _given(data)))))
+
+
+def _whole(ref: str, page: str) -> str:
+    """"#jane" is "https://example.com/pie#jane". "" for one that only means something in its own piece of data ("_:b0")."""
+    if ref.startswith("_:"):
+        return ""
+    try:
+        return ref if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", ref) else urljoin(page, ref)
+    except ValueError:
+        return ref
+
+
+def named(data: Any, refs: list[str], page: str) -> dict[str, dict]:
+    """Who the references stand for, by exactly the same "@id" somewhere in the data of the page at this address. One that has no name
+    there, or two different ones, is left out. So are all of them when there is too much data to look through."""
+    whole = {ref: _whole(ref, page) for ref in refs}
+    wanted: dict[str, list[dict]] = {x: [] for x in whole.values() if x}
+    todo, seen = [data], 0
+    while todo:
+        one, seen = todo.pop(), seen + 1
+        if seen > NODES:
+            return {}
+        if isinstance(one, dict):
+            ref = one.get("@id")
+            if isinstance(ref, str) and 0 < len(ref) <= SOURCE_CHARS and (ref := _whole(ref, page)) in wanted and not any(map(_NO_ONE.search, _texts(one.get("@type")))):
+                who = _published_who(one)
+                if who and "\ufffd" not in who["name"]:  # letters that could not be read
+                    wanted[ref].append(who)
+            one = list(one.values())
+        todo += [x for x in reversed(one) if isinstance(x, (dict, list))]
+    return {ref: next((x for x in found if x.get("links")), found[0]) for ref, w in whole.items()
+            if (found := wanted.get(w)) and len({x["name"] for x in found}) == 1}
+
+
+def published(data: dict, source: str, now: datetime, known: dict[str, dict] | None = None) -> dict | None:
+    """What to keep of a page's recipe data. None: it does not say who wrote it. ``known``: who its references stand for."""
     authors: list[dict] = []
-    for one in (given if isinstance(given, list) else [given])[:50]:
-        who = _published_who(one)
+    for one in _given(data):
+        who = _published_who(one) or (known or {}).get(_reference(one))
         if who and who not in authors:
             authors.append(who)
     if not authors:
@@ -230,9 +286,11 @@ class AuthorStore:
             write_json(self.path, {**data, **({recipe_id: entry} if entry else {})})
 
 
-def ask(client: MealieClient, store: AuthorStore, recipe: dict, now: Callable[[], datetime] = utc_now) -> dict:
+def ask(client: MealieClient, store: AuthorStore, recipe: dict, now: Callable[[], datetime] = utc_now,
+        visit: Callable[[str, list[str]], tuple[dict[str, dict], str]] | None = None) -> dict:
     """Have Mealie read the recipe's page, and remember what came of it. Changes nothing in Mealie. Raises HttpError when it is about
-    Mealie and not about the page; then it does not count as asked."""
+    Mealie and not about the page; then it does not count as asked. ``visit`` (``page_itself.look``): only when a person asked. It is used
+    once at most, and only when an author is a reference without a name."""
     from . import page_data  # it imports this module
     source, before = source_of(recipe), store.get(recipe["id"])
     entry = {"source": source, "at": iso(now()), "result": FAILED}
@@ -248,7 +306,16 @@ def ask(client: MealieClient, store: AuthorStore, recipe: dict, now: Callable[[]
         if data is None:
             entry["why"] = NO_RECIPE
         else:
-            found = published(data, source, now())
-            entry.update({"result": FOUND, "found": found} if found else {"result": NONE}, page=_name(_plain(data.get("name"))), more=page_data.taken(data))
+            refs = references(data)
+            known = named(data, refs, source) if refs else {}
+            left, why = [x for x in refs if x not in known], NOT_PASSED
+            if left and visit:
+                more, trouble = visit(source, left)
+                known, left = {**known, **more}, [x for x in left if x not in more]
+                why += f" {NO_VISIT} {trouble}" if trouble else f" {NOT_THERE}"
+            found = published(data, source, now(), known)
+            if left:
+                entry["why"] = PARTLY if found else why
+            entry.update({"result": FOUND, "found": found} if found else {"result": FAILED if left else NONE}, page=_name(_plain(data.get("name"))), more=page_data.taken(data))
     store.put(recipe["id"], entry)
     return entry
