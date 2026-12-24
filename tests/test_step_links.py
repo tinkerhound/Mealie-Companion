@@ -226,6 +226,35 @@ class AmountTests(unittest.TestCase):
             r = self.check([old], [new])
             self.assertEqual(r.added_amounts, {}, new)
 
+    def test_numbers_and_units_written_in_other_ways(self):
+        for old, new in (("Add the sugar.", "Add one-third cup sugar."), ("Add the sugar.", "Add two-thirds cup sugar."), ("Add the sugar.", "Add three quarters cup sugar."),
+                         ("Add the sugar.", "Add a third of a cup of sugar."), ("Add the sugar.", "Add one and two-thirds cups sugar."),
+                         ("Add the sugar.", "Add a quarter of the sugar."), ("Add the sugar.", "Add a third of the sugar."), ("Add the sugar.", "Add cups of sugar."), ("Add the sugar.", "Add one-cup sugar."),
+                         ("Add the water.", "Add .5 cup water."), ("Add the sugar.", "Add 2tbsps sugar."), ("Add the sugar.", "Add half a tbsps. sugar."),
+                         ("Beat the eggs.", "Beat thirteen eggs."), ("Beat the eggs.", "Beat twenty-four eggs."), ("Beat the eggs.", "Beat ninety eggs."),
+                         ("Beat the eggs.", "Beat eggs ×2."), ("Beat the eggs.", "Beat 2× eggs."), ("Add 2/3 cup sugar.", "Add one-third cup sugar.")):
+            self.assertEqual(list(self.check([old], [new]).added_amounts), [1], new)
+        for old, new in (("add both eggs", "Add the 2 eggs."), ("add both of the eggs", "Add 2 eggs."), ("beat the eggs", "Beat both eggs."), ("beat 2 eggs", "Beat both eggs."),
+                         ("add 2 tbsps sugar", "Add 2 tablespoons sugar."), ("add 2 tbsp sugar", "Add 2 tbsps sugar."), ("add 2 tsps. sugar", "Add 2 teaspoons sugar."),
+                         ("add 1/3 cup sugar", "Add one-third cup sugar."), ("add one third cup sugar", "Add ⅓ cup sugar."), ("add a third of a cup sugar", "Add 1/3 cup of sugar."),
+                         ("add .5 cup water", "Add 1/2 cup water."), ("beat 24 eggs", "Beat twenty-four eggs."), ("beat eggs ×2", "Beat 2 eggs."),
+                         ("fold a third time", "Fold it a third time."), ("fill 2/3 full", "Fill it two-thirds full."), ("fill two thirds full", "Fill it 2/3 full."),
+                         ("cut into four quarters", "Cut into 4 quarters."), ("rest a quarter of an hour", "Rest for a quarter of an hour."),
+                         ("add sugar (1 cup)", "Add 1 cup sugar."), ("add 6tbsp. sugar", "Add 6 tbsp sugar."),
+                         ("add a few cups sugar", "Add a few cups of sugar."), ("add 2 cups sugar", "Add the cups of sugar.")):
+            self.assertEqual(self.check([old], [new]).added_amounts, {}, new)
+        r = self.check(["mix both sugar and milk"], ["Mix 2 sugar and milk."])  # "both" is no number of one food here
+        self.assertEqual(r.added_amounts, {1: ["2 sugar"]})
+
+    def test_food_names_that_begin_or_end_with_a_sign(self):
+        for name in ("'nduja", "half & half (10%)", "(vegan) butter", "Piment®"):
+            def check(old, new):
+                return check_suggestion([{"text": old}], [line(name, 1, "cup")], {"steps": [{"text": new, "from": [1]}]}, amounts_stay=True)
+            for new in (f"Add a {name}.", f"Add 1 cup {name}.", f"Add half the {name}.", f"Add {name} (2)."):
+                self.assertEqual(list(check("Add it.", new).added_amounts), [1], new)
+            self.assertEqual(check(f"add 1 cup {name}", f"Add 1 cup of {name}.").added_amounts, {})
+            self.assertIn(f"ingredient no longer mentioned: {name}", check(f"Add the {name}.", "Add it.").problems)
+
     def test_joined_split_and_moved(self):
         old = ["Add 1 cup sugar. Add 1/2 cup water.", "Beat 2 eggs."]
         self.assertTrue(self.check(old, ["Add 1 cup sugar and 1/2 cup water. Beat 2 eggs."], [[1, 2]]).ok)
