@@ -93,6 +93,23 @@ STAYS = [
 ]
 
 
+
+class SecondRoundTests(unittest.TestCase):
+    """What an independent tester found."""
+
+    def test_these_change(self):
+        for old, new in (("XI'AN NOODLES", "Xi'an Noodles"), ("PASTA ALL'AMATRICIANA", "Pasta all'Amatriciana"), ("GRADE A MAPLE SYRUP", "Grade A Maple Syrup"),
+                         ("EVOO DRESSING", "EVOO Dressing"), ("ebay brownies", "eBay Brownies"), ("CHICKEN ALA KING", "Chicken ala King"), ("Fish &amp; Chips", "Fish & Chips"),
+                         ("MY 'AS GOOD AS IT GETS' PIE", "My 'As Good as It Gets' Pie"), ("MAC 'N' CHEESE", "Mac 'n' Cheese"), ("Fish &#38; Chips", "Fish & Chips")):
+            self.assertEqual(calm_title(old), new)
+            self.assertEqual(calm_title(new), new)
+
+    def test_these_stay(self):
+        for name in ("Fish &notreal; Chips", "Say &copyright; Cake", "salt &amp pepper ribs", "SALT &AMP PEPPER RIBS", "AUNT VI'S ROLLS", "KAISERSCHMARRN WIE BEI OMA",
+                     "DELUCA FAMILY MEATBALLS", "AUNT DEWITT'S PIE", "Cookies Grade A-", "-ish Cookies"):
+            self.assertEqual(calm_title(name), name)
+
+
 class CalmTitleTest(unittest.TestCase):
     def test_capitals_and_odd_leftovers(self):
         for old, new in CAPITALS + ODD:
