@@ -270,6 +270,17 @@ pages. On a phone, most of them are behind the **More** button.
   the release notes of your own version are still there. Companion never updates itself.
 - `WEB_PORT=off` in Docker turns the page off.
 
+**What Companion is doing, and Stop**
+- While Companion works on recipes by itself, Home shows the step, the recipe and how far it is, and under **What waits** what
+  comes next, for each step. It keeps itself up to date. What needs your OK is not in there: that is under Waiting.
+- **Stop** finishes the recipe it is busy with (with the AI that can take a few minutes) and then starts no other. Companion
+  stays stopped, also after a restart, until someone presses **Continue**. Home says who stopped it and since when.
+- While it is stopped, Companion changes no recipe, deletes no tag and asks the AI nothing by itself. It still checks the
+  connection, makes backups of Mealie and keeps the list of what waits. Your own buttons, commands and access keys still work.
+- Everyone who sees Home sees this; the buttons are for people who may change the settings.
+- It is not an error, and not the same as writing that stopped (see [Commands](#commands)). The file is
+  `background-stopped.json` in the data folder; without the web page, deleting it is the same as Continue.
+
 **People: who can do what** (only for Mealie admins)
 - Someone who signs in for the first time only sees a page that says to ask their household admin. They then
   wait for you under **People**, with a number in the menu. Choose a group for them; it counts at once.
@@ -349,7 +360,7 @@ Send it in a header, never in the address: `Authorization: Bearer mck_...`
 
 | Address | What it gives |
 |---|---|
-| `GET /api/v1/status` | One flat list: `state` (`ok`, `look`, `problem`, `starting`), `waiting`, `changed_today`, `last_check`, `mealie`, `ai`, `problem` and more |
+| `GET /api/v1/status` | One flat list: `state` (`ok`, `look`, `problem`, `starting`), `waiting`, `changed_today`, `last_check`, `mealie`, `ai`, `problem`, `working_on` with `working_recipe`, `working_done` and `working_total`, `background_stopped` (someone pressed Stop on Home) and more |
 | `GET /api/v1/settings` | The settings; of secrets only whether they are set |
 | `GET /api/v1/waiting` | What needs your OK, with the whole suggestion (`?limit=`, at most 100) |
 | `GET /api/v1/history` | Changes to recipes and tags, without who did it (`?limit=`) |

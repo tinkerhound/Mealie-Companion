@@ -41,7 +41,7 @@ YEAR = 365 * 24 * 3600
 SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
-NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
+NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
          "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
@@ -272,14 +272,28 @@ def create_app(site: Site) -> Flask:
         config = g.config
         view = home.build(site.data_dir, config, now=site.now(), tz=site.tz, today=site.today_start(),
                           mealie=site.mealie_link(config, g.near), group=site.connection(config).get("groupSlug") or "",
-                          kinds=waiting_page.kinds_for(g.can), may_undo=UNDO in g.can, sees=may_read_event)
-        return render_template("home.html", title="Home", connected="connected" in request.args,
+                          kinds=waiting_page.kinds_for(g.can), may_undo=UNDO in g.can, progress=site.progress, sees=may_read_event)
+        note, g.person.note = g.person.note, None
+        return render_template("home.html", title="Home", note=note, connected="connected" in request.args,
                                moved=MOVED.get(request.args.get("moved", ""), ""),
                                asked=site.server_question(config) if g.person.admin else None,
                                may_open={m["slug"] for m in settings_page.menu_for(g.person.admin)} if SETTINGS in g.can else set(),
                                may_decide=bool(waiting_page.kinds_for(g.can)),
                                older=SETTINGS in g.can and not older_page.why_not(config) and older_page.left_before(config) != 0,
                                update=SETTINGS in g.can and bool(site.update_found(config).newer), **view)
+
+    @app.get("/working")
+    def working():
+        """Only the part of Home that changes while Companion works, for page.js."""
+        return render_template("live.html", live=home.live(site.data_dir, site.progress, site.now()))
+
+    @app.post("/background")
+    def background_work():
+        """Stop or Continue on Home."""
+        do = request.form.get("do")
+        if do in ("stop", "continue"):
+            g.person.note = site.stop_background() if do == "stop" else site.continue_background()
+        return redirect(url_for("home_page"), 303)
 
     @app.route("/dry-run", methods=["GET", "POST"])
     def dry_run_page():

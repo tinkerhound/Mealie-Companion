@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, g, jsonify, request
 
-from .. import __version__, actor, ai_pause, commands, server
+from .. import __version__, actor, ai_pause, background, commands, server
 from ..access_keys import ASK_PER_DAY, CHECK, PAUSE, PREFIX, SUGGEST, TASKS, TEST, AccessKey, KeyProblem, KeysDamaged
 from ..config import Config
 from ..health import ADDRESS, HARD, TOKEN, UNREACHABLE, evaluate, read_status
@@ -193,6 +193,7 @@ def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
     today = site.today_start()
     changed = home._safe("the history", lambda: home._done_today(latest_changes(site.data_dir, 1, since=today), today), None)
     ai, paused = s.get("ai") or {}, None
+    working, stopped = site.progress.now() or {}, background.stopped(site.data_dir)
     if not config.ai_on:
         ai_word = "off"
     elif ai.get("stage") == "on":
@@ -226,6 +227,12 @@ def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
         "ai_paused_until": _time(paused.until) if paused else None,
         "dry_run": config.dry_run,
         "writing_stopped": bool(s.get("writesStopped")),
+        "background_stopped": stopped is not None,  # by the Stop button on Home: not a problem
+        "background_stopped_since": _time(stopped.since) if stopped else None,
+        "working_on": working.get("text"),  # these four only while a recipe is in hand
+        "working_recipe": working.get("recipe") or None,
+        "working_done": working.get("done") if working.get("total") else None,
+        "working_total": working.get("total") or None,
         "job_running": busy,
         "version": site.updates.build.version,
         "build": site.updates.build.short or None,  # None: an image without a note about its build

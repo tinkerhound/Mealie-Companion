@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, TextIO
 
 from . import server
-from . import __version__, ai_pause, mealie_backup, release
+from . import __version__, ai_pause, background, mealie_backup, release
 from .catalog import Catalog
 from .cleanup_feature import SuggestionStore
 from .config import Config
@@ -361,6 +361,8 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
         print(f"    - {reason}", file=out)
     if service:
         print(f"  Last good cycle: {service.get('lastGoodCycle') or 'none yet'}", file=out)
+        if stopped := background.stopped(config.data_dir):
+            print(f"  Background: stopped on the web page{f' by {stopped.by}' if stopped.by else ''} (Continue is on Home)", file=out)
         print(f"  Dry run:    {'yes (nothing is changed in Mealie)' if service.get('dryRun') else 'no'}", file=out)
         ai = service.get("ai") or {}
         if (ai.get("stage") or "").startswith("paused"):

@@ -296,6 +296,12 @@ class State:
             self.data["aiWaiting"][recipe_id] = {"name": name, "since": iso(now)}
             self._dirty = True
 
+    def ai_wait_from(self, now: datetime) -> None:
+        """Companion was stopped by hand: count the waiting for the AI from here."""
+        for rid, entry in self.data["aiWaiting"].items():
+            self.data["aiWaiting"][rid] = {**entry, "since": iso(now)}
+            self._dirty = True
+
     def ai_to_catch_up(self, recipe_id: str) -> None:
         entry = self.data["aiWaiting"].pop(recipe_id, None)
         if entry is not None:

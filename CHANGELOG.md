@@ -4,6 +4,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ## Unreleased (dev branch)
 ### Added
+- **See what Companion is doing, and stop it:** while Companion works by itself, Home shows the step, the recipe, a progress bar and
+  what still waits. **Stop** finishes the recipe in hand and starts no other until someone presses **Continue**, also after a restart.
+  What you do yourself still works. The status for access keys and `status.json` say it too.
 - **Ingredients under the steps:** with clearer steps, each ingredient gets a link to the step where it goes in, so Mealie shows
   it there and its amount changes with the servings. The AI proposes, plain rules decide, and only what is certain is linked; the
   Waiting page shows the links first. Links that are there stay. `CLEANUP_LINKS` (on) switches it off.

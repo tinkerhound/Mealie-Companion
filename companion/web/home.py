@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-from .. import ai_pause
+from .. import ai_pause, background
 from ..config import Config
 from ..health import (ADDRESS, HARD, SOFT, TOKEN, UNREACHABLE, evaluate, parse_time, read_status)
 from ..history import ActivityLog, Change, latest_changes, when
@@ -63,7 +63,7 @@ def _safe(what: str, read, fallback):
 
 
 def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime, mealie: str, group: str,
-          kinds: tuple[str, ...], may_undo: bool, sees=None) -> dict:
+          kinds: tuple[str, ...], may_undo: bool, progress: background.Progress, sees=None) -> dict:
     """Everything the template needs, as plain text and numbers. ``kinds``: what this person can approve;
     ``sees``: whether they may read an event."""
     tz = tz or timezone.utc
@@ -78,9 +78,11 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
     paused = ai_pause.current(data_dir, now)
     ai_card = _ai_card(status, config, paused)
     renamed = Renames(data_dir).all()
+    doing = live(data_dir, progress, now)
     return {
-        "head": _head(status, problems, _done_today(changes, today), now, len(waiting or ()), len(skipped),
-                      ai_down=ai_card["tone"] == "bad", paused=paused if ai_card["word"] == PAUSED else None),
+        "live": doing,
+        "head": _stopped_head(doing["stopped"], now, tz, _head(status, problems, _done_today(changes, today), now, len(waiting or ()), len(skipped),
+                      ai_down=ai_card["tone"] == "bad", paused=paused if ai_card["word"] == PAUSED else None)),
         "skipped": [{"name": s["name"], "reason": s["reason"], "at": day_and_time(s["at"], now, tz)}
                     for s in skipped[:SHOWN_SKIPPED]],
         "ai_failed": [{"name": s["name"], "reason": s["reason"], "slug": Renames.now_at(renamed, s["id"], s["slug"]),
@@ -101,6 +103,32 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
         "changes": _rows(changes[:SHOWN_CHANGES], events, _safe("the Undo buttons", lambda: undo_ids(
             data_dir, changes[:SHOWN_CHANGES]), set()) if may_undo else set(), now, tz, mealie, group),
     }
+
+
+def live(data_dir: Path, progress: background.Progress, now: datetime) -> dict:
+    """What Companion does by itself now, and what waits for that. From memory and two small files: it is asked often."""
+    working, stopped, paused = progress.now(), background.stopped(data_dir), ai_pause.current(data_dir, now)
+    ai = f"The AI is paused{f': {paused.why}' if paused.why else ''}. These wait until it is back." if paused else \
+        "The AI is not answering. These wait until it is back." if progress.ai_down else ""
+    waits = [{"text": background.WORDS[w["step"]][1], "count": w["count"], "names": w["names"], "more": w["count"] - len(w["names"]),
+              "note": ai if w["step"] in background.NEED_AI else ""} for w in progress.waits]
+    return {"working": working, "stopped": stopped, "stopping": bool(working and stopped), "waits": waits,
+            "recipes": progress.recipes,
+            "state": " ".join(word for word, on in (("working", working), ("stopped", stopped), ("waits", waits)) if on)}
+
+
+def _stopped_head(stopped: background.Stopped | None, now: datetime, tz, head: dict) -> dict:
+    """Someone pressed Stop. Not a problem, so no color of its own; a real problem keeps its title and color."""
+    if stopped is None:
+        return head
+    title = f"Stopped by {stopped.by}" if stopped.by else "Stopped"
+    since = day_and_time(background.iso(stopped.since), now, tz) if stopped.since else ""
+    said = (f"Since {since[0].lower()}{since[1:]}. " if since else
+            f"The file that says who stopped it ({background.FILE}) can't be read, so Companion stays stopped to be safe. ")
+    said += "Companion starts no recipe by itself until someone presses Continue. What you do yourself still works. "
+    if head["tone"] == "bad":
+        return {**head, "text": f"{head['text']} {title}. {said}".strip()}
+    return {**head, "title": title, "text": said + head["text"], "tone": "start"}
 
 
 ASK_AGAIN = {"step names": "names suggest", "tags": "tags suggest"}  # the start of the reason -> the command

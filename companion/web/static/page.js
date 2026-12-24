@@ -1,6 +1,6 @@
 // Only polish: the colours change in place instead of loading the page again, and a settings form
 // says when something is not saved yet. On the Waiting page: All / None, and a look now and then whether the
-// AI is done. Everything also works without this file.
+// AI is done. On Home: what Companion is doing. Everything also works without this file.
 "use strict";
 document.addEventListener("submit", async (event) => {
   const form = event.target, button = event.submitter;
@@ -51,4 +51,38 @@ if (busy) {
     setTimeout(look, 4000);
   };
   setTimeout(look, 4000);
+}
+const live = () => document.querySelector("[data-live]");
+if (live()) {
+  const get = async (url) => {
+    const answer = await fetch(url);
+    if (!answer.ok) throw new Error(); // away for a moment
+    return new DOMParser().parseFromString(await answer.text(), "text/html").querySelector("[data-live]");
+  };
+  const swap = (old, next) => { // a fold stays open, and the focus on the same thing
+    const at = old.contains(document.activeElement) ? document.activeElement : null;
+    const fold = next.querySelector("details");
+    if (fold) fold.open = Boolean(old.querySelector("details")?.open);
+    old.replaceWith(next);
+    if (at) (next.querySelector(at.matches("button") ? `button[value="${at.value}"]` : at.localName) || next).focus({preventScroll: true});
+  };
+  const look = async () => {
+    try {
+      if (!document.hidden) {
+        const next = await get(live().dataset.live);
+        if (!next) return; // signed out
+        if (next.dataset.state === live().dataset.state)
+          for (const part of live().querySelectorAll("[data-part]")) {
+            const now = next.querySelector(`[data-part="${part.dataset.part}"]`);
+            if (now && now.innerHTML !== part.innerHTML) part.innerHTML = now.innerHTML;
+          }
+        else {
+          const whole = await get(location.pathname); // with the top box
+          if (whole) swap(live(), whole);
+        }
+      }
+    } catch { /* try again */ }
+    setTimeout(look, live().dataset.state.includes("working") ? 3000 : 30000);
+  };
+  setTimeout(look, live().dataset.state.includes("working") ? 3000 : 30000);
 }

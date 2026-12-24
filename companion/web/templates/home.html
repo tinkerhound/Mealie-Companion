@@ -1,9 +1,11 @@
 {% extends "_app.html" %}
 {% import "_parts.html" as parts with context %}
+{% block head %}{% if live.working %}<noscript><meta http-equiv="refresh" content="30"></noscript>{% endif %}{% endblock %}
 {% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if connected %}<p class="good" role="status">{{ moved or "Connected again. Companion uses it at its next check." }}</p>{% endif %}
 {% if asked %}{{ parts.same_mealie(asked, url_for('server_answer'), wide=true) }}{% endif %}
-<div class="big {{ head.tone }}">{{ parts.icon("waiting" if head.tone == "start" else "state-" ~ head.tone) }}<div><h2>{{ head.title }}</h2><p>{{ head.text }}</p></div></div>
+{% include "_live.html" %}
 {% if problems or head.more %}
 <div class="card list">
 {% for text in head.more %}<div><span class="pill bad">Problem</span> {{ text }}</div>{% endfor %}

@@ -12,12 +12,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
-from .. import access_keys, actor, backup, mealie_backup, people, release, server, settings as files
+from .. import access_keys, actor, background, backup, mealie_backup, people, release, server, settings as files
 from ..loop import container_tz
 from ..ai import AiBadReply, AiClient, AiUnavailable
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
 from ..health import BACKUP_RIGHTS, read_status
-from ..history import ACCESS_KEYS, ADMIN, PEOPLE_CHANGED, TAG_LIST_CHANGED, note_change
+from ..history import ACCESS_KEYS, ADMIN, BACKGROUND, PEOPLE_CHANGED, TAG_LIST_CHANGED, note_change
 from ..httpclient import AUTH, FORBIDDEN, HttpError, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT
 from ..log import add_secrets, get_logger
 from ..mealie import MealieClient, renew_sign_in, sign_in
@@ -82,6 +82,7 @@ class Site:
         self.key_limit, self.key_told = TryLimit(clock), TryLimit(clock)  # wrong keys; what the log said about them
         self.key_pace = access_keys.Pace(clock=clock)
         self.check_now = threading.Event()  # the recipe loop does not wait for its next check when this is set
+        self.progress = background.Progress()  # what the recipe loop is busy with
         self.limit = TryLimit(clock)
         self.jobs = Jobs()
         self.backup_jobs = Jobs()  # its own: a backup must not wait for the AI, nor the other way round
@@ -328,6 +329,38 @@ class Site:
         job = self.jobs.of(easy_page.JOB)
         if job and job.running:
             job.about["stop"] = True
+
+    # --- what Companion does by itself: Stop and Continue on Home --------------------------------
+
+    def stop_background(self) -> dict:
+        name = actor.current().name
+        try:
+            now, new = background.stop(self.data_dir, name, self.now())
+        except (Busy, OSError) as exc:
+            log.error("Cannot save that Companion is stopped: %s", exc)
+            return {"text": "Companion was not stopped: it can't write to its data folder. The log says why.", "lines": [], "bad": True}
+        if not new:
+            return {"text": f"It was stopped already{f', by {now.by}' if now.by else ''}.", "lines": [], "bad": False}
+        busy = self.progress.now()
+        self._note_background("Stopped")
+        return {"text": "Stopping. The recipe it is busy with is finished first." if busy else
+                        "Stopped. Companion was not busy with a recipe, and starts none by itself.", "lines": [], "bad": False}
+
+    def continue_background(self) -> dict:
+        try:
+            new = background.go_on(self.data_dir)
+        except (Busy, OSError) as exc:
+            log.error("Cannot save that Companion goes on: %s", exc)
+            return {"text": "Companion is still stopped: it can't write to its data folder. The log says why.", "lines": [], "bad": True}
+        if not new:
+            return {"text": "It was not stopped any more.", "lines": [], "bad": False}
+        self._note_background("Going on")
+        self.check_now.set()
+        return {"text": "Companion goes on. The next check starts in a moment.", "lines": [], "bad": False}
+
+    def _note_background(self, what: str) -> None:
+        log.info("On the web page%s: %s", self._by(), what)
+        note_change(self.data_dir, BACKGROUND, [what], need=people.SEE)
 
     # --- older recipes ------------------------------------------------------------------------
 

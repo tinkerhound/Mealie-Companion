@@ -235,7 +235,7 @@ def run(config, env: Mapping[str, str], not_set_up: NotSetUp | None = None) -> i
         for key, value in config.summary().items():
             log.info("  %-15s %s", key, value)
         client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
-        Companion(config, client, notifier=notifier, stop=stop, check_now=site.check_now).run()
+        Companion(config, client, notifier=notifier, stop=stop, check_now=site.check_now, progress=site.progress).run()
     finally:
         if web is not None:
             web.stop()

@@ -33,7 +33,7 @@ main.app{margin-left:248px;padding:34px clamp(16px,4vw,44px) 40px}main.app>div{m
 .card{background:var(--card);border:1px solid var(--edge);box-shadow:var(--soft-shade);border-radius:14px;padding:16px 18px;margin-bottom:12px}.card>:last-child{margin-bottom:0}.tint{background:var(--tint)}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.grow{flex:1 1 200px}
 .b{border:1px solid var(--line);background:var(--solid);border-radius:13px;min-height:44px;padding:0 16px;font-weight:500;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;color:var(--ink)}.b:hover{border-color:var(--soft)}.b.p{background:var(--org);border-color:transparent;color:#fff}
-.big{display:flex;align-items:center;gap:18px;border-radius:14px;padding:20px 22px;margin:16px 0 12px}.big .i{width:60px;height:60px;stroke-width:1.6;color:var(--s)}.big>div{min-width:0}.big h2{margin:0 0 4px;font-size:23px}.big p{margin:0}
+.big{display:flex;align-items:center;gap:18px;border-radius:14px;padding:20px 22px;margin:16px 0 12px}.big .i{width:60px;height:60px;stroke-width:1.6;color:var(--s)}.big>div{min-width:0}.big h2{margin:0 0 4px;font-size:23px}.big p{margin:0}.big form{margin-top:12px}
 /* A plain card with the colour of the state along its edge. */
 .big{--s:var(--s-start);background:var(--card);border:1px solid var(--edge);border-left:6px solid var(--s);box-shadow:var(--soft-shade)}
 .big.ok{--s:var(--s-ok)}.big.look{--s:var(--s-look)}.big.bad{--s:var(--s-bad)}
@@ -55,7 +55,7 @@ details{margin-top:16px}summary{color:var(--link);text-decoration:underline;min-
 code{background:var(--tint);border-radius:6px;padding:2px 6px;font-size:14px;white-space:nowrap}
 .name{display:inline-block;margin:6px 0;font-size:17px;white-space:normal;overflow-wrap:anywhere;user-select:all}
 .solo{max-width:430px;margin:0 auto;padding:6vh 16px 40px}@media(min-width:761px){body:has(>.solo){display:grid;align-items:center}.solo{width:430px;padding:32px 16px}}.solo .card{padding:24px}.solo>img{width:96px;height:96px;display:block;margin:0 auto 14px}.solo h1{text-align:center;font-size:26px;margin-bottom:14px}.solo .b{width:100%;margin-top:16px}.solo form+form .b,.solo .b+.b{margin-top:10px}.mid{text-align:center}
-.card>h2{margin-top:0}.card>input[type=hidden]+.f{border-top:0;padding-top:0}
+.card>h2,.card>details:first-child{margin-top:0}.card>input[type=hidden]+.f{border-top:0;padding-top:0}
 /* One setting: the name and its help, beside the control when there is room. */
 .f{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:14px 0;border-top:1px solid var(--line);scroll-margin-top:20px}.f:target{background:var(--tint);border-radius:13px;padding:14px}
 .f .t{flex:1 1 240px}.f .t label{margin:0}.f .t p{margin:2px 0 0}.f .t .error{margin-top:8px}.f .c{flex:1 1 260px;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center}.f .c label.check{margin:0;width:100%}

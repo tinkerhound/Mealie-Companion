@@ -46,10 +46,14 @@ once for each, and who wrote it is kept with the recipe (author.py). Companion n
 Hourly, the tidy stage (``AI_TAGS=true``, a reviewed tags.yml, ``TAG_CLEANUP`` not off, no dry
 run): older recipes with ``existing_recipes: auto``, then tags left on no recipe, which wait for
 the owner (``approve``) or are deleted (``auto``).
+
+Home shows what it is busy with and what waits (background.py). After Stop there the recipe in hand is finished, and until
+someone presses Continue a check only looks: no stage starts a recipe, deletes a tag or asks the AI.
 """
 
 from __future__ import annotations
 
+import functools
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -84,7 +88,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_ma
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import WRITTEN, SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
-from . import ai_pause, author, easy, easy_sync, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
+from . import ai_pause, author, background, easy, easy_sync, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -153,12 +157,25 @@ class _TryLater(Exception):
     """This recipe's AI pass waits for the next cycle (the recipe was busy or edited)."""
 
 
+def _step(code: str):
+    """For a stage of the check: what Home says while it is busy with a recipe."""
+    def wrap(stage):
+        @functools.wraps(stage)
+        def run(self, *args):
+            with self.progress.step(code):
+                return stage(self, *args)
+        return run
+    return wrap
+
+
 class Companion:
     def __init__(self, config: Config, client: MealieClient, *, notifier=None, now=utc_now,
                  stop: threading.Event | None = None, ai: AiClient | None = None, tz=None,
-                 make_client=None, check_now: threading.Event | None = None, backup_run=None):
+                 make_client=None, check_now: threading.Event | None = None, backup_run=None,
+                 progress: background.Progress | None = None):
         self.config = config
         self.check_now = check_now or threading.Event()  # set = don't wait for the next check
+        self.progress = progress or background.Progress()  # for Home
         self.client = client
         self._make_client = make_client or (lambda c: MealieClient(c.mealie_url, c.token, leave_alone=c.leave_alone_tag))
         self._settings_seen = settings_files.NO_FILES  # so the first cycle reads the files once more
@@ -224,6 +241,10 @@ class Companion:
         self._ai_trouble: Problem | None = None  # for people's own messages: recipes wait for the AI
         self._unused_told: set[str] = set()
         self._ai_known = False  # after a restart: does the AI answer? Not known until it did
+        self._was_stopped = background.stopped(self.data_dir) is not None  # by the Stop button on Home
+        self._unread: dict[str, str] = {}  # id -> name: new recipes whose ingredient lines are still to be read
+        self._sync_wait: dict[str, str] = {}  # id -> name: pairs of which one was edited, still to be compared
+        self._tidy_wait: dict[str, str] = {}  # id -> name: older recipes whose tags are still to be tidied
 
         if not self.state.usable:
             self._raise(STATE, HARD, self.state.problem or "state file problem")
@@ -231,6 +252,7 @@ class Companion:
             self.state.save()  # first start: state.json exists before status.json does
         if self.state.writes_stopped:
             self._raise(WRITES_STOPPED, HARD, self._stopped_message(self.state.writes_stopped["reason"]))
+        self._show_waits()  # also when Mealie is down at the start
 
     # --- running ----------------------------------------------------------------------
 
@@ -282,7 +304,7 @@ class Companion:
         self.alerts.alerted = dict(self.state.alerted)
         self.gone.reset()
         for memory in (self._observed, self._failures, self._foods_left, self._dry_seen, self._tidy_left_alone,
-                       self._unused_told, self._as_is_seen, self._new, self._older):
+                       self._unused_told, self._as_is_seen, self._new, self._older, self._unread, self._sync_wait, self._tidy_wait):
             memory.clear()
         self._notes.clear()
         self.user = self.mealie_version = self.last_good = None
@@ -314,6 +336,8 @@ class Companion:
         except Exception as exc:  # a bug: keep the service alive, report it, retry next cycle
             log.exception("The cycle failed unexpectedly")
             self._raise(CYCLE_ERROR, SOFT, f"The cycle failed unexpectedly: {type(exc).__name__}: {exc}")
+        self.progress.clear()
+        self._show_waits()
         if report["good"]:
             self.last_good = now
         self.last_cycle = report
@@ -413,6 +437,7 @@ class Companion:
             self.state = reloaded
             self._clear(STATE)
         self._check_requests(now)
+        self._check_stopped(now)
         if not self.state.has_cutoff:
             self._choose_cutoff(now)
         if self._next_self_test is None or now >= self._next_self_test:
@@ -436,6 +461,72 @@ class Companion:
         self._forget_undo_data(now)
         self._backup_stage()
         return True
+
+    # --- what Home shows, and Stop there ------------------------------------------------
+
+    def _halt(self) -> bool:
+        """Start nothing more: the service ends, or someone pressed Stop on Home."""
+        if background.stopped(self.data_dir):
+            self._was_stopped = True
+            return True
+        return self.stop.is_set()
+
+    def _check_stopped(self, now: datetime) -> None:
+        before, self._was_stopped = self._was_stopped, False
+        if self._halt() and self._was_stopped:
+            if not before:
+                log.info("Stopped on the web page: nothing is started until someone presses Continue there")
+        elif before:
+            log.info("Going on after the stop on the web page")
+            self.state.ai_wait_from(now)  # the time it was stopped is not time the AI was away
+            self._next_tidy = None
+
+    def _working(self, rid: str, name: str, done: int = 0, total: int = 0) -> None:
+        """Busy with this recipe now, number ``done`` + 1 of what this step does in this check."""
+        self.progress.at(name, done, max(total, done + 1) if total else 0)
+        self._show_waits(rid)
+        try:
+            self.write_status()
+        except Exception as exc:  # only to look at: never a reason to stop
+            log.warning("Could not write the progress (%s: %s)", type(exc).__name__, exc)
+
+    def _show_waits(self, busy: str = "") -> None:
+        """``busy``: the recipe in hand does not wait for this step any more."""
+        try:
+            rows = self._what_waits()
+        except Exception as exc:  # a damaged file: never a reason to stop
+            log.warning("Could not read what waits (%s: %s)", type(exc).__name__, exc)
+            return
+        if busy:
+            rows.get(self.progress.current_step, {}).pop(busy, None)
+        self.progress.waits = [{"step": step, "count": len(names), "names": list(names.values())[:background.SHOWN]}
+                               for step, names in rows.items() if names]
+        self.progress.recipes = len(set().union(*rows.values()))
+        self.progress.ai_down = self.ai_down_since is not None
+
+    def _what_waits(self) -> dict[str, dict[str, str]]:
+        """step -> {recipe id: name}. Only what Companion will do by itself: not what waits for someone's OK, nor what a dry run leaves."""
+        s, c = self.state, self.config
+        rows: dict[str, dict[str, str]] = {step: {} for step in background.WORDS}
+        if not s.usable:
+            return rows
+        rows[background.LINES] = dict(self._unread)
+        if self._ai_stage_on:
+            for rid, entry in {**s.ai_waiting, **s.ai_catch_up}.items():
+                step = background.NAMES if rid in s.to_name else background.EASY if rid in s.to_ease else background.AI
+                rows[step][rid] = entry.get("name") or rid
+        if c.easy and not (c.dry_run and not c.ai_during_dry_run):
+            rows[background.EASY].update({x["recipeId"]: x.get("name") or "?" for x in self.easy.waiting()
+                                          if x.get("remake") and not self._easy_must_wait(x["recipeId"])})
+        if self.measure.on and not c.dry_run:
+            rows[background.MEASURES] = {rid: name for rid, name in {**s.to_measure, **{i: x[2] for i, x in self._older.items()}}.items()
+                                         if not measure_feature.steps_wait(self.suggestions, rid, self.measure)}
+        if c.titles_on:
+            rows[background.TITLES] = s.to_title
+        if c.keep_author and not c.dry_run:
+            rows[background.AUTHORS] = s.to_author
+        rows[background.SYNC], rows[background.TAGS] = dict(self._sync_wait), dict(self._tidy_wait)
+        return rows
 
     def _backup_stage(self) -> None:
         """MEALIE_BACKUP: the work itself runs in its own thread."""
@@ -479,12 +570,13 @@ class Companion:
         if len(old) <= FORGET_PER_CYCLE:
             self._next_forget = now + timedelta(days=1)
 
+    @_step(background.LINES)
     def _parse_stage(self, now: datetime, report: dict) -> None:
         candidates = self._list_candidates()
         report["new"] = len(candidates)
         ready = [s for s in candidates if self._settled(s, now)]
         report["ready"] = len(ready)
-        if not ready:
+        if not ready or self._halt():
             return
         blocking = [p for p in self.problems.values() if p.level == HARD]
         if blocking:
@@ -492,9 +584,10 @@ class Companion:
             return
 
         catalog = Catalog(self._call(self.client.list_foods), self._call(self.client.list_units))
-        for summary in ready[:MAX_PER_CYCLE]:
-            if self.stop.is_set() or WRITES_STOPPED in self.problems:
+        for done, summary in enumerate(ready[:MAX_PER_CYCLE]):
+            if self._halt() or WRITES_STOPPED in self.problems:
                 break
+            self._working(summary["id"], summary.get("name") or summary["slug"], done, min(len(ready), MAX_PER_CYCLE))
             try:
                 with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
                     self._process_one(summary, catalog, report)
@@ -512,6 +605,12 @@ class Companion:
                 recipe, self.measure, measure_again.known(self.store, recipe)).changes):
             self.state.measure_later(recipe["id"], recipe.get("name") or recipe["slug"])
 
+    def _measure_now(self, rid: str) -> bool:
+        """Not while the AI still has to look at its steps, or new ones wait for an OK."""
+        for_ai = self._ai_stage_on and self.config.cleanup and self.measure.in_steps and rid in self.state.ai_waiting
+        return not for_ai and not measure_feature.steps_wait(self.suggestions, rid, self.measure)
+
+    @_step(background.MEASURES)
     def _measure_stage(self) -> None:
         if not self.measure.on:
             for rid in self.state.to_measure:
@@ -519,13 +618,13 @@ class Companion:
             return
         if self.config.dry_run or any(p.level == HARD for p in self.problems.values()):
             return
-        done = 0
+        done, total = 0, min(MAX_PER_CYCLE, sum(map(self._measure_now, self.state.to_measure)))
         for rid, name in self.state.to_measure.items():
-            if done >= MAX_PER_CYCLE or self.stop.is_set() or WRITES_STOPPED in self.problems:
+            if done >= MAX_PER_CYCLE or self._halt() or WRITES_STOPPED in self.problems:
                 return
-            for_ai = self._ai_stage_on and self.config.cleanup and self.measure.in_steps and rid in self.state.ai_waiting
-            if for_ai or measure_feature.steps_wait(self.suggestions, rid, self.measure):
+            if not self._measure_now(rid):
                 continue
+            self._working(rid, name, done, total)
             done += 1
             try:
                 if self._measure_one(rid, name):
@@ -554,6 +653,7 @@ class Companion:
 
         return self._try_measures(name, work)[0]
 
+    @_step(background.MEASURES)
     def _older_stage(self, now: datetime) -> None:
         """Older recipes that a person had measured are not on the list of the service. When someone edits an amount there,
         Companion's own bracket behind it is still made right. Nothing else is done to them."""
@@ -565,12 +665,16 @@ class Companion:
                 self._find_older(now)
             except (OSError, ValueError) as exc:
                 log.warning("Could not look for edited older recipes (%s)", type(exc).__name__)
-        read = 0
+        def due(rid: str, first: datetime) -> bool:
+            return (now - first).total_seconds() >= self.config.settle_seconds and not measure_feature.steps_wait(self.suggestions, rid, self.measure)
+
+        read, total = 0, min(MAX_PER_CYCLE, sum(due(rid, x[1]) for rid, x in self._older.items()))
         for rid, (upd, first, name) in list(self._older.items()):
-            if read >= MAX_PER_CYCLE or self.stop.is_set() or WRITES_STOPPED in self.problems:
+            if read >= MAX_PER_CYCLE or self._halt() or WRITES_STOPPED in self.problems:
                 return
-            if (now - first).total_seconds() < self.config.settle_seconds or measure_feature.steps_wait(self.suggestions, rid, self.measure):
+            if not due(rid, first):
                 continue
+            self._working(rid, name, read, total)
             read += 1
             self._older_one(rid, upd, name, now)
 
@@ -688,17 +792,19 @@ class Companion:
         return (not stopped and self.measure.on and rid in self.state.to_measure
                 and not measure_feature.steps_wait(self.suggestions, rid, self.measure))
 
+    @_step(background.TITLES)
     def _title_stage(self) -> None:
         if not self.config.titles_on:
             for rid in self.state.to_title:
                 self.state.titled(rid)
             return
-        done = 0
+        done, total = 0, min(MAX_PER_CYCLE, sum(not self._title_must_wait(rid) for rid in self.state.to_title))
         for rid, name in self.state.to_title.items():
-            if done >= MAX_PER_CYCLE or self.stop.is_set():
+            if done >= MAX_PER_CYCLE or self._halt():
                 return
             if self._title_must_wait(rid):
                 continue
+            self._working(rid, name, done, total)
             done += 1
             try:
                 self._title_one(rid)
@@ -793,16 +899,18 @@ class Companion:
                 and not self.authors.get(recipe["id"])):
             self.state.author_later(recipe["id"], recipe.get("name") or recipe["slug"])
 
+    @_step(background.AUTHORS)
     def _author_stage(self) -> None:
         if not self.config.keep_author:
             for rid in self.state.to_author:
                 self.state.authored(rid)
             return
-        if self.config.dry_run or self.stop.is_set() or any(p.level == HARD for p in self.problems.values()):
+        if self.config.dry_run or self._halt() or any(p.level == HARD for p in self.problems.values()):
             return
         for rid, name in self.state.to_author.items():
             if rid in self.state.to_title or self._title_must_wait(rid):
                 continue
+            self._working(rid, name, 0, 1)
             try:
                 if self._author_one(rid, name):
                     self.state.authored(rid)
@@ -863,7 +971,10 @@ class Companion:
         """Something that asks the AI is on, and not a dry run with AI_DURING_DRY_RUN=false."""
         return self.ai is not None and not (self.config.dry_run and not self.config.ai_during_dry_run)
 
+    @_step(background.AI)
     def _ai_stage(self, now: datetime, report: dict) -> None:
+        if self._halt():
+            return  # also no waiting time counted, and no look whether the AI is back: that asks it something
         if self._ai_pause_now(now):
             self._ai_while_down(now)
             return
@@ -873,8 +984,9 @@ class Companion:
         work = list(self.state.ai_waiting.items()) + list(self.state.ai_catch_up.items())
         done = 0
         for rid, entry in work:
-            if done >= AI_PER_CYCLE or self.stop.is_set() or ai_pause.current(self.data_dir, self.now()):
+            if done >= AI_PER_CYCLE or self._halt() or ai_pause.current(self.data_dir, self.now()):
                 break
+            self._working(rid, entry.get("name") or rid, done, min(len(work), AI_PER_CYCLE))
             if not self._ai_one(rid, entry, now):
                 break  # the AI is down: the rest wait too
             done += 1
@@ -1081,18 +1193,25 @@ class Companion:
         """For Easy to follow with only chosen recipes, the loop has no AI of its own: nothing else asks it."""
         return self.ai or (AiClient.from_config(self.config) if self.config.easy else None)
 
+    @_step(background.EASY)
     def _remake_easy(self, now: datetime) -> None:
         """Companion changed the steps of a recipe whose easy version waits: it is made again, once per change."""
         if not self.config.easy or (self.config.dry_run and not self.config.ai_during_dry_run):
             return
-        done = 0
-        for saved in self.easy.waiting():
+        def due(saved: dict) -> bool:
             rid = saved.get("recipeId")
-            if not saved.get("remake") or self.state.ai_queued(rid) or self._easy_must_wait(rid):
+            return bool(saved.get("remake")) and not self.state.ai_queued(rid) and not self._easy_must_wait(rid)
+
+        waiting, done = self.easy.waiting(), 0
+        total = min(AI_PER_CYCLE, sum(map(due, waiting)))
+        for saved in waiting:
+            rid = saved.get("recipeId")
+            if not due(saved):
                 continue
-            if (done >= AI_PER_CYCLE or self.stop.is_set() or ai_pause.current(self.data_dir, self.now())
+            if (done >= AI_PER_CYCLE or self._halt() or ai_pause.current(self.data_dir, self.now())
                     or (self.ai_down_since is not None and self._ai_next_try and now < self._ai_next_try)):
                 return
+            self._working(rid, saved.get("name") or "?", done, total)
             done += 1
             try:
                 recipe = self.client.get_recipe(rid)
@@ -1152,9 +1271,11 @@ class Companion:
 
     # --- Easy to follow: one of the two was edited ------------------------------------------
 
+    @_step(background.SYNC)
     def _sync_stage(self, now: datetime) -> None:
         """EASY_SYNC: pairs whose recipes were saved since the last look. Without pairs Mealie is not asked."""
         c = self.config
+        self._sync_wait = {}
         if c.easy and c.easy_sync == "auto" and c.mealie_backup == "off":
             self._raise(SYNC_BACKUP, WARNING, "EASY_SYNC=auto needs Mealie backups: set MEALIE_BACKUP=daily. Until then "
                                               "Companion asks on the Waiting page.")
@@ -1171,16 +1292,26 @@ class Companion:
             return
         listed = self._listed or self._call(
             lambda: {r["id"]: r["updatedAt"] for r in self.client.iter_recipes()})
+        todo = []
         for rid, pair in pairs.items():
-            if self.stop.is_set():
-                return
             if pair.get("gone"):
                 if rid not in listed:
                     continue
                 pair = {k: v for k, v in pair.items() if k not in ("gone", "checked")}  # it is there again
                 self.easy.set_pair(rid, pair)
             try:
-                self._sync_one(rid, pair, [listed.get(rid), listed.get(pair["copyId"])], now)
+                stamps = [listed.get(rid), listed.get(pair["copyId"])]
+                if self._sync_due(rid, pair, stamps, now):
+                    todo.append((rid, pair, stamps))
+                    self._sync_wait[rid] = (pair.get("names") or ["A recipe"])[0]
+            except Exception:  # a bug: never stop the loop for one pair
+                log.exception("Comparing a recipe and its easy copy failed")
+        for done, (rid, pair, stamps) in enumerate(todo):
+            if self._halt():
+                return
+            self._working(rid, self._sync_wait[rid], done, len(todo))
+            try:
+                self._sync_one(rid, pair, stamps, now)
             except HttpError as exc:
                 if exc.kind in (NETWORK, TIMEOUT, AUTH):
                     self._mealie_failed(exc)
@@ -1190,21 +1321,30 @@ class Companion:
                 raise
             except Exception:  # a bug: never stop the loop for one pair
                 log.exception("Comparing a recipe and its easy copy failed")
+            if not (self._ai_away(now) and (self.easy.pair(rid) or {}).get("checked") == pair.get("checked")):
+                del self._sync_wait[rid]  # (else it needs the AI: looked at again when that is back)
 
-    def _sync_one(self, rid: str, pair: dict, stamps: list, now: datetime) -> None:
-        ids = (rid, pair["copyId"])
-        if None in stamps and any(now - self._sync_missing.get(x, now - SURE_AFTER) < SURE_AFTER for x in ids):
-            return  # not found once: asked again in a while (as in gone.py)
+    def _ai_away(self, now: datetime) -> bool:
+        return bool(ai_pause.current(self.data_dir, now)) or bool(self.ai_down_since and self._ai_next_try and now < self._ai_next_try)
+
+    def _sync_due(self, rid: str, pair: dict, stamps: list, now: datetime) -> bool:
+        """One of the two was saved since the last look, and nobody is still at it."""
+        if None in stamps and any(now - self._sync_missing.get(x, now - SURE_AFTER) < SURE_AFTER for x in (rid, pair["copyId"])):
+            return False  # not found once: asked again in a while (as in gone.py)
         if None not in stamps:
             if pair.get("checked") == stamps and (pair.get("sync") or {}).get("v") == easy_sync.VERSION:
-                return
+                return False
             if self._as_is_seen.get(rid) == stamps and rid in self.as_is.all():
-                return
+                return False
             seen = self._sync_seen.get(rid)
             if seen is None or seen[0] != stamps:  # someone may still be editing
                 seen = self._sync_seen[rid] = (stamps, now)
             if (now - seen[1]).total_seconds() < self.config.settle_seconds:
-                return
+                return False
+        return True
+
+    def _sync_one(self, rid: str, pair: dict, stamps: list, now: datetime) -> None:
+        ids = (rid, pair["copyId"])
         recipes = []
         for recipe_id in ids:
             try:
@@ -1226,8 +1366,7 @@ class Companion:
         if self.as_is.holds(recipes[0]):
             self._as_is_seen[rid] = stamps
             return
-        wait = ((self.config.dry_run and not self.config.ai_during_dry_run) or bool(ai_pause.current(self.data_dir, now))
-                or bool(self.ai_down_since and self._ai_next_try and now < self._ai_next_try))
+        wait = (self.config.dry_run and not self.config.ai_during_dry_run) or self._ai_away(now)
         recipes = self._renew_both(recipes)
         if recipes is None:
             return
@@ -1440,15 +1579,22 @@ class Companion:
         self._next_tidy = None  # it may have been the last recipe with that tag
         return result.recipe
 
+    @_step(background.TAGS)
     def _tidy_stage(self, now: datetime) -> None:
         """Hourly, and after a recipe was tidied: the recipes the owner already had (with
         existing_recipes: auto), then tags that are on no recipe any more."""
         if self._next_tidy is not None and now < self._next_tidy:
             return
         settings = self._tidy_settings()
+        if settings is None:
+            self._tidy_wait = {}
         if settings is None or any(p.level == HARD for p in self.problems.values()):
             return
         recipes = self._call(lambda: list(self.client.iter_recipes()))
+        self._tidy_wait = {s["id"]: s.get("name") or s["slug"] for s in recipes if self._to_tidy(s, settings)} if settings.existing_recipes == "auto" else {}
+        if self._halt():  # only the list; after Continue it starts at once
+            self._next_tidy = now + TIDY_EVERY
+            return
         if settings.existing_recipes == "auto" and self._tidy_existing(recipes, settings):
             self._next_tidy = None  # more next cycle; look for unused tags once all are done
             return
@@ -1469,16 +1615,13 @@ class Companion:
 
     def _tidy_existing(self, recipes: list[dict], settings) -> bool:
         """Tidy a few older recipes. True if any was written (or has to wait for the next cycle)."""
-        done = 0
-        for s in recipes:
+        done, todo = 0, [s for s in recipes if s["id"] in self._tidy_wait]
+        for i, s in enumerate(todo):
             rid, upd = s["id"], s["updatedAt"]
-            if ((rid, upd) in self._tidy_left_alone or self._still_new(s)
-                    or self._leave(s)):
-                continue
-            if tag_cleanup.plan_recipe(s, settings, own_tags=self._own_tags).empty:
-                continue
-            if done >= TIDY_PER_CYCLE or self.stop.is_set():
+            if done >= TIDY_PER_CYCLE or self._halt():
                 return True
+            self._working(rid, s.get("name") or s["slug"], i, i + min(TIDY_PER_CYCLE - done, len(todo) - i))
+            self._tidy_wait.pop(rid)
             try:
                 before = self.client.get_recipe(rid)
             except HttpError as exc:
@@ -1493,6 +1636,7 @@ class Companion:
                 after = self._tidy_one(before)
             except _TryLater as exc:
                 log.info("Tag clean-up of %r waits: %s", s.get("name"), exc)
+                self._tidy_wait[rid] = s.get("name") or s["slug"]
                 return True
             if after is before:
                 self._tidy_left_alone.add((rid, upd))
@@ -1506,6 +1650,10 @@ class Companion:
                 self.state.ai_finish(rid, new)
         return done > 0
 
+    def _to_tidy(self, s: dict, settings) -> bool:
+        return not ((s["id"], s["updatedAt"]) in self._tidy_left_alone or self._still_new(s) or self._leave(s)
+                    or tag_cleanup.plan_recipe(s, settings, own_tags=self._own_tags).empty)
+
     def _still_new(self, summary: dict) -> bool:
         """The normal stages have not finished this recipe yet; they tidy it themselves."""
         rid = summary["id"]
@@ -1515,6 +1663,9 @@ class Companion:
         return new and self.state.seen_at(rid) != summary["updatedAt"]
 
     def _unused_tags(self, settings) -> None:
+        if self._halt():
+            self._next_tidy = None
+            return
         try:
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
                 unused = self._call(lambda: tag_cleanup.look_for_unused(self.client, settings, own_tags=self._own_tags))
@@ -1547,6 +1698,9 @@ class Companion:
     def _delete_tags(self, unused: list) -> None:
         deleted = []
         for item in unused:
+            if self._halt():
+                self._next_tidy = None
+                break
             try:
                 tag_cleanup.delete_unused(self.client, self.data_dir, item, by="service", now=self.now)
             except HttpError as exc:
@@ -1822,6 +1976,7 @@ class Companion:
         self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
         if self.config.dry_run and created_after is None:  # also the ones that were put there as older
             self._save_preview(lambda p: p.keep(listed, older=True))
+        self._unread = {s["id"]: s.get("name") or s["slug"] for s in out}
         current = {s["id"] for s in out}
         self._observed = {k: v for k, v in self._observed.items() if k in current}
         return out
@@ -1891,6 +2046,7 @@ class Companion:
                 self._skip(rid, name, upd, f"Mealie refused the edit ({exc})", summary)
             elif exc.kind == NOT_FOUND:
                 self._observed.pop(rid, None)  # deleted meanwhile
+                self._unread.pop(rid, None)
             elif exc.kind in (NETWORK, TIMEOUT, AUTH):
                 report["errors"] += 1
                 self._mealie_failed(exc)
@@ -1924,6 +2080,7 @@ class Companion:
             elif outcome.outcome == DONE:  # dry run: report once, remember only in memory
                 report["processed"] += 1
                 self._dry_seen.add((rid, upd))
+                self._unread.pop(rid, None)
                 self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures_of(recipe, outcome, self.measure, catalog.units))))
                 self._observed.pop(rid, None)
                 self._queue_for_ai(rid, name, upd)  # a suggestion changes nothing in Mealie
@@ -1946,6 +2103,7 @@ class Companion:
     def _done(self, rid: str, updated_at: str) -> None:
         self.state.mark_seen(rid, updated_at)
         self._observed.pop(rid, None)
+        self._unread.pop(rid, None)
 
     def _skip(self, rid: str, name: str, upd: str, reason: str, summary: dict | None = None) -> None:
         """Home shows it. ``summary``: also send a message (not for a locked recipe: its owner wanted that)."""
@@ -1963,6 +2121,7 @@ class Companion:
         self.totals["skipped"] += 1
         self._failures.pop(rid, None)
         self._observed.pop(rid, None)
+        self._unread.pop(rid, None)
 
     def _failed(self, summary: dict, name: str, error: str) -> None:
         rid, upd = summary["id"], summary["updatedAt"]
@@ -2103,6 +2262,8 @@ class Companion:
                          f"AI: not answering since {ai['downSince']} ({ai['waiting']} recipes waiting).")
         elif ai["stage"] != "off":
             lines.append(f"AI: {ai['stage']}.")
+        if stopped := background.stopped(self.data_dir):
+            lines.append(f"Stopped on the web page{f' by {stopped.by}' if stopped.by else ''}: nothing is done by itself until someone presses Continue.")
         trouble = [p.message for p in self.problems.values() if p.level in (HARD, SOFT)]
         lines.append("Health: problem: " + "; ".join(trouble) if trouble else "Health: no problems.")
         if self.config.dry_run:
@@ -2130,6 +2291,7 @@ class Companion:
 
     def status(self) -> dict:
         now = self.now()
+        stopped = background.stopped(self.data_dir)
         status = {
             "service": "mealie-companion",
             "version": __version__,
@@ -2146,6 +2308,8 @@ class Companion:
             "cutoff": self.state.cutoff if self.state.usable else None,
             "selfTest": self.self_test,
             "writesStopped": self.state.writes_stopped,
+            "progress": self.progress.now(),
+            "background": {"stopped": stopped.to_data() if stopped else None, "waits": self.progress.waits},
             "waiting": len(self._observed),
             "skipList": len(self.state.skip_list),
             "totalsSinceStart": dict(self.totals),

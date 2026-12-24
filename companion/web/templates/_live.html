@@ -1,0 +1,21 @@
+{# The top box of Home, and what Companion is doing. page.js looks now and then: while data-state stays the same it only
+changes what is inside each data-part, so nothing folds and the focus stays where it is. #}
+<div data-live="{{ url_for('working') }}" data-state="{{ live.state }}" tabindex="-1">
+{% if head %}<div class="big {{ head.tone }}">{{ parts.icon("waiting" if head.tone == "start" else "state-" ~ head.tone) }}<div><h2>{{ head.title }}</h2><p>{{ head.text }}</p>
+{% if live.stopped %}{% if "settings" in can %}<form method="post" action="{{ url_for('background_work') }}">{{ parts.token() }}<button class="b p" name="do" value="continue">Continue</button></form>{% else %}<p class="soft sm">Someone who may change the settings can press Continue.</p>{% endif %}{% endif %}</div></div>
+{% endif %}
+{% if live.working or live.waits %}
+<div class="card">
+{% if live.working %}<div data-part="now"><p class="strong">{{ live.working.text }}</p>
+{% if live.working.recipe %}<p>{{ live.working.recipe }}</p>{% endif %}
+{% if live.working.total %}<p class="soft sm">{{ live.working.done }} of {{ live.working.total }} done</p><progress aria-label="{{ live.working.text }}" max="{{ live.working.total }}" value="{{ live.working.done }}"></progress>{% else %}<progress aria-label="{{ live.working.text }}"></progress>{% endif %}
+</div>{% endif %}
+{% if live.stopping %}<p class="soft sm">Stopping: only this one is finished.</p>{% endif %}
+{% if live.waits %}<details><summary><span data-part="count">What waits: {{ live.recipes }} recipe{{ 's' if live.recipes != 1 }}</span></summary>
+<p class="soft sm">{% if live.stopped %}Nothing here is started until someone presses Continue.{% else %}Companion does these by itself, a few at each check.{% endif %} What needs your OK is not in here.</p>
+<div data-part="waits">{% for w in live.waits %}<p><span class="strong">{{ w.text }}: {{ w.count }}</span>{% if w.note %}<br><span class="sm">{{ w.note }}</span>{% endif %}<br><span class="soft sm">{{ w.names | join(', ') }}{% if w.more %} and {{ w.more }} more{% endif %}</span></p>{% endfor %}</div>
+</details>{% endif %}
+{% if not live.stopped and "settings" in can %}<form method="post" action="{{ url_for('background_work') }}">{{ parts.token() }}<div class="row end"><button class="b" name="do" value="stop">Stop</button></div></form>{% endif %}
+</div>
+{% endif %}
+</div>
