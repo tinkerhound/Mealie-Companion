@@ -542,7 +542,7 @@ it; `show` lists the ones waiting for you. Without it, use `suggest` by hand.
 A suggestion is thrown away if it invents or changes an amount, time or temperature, drops
 an ingredient, loses a "not" or "without", swaps times or temperatures, makes a food-safety claim, or
 can't keep step titles, ingredient links and timers. A change that copies an amount from the ingredient list into a
-step ("add 1 cup sugar" for "add the sugar") is left out, and that step stays as it was: step text does not scale when you change
+step ("add 1 cup sugar" or "add a handful of sugar" for "add the sugar") is left out, and that step stays as it was: step text does not scale when you change
 the servings in Mealie. The Waiting page says so. Foods that end up together with other foods than
 before are shown as a warning.
 
@@ -553,8 +553,9 @@ short ones wherever it reads better. The checks are the same for all three.
 **Ingredients under the steps** (`CLEANUP_LINKS`, on by default): with the new steps, an ingredient gets a link to the step where it
 goes in. Mealie shows it under that step, and its amount changes with the servings. The AI proposes the links and
 plain rules check them; you see them under each suggested step ("New links") before you approve. No link when it is not
-certain: two lines of the same food, "half of the butter", an ingredient that is used in more than one step, a step that says
-"the mixture", or a line that is still text. Links that are there already are never changed. A step that gets only links is
+certain: two lines of the same food, an ingredient that is named in more than one step, a step that says "the mixture", a line
+that is still text or whose note splits it ("plus more for dusting"), or any word around the name that Companion does not know to
+be harmless ("half of the butter", "enough of the sugar"). So some steps that could have a link get none. Links that are there already are never changed. A step that gets only links is
 a change of its own that you can switch off. A recipe whose steps are clear already gets no suggestion, so also no links.
 
 **Without asking** (`CLEANUP_AUTO`, off by default, only an admin can switch it on): new steps go on the recipe at once, but

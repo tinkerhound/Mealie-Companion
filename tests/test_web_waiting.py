@@ -289,8 +289,8 @@ class WaitingTests(WebTest):
         b = self.start(DRY_RUN="false")
         r = self.recipe("Butter <Cake>")
         lines = self.fake.recipes[r["slug"]]["recipeIngredient"]
-        for row, food in zip(lines, ("butter", "<i>sugar", "flour")):
-            row.update(food=self.fake.add_food(food))
+        for row, food, quantity in zip(lines, ("butter", "<i>sugar", "flour"), (1, 1, 2)):
+            row.update(food=self.fake.add_food(food), quantity=quantity, unit=self.fake.add_unit("cup", "cups"), note="")
         n = len(STEPS)
         reply = {"steps": [{"text": "Mix 1 cup butter in.", "from": [1], "uses": []},
                            *({"text": t, "from": [k], "uses": []} for k, t in enumerate(STEPS[1:], 2))], "additions": []}
