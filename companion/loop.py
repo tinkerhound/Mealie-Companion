@@ -817,13 +817,15 @@ class Companion:
         try:
             recipe = self.client.get_recipe(rid)
             if (self._leave(recipe) or self._locked_for_us(recipe) or self.as_is.holds(recipe) or self.easy.is_copy(recipe)
-                    or author.raw(recipe) is not None or not author.source_of(recipe)):
+                    or author.raw(recipe) is not None or not author.source_of(recipe) or author.kept_before(self.store, rid)):
                 return True
             answer = self.authors.get(rid) or author.ask(self.client, self.authors, recipe, self.now)
             if answer["result"] != author.FOUND or answer["source"] != author.source_of(recipe):
                 log.info("No author for %r: %s", name, answer.get("why") or "the page does not say who wrote it")
                 return True
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                if self.state.writes_stopped or author.kept_before(self.store, rid):  # while Mealie read the page
+                    return False
                 result = author.apply(self.client, self.store, recipe, answer["found"], now=self.now)
         except LeftAlone:
             return True

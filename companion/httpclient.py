@@ -150,7 +150,7 @@ class JsonClient:
             return None
         try:
             return json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise HttpError(BAD_RESPONSE, f"answer is not JSON: {_short(raw, 120)}", method=method, path=path) from None
 
     def _send(self, method: str, path: str, params, body, timeout: float, form=None, *, limit: int | None = None) -> bytes:

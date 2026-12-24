@@ -49,6 +49,11 @@ class PublishedTests(unittest.TestCase):
                       {"name": None}, {"name": {"@value": "Jane"}}, "https://example.com/jane", "www.example.com", "<b>Jane</b>", "&lt;script&gt;x", "x" * 121):
             self.assertIsNone(who(value, publisher={"name": "Pie Site"}), value)
 
+    def test_a_number_that_is_far_too_long_is_no_name(self):
+        bad = "&#" + "1" * 4900 + ";"
+        self.assertIsNone(who(bad))
+        self.assertEqual(who([{"name": bad}, {"name": [bad, "Jane"]}], publisher=bad), [{"name": "Jane"}])
+
     def test_only_links_and_addresses_that_are_safe(self):
         bad = ["javascript:alert(1)", "data:text/html,x", "//example.com/a", "/jane", "@jane", "https://a b.com", "https://jane:pw@example.com", "https://localhost/x",
                "https://example.com/\"onclick=x", "https://example.com/<b>", "https://example.com:99999/", "https://[::1", "https://example.com/\u202egnp",
@@ -170,6 +175,37 @@ class ServiceTests(ServiceTest):
         self.assertEqual(AuthorStore(self.data).get(live["id"])["why"], author.CUT_OFF)
         self.cycles(self.comp())
         self.assertEqual(self.asked(), 0)
+
+    def test_what_a_person_kept_and_undid_does_not_come_back(self):
+        comp = self.comp()
+        live, store = self.add(comp), SnapshotStore(self.data)
+        comp.state.author_later(live["id"], "Pie")
+        recipe = comp.client.get_recipe(live["id"])
+        author.apply(comp.client, store, recipe, author.ask(comp.client, AuthorStore(self.data), recipe)["found"])
+        undo(comp.client, store, live["id"])
+        self.cycles(comp)
+        self.assertEqual((kept(live), comp.state.to_author, self.asked()), (None, {}, 1))
+
+    def test_writing_stopped_while_the_page_is_read(self):
+        comp = self.comp()
+        live, real = self.add(comp), mealie.MealieClient.scrape_page
+
+        def stopped(client, url):
+            stop_writes(self.data, "a test", utc_now())
+            return real(client, url)
+        with mock.patch.object(mealie.MealieClient, "scrape_page", stopped):
+            self.cycles(comp)
+        self.assertEqual((kept(live), self.asked(), list(comp.state.to_author)), (None, 1, [live["id"]]))
+
+    def test_strange_answers_do_not_break_it(self):
+        comp = self.comp()
+        deep = b'{"author": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+        for n, page in enumerate((deep, json.dumps({"name": "&#" + "1" * 4900 + ";", "author": "Jane"}).encode())):
+            live = self.add(comp, f"https://example.com/{n}", f"Pie {n}", None)
+            self.fake.fail_next("POST", "/api/recipes/test-scrape-url", ("body", page))
+            with self.assertNoLogs("companion", "ERROR"):
+                self.cycles(comp)
+            self.assertEqual((author.names(kept(live)), AuthorStore(self.data).get(live["id"])["result"]), (("", "failed"), ("Jane", "found"))[n])
 
     def test_one_a_cycle_and_a_busy_one_waits_without_asking_again(self):
         comp = self.comp()

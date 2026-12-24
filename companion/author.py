@@ -33,7 +33,7 @@ from .httpclient import AUTH, FORBIDDEN, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
 from .measure_feature import still_fits
 from .mealie import MealieClient
 from .state import iso
-from .store import SnapshotStore, file_lock, read_checked, utc_now, write_json
+from .store import FAILED as NOT_WRITTEN, SnapshotStore, file_lock, read_checked, utc_now, write_json
 from .writer import WriteResult, apply_change
 
 FEATURE = "author"
@@ -53,6 +53,17 @@ _JOINERS = "\u200c\u200d"  # not to be seen, but some scripts need them
 
 def _texts(value: Any) -> list[str]:
     return [x for x in (value if isinstance(value, list) else [value]) if isinstance(x, str)]
+
+
+def _plain(value: Any) -> list[str]:
+    """Many sites write their names for a web page: "Tom &amp; Jo"."""
+    out = []
+    for text in _texts(value):
+        try:
+            out.append(html.unescape(text[:5000]))
+        except ValueError:  # "&#111..." with thousands of digits
+            pass
+    return out
 
 
 def _name(value: Any) -> str:
@@ -97,11 +108,11 @@ def _who(data: Any, links: list, emails: list) -> dict | None:
 
 def _published_who(data: Any) -> dict | None:
     if isinstance(data, str):
-        return _who(html.unescape(data), [], [])
+        return _who(_plain(data), [], [])
     if not isinstance(data, dict):
         return None
-    same = _texts(data.get("sameAs"))  # (many sites write their names for a web page: "Tom &amp; Jo")
-    return _who([html.unescape(x) for x in _texts(data.get("name"))], _texts(data.get("url")) + same, _texts(data.get("email")) + same)
+    same = _texts(data.get("sameAs"))
+    return _who(_plain(data.get("name")), _texts(data.get("url")) + same, _texts(data.get("email")) + same)
 
 
 def published(data: dict, source: str, now: datetime) -> dict | None:
@@ -183,6 +194,11 @@ def apply(client: MealieClient, store: SnapshotStore, recipe: dict, found: dict,
     return result
 
 
+def kept_before(store: SnapshotStore, recipe_id: str) -> bool:
+    """Also when it was undone: the service does not add it again."""
+    return any(snap.get("feature") == FEATURE and snap.get("status") != NOT_WRITTEN for _, snap in store.history(recipe_id))
+
+
 # --- asking -------------------------------------------------------------------------------
 
 
@@ -226,6 +242,6 @@ def ask(client: MealieClient, store: AuthorStore, recipe: dict, now: Callable[[]
             entry["why"] = NO_RECIPE
         else:
             found = published(data, source, now())
-            entry.update({"result": FOUND, "found": found} if found else {"result": NONE}, page=_name([html.unescape(x) for x in _texts(data.get("name"))]))
+            entry.update({"result": FOUND, "found": found} if found else {"result": NONE}, page=_name(_plain(data.get("name"))))
     store.put(recipe["id"], entry)
     return entry
