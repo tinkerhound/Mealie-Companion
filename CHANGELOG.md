@@ -130,6 +130,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - An undo names the new foods that stay in Mealie.
 - The image uses fixed versions of Python and its libraries.
 ### Fixed (safer first use)
+- Steps that were joined keep the links to all their notes (before: only the first one), and in an Easy to follow copy a
+  step's note link goes to the copy's own note.
 - A fraction sign right after a number ("1½ cups") was read as 11/2 by the checks.
 - "1/2 hour" was read as 2 hours.
 - After several undos, a later undo could make Companion forget an earlier one and do that work again.

@@ -580,11 +580,11 @@ def _build_step(original_steps: list[dict], sources: list[int], text: str) -> di
                            step.get("summary") or "")
     if any(s.get("durationSeconds") for s in srcs):
         step["durationSeconds"] = next((t for s in srcs if (t := _own_time(s))), None) or step_times.stated(text)
-    for key, ident in (("ingredientReferences", "referenceId"), ("noteReferences", "noteId")):
+    for key in ("ingredientReferences", "noteReferences"):
         merged, seen = [], set()
         for s in srcs:
             for ref in s.get(key) or []:
-                k = ref.get(ident) if isinstance(ref, dict) else ref
+                k = ref.get("referenceId") if isinstance(ref, dict) else ref
                 if k not in seen:
                     seen.add(k)
                     merged.append(copy.deepcopy(ref))

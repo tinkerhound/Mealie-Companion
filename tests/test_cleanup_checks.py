@@ -72,6 +72,12 @@ class CheckTests(unittest.TestCase):
     def check(self, reply, steps=STEPS, ings=INGS):
         return check_suggestion(steps, ings, reply)
 
+    def test_joined_steps_keep_every_note_link(self):
+        old = [{**step("Mix it."), "noteReferences": [{"referenceId": "n1"}, {"referenceId": "n2"}]},
+               {**step("Bake it."), "noteReferences": [{"referenceId": "n2"}, {"referenceId": "n3"}]}]
+        r = check_suggestion(old, [], {"steps": [{"text": "Mix it. Bake it.", "from": [1, 2]}], "additions": []})
+        self.assertEqual(r.steps[0]["noteReferences"], [{"referenceId": n} for n in ("n1", "n2", "n3")])
+
     def test_schema(self):
         self.assertEqual(check_schema(GOOD, SUGGESTION_SCHEMA), [])
 
