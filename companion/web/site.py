@@ -30,7 +30,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import easy_page, history_page, older_page, preview_page, tags_page, waiting_page
+from . import easy_page, history_page, missing_page, older_page, preview_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -357,6 +357,25 @@ class Site:
         job = self.jobs.of(older_page.JOB)
         if job and job.running:
             job.about["stop"] = True
+
+    # --- what is missing ----------------------------------------------------------------------
+
+    def look_for_missing(self, config: Config) -> None:
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+
+        def run(job: Job) -> Any:
+            with self.in_words():
+                return missing_page.look(config, client, job, self.now)
+
+        if not self.jobs.start(missing_page.JOB, run, stop=False):
+            raise Refused(STILL_BUSY, 409)
+
+    def stop_missing(self) -> None:
+        job = self.jobs.of(missing_page.JOB)
+        if job and job.running:
+            job.about["stop"] = True
+
+    # --- approving all of a kind --------------------------------------------------------------
 
     def waiting_of(self, config: Config, kind: str) -> tuple[list, str]:
         """(the items of a kind that may be approved all at once, what stands for this list)."""

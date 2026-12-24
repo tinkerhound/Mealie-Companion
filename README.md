@@ -114,6 +114,17 @@ your settings, the same way as new recipes. It asks the AI nothing.
 - Each recipe has its own line in the History, with Undo.
 - To let Companion do all of them by itself instead, switch on "Include older recipes".
 
+### What's missing
+The page **What's missing** (linked on Home; it needs the right to change settings) lists the recipes without servings, a
+photo or a category, and those with ingredient lines that are only text, with a link to each one in Mealie. It only shows
+them: it never changes a recipe and asks the AI nothing, so it also works in a dry run.
+
+- Mealie is only read when you press **Look now**, one recipe at a time. The first look at a large library takes a while, and
+  you can stop it. After that only the recipes that were changed are read again. The result stays until the next look.
+- A yield such as "12 cookies" counts as servings. Section titles, empty lines and links to another recipe don't count as text.
+- Easy to follow copies are left out, because their original is on the list already. Recipes with your `LEAVE_ALONE_TAG`, or with
+  "Leave as is", are on it like all others: Companion leaves those alone, but you may still want to know.
+
 ### Parsing
 | Setting | Default | What it does |
 |---|---|---|

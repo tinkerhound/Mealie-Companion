@@ -1,0 +1,42 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro n(count) %}{{ count }} recipe{{ 's' if count != 1 }}{% endmacro %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('home_page') }}">Home</a></p>{% endblock %}
+{% block content %}
+<p class="soft">Recipes without servings, a photo or a category, or with ingredient lines that are only text. This page only shows them. You add what is missing in Mealie.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% else %}
+{% if job and job.running %}
+{{ parts.progress(job, 'Stopping after this recipe' if job.about.stop else 'Looking at your recipes') }}
+<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b" name="do" value="stop"{% if job.about.stop %} disabled{% endif %}>Stop</button></div></form>
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error ~ (' Below is what the last look found.' if view else '')) }}{% elif job and job.result.text %}{{ parts.outcome(job.result) }}{% endif %}
+<form class="card row" method="post" action="{{ here }}">{{ parts.token() }}
+<div class="grow">{% if view %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if not view.count %}There are no recipes in Mealie yet.{% elif view.total %}{{ view.total }} of {{ n(view.count) }} {{ 'lacks' if view.total == 1 else 'lack' }} something. What you add in Mealie counts when you look again.{% else %}Nothing is missing in {{ n(view.count) }}.{% endif %}</div>
+{% else %}<div class="strong">Nobody looked yet</div><div class="soft sm">Companion reads your recipes one by one, and changes nothing. With many recipes the first time takes a while. After that it only reads the ones that were changed.</div>{% endif %}</div>
+<button class="b{{ ' p' if not view }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view else 'Look now' }}</button></form>
+{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}
+{% endif %}
+{% if view %}
+{% if view.unread %}<p><span class="pill">Note</span> Companion could not read {{ n(view.unread) }}, so the ingredient lines were not checked there: {{ view.unread_names }}.</p>{% endif %}
+{% if view.total %}
+<div class="filters" role="group" aria-label="Show">
+{% for f in view.filters %}{% if f.count or f.kind == kind %}<a href="{{ url_for('whats_missing', kind=f.kind or none) }}"{% if f.kind == kind %} class="on" aria-current="true"{% endif %}>{{ f.word }} <span class="sm">{{ f.count }}</span></a>
+{% endif %}{% endfor %}
+</div>
+{% if view.rows %}
+<div class="card list">
+{% for r in view.rows %}<div><div class="strong">{% if r.link %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</div><div class="sm">{{ r.what }}</div></div>
+{% endfor %}
+</div>
+{% else %}
+<div class="card soft">No recipe lacks this.</div>
+{% endif %}
+{% if view.left %}<p class="mid"><a class="b" href="{{ url_for('whats_missing', kind=kind or none, show=more) }}">Show more ({{ view.left }} left)</a></p>{% endif %}
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

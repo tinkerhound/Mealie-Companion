@@ -54,7 +54,7 @@ HALF = ("A fresh start with another Mealie was cut off half way. Nothing is chan
 
 # What belongs to one Mealie. Settings, the tag list, people, access keys and sign-ins are not in here.
 BELONGS = (STATE_FILE, "writes-stopped.json", "set-cutoff.json", "snapshots", "suggestions", "tag-suggestions",
-           "name-suggestions", "title-suggestions", "waiting", "dry-run.json", "older-recipes.json", "mealie-backups.json", "renames.json",
+           "name-suggestions", "title-suggestions", "waiting", "dry-run.json", "older-recipes.json", "whats-missing.json", "mealie-backups.json", "renames.json",
            "easy-suggestions", "easy-pairs.json", "easy-making.json", "easy-sync", "left-as-is.json", "activity.jsonl", "my-outbox.json")
 
 

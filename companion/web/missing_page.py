@@ -1,0 +1,154 @@
+"""The What's missing page: recipes in Mealie without servings, a photo or a category, or with ingredient lines that are only text.
+
+It only shows them, with a link to Mealie: nothing here writes to Mealie or asks the AI, so it also works in a dry run and
+while writes are stopped. Mealie is only read when a person asks. Mealie's list says everything but the ingredients; for
+those each recipe is read once, and again when it was changed.
+
+``<data>/whats-missing.json``: the last look that was finished, and what was read of each recipe (also by one that was not):
+
+    {"rule", "at", "count": recipes looked at, "found": [{"id", "name", "slug", "no": [kinds], "lines"}], "unread": [names],
+     "read": {id: {"updatedAt", "no": [kinds], "lines", "copy"}}}
+
+Easy to follow copies are left out: their original is there already. Recipes with the leave-alone tag, or left as they are, do count:
+that is about what Companion changes, and here a person does it.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+
+from .. import server
+from ..config import Config
+from ..easy import EasyStore
+from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
+from ..lines import select_lines
+from ..log import get_logger
+from ..mealie import MealieClient
+from ..state import iso
+from ..store import Renames, read_checked, write_json
+from .jobs import Job
+from .waiting_page import CantDo
+
+log = get_logger("web")
+JOB = "missing"
+FILE = "whats-missing.json"
+RULE = 1  # one more when something else counts as missing: then every recipe is read again
+LINES = "lines"
+KINDS = {"servings": "No servings", "photo": "No photo", "category": "No category", LINES: "Lines that are only text"}
+GIVE_UP = 5  # so many recipes in a row that Mealie can't give: then it is not about the recipe
+LONGEST_REST = 1.0
+SHOWN_NAMES = 10
+
+
+def _check(data: dict) -> None:
+    if not isinstance(data["read"], dict) or not all(isinstance(x["no"], list) and isinstance(x["lines"], int) for x in data["read"].values()):
+        raise ValueError("read")
+    if "at" in data:
+        if not isinstance(data["at"], str) or not isinstance(data["count"], int) or not all(isinstance(n, str) for n in data["unread"]):
+            raise ValueError("at")
+        for x in data["found"]:
+            if not all(isinstance(x[k], str) for k in ("id", "name", "slug")) or not isinstance(x["lines"], int) or not set(x["no"]) <= set(KINDS):
+                raise ValueError("found")
+
+
+def load(data_dir: Path) -> dict:
+    data = read_checked(Path(data_dir) / FILE, _check) or {"read": {}}
+    return data if data.get("rule") == RULE else {**data, "rule": RULE, "read": {}}
+
+
+def lacks(data: dict) -> dict[str, bool]:
+    """What this recipe, or its line in Mealie's list, is without. Says nothing about a field that is not there."""
+    out = {}
+    if "recipeServings" in data and "recipeYieldQuantity" in data:  # "12 cookies" is as good: Mealie can scale it
+        out["servings"] = not data["recipeServings"] and not data["recipeYieldQuantity"]
+    if "image" in data:  # Mealie writes "no image" when an import found none
+        out["photo"] = str(data["image"] or "").strip().lower() in ("", "no image")
+    if "recipeCategory" in data:
+        out["category"] = not data["recipeCategory"]
+    return out
+
+
+def look(config: Config, client: MealieClient, job: Job, now: Callable[[], datetime]) -> dict:
+    """The job. When it does not get to the end, the last result stays, and what was read counts for the next time."""
+    if why := server.confirm(config.data_dir, client):
+        raise CantDo(why)
+    fresh, copies = server.fresh_mark(config.data_dir), EasyStore(config.data_dir)
+    data = load(config.data_dir)
+    read, unread, in_a_row = data["read"], [], 0
+
+    def same() -> bool:
+        return server.fresh_mark(config.data_dir) == fresh and not server.question(config.data_dir)
+
+    try:
+        easy = copies.copy_ids()
+        recipes = {r["id"]: r for r in client.iter_recipes() if r["id"] not in easy}
+        for rid in read.keys() - recipes.keys():
+            del read[rid]
+        todo = [r for rid, r in recipes.items() if (read.get(rid) or {}).get("updatedAt") != r["updatedAt"]]
+        job.total = len(todo)
+        for summary in todo:
+            if job.about.get("stop"):
+                return {"text": "Stopped, as you asked. What was read already is kept, so the next look is shorter.", "lines": [], "bad": False}
+            rid, began = summary["id"], time.monotonic()
+            read.pop(rid, None)
+            try:
+                recipe = client.get_recipe(rid)
+                read[rid] = {"updatedAt": recipe["updatedAt"], "no": [k for k, no in {**lacks(summary), **lacks(recipe)}.items() if no],
+                             "lines": len(select_lines(recipe["recipeIngredient"])[0]), "copy": copies.is_copy(recipe)}
+                recipes[rid] = recipe  # newer than the list
+                in_a_row = 0
+            except HttpError as exc:
+                if exc.kind == NOT_FOUND:  # deleted since the list was made
+                    del recipes[rid]
+                else:
+                    in_a_row += 1
+                    if exc.kind in (NETWORK, TIMEOUT, AUTH) or in_a_row >= GIVE_UP:
+                        raise
+                    unread.append(summary["name"] or summary["slug"])
+            except Exception:  # an unexpected recipe: the others still count
+                log.exception("Looking at the recipe %r failed", summary["name"])
+                unread.append(summary["name"] or summary["slug"])
+            job.done += 1
+            time.sleep(min(time.monotonic() - began, LONGEST_REST))  # Mealie has at least half of its time for others
+        found = []
+        for rid, r in recipes.items():
+            known = read.get(rid) or {"no": [], "lines": 0}
+            if known.get("copy"):
+                continue
+            no = {**dict.fromkeys(known["no"], True), **lacks(r)}
+            item = {"id": rid, "name": r["name"] or r["slug"], "slug": r["slug"], "no": [k for k in KINDS if no.get(k)], "lines": known["lines"]}
+            if item["no"] or item["lines"]:
+                found.append(item)
+        if not same():
+            raise CantDo("Companion was connected to another Mealie in the meantime, so this look does not count.")
+        data.update(at=iso(now()), found=sorted(found, key=lambda x: x["name"].casefold()), unread=unread,
+                    count=sum(not (read.get(rid) or {}).get("copy") for rid in recipes))
+        return {"text": ""}
+    finally:
+        if same():
+            write_json(Path(config.data_dir) / FILE, data)
+
+
+def in_words(item: dict) -> str:
+    """"No servings, no photo, 3 lines are only text"."""
+    n = item["lines"]
+    words = ", ".join([KINDS[k].lower() for k in item["no"]] + ([f"{n} line{' is' if n == 1 else 's are'} only text"] if n else []))
+    return words[:1].upper() + words[1:]
+
+
+def build(config: Config, *, kind: str, shown: int, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any] | None:
+    """The last result for the template; None if nobody looked yet. Mealie is not asked."""
+    data = load(config.data_dir)
+    if "at" not in data:
+        return None
+    kinds = {x["id"]: {*x["no"], *([LINES] if x["lines"] else [])} for x in data["found"]}
+    wanted = [x for x in data["found"] if not kind or kind in kinds[x["id"]]]
+    renamed, unread, when = Renames(config.data_dir).all(), data["unread"], at(data["at"])
+    return {"at": when[:1].lower() + when[1:], "count": data["count"], "total": len(data["found"]), "left": max(0, len(wanted) - shown),
+            "filters": [{"kind": "", "word": "All", "count": len(data["found"])},
+                        *({"kind": k, "word": word, "count": sum(k in x for x in kinds.values())} for k, word in KINDS.items())],
+            "unread": len(unread), "unread_names": ", ".join(unread[:SHOWN_NAMES]) + (f" and {len(unread) - SHOWN_NAMES} more" if len(unread) > SHOWN_NAMES else ""),
+            "rows": [{"name": x["name"], "link": link(Renames.now_at(renamed, x["id"], x["slug"])), "what": in_words(x)} for x in wanted[:shown]]}
