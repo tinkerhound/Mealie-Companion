@@ -23,6 +23,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - **Missing photo:** for a recipe without a photo, "Look up the photo" on What's missing finds the one that the recipe's own web page
   publishes, in the largest size it lists. You see it on that site first; a button then has Mealie fetch it, with undo. A photo that is there is never replaced or
   removed.
+- **Source links:** a page, linked on Home and on What's missing, that lists the recipes whose web page is gone, with a link to the recipe in
+  Mealie and the address. It only looks when you press the button, with progress and Stop, and changes nothing in Mealie. Gone means "not
+  found" or a site that does not exist any more, twice, some time apart; what Companion can't tell is listed apart. Companion visits these
+  sites itself (Mealie can't tell whether a page is gone), only public addresses, one at a time, and sends nothing about you or your recipes.
 - **Names in capitals and odd names:** with `TITLE_TIDY` (off unless you switch it on), "GRANDMA'S BEST BBQ RIBS!!!" becomes "Grandma's
   Best BBQ Ribs!". Also names without any capitals, doubled spaces, codes like `&amp;` and loose dashes. Plain rules, no AI; what is not
   clearly odd or not certain stays. It goes with the words you take out in one suggestion, waits for your OK in the same way, and

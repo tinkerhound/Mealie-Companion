@@ -1,0 +1,40 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro n(count, thing='recipe') %}{{ count }} {{ thing }}{{ ('es' if thing.endswith('ss') else 's') if count != 1 }}{% endmacro %}
+{% macro out(href, text) %}<a href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ text }}</a>{% endmacro %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('whats_missing') }}">What's missing</a></p>{% endblock %}
+{% block content %}
+<p class="soft">Recipes whose web page is gone: the address in Mealie leads nowhere any more. Companion only tells you, and changes nothing in Mealie.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% elif job and job.running %}
+{{ parts.progress(job, 'Stopping after this address' if job.about.stop else 'Asking again for the pages that looked gone, after a short wait' if job.about.again else 'Visiting the web pages of your recipes', 'addresses') }}
+<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b" name="do" value="stop"{% if job.about.stop %} disabled{% endif %}>Stop</button></div></form>
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result.text %}{{ parts.outcome(job.result) }}{% endif %}
+<form class="card row" method="post" action="{{ here }}">{{ parts.token() }}
+<div class="grow">{% if view %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if not view.count %}No recipe in Mealie has a web address.{% else %}Your recipes have {{ n(view.count, 'web address') }}. {% if view.waiting %}{{ n(view.waiting, 'address') }} {{ 'was' if view.waiting == 1 else 'were' }} not asked yet: look again for {{ 'that one' if view.waiting == 1 else 'those' }}. {% endif %}{% if view.gone %}The page of {{ n(view.gone) }} is gone.{% else %}No page is gone{{ ' so far' if view.waiting }}.{% endif %}{% endif %}</div>
+{% elif away %}<div class="strong">The last look can't be shown while Mealie gives no answer</div>{% else %}<div class="strong">Nobody looked yet</div><div class="soft sm">Companion only looks when you press the button, up to {{ limit }} addresses at a time. This can take a while, and you can stop it.</div>{% endif %}</div>
+<button class="b{{ ' p' if not view and not away }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view or away else 'Look now' }}</button></form>
+<p class="soft sm">Companion visits the sites itself, from your server, because Mealie can't tell whether a page is gone. A site sees your internet address, as when you open its page, and nothing about you or your recipes.</p>
+{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}
+{% if view and view.count %}
+<div class="filters" role="group" aria-label="Show">
+{% for f in view.filters %}<a href="{{ url_for('source_links', kind=f.kind or none) }}"{% if f.kind == kind %} class="on" aria-current="true"{% endif %}>{{ f.word }} <span class="sm">{{ f.count }}</span></a>
+{% endfor %}
+</div>
+<p class="soft sm">{% if kind %}Companion could not tell whether these pages are still there. Many sites keep programs out, so they often work in your browser.{% else %}Companion asked twice, some time apart. Open the address yourself before you change anything: a site can also hide a page from programs.{% endif %}</p>
+{% if view.rows %}
+<div class="card list">
+{% for r in view.rows %}<div><div class="strong">{% if r.link %}{{ out(r.link, r.name) }}{% else %}{{ r.name }}{% endif %}</div><div class="sm">{{ r.why }}</div><div class="sm">{{ out(r.url, r.url) }}</div><div class="soft sm">{{ r.at }}</div></div>
+{% endfor %}
+</div>
+{% else %}
+<div class="card soft">No recipes here.</div>
+{% endif %}
+{% if view.left %}<p class="mid"><a class="b" href="{{ url_for('source_links', kind=kind or none, show=more) }}">Show more ({{ view.left }} left)</a></p>{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

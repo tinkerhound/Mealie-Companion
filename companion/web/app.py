@@ -26,7 +26,7 @@ from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import api, author_page, history_page, home, missing_page, my_page, older_page, people_page, photo_page, preview_page, settings_page, tags_page, version_view, waiting_page
+from . import api, author_page, history_page, home, links_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -41,7 +41,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
+         "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -246,7 +246,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
+        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"), url_for("version_page"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
@@ -366,6 +366,32 @@ def create_app(site: Site) -> Flask:
                                more=shown + waiting_page.SHOWN, view=None if why else missing_page.build(
                                    config, kind=kind, shown=shown, at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                                    link=lambda slug: home.recipe_link(mealie, group, slug)))
+
+    @app.route("/source-links", methods=["GET", "POST"])
+    def source_links():
+        """Recipes whose web page is gone. Companion visits the pages in a job, and only when someone asks."""
+        config = g.config
+        if request.method == "POST":
+            try:
+                if request.form.get("do") == "stop":
+                    site.stop_links()
+                elif request.form.get("do") == "look":
+                    site.look_at_links(config)
+            except Refused as exc:
+                g.person.note = {"text": str(exc), "lines": [], "bad": True}
+            return redirect(url_for("source_links"), 303)
+        note, g.person.note = g.person.note, None
+        kind, shown = kind_and_shown(links_page.KINDS)
+        mealie, group, now, job = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", site.now(), site.jobs.of(links_page.JOB)
+        view, away, why = None, False, server.question(config.data_dir)
+        if not why and not (job and job.running):
+            try:
+                view = links_page.build(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), kind=kind, shown=shown,
+                                        at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc), link=lambda slug: home.recipe_link(mealie, group, slug))
+            except HttpError as exc:
+                away, note = True, note or {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
+        return render_template("links.html", title="Source links", note=note, why=why, job=job, busy=site.jobs.busy(), view=view, away=away, kind=kind, more=shown + waiting_page.SHOWN,
+                               limit=links_page.LIMIT)
 
     @app.route("/author", methods=["GET", "POST"])
     def author():
