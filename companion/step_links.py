@@ -13,11 +13,15 @@ known to be harmless, and one unknown word, number or amount is enough for no li
 - nothing in the step can be about a part of it: "save a handful for the top";
 - no other step names it, except to do something with it afterwards ("remove the chicken"): Mealie would show the full
   amount under one of two steps that each use some;
-- no step uses something that can be this line and is not named in a way we know. "Top with more", "the dry ingredients" and
+- no step uses something that can be this line and is not named in a way we know. "Top with more", "the remaining ingredients" and
   "garnish with the herbs" can be anything, and so can a word that is in no line. "Add the noodles" can only be the lines with
   that word in them (or a food of that kind, ``_KINDS``: "the cheese" can be the cheddar, and also a line with a name on no
   list here), so the other lines go on. The last word of a line's name alone is a second use of it ("serve with extra sauce"),
   unless that is only done to what is in already ("simmer the sauce", ``_IN_PLACE``);
+- "the dry ingredients" (or the wet ones) is a second look at what an earlier step put together by name ("whisk the flour, salt and
+  baking powder"), if nothing was done with that yet, every line of flour is in it, and every other line that can be dry is
+  named somewhere (``_Groups``). If not, it can be every line that can be dry: those get no link, sugar, salt, nuts and foods
+  we do not know too, but butter, eggs and milk go on. "The dry ingredients (flour, sugar and salt)" names them;
 - the line has no note that splits it: "plus more for dusting";
 - no step has a link to it already. Links that are there are never touched.
 
@@ -187,6 +191,33 @@ _KIND = _words("""unsalted salted all-purpose plain granulated white brown light
 _SOME_OF_OTHER = re.compile(rf"(?:,|&|\b(?:and|with|plus))\s+(?:the\s+)?(?:{_AMOUNT}|(?:about\s+)?(?:an?\s+)?(?:half|some|most|rest|remaining|reserved|remainder|little|bit|few|more|extra|splash|dollop|glug|drizzle|\w+ful|thirds?|quarters?)\s+(?:of\s+)?)"
                             rf"(?:(?:the|your)\s+)?{_HOWS}(?:§#?|(?:{'|'.join(sorted(_THINGS | _MIXTURE))})\b)")
 _A_PIECE_OF = re.compile(r"§\s+(?:juice|zest|wedges?|slices?|leaves|yolks?|whites?|cloves?|sprigs?|stalks?|cubes?|florets?)\b")  # "lime juice" is about the lime
+# "The dry ingredients". What can be in both groups (sugar, salt, vanilla) and every food that we do not know counts for both.
+_GROUP = re.compile(r"\b(?:(dry|wet|liquid)\s+(?:and|&|or)\s+(?:the\s+)?)?(dry|wet|liquid)\s+ingredients?\b(?:\s+(?:mixture|mix)\b)?")
+_GROUP_WORD = re.compile(r"\b(?:dry|wet|liquid)\b", re.I)
+_GROUP_LIST = re.compile(r"\b(?:the\s+|your\s+|all\s+)*(?:dry|wet|liquid)\s+ingredients\s*(?::\s*([^().;:!?]+)|\(([^().;:!?]+)\))")  # "the dry ingredients (flour and salt)"
+_MEAT = _words("chicken beef pork lamb turkey salmon shrimp prawns")
+_NEVER_DRY = _MEAT | _words("""butter margarine egg eggs milk buttermilk cream half-and-half yogurt water oil lard ghee juice vinegar extract honey syrup molasses treacle
+    broth stock wine beer mayonnaise ketchup applesauce""")
+_CAN_BE_DRY = re.compile(r"\b(?:dry|dried|powder(?:ed)?|instant|granul\w+|malt(?:ed)?|mix|dehydrated|bouillon|cubes?|crystals|substitute|replacer)\b")  # "milk powder"
+_FLOUR = re.compile(r"(?:^|\s)flour$|^baking powder$")  # never wet
+_DRY = _words("""flour sugar salt powder soda cocoa oats cornstarch cornflour starch cornmeal polenta semolina yeast cinnamon nutmeg ginger allspice cloves cardamom cumin
+    paprika turmeric cayenne pepper seasoning spice oregano thyme flakes meal bran coconut almonds walnuts pecans""")
+_WET = _NEVER_DRY - _MEAT | _words("vanilla sugar salt")
+_TOGETHER = _words("whisk mix stir combine sift blend beat put place")
+_OWN_BOWL = re.compile(r"\baside\b|\b(?:another|separate|second|other|large|medium|small|mixing|clean|different)\s+(?:\w+\s+)?(?:bowl|jug|pan|saucepan|pot)\b|\bmixer\b|"
+                       r"^\W*(?:(?:then|meanwhile|\w+ly)\W+)*(?:cream|beat|whisk|melt|heat|preheat|warm|grease|line|mash|mix|combine|blend|separate)\b(?!\s+(?:in|into|through|it|them)\b)")
+_USED_UP = re.compile(r"\b(?:dredg|dip|coat|roll|press|knead|sprinkl|brush|fry(?!ing\s+pan)|fried|crust)\w*|\bbak(?:e|ed|ing)\b(?!\s+(?:sheet|tray|dish|tin|pan|paper|parchment))|"
+                      r"(?:§|\b(?:dry|flour|sugar|oat|spice))\s+mix(?:ture)?\b|"
+                      r"\b(?:for|make|prepare)\s+the\s+(?:\w+\s+)?\w+\s*[.:;,]|^(?:\w+\s+){0,3}\w+:")  # or it goes on with the glaze
+_INTO_IT = re.compile(r"\b(?:to|into|in|over|with|through|onto)\s+(?:the\s+|your\s+)?$")
+_BOWL = r"(?:\w+\s+){0,2}(?:bowl|jug|pan|dish|processor|blender|jar)\b"
+_TO_THE_REST = re.compile(rf"\s*(?:into|over|through|to\s+the)\s+(?!(?:an?\s+|the\s+)?{_BOWL})")
+_NOT_THE_GROUP = re.compile(rf"\W*(?:for|except|but|minus|without|from|of|on|listed|plus|above|below)\b|[^.;]*?\b(?:to|in|into)\s+(?:an?|one|another)\s+{_BOWL}")
+_SOME_OF_THEM, _REST_OF_THEM = (re.compile(rf"\b(?:{x})\s+(?:of\s+)?(?:the\s+|your\s+)?$") for x in ("half|third|quarter|some", "remaining|rest"))
+_UNTIL_THEY = re.compile(r"\b(?:until|till)\s+(?:just\s+)?(?:all\s+)?(?:of\s+)?(?:the\s+)?$")
+_ARE_IN = re.compile(r"\s*(?:are|is|have\s+been|disappear)\b(?!\s+(?:\w+ly\s+|all\s+)?(?:added|in|used|gone)\b)")  # "until the dry ingredients are moistened" adds nothing
+_ALSO_A_GROUP = re.compile(r"\b(?:the\s+)?(wet|dry|liquid)\s+(?:mixture|mix|ones?|parts?|stuff|things)\b|\bthe\s+(wet|dry|liquids?)(?=\s*(?:[.,;:!?)]|$|(?:and|or|then|to|into|in|with|on|over|until|together|first|last|next)\b))")
+_SEPARATELY = re.compile(r"\b(?:separate(?:ly)?|another|one|each|own|different|two)\b")
 # Two words for one food: a step can say the other one.
 _ALSO = [_words(x.replace(" ", "_").replace("|", " ")) for x in (
     "green onion|scallion|spring onion", "powdered sugar|icing sugar|confectioners' sugar", "parmesan|parmesan cheese|parmigiano|parmigiano-reggiano|parm",
@@ -482,6 +513,129 @@ def _said(text: str, name: re.Pattern, others: re.Pattern, line: dict, theirs: r
     return set(out)
 
 
+def _can_be(kind: str, line: dict) -> bool:
+    """Can this line be one of the dry (or wet) ingredients? Yes, unless we know that it can't."""
+    name = _plain((line.get("food") or {}).get("name") or "")
+    if not name:
+        return True
+    last = name.split()[-1]
+    return not _FLOUR.search(name) and last not in _MEAT if kind == "wet" else last not in _NEVER_DRY or bool(_CAN_BE_DRY.search(_line_text(line)))
+
+
+class _Groups:
+    """"The dry ingredients", read from the first step to the last. When an earlier step put them together by name, and it is certain
+    that these are all of them, the words are only about what is in already. If not, they can be every line that can be dry."""
+
+    def __init__(self, names: list[tuple[set[str], set[str]]], ingredients: list[dict], words: list[set[str]]):
+        self.ingredients = ingredients
+        self.foods = [(_plain((i.get("food") or {}).get("name") or "").split() or ["?"]) for i in ingredients]
+        own = [{w for w in food[-1:] if w not in _AROUND | _MIXTURE and re.fullmatch(r"[^\W\d_]{3,}", w) and _can_mean(w, words) <= {at}} for at, food in enumerate(self.foods)]
+        self.each = [_find_names(full | short | last) for (full, short), last in zip(names, own)]  # "the coconut" is the desiccated coconut
+        self.every = _find_names({n for (full, short), last in zip(names, own) for n in full | short | last})
+
+    def _named(self, text: str) -> list[int]:
+        """The lines that a text names; -1 for a name that two of them have."""
+        found = [[at for at, name in enumerate(self.each) if name and name.fullmatch(m.group(0))] for m in self.every.finditer(text)] if self.every else []
+        return [f[0] if len(f) == 1 else -1 for f in found]
+
+    def _hide(self, text: str) -> str:
+        return _OTHER_AMOUNT.sub("§", _A_THING.sub("the ", self.every.sub("§", text) if self.every else text))
+
+    def _of_kind(self, text: str, every_one: bool) -> dict[str, set[int]]:
+        """"flour, sugar and salt" is dry, "milk, eggs and sugar" is wet: two or more, and one that can't be in the other group."""
+        lines, out = set(self._named(text)), {}
+        for kind, known, other in (("dry", _DRY, _WET), ("wet", _WET, _DRY)):
+            those = {at for at in lines if at >= 0 and self.foods[at][-1] in known and _can_be(kind, self.ingredients[at])}
+            if len(those) > 1 and any(self.foods[at][-1] not in other for at in those) and (those == lines or not every_one):
+                out[kind] = those
+        return out
+
+    def _put_together(self, clause: str) -> dict[str, set[int]]:
+        verbs = {v.group(1) for v in _VERB.finditer(clause)}
+        return self._of_kind(clause, True) if verbs and verbs <= _TOGETHER and _harmless(self._hide(clause), _TOGETHER) else {}
+
+    def _which(self, m: re.Match) -> str:
+        those = m.group(1) or m.group(2)
+        return those if not re.search(r"\bof\s*$", m.string[:m.start()]) and len(self._named(those)) > 1 and _harmless(self._hide(those)) else m.group(0)
+
+    def _points_back(self, kind: str, before: str, after: str) -> bool:
+        those = set().union(*self.made[kind])
+        if len(those) < 2 or _NOT_THE_GROUP.match(after) or any(
+                at not in those and _can_be(kind, line) and (at not in self.somewhere or kind == "dry" and _FLOUR.search(" ".join(self.foods[at])))
+                for at, line in enumerate(self.ingredients)):
+            return False  # "whisk the flour and salt", and nothing says where the baking powder goes
+        before = re.sub(r"\b(?:all\s+)?(?:of\s+)?(the\s+|your\s+)?$", r"\1", self._hide(before))
+        if m := _SOME_OF_THEM.search(before):
+            self.some.add(kind)
+        elif (m := _REST_OF_THEM.search(before)) and kind not in self.some:
+            return False
+        before = before[:m.start()] if m else before
+        verbs = [v.group(1) for v in _VERB.finditer(before)]
+        return _harmless(before, _USE | {"make", "a", "well"}) and bool(
+            _INTO_IT.search(before) or verbs and (verbs[-1] in ("add", "pour", "tip", "fold", "spoon") or _TO_THE_REST.match(after)))  # not "whisk the dry ingredients"
+
+    def read(self, texts: list[str]) -> tuple[list[str], set[int]]:
+        """The steps with "mixture" for these words, and the lines that they can use without naming them."""
+        steps = [_sentences(t) for t in texts]
+        if not any(_GROUP.search(s) or _WET_INTO_DRY.search(s) for step in steps for s in step):
+            return texts, set()
+        self.made: dict[str, list[set[int]]] = {"dry": [], "wet": []}  # what was put together by name and is still in its bowl
+        self.some: set[str] = set()  # "half the dry ingredients": the remaining ones are the other half
+        self.somewhere = {at for step in steps for s in step for at in self._named(s)}
+        said: set[str] = set()
+        fresh: tuple[str, set[int]] | None = None  # just put together, and the next words can be about it: "rub in the butter"
+        unsure: set[int] = set()
+        out = []
+        for text, step in zip(texts, steps):
+            new = []
+            for sentence in step:
+                sentence = _GROUP_LIST.sub(self._which, sentence)
+                pair, before = _WET_INTO_DRY.search(sentence), set(said)
+                if pair and not {"wet", "dry"} <= set(re.findall(r"\w+", pair.group(0))):
+                    pair = None  # "add half the dry ingredients, the milk and the remaining dry ingredients"
+                start, done = 0, ""
+                for a, b in [*(m.span() for m in _CLAUSE.finditer(sentence)), (len(sentence), len(sentence))]:
+                    clause, tail = sentence[start:a], sentence[a:b]
+                    plain = _no_spans(_TO_CREAM.sub(r"\1beat", clause))
+                    groups = list(_GROUP.finditer(clause))
+                    if fresh and (groups or _OWN_BOWL.search(plain)):
+                        fresh = None
+                    elif fresh and not _harmless(plain, _USE | _DONE | {"set"}):
+                        self.made[fresh[0]].remove(fresh[1])
+                        fresh = None
+                    for kind, made in self.made.items():
+                        there = set().union(*made)  # "the flour mixture" is the dry one, "the butter mixture" is not
+                        if there and _USED_UP.search(self.every.sub(lambda m: "§" if there & set(self._named(m.group(0))) else "¤", plain) + tail):
+                            made.clear()
+                            fresh = None if fresh and fresh[0] == kind else fresh
+                    for kind, those in self._put_together(plain).items():
+                        self.made[kind].append(those)
+                        fresh = kind, those
+                    said |= set(self._of_kind(clause, False))
+                    end = 0
+                    for m in groups:
+                        both = m.group(1) or pair and pair.start() < start + m.end() and start + m.start() < pair.end()
+                        for kind in {"dry" if w == "dry" else "wet" for w in m.groups() if w} if not both else ():
+                            if not (kind in said and _UNTIL_THEY.search(clause[:m.start()]) and _ARE_IN.match(clause[m.end():]) or self._points_back(kind, _GROUP.sub("mixture", clause[:m.start()]), sentence[start + m.end():])):
+                                unsure |= {at for at, line in enumerate(self.ingredients) if _can_be(kind, line)}
+                        if both:  # "combine the wet and dry ingredients"
+                            pair = pair or m
+                        else:
+                            done += clause[end:m.start()] + "mixture"
+                            end = m.end()
+                    done += clause[end:] + tail
+                    start = b
+                kinds = {"dry", "wet"} if pair else {"dry" if (m.group(1) or m.group(2)) == "dry" else "wet" for m in _ALSO_A_GROUP.finditer(done)}
+                for kind in kinds:  # "pour the wet into the dry": what was named before
+                    if kind not in before or pair and _SEPARATELY.search(sentence):
+                        unsure |= {at for at, line in enumerate(self.ingredients) if _can_be(kind, line)}
+                if pair:
+                    done = re.sub(r"\b(?:wet|dry|liquid)\s+(?:and|&|or)\s+(?:the\s+)?(?:wet|dry|liquid)\s+ingredients?\b", "mixture", done)
+                new.append(done)
+            out.append("\n".join(new) if new != step else text)
+        return out, unsure
+
+
 def find(original_steps: list[dict], ingredients: list[dict], new: list[dict], lines: list[str | None]) -> list[list[str]]:
     """The links to add, for each step in ``new`` (the AI's answer, after the checks): reference ids, in the order of
     the ingredient list. ``lines``: the reference ids in the order in which the AI saw the ingredients."""
@@ -496,7 +650,6 @@ def find(original_steps: list[dict], ingredients: list[dict], new: list[dict], l
     linked = {r.get("referenceId") for s in original_steps for r in s.get("ingredientReferences") or []}
     names = [_names(i) for i in ingredients]
     out: list[list[str]] = [[] for _ in new]
-    old_plain, plain = ([_no_spans(_plain(t)) for t in part] for part in (old_texts, texts))
     last = [{_stem(n.split()[-1]) for n in full} for full, _ in names]
     words = [_bare(_line_text(i)) | (set() if ends & _ON_A_LIST else {"?"}) for i, ends in zip(ingredients, last)]
     named = [_bare(" ".join(both[0])) or w for both, w in zip(names, words)]  # still text: all of it
@@ -507,7 +660,13 @@ def find(original_steps: list[dict], ingredients: list[dict], new: list[dict], l
     # a short name that two lines can have says nothing: "the beans"
     every = _find_names({n for at, both in enumerate(names) for n in both[0] | {
         s for s in both[1] if not _could_be_another(s, [(names[k], i) for k, i in enumerate(ingredients) if k != at], [])}})
-    unsure = set().union(*(_unsure(t, every, named, words, last) for t in old_texts + texts))  # "add the rest": of what?
+    grouped: set[int] = set()
+    if any(_GROUP_WORD.search(t) for t in old_texts + texts):
+        groups = _Groups(names, ingredients, words)
+        (old_texts, grouped), (texts, new_grouped) = groups.read(old_texts), groups.read(texts)
+        grouped |= new_grouped
+    old_plain, plain = ([_no_spans(_plain(t)) for t in part] for part in (old_texts, texts))
+    unsure = grouped.union(*(_unsure(t, every, named, words, last) for t in old_texts + texts))  # "add the rest": of what?
     for part in (old_plain, plain) if every else ():  # "scatter over the noodles", and they are in already: what goes over them?
         for n, text in enumerate(part):
             for m in re.finditer(_OVER + _HOWS + f"({every.pattern})", text):
