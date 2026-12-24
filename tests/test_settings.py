@@ -230,6 +230,45 @@ class SaveTests(SettingsTest):
         self.assertEqual((new.token, new.ai_tag), (before.token, before.ai_tag))
         self.assertEqual(stat.S_IMODE(self.secrets.stat().st_mode), 0o600)
 
+    def test_a_character_nobody_can_see_is_refused(self):
+        before = (self.file.read_bytes(), self.secrets.read_bytes())
+        for ch in ("\x00", "\x07", "\x1b", "\x7f", "\x9f", "\u2028", "\ufffe", "\uffff"):
+            for key in ("AI_API_KEY", "NOTIFY_URL", "LEAVE_ALONE_TAG", "AI_MODEL"):
+                with self.subTest(key=key, ch=repr(ch)):
+                    found = self.problems(lambda: save_changes(self.data, {key: f"ntfy://h/sk-abc{ch}def"}))
+                    self.assertIn(f"{key} has a character in it that you can't see", found)
+                    self.assertNotIn("sk-abc", found)
+        self.assertIn("AI_API_KEY has", self.problems(lambda: save_changes(self.data, {"AI_API_KEY": "sk-a\u200bb"})))
+        self.assertIn("can't be read", self.problems(lambda: save_changes(self.data, {"AI_TAG": "a\ud800b"})))
+        self.assertEqual((self.file.read_bytes(), self.secrets.read_bytes()), before)
+
+    def test_what_came_with_docker_reads_back_the_same(self):
+        for ch in ("\x01", "\x7f", "\x85", "\x9f", "\u2028", "\ufeff", "\ufffe", "\uffff", "\n", "\t", "\U0001F468\u200d\U0001F469"):
+            with self.subTest(repr(ch)):
+                self.file.unlink(), self.secrets.unlink()
+                key = "sk-x" if ch.isspace() else f"sk{ch}x"  # a key with a space in it is refused by itself
+                config = self.copy(AI_API_KEY=key, LEAVE_ALONE_TAG=f"a{ch}b")
+                self.assertEqual((config.ai_api_key, config.leave_alone_tag), (key, f"a{ch}b"))
+                self.assertEqual(load_saved(self.data).values(), config.values())
+                save_changes(self.data, {"POLL_SECONDS": 300})  # an old value does not stop another setting
+
+    def test_a_file_that_would_not_read_back_replaces_nothing(self):
+        before = (self.file.read_bytes(), self.secrets.read_bytes())
+        bare = lambda o, value: f'"{as_text(value)}"' if isinstance(value, str) else as_text(value)
+        for change in ({"AI_API_KEY": 'sk-"secret'}, {"AI_API_KEY": "sk-secret\\"}, {"AI_API_KEY": "sk\\nsecret"}, {"AI_TAG": 'x"y'}):
+            for only_check in (False, True):
+                with self.subTest(change, only_check=only_check), mock.patch("companion.settings.as_yaml", bare):
+                    found = self.problems(lambda: save_changes(self.data, {"AI_TAG": "plain", **change}, only_check=only_check))
+                    self.assertNotIn("secret", found.replace("secrets.yml", ""))
+        self.assertEqual((self.file.read_bytes(), self.secrets.read_bytes()), before)
+
+    def test_lists_in_lists_without_end(self):
+        for file in (self.file, self.secrets):
+            old = file.read_text()
+            file.write_text("AI_TAG: " + "[" * 20000)
+            self.assertIn(f"{file.name} is not valid YAML", self.problems())
+            file.write_text(old)
+
     def test_nothing_is_saved_unless_all_is_valid(self):
         before = (self.file.read_bytes(), self.secrets.read_bytes())
         found = self.problems(lambda: save_changes(self.data, {"POLL_SECONDS": "300", "PARSER": "gpt", "NOPE": 1}))
