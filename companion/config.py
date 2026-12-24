@@ -114,6 +114,7 @@ class Config:
     measure_temperatures: bool = default("MEASURE_TEMPERATURES")
     measure_lengths: bool = default("MEASURE_LENGTHS")
     cleanup_level: str = default("CLEANUP_LEVEL")
+    cleanup_links: bool = default("CLEANUP_LINKS")
     cleanup_auto: bool = default("CLEANUP_AUTO")
     step_names: str = default("STEP_NAMES")
     step_sections: bool = default("STEP_SECTIONS")
@@ -189,6 +190,7 @@ class Config:
             "AI_TIMEOUT_SECONDS": str(self.ai_timeout_seconds),
             "CLEANUP": str(self.cleanup).lower(),
             "CLEANUP_LEVEL": self.cleanup_level,
+            "CLEANUP_LINKS": str(self.cleanup_links).lower(),
             "CLEANUP_AUTO": str(self.cleanup_auto).lower(),
             "STEP_NAMES": self.step_names,
             "STEP_SECTIONS": str(self.step_sections).lower(),

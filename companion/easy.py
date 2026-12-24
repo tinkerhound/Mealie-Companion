@@ -888,7 +888,7 @@ def build_steps(original: dict, items: list[dict], target: dict) -> list[dict]:
             new[spot]["durationSeconds"] = duration
         for ref in step.get("noteReferences") or []:
             ref = copy.deepcopy(ref)
-            ref["noteId"] = notes.get(ref.get("noteId"), ref.get("noteId"))
+            ref["referenceId"] = notes.get(ref.get("referenceId"), ref.get("referenceId"))
             new[spot]["noteReferences"].append(ref)
     return new
 

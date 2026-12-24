@@ -333,7 +333,7 @@ class PureTest(unittest.TestCase):
         step = r["recipeInstructions"][0]
         step["ingredientReferences"] = [{"referenceId": "r0"}, {"referenceId": "r1"}, {"referenceId": "r2"}]
         step["durationSeconds"] = 120
-        step["noteReferences"] = [{"noteId": "n1"}]
+        step["noteReferences"] = [{"referenceId": "n1"}]
         for line, food in zip(r["recipeIngredient"], ("butter", "flour", "salt")):
             line["food"] = {"name": food}
         r["notes"] = [{"referenceId": "n1", "title": "", "text": "x"}]
@@ -347,7 +347,7 @@ class PureTest(unittest.TestCase):
         refs = [[x["referenceId"] for x in s["ingredientReferences"]] for s in new]
         self.assertEqual(refs, [["c0", "c2"], ["c1"], ["c1"]])  # salt is not named: the first action
         self.assertEqual([s["durationSeconds"] for s in new], [None, None, 120])
-        self.assertEqual(new[2]["noteReferences"], [{"noteId": "m1"}])
+        self.assertEqual(new[2]["noteReferences"], [{"referenceId": "m1"}])
 
     def test_fingerprint_counts_facts_not_wording(self):
         a = recipe(["Bake at 350°F for 20 minutes."], ["1 cup flour"])

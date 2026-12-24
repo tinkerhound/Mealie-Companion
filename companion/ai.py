@@ -118,11 +118,12 @@ class AiClient:
         return f"reachable, model {self.model!r}" + (" listed" if names else "")
 
     def ask(self, task: str, data: Any, schema: dict, *, schema_name: str = "reply",
-            max_tokens: int = 4096) -> AiReply:
+            max_tokens: int = 4096, accept: dict | None = None) -> AiReply:
         """Send one task with its data and return the checked JSON reply.
 
         ``task`` is our instruction (never recipe text). ``data`` is the recipe material,
-        sent as JSON. ``schema`` is a JSON schema for the reply object.
+        sent as JSON. ``schema`` is a JSON schema for the reply object; ``accept`` a looser one that is
+        good enough, for parts that can be missing or wrong without spoiling the rest.
         """
         body = {
             "model": self.model,
@@ -138,13 +139,13 @@ class AiClient:
         }
         roomy = {**body, "max_tokens": max_tokens * 2, "reasoning_effort": "none"}
         if self._roomy:
-            return self._read(self._post(roomy), schema)
+            return self._read(self._post(roomy), accept or schema)
         try:
-            return self._read(self._post(body), schema)
+            return self._read(self._post(body), accept or schema)
         except AiCutOff as exc:
             log.info("%s; asking once more with more room and without thinking", exc)
             try:
-                reply = self._read(self._post(roomy), schema)
+                reply = self._read(self._post(roomy), accept or schema)
             except AiUnavailable as again:
                 if again.status in (400, 422):  # this server does not know the setting
                     raise exc from None

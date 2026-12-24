@@ -966,7 +966,8 @@ class Companion:
                 or self.suggestions.was_rejected(rid, upd)):
             return self._name_steps(recipe, now)
         try:
-            made = suggest(self.ai, self.suggestions, recipe, level=self.config.cleanup_level, now=self.now)
+            made = suggest(self.ai, self.suggestions, recipe, level=self.config.cleanup_level,
+                           links=self.config.cleanup_links, now=self.now)
         except AiUnavailable as exc:
             self._ai_failed(str(exc), now)
             return False

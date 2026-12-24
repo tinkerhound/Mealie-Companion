@@ -50,6 +50,8 @@
 {% if w.outdated %}<p><span class="pill bad">Outdated</span> {% if w.kind == 'titles' %}The recipe has another name by now, so this can't be approved any more. Reject takes it off the list.{% else %}The recipe was edited in Mealie after the AI looked at it, so this can't be approved any more.{% if ai_on %} Let the AI look again, or reject it.{% endif %}{% endif %}</p>{% endif %}
 {% if w.kind == 'steps' %}
 <div class="ba">{{ parts.steps('Now', w.old) }}{{ parts.steps('Suggested', w.new) }}</div>
+{% if w.links %}<p class="soft sm">New links: Mealie shows these ingredients under the step, and their amounts change with the servings.</p>{% endif %}
+{% for text in w.kept %}<p class="soft sm">{{ text }}</p>{% endfor %}
 {% if w.choices %}<p class="sm">Switch off a change to keep that part as it is now. The numbers are the suggested steps.</p>
 {{ choices(w, 'Changes to make in ' ~ w.name) }}{% endif %}
 {% for text in w.warnings %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}

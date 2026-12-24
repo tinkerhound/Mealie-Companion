@@ -541,15 +541,24 @@ With `CLEANUP=true`, the service asks for a suggestion on each new recipe after 
 it; `show` lists the ones waiting for you. Without it, use `suggest` by hand.
 A suggestion is thrown away if it invents or changes an amount, time or temperature, drops
 an ingredient, loses a "not" or "without", swaps times or temperatures, makes a food-safety claim, or
-can't keep step titles, ingredient links and timers. Foods that end up together with other foods than
+can't keep step titles, ingredient links and timers. A change that copies an amount from the ingredient list into a
+step ("add 1 cup sugar" for "add the sugar") is left out, and that step stays as it was: step text does not scale when you change
+the servings in Mealie. The Waiting page says so. Foods that end up together with other foods than
 before are shown as a warning.
 
 **How much may change** (`CLEANUP_LEVEL`): `light` = only the wording, every step stays in its place; `normal` (the
 default) = also the order, and joining or splitting where that clearly helps; `thorough` = split long steps and join
 short ones wherever it reads better. The checks are the same for all three.
 
+**Ingredients under the steps** (`CLEANUP_LINKS`, on by default): with the new steps, an ingredient gets a link to the step where it
+goes in. Mealie shows it under that step, and its amount changes with the servings. The AI proposes the links and
+plain rules check them; you see them under each suggested step ("New links") before you approve. No link when it is not
+certain: two lines of the same food, "half of the butter", an ingredient that is used in more than one step, a step that says
+"the mixture", or a line that is still text. Links that are there already are never changed. A step that gets only links is
+a change of its own that you can switch off. A recipe whose steps are clear already gets no suggestion, so also no links.
+
 **Without asking** (`CLEANUP_AUTO`, off by default, only an admin can switch it on): new steps go on the recipe at once, but
-only if there is nothing to check: no warning, and the AI says it added nothing. The others still wait for you.
+only if there is nothing to check: no warning, no change left out because of an amount, and the AI says it added nothing. The others still wait for you.
 The checks catch wrong amounts, times and temperatures, not every odd sentence, so try it with your AI first. Each one can
 be undone, and "Recipe done" messages tell you about them.
 ```bash
@@ -564,9 +573,7 @@ With `DRY_RUN=true` and `CLEANUP=true`, the service still saves suggestions, so 
 try the AI before writing anything (`AI_DURING_DRY_RUN=false` turns that off). Once
 `DRY_RUN` is off and the recipe is parsed for real, such a suggestion is checked again and stays
 if it still fits. If someone edited the steps in between, the AI is asked again.
-Read the "Check before approving" lines: for example, an amount the AI copied from the
-ingredient list into a step. It is right today, but step text does not scale when you
-change the servings in Mealie.
+Read the "Check before approving" lines: for example, an amount or a time that now stands in another step than before.
 
 ### Step names (beta, AI on)
 Mealie shows a step without a name as "Step: 8". With `STEP_NAMES` the AI **suggests** short names, like "Bake". The step

@@ -40,7 +40,7 @@
 {# Two lists beside each other: before and after. #}
 {% macro steps(title, list) %}<div><span class="strong">{{ title }}</span>
 {% for s in list %}{% if s.title %}{% if not loop.first %}</ol>{% endif %}<p class="group">{{ s.title }}</p><ol start="{{ loop.index }}">{% elif loop.first %}<ol>{% endif %}
-<li>{% if s.summary %}<span class="soft sm">{{ s.summary }}</span><br>{% endif %}{% if s.mark %}<span class="pill">{{ s.mark }}</span> <span class="strong">{{ s.text }}</span>{% else %}{{ s.text }}{% endif %}{% if s.from %} <span class="soft sm">(was step {{ s.from }})</span>{% endif %}{% if s.time %} <span class="soft sm">(time: {{ s.time }})</span>{% endif %}</li>
+<li>{% if s.summary %}<span class="soft sm">{{ s.summary }}</span><br>{% endif %}{% if s.mark %}<span class="pill">{{ s.mark }}</span> <span class="strong">{{ s.text }}</span>{% else %}{{ s.text }}{% endif %}{% if s.from %} <span class="soft sm">(was step {{ s.from }})</span>{% endif %}{% if s.time %} <span class="soft sm">(time: {{ s.time }})</span>{% endif %}{% if s.links %} <span class="soft sm">({{ s.links }} linked ingredient{{ 's' if s.links != 1 }})</span>{% endif %}{% if s.linked %}<br><span class="soft sm">New links: {{ s.linked }}</span>{% endif %}</li>
 {% endfor %}
 {% if list %}</ol>{% endif %}</div>{% endmacro %}
 

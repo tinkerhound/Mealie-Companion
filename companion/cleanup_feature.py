@@ -19,9 +19,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from . import step_links
 from .ai import AiBadReply, AiClient
 from .amounts import amount
-from .cleanup_checks import SUGGESTION_SCHEMA, CheckResult, check_suggestion, single_changes
+from .cleanup_checks import ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, CheckResult, check_suggestion, single_changes
 from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, check_rows, read_checked, utc_now, write_json
@@ -32,7 +33,7 @@ FEATURE = "cleanup"
 MAX_REPLY_TOKENS = 1500  # small local models often have a 4096-token context
 
 TASK = """You improve the written steps of a cooking recipe. You get the recipe name, its
-ingredient lines and its numbered steps.
+numbered ingredient lines and its numbered steps.
 
 Rewrite the steps so they are clear, plain English, in a sensible order:
 - Fix grammar and spelling. Use short sentences. Keep the cook's meaning.
@@ -46,8 +47,13 @@ Rewrite the steps so they are clear, plain English, in a sensible order:
 - Keep optional things optional ("you may need", "if desired", "optional").
 - Keep every ingredient the steps mention. Do not add ingredients that the steps do not use.
 - Keep the same number of steps unless merging or splitting clearly helps.
+- Never write an amount from the ingredient lines into a step that did not say it: "add the sugar"
+  stays "add the sugar". Amounts that a step already has stay in it.
 - For each new step, list in "from" the numbers of the original steps it comes from. Every
   original step number must appear at least once.
+- For each new step, list in "uses" the numbers of the ingredients that go in at that step, each
+  ingredient only at the step where it is first used. Use an empty list if there are none or you
+  are not sure.
 - List in "additions" every thing you added that the original did not say, including
   equipment, containers and describing words (for example "microwave-safe bowl",
   "finely"). Use an empty list only if you added nothing.
@@ -132,11 +138,26 @@ def ingredient_line(ing: dict, *, fractions: bool = False) -> str:
 def request_data(recipe: dict) -> dict:
     return {
         "name": recipe.get("name") or "",
-        "ingredients": [line for line in (ingredient_line(i) for i in recipe.get("recipeIngredient") or []) if line],
+        "ingredients": _numbered_lines(recipe.get("recipeIngredient") or []),
         "steps": [{"number": n, **({"title": s["title"]} if (s.get("title") or "").strip() else {}),
                    "text": s.get("text") or ""}
                   for n, s in enumerate(recipe.get("recipeInstructions") or [], 1)],
     }
+
+
+def _is_heading(ing: dict) -> bool:
+    return bool(ing.get("title")) and not (ing.get("food") or ing.get("note") or ing.get("referencedRecipe"))
+
+
+def _numbered_lines(ingredients: list[dict]) -> list[dict]:
+    """The number is the place in Mealie's list, so a section heading leaves a gap: it is no ingredient."""
+    out: list[dict] = []
+    for n, ing in enumerate(ingredients, 1):
+        if ing.get("title"):
+            out.append({"section": ing["title"]})
+        if not _is_heading(ing) and (line := ingredient_line({**ing, "title": ""})):
+            out.append({"number": n, "text": line})
+    return out
 
 
 # --- suggestions on disk ---------------------------------------------------------------
@@ -167,6 +188,9 @@ class SuggestionStore:
             for part in (p for change in data.get("changes") or [] for p in change):
                 if not part["new"] or not all(isinstance(n, int) and n > 0 for n in part["new"] + part["old"]):
                     raise ValueError("changes are not step numbers")
+            for part in data.get("linked") or []:
+                if not all(isinstance(line["id"], str) and isinstance(line["text"], str) for line in part):
+                    raise ValueError("linked is not a list of ingredients for each step")
 
         return read_checked(p, fits)
 
@@ -221,21 +245,41 @@ class Suggestion:
     path: Path | None = None
 
 
-def make_suggestion(ai: AiClient, recipe: dict, *, level: str = "normal",
+def make_suggestion(ai: AiClient, recipe: dict, *, level: str = "normal", links: bool = True,
                     now: Callable[[], datetime] = utc_now) -> Suggestion:
     """Ask the AI and check the answer. Raises SuggestionRejected, AiBadReply or AiUnavailable."""
     steps = recipe.get("recipeInstructions") or []
     if not steps:
         raise CleanupRefused(f"{recipe.get('name')!r} has no steps to clean up")
     reply = ai.ask(TASKS[level], request_data(recipe), SUGGESTION_SCHEMA, schema_name="recipe_steps",
-                   max_tokens=MAX_REPLY_TOKENS)
-    return _checked(recipe, reply.data, reply.model, level, now().isoformat())
+                   max_tokens=MAX_REPLY_TOKENS, accept=ACCEPTED_SCHEMA)
+    lines = [i.get("referenceId") for i in recipe.get("recipeIngredient") or []] if links else []
+    return _checked(recipe, reply.data, reply.model, level, now().isoformat(), lines)
 
 
-def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str) -> Suggestion:
-    """The suggestion for this version of the recipe. Raises SuggestionRejected or NoChange."""
-    steps = recipe.get("recipeInstructions") or []
-    check = check_suggestion(steps, recipe.get("recipeIngredient") or [], reply, level=level)
+def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str, lines: list | None = None,
+             kept: list[str] = ()) -> Suggestion:
+    """The suggestion for this version of the recipe. Raises SuggestionRejected or NoChange.
+
+    ``lines``: the reference ids of the ingredients, as the AI numbered them. None: made before the AI was asked for
+    links, so none are added and an amount copied into a step stays the warning it was. ``kept``: what _without_amounts said before.
+    """
+    steps, ingredients = recipe.get("recipeInstructions") or [], recipe.get("recipeIngredient") or []
+    new_style = lines is not None
+    check = check_suggestion(steps, ingredients, reply, level=level, amounts_stay=new_style)
+    if check.added_amounts and len(check.problems) == sum(map(len, check.added_amounts.values())):
+        for whole in (False, True):
+            other, notes = _without_amounts(steps, ingredients, reply, check, whole=whole)
+            again = check_suggestion(steps, ingredients, other, level=level, amounts_stay=True)
+            if again.ok and not again.unchanged:  # else there is nothing left to suggest: say why
+                reply, check, kept = other, again, [*kept, *notes]
+                break
+    linked: list[list[dict]] = [[] for _ in check.steps]
+    if new_style and check.ok:
+        by_id = {i.get("referenceId"): i for i in ingredients}
+        for step, there, refs in zip(check.steps, linked, step_links.find(steps, ingredients, reply["steps"], lines)):
+            there += [{"id": ref, "text": ingredient_line({**by_id[ref], "title": ""}, fractions=True)} for ref in refs]
+            step["ingredientReferences"] = [*(step.get("ingredientReferences") or []), *({"referenceId": ref} for ref in refs)]
     data = {
         "recipeId": recipe["id"],
         "slug": recipe["slug"],
@@ -253,7 +297,10 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str)
         "newWords": check.new_words,
         "warnings": check.warnings,
         # what can be left out by itself, see chosen_steps
-        "changes": single_changes(steps, recipe.get("recipeIngredient") or [], reply["steps"]) if check.ok else [],
+        "changes": single_changes(steps, ingredients, reply["steps"], frozenset(n for n, x in enumerate(linked, 1) if x))
+        if check.ok else [],
+        # which ingredients each new step gets a link to, and the ids behind the numbers in "uses"
+        **({"linked": linked, "lines": lines, "kept": list(kept)} if new_style else {}),
     }
     if not check.ok:
         raise SuggestionRejected(f"The AI's suggestion for {recipe.get('name')!r} failed the checks",
@@ -263,11 +310,49 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str)
     return Suggestion(recipe, check, data)
 
 
-def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *, level: str = "normal",
+def _put_back(said: list[dict], left_out: dict[int, dict], original: list[dict]) -> list[tuple[int, dict]]:
+    """The AI's steps with the old ones in the place of some: (number of the new step, or 0 for an old one; what it says).
+    ``left_out``: number of a new step -> the part of a change it is in."""
+    out: list[tuple[int, dict]] = []
+    for n, step in enumerate(said, 1):
+        part = left_out.get(n)
+        if part is None:
+            out.append((n, step))
+        elif n == part["new"][0]:  # what was there comes in its place
+            out += [(0, {"text": original[k - 1].get("text") or "", "from": [k]}) for k in part["old"]]
+    return out
+
+
+def _without_amounts(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, *, whole: bool) -> tuple[dict, list[str]]:
+    """The AI's answer without the amounts it copied into steps, and what to say about it. A step that comes from one old
+    step gets the old words back, in its new place. When that is not possible, or with ``whole``, everything that
+    belongs to that change stays as it was."""
+    said, left_out, notes = reply["steps"], {}, []
+
+    def note(old: list[int], added: list[str]) -> None:
+        notes.append(f"{_steps_named(old)} under “Now” keep{'s' if len(old) == 1 else ''} the old words: the AI had put in "
+                     f"“{'”, “'.join(added)}”, and an amount in a step does not change with the servings.")
+
+    new = list(said)
+    for change in single_changes(steps, ingredients, said):
+        added = {n: check.added_amounts[n] for part in change for n in part["new"] if n in check.added_amounts}
+        alone = {n: said[n - 1]["from"][0] for n in added if len(set(said[n - 1]["from"])) == 1
+                 and sum(said[n - 1]["from"][0] in s["from"] for s in said) == 1}
+        if added and (whole or len(alone) < len(added)):
+            left_out |= {n: part for part in change for n in part["new"]}
+            note(sorted(k for part in change for k in part["old"]), [a for all_ in added.values() for a in all_])
+            continue
+        for n, k in alone.items():
+            new[n - 1] = {**said[n - 1], "text": steps[k - 1].get("text") or ""}
+            note([k], added[n])
+    return {**reply, "steps": [step for _, step in _put_back(new, left_out, steps)]}, notes
+
+
+def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *, level: str = "normal", links: bool = True,
             now: Callable[[], datetime] = utc_now) -> Suggestion:
     """Make, check and save a suggestion. A failed one is logged, not saved."""
     try:
-        s = make_suggestion(ai, recipe, level=level, now=now)
+        s = make_suggestion(ai, recipe, level=level, links=links, now=now)
     except SuggestionRejected as exc:
         suggestions.log({"recipeId": recipe["id"], "slug": recipe["slug"], "name": recipe.get("name"),
                          "basedOnUpdatedAt": recipe["updatedAt"], **exc.data, "problems": exc.problems},
@@ -298,7 +383,7 @@ def follow_recipe(suggestions: SuggestionStore, recipe: dict, *, now: Callable[[
         if texts != [s["text"] for s in saved["oldSteps"]]:
             raise SuggestionRejected("the steps were edited", [])
         new = _checked(recipe, saved["reply"], saved.get("model") or "", saved.get("level") or "normal",
-                       saved.get("createdAt") or now().isoformat())
+                       saved.get("createdAt") or now().isoformat(), saved.get("lines"), saved.get("kept") or [])
     except (SuggestionRejected, NoChange, KeyError, TypeError) as exc:
         log.info("The suggestion for %r does not fit the recipe any more (%s)", recipe.get("name"), exc)
         suggestions.log(saved, "outdated", now())
@@ -323,17 +408,23 @@ def suggestions_after_parse(data_dir: Path, before: dict, after: dict, *,
 
 
 def nothing_to_check(saved: dict) -> bool:
-    """May this one be applied without asking (CLEANUP_AUTO)? Only if the page would show no warning
-    and the AI says it added nothing."""
-    return not (saved.get("problems") or saved.get("warnings") or saved.get("additions"))
+    """May this one be applied without asking (CLEANUP_AUTO)? Only if the page would show no warning, no step had to be
+    put back, and the AI says it added nothing."""
+    return not (saved.get("problems") or saved.get("warnings") or saved.get("additions") or saved.get("kept"))
+
+
+def _steps_named(numbers: list[int]) -> str:
+    n = [str(x) for x in numbers]
+    return f"Step {n[0]}" if len(n) == 1 else f"Steps {', '.join(n[:-1])} and {n[-1]}"
 
 
 def change_words(change: list[dict]) -> tuple[str, str]:
     """("Steps 2 and 3", "split"): which of the new steps, and what happened there."""
-    new = [str(n) for part in change for n in part["new"]]
+    new = [n for part in change for n in part["new"]]
     old = [n for part in change for n in part["old"]]
-    where = f"Step {new[0]}" if len(new) == 1 else f"Steps {', '.join(new[:-1])} and {new[-1]}"
-    return where, ("added" if not old else "belong together" if len(change) > 1 else "" if len(old) == len(new) == 1 else
+    if all(part.get("links") for part in change):
+        return _steps_named(new), "same words, only linked ingredients"
+    return _steps_named(new), ("added" if not old else "belong together" if len(change) > 1 else "" if len(old) == len(new) == 1 else
                    "split" if len(old) == 1 else "joined" if len(new) == 1 else "belong together")
 
 
@@ -348,25 +439,23 @@ def chosen_steps(saved: dict, recipe: dict, only: list[str]) -> list[dict]:
             or any(n > len(saved["newSteps"]) for part in parts for n in part["new"])
             or any(k > len(original) for part in parts for k in part["old"])):
         raise CleanupRefused(f"the saved changes for {recipe.get('name')} don't fit together. Press Suggest again")
-    on = {int(n) for n in only}
+    on, linked = {int(n) for n in only}, saved.get("linked") or []
     if len(on) == len(changes):
         return copy.deepcopy(saved["newSteps"])
 
     def put_together(on: set[int]) -> tuple[list[dict], list[str]]:
         left_out = {n: part for i, change in enumerate(changes) if i not in on for part in change for n in part["new"]}
         steps, reply = [], []
-        for n, (new, said) in enumerate(zip(saved["newSteps"], saved["reply"]["steps"]), 1):
-            part = left_out.get(n)
-            if part is None:
-                same = len(said["from"]) == 1 and original[said["from"][0] - 1]
-                keep = same and (same.get("text") or "").strip() == new["text"]
-                steps.append(_without_id(same) if keep else new)
-                reply.append(said)
-            elif n == part["new"][0]:  # what was there comes in its place
-                steps += [_without_id(original[k - 1]) for k in part["old"]]
-                reply += [{"text": original[k - 1].get("text") or "", "from": [k]} for k in part["old"]]
+        for n, said in _put_back(saved["reply"]["steps"], left_out, original):
+            same = len(said["from"]) == 1 and original[said["from"][0] - 1]
+            keep = not n or same and (same.get("text") or "").strip() == saved["newSteps"][n - 1]["text"]
+            step = _without_id(same) if keep else saved["newSteps"][n - 1]
+            if keep and n and any(linked[n - 1:n]):  # the same words, with links
+                step = {**step, "ingredientReferences": saved["newSteps"][n - 1]["ingredientReferences"]}
+            steps.append(step)
+            reply.append(said)
         check = check_suggestion(original, recipe.get("recipeIngredient") or [], {**saved["reply"], "steps": reply},
-                                 level=saved.get("level") or "normal")
+                                 level=saved.get("level") or "normal", amounts_stay="linked" in saved)
         return copy.deepcopy(steps), check.problems
 
     steps, problems = put_together(on)
@@ -403,6 +492,9 @@ def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: Su
     if [s.get("text") or "" for s in old] != [s["text"] for s in saved["oldSteps"]]:
         raise Outdated(f"The steps of {recipe.get('name')!r} are not the ones the suggestion was made for")
     steps = copy.deepcopy(saved["newSteps"]) if only is None else chosen_steps(saved, recipe, only)
+    there = {i.get("referenceId") for i in recipe.get("recipeIngredient") or []}
+    if not {line["id"] for part in saved.get("linked") or [] for line in part} <= there:
+        raise Outdated(f"The ingredients of {recipe.get('name')!r} are not the ones the suggestion was made for")
     left_out = 0 if only is None else len(saved["changes"]) - len(set(only))
     summary = f"{len(saved['oldSteps'])}->{len(steps)} steps"
     changes = {
@@ -454,10 +546,14 @@ def describe(saved: dict) -> list[str]:
     out += ["", "Suggested:"]
     reply_steps = (saved.get("reply") or {}).get("steps") or []
     froms = [x.get("from") for x in reply_steps]
+    linked = saved.get("linked") or []
     for n, s in enumerate(saved.get("newSteps") or reply_steps, 1):
         src = froms[n - 1] if n - 1 < len(froms) else None
         where = f" (from {', '.join(map(str, src))})" if src else ""
         out.append(f"  {n}.{where} " + (f"[{s['title']}] " if s.get("title") else "") + s.get("text", ""))
+        if n <= len(linked) and linked[n - 1]:
+            out.append("     Linked ingredients: " + "; ".join(line["text"] for line in linked[n - 1]))
+    out += [""] * bool(saved.get("kept")) + [f"  {text}" for text in saved.get("kept") or []]
     adds = saved.get("additions") or []
     out += ["", "Added by the AI: " + ("; ".join(adds) if adds else "nothing listed")]
     warnings = saved.get("warnings") or []

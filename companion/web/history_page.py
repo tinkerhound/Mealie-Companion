@@ -157,6 +157,7 @@ def _ingredients(side: dict, split: bool, plain: bool = False) -> list[dict[str,
 
 def _steps(side: dict) -> list[dict[str, str]]:
     return [{"title": x.get("title") or "", "summary": x.get("summary") or "", "text": x.get("text") or "",
+             "links": len(x.get("ingredientReferences") or []),
              "time": step_times.words(x["durationSeconds"]) if isinstance(x.get("durationSeconds"), int) else ""}
             for x in side.get("recipeInstructions") or []]
 
