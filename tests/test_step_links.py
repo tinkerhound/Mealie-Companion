@@ -127,6 +127,16 @@ class CertainTests(unittest.TestCase):
             self.assertEqual(links(["sugar"], "Sprinkle with sugar.", second), [[], []], second)
             self.assertEqual(links(["sugar"], "Sprinkle with sugar.", "Mix well.", old=["sprinkle with sugar", second]), [[], []], second)
         self.assertEqual(links(["salt"], "Add the salt.", "Season to taste."), [[], []])
+        for second in """Sprinkle some on top. | Sprinkle half on top. | Top with another handful. | Add more if needed. | Scatter the rest of it over the top.
+                Sprinkle a little on top to serve. | Scoop onto the tray and press a few extra into the tops. | Scatter what's left over the top.
+                Dust with more before serving. | Finish with a little extra. | Do the same again with the second bowl. | Add a second layer.
+                Sprinkle 2 tablespoons over the top. | Sprinkle with 1/4 cup. | Put a knob aside.""".replace("\n", "|").split("|"):
+            self.assertEqual(links(["cheese"], "Stir in the cheese.", second.strip()), [[], []], second)
+            self.assertEqual(links(["cheese"], "Stir in the cheese.", "Serve.", old=["stir in cheese", second.strip()]), [[], []], second)
+        for second in """Cut the loaf in half. | Let it cool a little. | Line the tin with some foil. | Stir with a wooden spoon. | Heat the oven to 350.
+                Pour half of the batter into the tin. | Cook until reduced by half. | Cut into 12 squares. | Add a little water if it is dry. | Bake for another 10 minutes.
+                Fold it in half and cut into two.""".replace("\n", "|").split("|"):
+            self.assertEqual(links(["cheese"], "Stir in the cheese.", second.strip()), [["cheese"], []], second)
         for second in ("Stir everything together.", "Cook for 5 minutes more.", "Cook 2 more minutes.", "Stir once more.", "Season to taste.",
                        "Repeat with the remaining batter."):
             self.assertEqual(links(["sugar"], "Add the sugar.", second), [["sugar"], []], second)
@@ -150,6 +160,20 @@ class CertainTests(unittest.TestCase):
             self.assertEqual(self.one([eggs], text), [], text)
         self.assertEqual(self.one([line("egg", 1, plural="eggs")], "Beat in an egg."), ["egg"])
         self.assertEqual(self.one([eggs], "Beat in the eggs, one at a time."), ["egg"])
+
+    def test_a_part_kept_back_or_another_thing_with_the_name(self):
+        for text in ("Add the cheese. Put a knob aside.", "Add the cheese. Take out a scoop for later.", "Add the cheese water.", "Stir in the cheese soup.",
+                     "Drain, then add the cheese water to the sauce."):
+            self.assertEqual(self.one(["cheese"], text), [], text)
+        for text in ("Add the cheese. Put it back in the pan.", "Add the cheese. Set the bowl aside.", "Add the cheese to the soup."):
+            self.assertEqual(self.one(["cheese"], text), ["cheese"], text)
+
+    def test_the_words_of_the_line_itself(self):
+        for food, text in (("salt", "1 teaspoon salt"), ("sugar", "2 heaped tablespoons sugar"), ("extra-virgin olive oil", "1/4 cup extra-virgin olive oil"),
+                           ("half-and-half", "1 cup half-and-half"), ("extra-firm tofu", "½ tablespoon extra-firm tofu")):
+            self.assertEqual(self.one([{**line(food, 1, "cup"), "display": text}], f"Add the {food}."), [food], text)
+        for text in ("1 cup sugar, 2 tablespoons reserved", "1 cup sugar plus 2 tablespoons", "2 tablespoons sugar, half for the top", "1 cup sugar and a few spoons for dusting"):
+            self.assertEqual(self.one([{**line("sugar", 1, "cup"), "originalText": text}], "Add the sugar."), [], text)
 
     def test_harmless_words(self):
         for text in ("Mix together flour and salt.", "Sift in flour and salt.", "In a bowl combine flour, salt.", "Set the pan over low heat and add the flour and salt.",

@@ -8,7 +8,7 @@
 {% macro choices(w, label) %}
 <input type="hidden" name="choose" value="yes">
 <div class="chips" role="group" aria-label="{{ label }}">
-{% for c in w.choices %}<label><input type="checkbox" name="on" value="{{ c.value }}" checked><span>{{ c.name }}{% if c.category %} <span class="sm">(category)</span>{% endif %}{% if c.new %} <span class="sm">(new)</span>{% endif %}{% if c.note %} <span class="sm">({{ c.note }})</span>{% endif %}</span></label>
+{% for c in w.choices %}<label><input type="checkbox" name="on" value="{{ c.value }}" checked><span>{{ c.name | replace("Step ", "Step\u00a0") }}{% if c.category %} <span class="sm">(category)</span>{% endif %}{% if c.new %} <span class="sm">(new)</span>{% endif %}{% if c.note %} <span class="sm">({{ c.note }})</span>{% endif %}</span></label>
 {% endfor %}
 {% if w.choices | length > 1 %}<span class="both" data-all hidden><button type="button" class="aslink" value="on">All</button><button type="button" class="aslink" value="">None</button></span>{% endif %}
 </div>
