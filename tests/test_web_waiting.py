@@ -5,13 +5,21 @@ import json
 import re
 import time
 import unittest
+from unittest import mock
 
 from companion import tagsettings as ts
 from companion.ai import AiClient
 from companion.cleanup_feature import SuggestionStore, suggest
+from companion.config import save_changes
+from companion.easy import EasyStore
+from companion.easy_sync import first_baseline
+from companion.health import HARD
+from companion.httpclient import HttpError
 from companion.loop import Companion
-from companion.history import DELETE_REJECTED, NAME_APPROVED, NAME_REJECTED, TAG_DELETED, ActivityLog
+from companion.history import DELETE_REJECTED, NAME_APPROVED, NAME_REJECTED, TAG_DELETED, ActivityLog, recipe_changes
+from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, SETTINGS, person_mark
 from companion.state import stop_writes, write_lock, writes_stopped
+from companion.store import write_json
 from companion.tag_cleanup import look_for_unused
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
 from companion.waiting import TagQueue, count_waiting, list_waiting
@@ -680,6 +688,283 @@ class WaitingTests(WebTest):
         self.assertEqual(len(list_waiting(self.data)), 1)
         self.assertIn("keeps its tags", self.click(b, "reject", "Butter Cookies"))
         self.assertTrue(TagSuggestionStore(self.data).was_rejected(r["id"]))
+
+    # --- one for real, in a dry run ---
+
+    def linked_wait(self, name="Butter Cookies", old=("mix the butter and salt", "stir in the flour", "bake 12 minutes at 350°F"), **recipe):
+        """Three changes, two of them with a new link; one step has a name, a link and a section already."""
+        r = self.recipe(name, **recipe)
+        live = self.fake.recipes[r["slug"]]
+        for row, food, quantity in zip(live["recipeIngredient"], ("butter", "salt", "flour"), (1, 1, 2)):
+            row.update(food=self.fake.add_food(food), quantity=quantity, unit=self.fake.add_unit("cup", "cups"), note="")
+        for step, text in zip(live["recipeInstructions"], old):
+            step["text"] = text
+        live["recipeInstructions"][0].update(title="The dough", summary="Mix", ingredientReferences=[{"referenceId": live["recipeIngredient"][1]["referenceId"]}])
+        self.ai.replies = [json.dumps({"steps": [{"text": "Mix the butter and salt together.", "from": [1], "uses": [1, 2]}, {"text": "Stir in the flour.", "from": [2], "uses": [3]},
+                                                 {"text": "Bake at 350°F for 12 minutes.", "from": [3], "uses": []}], "additions": []})]
+        suggest(AiClient.from_config(self.config), SuggestionStore(self.data), self.live(r))
+        return self.live(r)
+
+    def for_real(self, b, name="Butter Cookies", **changes):
+        """The question "Do this one for real?" as text, and what its Yes sends."""
+        r = b.raw_post("/waiting", {**self.card(b, name), "do": "real", **changes})
+        self.assertEqual(r.status_code, 200, b.get("/waiting").text if r.status_code == 303 else r.text)
+        yes = {}
+        for tag in re.findall(r"<input[^>]*>", re.search(r'<form class="card tint".*?</form>', r.text, re.S)[0]):
+            a = dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
+            yes.setdefault(a["name"], []).append(html.unescape(a.get("value", "")))
+        return html.unescape(r.text), {**yes, "do": "approve"}
+
+    def send(self, b, data):
+        self.assertEqual(b.raw_post("/waiting", data).status_code, 303)
+        return html.unescape(b.get("/waiting").text)
+
+    def facts(self, recipe):
+        """Everything but the ids of the steps, the times it was saved and Companion's own notes."""
+        live = {k: v for k, v in self.live(recipe).items() if k not in ("updatedAt", "dateUpdated", "extras")}
+        return {**live, "recipeInstructions": [{k: v for k, v in s.items() if k != "id"} for s in live["recipeInstructions"]]}
+
+    def writes(self):
+        return [r for r in self.fake.requests if r["method"] in ("PATCH", "PUT", "DELETE") or r["method"] == "POST" and "/organizers/" in r["path"]]
+
+    def test_steps_for_real_in_a_dry_run_and_undone(self):
+        b = self.start(DRY_RUN="true")
+        r, other = self.linked_wait(), self.linked_wait("Plum Pie")
+        before, plum, settings = self.facts(r), self.live(other), (self.data / "settings.yml").read_text()
+        page = html.unescape(b.get("/waiting").text)
+        self.assertEqual(page.count('value="real"'), 2)
+        card, yes = self.for_real(b)
+        for words in ("Do Butter Cookies for real?", "The dry run stays on for all others", "mix the butter and salt", "Mix the butter and salt together.", "The dough", "Mix</span>",
+                      "(1 linked ingredient)", "New links: 1 cup butter</span>", "New links: 2 cups flour</span>", "gets the tag “AI enhanced”. Mealie does not have this tag yet",
+                      "Only the new tag stays in Mealie then", "Yes, change this one"):
+            self.assertIn(words, card)
+        for words in ("switched off", "Not yet", "follow copy", "Also waiting"):
+            self.assertNotIn(words, card)
+        self.assertEqual(self.writes(), [])
+        page = self.send(b, yes)
+        for words in ("Butter Cookies has the new steps.", "The dry run is still on for all other recipes."):
+            self.assertIn(words, page)
+        after = self.live(r)
+        lines = [x["referenceId"] for x in r["recipeIngredient"]]
+        self.assertEqual([(s["text"], s["summary"], s["title"], sorted(x["referenceId"] for x in s["ingredientReferences"])) for s in after["recipeInstructions"]],
+                         [("Mix the butter and salt together.", "Mix", "The dough", sorted(lines[:2])), ("Stir in the flour.", "", "", [lines[2]]), ("Bake at 350°F for 12 minutes.", "", "", [])])
+        self.assertEqual(self.names(r), ["AI enhanced"])
+        self.assertEqual({k: v for k, v in self.facts(r).items() if k not in ("recipeInstructions", "tags")}, {k: v for k, v in before.items() if k not in ("recipeInstructions", "tags")})
+        self.assertEqual([i.id for i in list_waiting(self.data)], [f"steps:{other['id']}"])
+        self.assertEqual((self.live(other), (self.data / "settings.yml").read_text(), load_saved(self.data).dry_run), (plum, settings, True))
+        self.assertIn("not waiting any more", self.send(b, yes))  # pressed twice
+        self.assertEqual([w["method"] for w in self.writes()], ["POST", "PATCH"])
+        [change] = recipe_changes(self.data)
+        b.post("/history", {"do": "undo", "id": change.id})  # also in a dry run
+        self.assertEqual(self.facts(r), before)  # links, amounts and temperatures too
+        self.assertIn("not waiting any more", self.send(b, yes))
+
+    def test_steps_for_real_without_what_was_switched_off(self):
+        b = self.start(DRY_RUN="true", AI_TAG="")
+        r = self.linked_wait()
+        self.assertEqual(self.card(b, "Butter Cookies")["on"], ["0", "1", "2"])
+        for on, words in (([], "every change was switched off"), (["0", "9"], "fit together")):
+            self.assertIn(words, html.unescape(self.click(b, "real", "Butter Cookies", on=on)))
+        card, yes = self.for_real(b, on=["1"])
+        self.assertIn("The 2 changes you switched off are not in it", card)
+        for words, times in (("mix the butter and salt", 2), ("bake 12 minutes at 350°F", 2), ("Stir in the flour.", 1), ("New links: 2 cups flour", 1)):
+            self.assertEqual(card.count(words), times, words)
+        for words in ("1 cup butter", "Bake at 350", "gets the tag"):
+            self.assertNotIn(words, card)
+        for on in (["0"], ["0", "1", "2"], []):  # not what the question said
+            self.assertIn("different now from what you saw", self.send(b, {**yes, "on": on}))
+        self.assertIn("different now from what you saw", self.send(b, {k: v for k, v in yes.items() if k != "choose"}))
+        self.assertEqual(self.writes(), [])
+        self.assertIn("has the changes you left on", self.send(b, yes))
+        self.assertEqual([s["text"] for s in self.live(r)["recipeInstructions"]], ["mix the butter and salt", "Stir in the flour.", "bake 12 minutes at 350°F"])
+        self.assertEqual([len(s["ingredientReferences"]) for s in self.live(r)["recipeInstructions"]], [1, 1, 0])
+        self.assertEqual(self.names(r), [])
+
+    def test_steps_for_real_only_with_the_answer_to_the_question(self):
+        b = self.start(DRY_RUN="true", APPROVE_ALL="everything")
+        r = self.linked_wait()
+        _, yes = self.for_real(b)
+        plain = {k: v for k, v in yes.items() if k != "sure"}
+        for data in (plain, {**plain, "sure": ""}, {**plain, "do": "all", "all": "steps", "confirm": "yes"}):
+            self.send(b, data)
+        self.wait()
+        self.assertIn("nothing was changed", self.send(b, plain))
+        for change in ({"sure": "x"}, {"sure": self.page.forms.make("x")}, {"card": "x"}, {"card": ""}, {"seen": "x"}, {"id": "steps:x"}):
+            self.assertIn("different now from what you saw", self.send(b, {**yes, **change}), change)
+        other = self.signed_in()  # another browser
+        token = self.card(other, "Butter Cookies")["form_token"]
+        self.assertIn("different now from what you saw", self.send(other, {**yes, "form_token": token}))
+        for data in (yes, {**yes, "do": "real"}):
+            self.assertEqual(b.raw_post("/waiting", {k: v for k, v in data.items() if k != "form_token"}).status_code, 400)
+        self.assertEqual((self.writes(), len(list_waiting(self.data))), ([], 1))
+        self.assertIn("has the new steps", self.send(b, yes))
+        self.assertEqual(self.live(r)["recipeInstructions"][1]["text"], "Stir in the flour.")
+
+    def test_steps_for_real_not_when_something_changed_since(self):
+        b = self.start(DRY_RUN="true", LEAVE_ALONE_TAG="hands off", MEASURE_STEPS="false")
+        r = self.linked_wait()
+        live, store = self.fake.recipes[r["slug"]], SuggestionStore(self.data)
+        saved = store.get(r["id"])
+        _, yes = self.for_real(b)
+        store.save({**saved, "warnings": ["new"]})
+        self.assertIn("different now from what you saw", self.send(b, yes))
+        store.save(saved)
+        for setting, value in (("AI_TAG", "By a robot"), ("MEASURE_STEPS", "true")):
+            was = {"AI_TAG": self.config.ai_tag, "MEASURE_STEPS": "false"}[setting]
+            save_changes(self.data, {setting: value})
+            self.assertIn("different now from what you saw", self.send(b, yes), setting)
+            save_changes(self.data, {setting: was})
+        tag = self.fake.add_tag("AI enhanced")  # the question said that it would be new
+        self.assertIn("different now from what you saw", self.send(b, yes))
+        self.fake.tags.remove(tag)
+        live["tags"] = [self.fake.add_tag("hands off")]
+        self.assertIn("leaves it alone", self.send(b, yes))
+        self.assertIn("leaves it alone", html.unescape(self.click(b, "real", "Butter Cookies")))
+        live["tags"] = []
+        self.assertEqual((self.writes(), len(list_waiting(self.data))), ([], 1))
+        live["updatedAt"] = self.fake.now()
+        page = self.send(b, yes)
+        self.assertIn("was edited in Mealie after the AI made this suggestion", page)
+        self.assertIn("Outdated", page)
+        self.assertNotIn('value="real"', page)
+        self.assertEqual((self.writes(), len(list_waiting(self.data))), ([], 1))
+
+    def test_steps_for_real_not_while_something_is_wrong(self):
+        b = self.start(DRY_RUN="true")
+        r = self.linked_wait()
+        _, yes = self.for_real(b)
+        card = {**self.card(b, "Butter Cookies"), "do": "real"}
+        waiting_page.LOCK_WAIT, old = 0.1, waiting_page.LOCK_WAIT
+        self.addCleanup(setattr, waiting_page, "LOCK_WAIT", old)
+
+        def refused(words):
+            for data in (yes, card):
+                self.assertIn(words, self.send(b, data))
+        write_json(self.data / "status.json", {"problems": [{"code": "self_test", "level": HARD, "message": "Self-test failed"}]})
+        refused("Self-test failed")
+        write_json(self.data / "status.json", {"problems": []})
+        with mock.patch("companion.server.confirm", return_value="Another Mealie?"):
+            refused("Another Mealie?")
+        with write_lock(self.data):
+            refused("busy with another recipe")
+        self.fake.recipes[r["slug"]].update(settings={**r.get("settings", {}), "locked": True}, userId="someone")
+        refused("locked this recipe")
+        stop_writes(self.data, "a test", NOW)
+        refused("stopped changing recipes: a test")
+        self.assertEqual((self.writes(), len(list_waiting(self.data))), ([], 1))
+
+    def test_a_new_tag_that_stays_when_it_goes_wrong(self):
+        b = self.start(DRY_RUN="true")
+        r = self.linked_wait()
+        _, yes = self.for_real(b)
+        with mock.patch.object(type(self.client), "patch_recipe", side_effect=HttpError("server", "no", status=500)):
+            page = self.send(b, yes)
+        self.assertIn("The new tag “AI enhanced” is in Mealie now.", page)
+        self.assertEqual([s["text"] for s in self.live(r)["recipeInstructions"]], [s["text"] for s in r["recipeInstructions"]])
+        self.assertEqual(len(list_waiting(self.data)), 1)
+
+    def test_a_wrong_answer_for_real_stops_writing(self):
+        b = self.start(DRY_RUN="true")
+        self.linked_wait()
+        _, yes = self.for_real(b)
+        with mock.patch("companion.writer.verify_answer", return_value=["steps differ"]):
+            self.assertIn("Companion has stopped changing recipes", self.send(b, yes))
+        self.assertIn("steps differ", writes_stopped(self.data)["reason"])
+
+    def test_only_steps_can_be_done_for_real(self):
+        b = self.start(DRY_RUN="true", APPROVE_ALL="everything")
+        self.tags_wait(), self.names_wait("Pie"), self.titles_wait()
+        self.unused_wait("Coal")
+        page = b.get("/waiting").text
+        self.assertNotIn('value="real"', page)
+        for name in ("Butter Cookies", "Pie", "Cake Recipe", "Coal"):
+            self.assertIn("only clearer steps can be done for real", self.click(b, "real", name))
+            card = self.card(b, name)
+            sure = self.page.asked.make(json.dumps(["x"]))
+            self.assertIn("different now from what you saw", self.send(b, {**card, "do": "approve", "card": "x", "sure": sure}))
+        self.assertEqual((self.writes(), len(list_waiting(self.data))), ([], 4))
+
+    def test_with_the_dry_run_off_there_is_no_question(self):
+        b = self.start(DRY_RUN="true")
+        r = self.linked_wait()
+        _, yes = self.for_real(b)
+        save_changes(self.data, {"DRY_RUN": "false"})
+        self.assertNotIn("Do this one for real", b.get("/waiting").text)
+        for data in (yes, {**self.card(b, "Butter Cookies"), "do": "real"}):
+            self.assertIn("the dry run is off now", self.send(b, data))
+        self.assertEqual(self.writes(), [])
+        self.assertIn("has the new steps", self.click(b, "approve", "Butter Cookies"))
+        self.assertEqual(self.live(r)["recipeInstructions"][1]["text"], "Stir in the flour.")
+
+    def test_for_real_needs_both_permissions(self):
+        b = self.start(DRY_RUN="true")
+        self.linked_wait()
+        _, yes = self.for_real(b)
+        rid = next(p["user"]["id"] for p in self.fake.people if p["user"]["username"] == "robin")
+        self.signed_in("robin")
+        for can, status, shown in (((SEE, APPROVE), 200, False), ((SEE, SETTINGS), 403, False), ((SEE, APPROVE, SETTINGS), 200, True)):
+            self.page.people.save_person(rid, NO_ACCESS, {k: k in can for k in PERMISSIONS}, person_mark(self.page.people.load(), rid))
+            robin = self.signed_in("robin")
+            page = robin.get("/waiting")
+            self.assertEqual((page.status_code, 'value="real"' in page.text), (status, shown))
+            token = re.search(r'name="form_token" value="(\w+)"', robin.get("/").text)[1]
+            for data in ({**yes, "do": "real"}, yes):
+                r = robin.raw_post("/waiting", {**data, "form_token": token})
+                self.assertEqual(r.status_code, (200 if data["do"] == "real" else 303) if shown else 403)
+        self.assertIn("different now", html.unescape(robin.get("/waiting").text))  # it was someone else's question
+        self.assertEqual(self.writes(), [])
+
+    def cycles(self, clock):
+        """The service, for a while."""
+        comp = Companion(load_saved(self.data), self.client, now=clock)
+        for _ in range(3):
+            clock.advance(61)
+            comp.cycle()
+        return comp
+
+    def test_measurements_that_waited_come_when_the_card_says(self):
+        for backfill in (True, False):
+            with self.subTest(backfill=backfill):
+                self.setUp()
+                b, clock = self.start(DRY_RUN="true", MEASURE_STEPS="true", STEP_TIMES="true", BACKFILL=str(backfill).lower(), CLEANUP="false", AI_TAG=""), Clock()
+                r = self.linked_wait()
+                self.cycles(clock)
+                self.assertEqual((self.writes(), len(list_waiting(self.data))), ([], 1))
+                card, yes = self.for_real(b)
+                words = "Companion adds them by itself once the dry run is off" if backfill else "They come when you do the older recipes again"
+                self.assertIn(f"Not yet: the other measurements and step times. {'They waited for your OK on these steps. ' if backfill else ''}{words}.", card)
+                self.assertIn(words, self.send(b, yes))
+                steps, writes = self.live(r)["recipeInstructions"], len(self.writes())
+                self.assertEqual((steps[2]["text"], writes), ("Bake at 350°F for 12 minutes.", 1))
+                self.cycles(clock)  # the service adds nothing while the dry run is on
+                self.assertEqual((len(self.writes()), self.live(r)["recipeInstructions"]), (1, steps))
+                save_changes(self.data, {"DRY_RUN": "false"})
+                self.cycles(clock)
+                text = self.live(r)["recipeInstructions"][2]["text"]
+                self.assertEqual("(175°C)" in text or "(177°C)" in text, backfill, text)
+
+    def test_the_easy_copy_stays_as_it_is(self):
+        b, clock = self.start(DRY_RUN="true", EASY="true", EASY_SYNC="auto", CLEANUP="false"), Clock()
+        self.cycles(clock)
+        r = self.linked_wait()
+        copied = self.recipe("Butter Cookies (Easy to follow)")
+        EasyStore(self.data).set_pair(r["id"], {"copyId": copied["id"], "names": [r["name"], copied["name"]], "sync": first_baseline(r, self.live(copied), [])})
+        step_names.NameSuggestionStore(self.data).save({"recipeId": r["id"], "slug": r["slug"], "name": r["name"], "basedOnUpdatedAt": r["updatedAt"], "names": {"2": "Stir"}, "sections": {},
+                                                        "oldSteps": step_names._state(r["recipeInstructions"]), "createdAt": "2026-12-24T00:00:00Z"})
+        copied = self.live(copied)
+        card, yes = self.for_real(b, name="Clearer steps for")
+        for words in ("Its Easy to follow copy stays as it is", "Also waiting for your OK, and made from the old steps: step names."):
+            self.assertIn(words, card)
+        self.assertIn("has the new steps", self.send(b, yes))
+        writes = len(self.writes())
+        self.cycles(clock)
+        self.assertEqual(len(self.writes()), writes)
+        save_changes(self.data, {"DRY_RUN": "false"})
+        comp = self.cycles(clock)
+        self.assertEqual(comp.easy.pair(r["id"])["checked"], [self.live(r)["updatedAt"], copied["updatedAt"]])  # it did look
+        self.assertEqual(self.live(copied), copied)
+        self.assertEqual([i.kind for i in list_waiting(self.data) if i.kind == "easy-sync"], [])
+
 
 
 del WebTest  # only its helpers here

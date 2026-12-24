@@ -14,6 +14,7 @@
 </div>
 {% endmacro %}
 {% block content %}
+{% set real = dry_run and "settings" in can %}
 <p class="soft">Ideas that wait for your OK. Nothing changes in Mealie until you approve it. First switch off the tags, changes and names you don't want.
 “Leave as is” puts away everything that waits for that recipe, and Companion asks nothing more until the recipe changes in Mealie.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
@@ -34,7 +35,7 @@
 {% if again and again.running %}<p class="card tint" role="status" data-busy>The AI is looking at {{ again.about.name }} again. This can take a few minutes. <a href="{{ url_for('waiting', kind=kind or none) }}">Reload the page</a> to see if it is ready.</p>
 {% elif again and again.error %}{{ parts.problem(again.about.name ~ ': ' ~ again.error) }}{% elif again %}{{ parts.outcome(again.result) }}{% endif %}
 {% if dry_run %}
-<div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Approve only shows what would happen, and the item stays here.</div>{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a>{% endif %}</div>
+<div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Approve only shows what would happen, and the item stays here.{% if real %} Clearer steps can be done for one recipe with “Do this one for real”. Companion asks first.{% endif %}</div>{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a>{% endif %}</div>
 {% endif %}
 {% if view.total %}
 <div class="filters" role="group" aria-label="Show">
@@ -105,7 +106,7 @@
 {% if w.kind not in ('new-tag', 'delete-tag') %}<button class="aslink" name="do" value="as-is" aria-label="Leave {{ w.name }} as it is">Leave as is</button><span class="gap"></span>{% endif %}
 {% if w.kind in ('steps', 'names', 'easy', 'easy-sync', 'tags') and ai_on %}<button class="b{{ ' p' if w.outdated }}" name="do" value="again"{% if again and again.running %} disabled{% endif %}>Suggest again</button>{% endif %}
 <button class="b" name="do" value="reject">{{ 'Keep it' if w.kind == 'delete-tag' else 'Leave them different' if w.kind == 'easy-sync' else 'Reject' }}</button>
-{% if not w.outdated and not w.remaking %}<button class="b p" name="do" value="approve">{{ 'Delete it' if w.kind == 'delete-tag' else "Replace the copy's steps" if w.kind == 'easy' and w.replaces else 'Done, I changed it' if w.kind == 'easy-sync' and not w.ways else 'Approve' }}</button>{% endif %}
+{% if not w.outdated and not w.remaking %}<button class="b{{ ' p' if not (real and w.kind == 'steps') }}" name="do" value="approve">{{ 'Delete it' if w.kind == 'delete-tag' else "Replace the copy's steps" if w.kind == 'easy' and w.replaces else 'Done, I changed it' if w.kind == 'easy-sync' and not w.ways else 'Approve' }}</button>{% if real and w.kind == 'steps' %}<button class="b p" name="do" value="real" aria-label="Do {{ w.name }} for real: write the new steps">Do this one for real</button>{% endif %}{% endif %}
 </div>
 </form>
 {% else %}

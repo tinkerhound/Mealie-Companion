@@ -27,7 +27,7 @@ from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import api, author_page, history_page, home, missing_page, my_page, older_page, people_page, photo_page, preview_page, settings_page, tags_page, version_view, waiting_page
+from . import api, author_page, history_page, home, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -521,7 +521,7 @@ def create_app(site: Site) -> Flask:
         config = g.config
         kinds = waiting_page.kinds_for(g.can)
         kind, shown = kind_and_shown(kinds)
-        confirm = None
+        confirm = ask = None
         if request.method == "POST":
             do, item, seen = (request.form.get(k, "") for k in ("do", "id", "seen"))
             back = url_for("waiting", **({"kind": kind} if kind else {}),
@@ -540,13 +540,26 @@ def create_app(site: Site) -> Flask:
                     site.approve_all(config, request.form.get("all", ""), seen)
                 elif do == "again":
                     site.suggest_again(config, item)
+                elif do == "real":
+                    need(SETTINGS in g.can)
+                    chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
+                    ask = real_steps.question(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), item, seen, chosen)
                 elif do in ("approve", "reject", "as-is", "ask"):
                     chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
-                    g.person.note = site.decide(config, do, item, seen, chosen)
+                    card = request.form.get("card", "")
+                    real = do == "approve" and said_yes(item, seen, card, chosen)
+                    g.person.note = site.decide(config, do, item, seen, chosen, card=card if real else "")
             except Refused as exc:
                 g.person.note = {"text": str(exc), "lines": [], "bad": True}
-            if confirm is None:
+            except (waiting_page.CantDo, HttpError) as exc:
+                if getattr(exc, "outdated", False):
+                    site.outdated.add((item, seen))
+                g.person.note = refusal(exc)
+            if confirm is None and ask is None:
                 return redirect(back, 303)
+            if ask:
+                return render_template("waiting_real.html", title="Waiting for you", ask=ask, kind=kind, shown=shown,
+                                       sure=site.asked.make(asked(ask["id"], ask["seen"], ask["card"], ask["on"])))
         note, g.person.note = g.person.note, None
         mealie, group = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
         now, again = site.now(), site.jobs.of("again")

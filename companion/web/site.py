@@ -30,7 +30,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import author_page, easy_page, history_page, missing_page, older_page, photo_page, preview_page, tags_page, waiting_page
+from . import author_page, easy_page, history_page, missing_page, older_page, photo_page, preview_page, real_steps, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -282,8 +282,10 @@ class Site:
 
     # --- what waits for an OK -----------------------------------------------------------------
 
-    def decide(self, config: Config, do: str, item_id: str, seen: str, chosen: list[str] | None) -> dict:
-        """Approve or reject one item, or leave its recipe as it is (and take that back). Returns what to tell the person; never raises for trouble."""
+    def decide(self, config: Config, do: str, item_id: str, seen: str, chosen: list[str] | None, *, card: str = "") -> dict:
+        """Approve or reject one item, or leave its recipe as it is (and take that back). Returns what to tell the person; never raises for trouble.
+        ``card``: also in a dry run, someone said yes to this question (``real_steps``)."""
+        left: list[str] = []  # a new tag that stays although it went wrong
         try:
             if do == "reject":
                 note = waiting_page.reject(config, item_id, seen)
@@ -292,14 +294,15 @@ class Site:
             else:
                 client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
                 note = (waiting_page.leave_as_is(config, client, item_id, seen) if do == "as-is" else
+                        real_steps.approve(config, client, item_id, seen, chosen, card, left) if card else
                         waiting_page.approve(config, client, item_id, seen, chosen))
         except waiting_page.CantDo as exc:
             if exc.outdated:
                 self.outdated.add((item_id, seen))
-            return {"text": str(exc), "lines": [], "bad": True}
+            return {"text": str(exc), "lines": left, "bad": True}
         except HttpError as exc:
-            return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
-        log.info("On the web page%s: %s", self._by(), note["text"])
+            return {"text": self._mealie_trouble(exc), "lines": left, "bad": True}
+        log.info("On the web page%s%s: %s", self._by(), ", during the dry run" if card else "", note["text"])
         return note
 
     def suggest_again(self, config: Config, item_id: str) -> None:

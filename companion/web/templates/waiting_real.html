@@ -1,0 +1,22 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block content %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="show" value="{{ shown }}">
+<input type="hidden" name="id" value="{{ ask.id }}"><input type="hidden" name="seen" value="{{ ask.seen }}"><input type="hidden" name="card" value="{{ ask.card }}"><input type="hidden" name="sure" value="{{ sure }}">
+{% if ask.on is not none %}<input type="hidden" name="choose" value="yes">{% for n in ask.on %}<input type="hidden" name="on" value="{{ n }}">{% endfor %}{% endif %}
+<h2>Do {{ ask.name }} for real?</h2>
+<p>Companion then changes the steps of this one recipe in Mealie, exactly as you see it here.{% if ask.left_out %} The {{ 'change' if ask.left_out == 1 else ask.left_out ~ ' changes' }} you switched off {{ 'is' if ask.left_out == 1 else 'are' }} not in it.{% endif %} The dry run stays on for all others.</p>
+<div class="ba">{{ parts.steps('Now', ask.old) }}{{ parts.steps('In Mealie after this', ask.new) }}</div>
+{% if ask.new | selectattr('linked') | list %}<p class="soft sm">New links: Mealie shows these ingredients under the step, and their amounts change with the servings.</p>
+{% elif ask.text_only %}<p class="soft sm">No new links: the ingredient lines of this recipe are only text in Mealie. Links need lines with an amount and a food.</p>
+{% else %}<p class="soft sm">No new ingredient links.</p>{% endif %}
+{% if ask.tag %}<p>The recipe also gets the tag “{{ ask.tag }}”.{% if ask.new_tag %} Mealie does not have this tag yet, so Companion makes it.{% endif %}</p>{% endif %}
+{% if ask.later %}<p>{{ ask.later }}</p>{% endif %}
+{% if ask.has_copy %}<p>Its Easy to follow copy stays as it is: Companion does not put its own new steps in it.</p>{% endif %}
+{% if ask.again %}<p>Also waiting for your OK, and made from the old steps: {{ ask.again | join(' and ') }}. The AI has to look at that again. Nothing of it is written without your OK.</p>{% endif %}
+<p class="soft sm">In the recipe's extra fields, which Mealie does not show to readers, Companion also notes that it did this and when.</p>
+<p>You can undo it on the History page.{% if ask.new_tag %} Only the new tag stays in Mealie then.{% endif %}</p>
+<div class="row end"><a class="b" href="{{ url_for('waiting', kind=kind or none, show=shown) }}">Cancel</a><button class="b p" name="do" value="approve">Yes, change this one</button></div>
+</form>
+{% endblock %}
