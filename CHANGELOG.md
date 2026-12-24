@@ -10,6 +10,15 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   wrote stays until the amount in front of it is edited or the measurements of that recipe are made again.
 - **Undo asks first in two more cases:** when Mealie's answer to a change was lost and someone edited the recipe after it, and when someone edited it
   between two changes by Companion. Before, such an edit was gone without a question.
+- **Easy copies: values that change places:** when two temperatures, times or amounts of a step were swapped in Mealie, nobody was asked, and the next
+  edit could go to the wrong one of the two. Now each value has its own place. When it is not certain which value belongs where, nothing is written and a
+  card says to do it by hand. Copies that went out of step this way before are noticed too, and get such a card once.
+- Easy copies: "1 t" and "1 T" are a teaspoon and a tablespoon, "2 and 1/2 cups" and "1 and a half hours" are one number on the cards, and "overnight"
+  changed to "for 2 hours" leaves a right sentence.
+- **`set-cutoff --at` takes only a real date or time that has passed,** such as 2026-12-01. Anything else was taken before, and could make every old recipe
+  count as new, or none ever again. A state file with such a cutoff now stops Companion with a message until it is set again.
+- Servings are no longer offered for "Serves 2 dozen", "Serving size: 1 bar" or "This serves 2 purposes".
+- An answer of the ingredient parser that is no proper answer leaves the line as it is, with the reason.
 
 ### Added
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,

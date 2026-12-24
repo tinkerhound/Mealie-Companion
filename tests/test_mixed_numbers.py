@@ -11,7 +11,7 @@ from companion.easy_sync import READS, _upgraded, snap
 from companion.easy_values import mismatch, values
 from companion.measure_feature import MeasureSettings, Wrote, _line, _words, plan
 from companion.measures import What, add_other
-from companion.mixed_numbers import joined
+from companion.mixed_numbers import joined, spoken
 from companion.step_times import stated
 
 # How a number is written, and what it is: the lowest and the highest.
@@ -189,6 +189,18 @@ class ElsewhereTests(unittest.TestCase):
                            ("Serves 2 and a half.", None), ("Serves 4 to 6.", 4), ("Serves 4.", 4), ("Serves 1 &amp; 1/2.", None), ("Serves 4, 1/2 cup each.", 4)):
             found = servings.stated({"description": text})
             self.assertEqual(found and found[0], want, text)
+
+
+class SpokenTests(unittest.TestCase):
+    def test_a_half_said_in_words(self):
+        for text, want in (("Chill 1 and a half hours", 5400), ("Chill one and a half hours", 5400), ("Chill 1 hour and a half.", 5400), ("Chill an hour and a half", 5400),
+                           ("Chill 2 & a half hours", 9000), ("Chill 1 and 1/2 hours", 5400)):
+            self.assertEqual(len(spoken(text)), len(text))
+            [row] = values(text)["times"]
+            self.assertEqual((row.key, text[row.start:row.end]), ((want, want), text[6:].rstrip(".")))
+        self.assertEqual([r.key for r in values("Add 2 and a half cups milk")["amounts"]], ["2.5 cup"])
+        for text in ("Take the dough of step 2 and a half cup milk", "Add a cup and a half", "Rest 1 hour and a half cup milk", "Add milk and a half lemon"):
+            self.assertEqual(spoken(text), joined(text))
 
 
 M, H = 60, 3600

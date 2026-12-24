@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 from . import cleanup_checks as checks
 from . import easy, measures
-from .mixed_numbers import joined
+from .mixed_numbers import spoken
 
 UNIT_WORDS = {
     "cup": "cup cups c", "tbsp": "tbsp tbsps tablespoon tablespoons tbs el", "tsp": "tsp tsps teaspoon teaspoons tl",
@@ -24,6 +25,7 @@ UNIT_WORDS = {
     "piece": "piece pieces stück", "dash": "dash dashes", "head": "head heads", "handful": "handful handfuls",
 }
 UNITS = {word: unit for unit, words in UNIT_WORDS.items() for word in words.split()}
+_SPOONS = {"T": "tbsp", "t": "tsp"}  # the only units where a capital says something
 _LENGTHS = {"inch": "inch inches", "cm": "cm centimeter centimeters centimetre centimetres",
             "mm": "mm millimeter millimeters millimetre millimetres"}
 # in a step also these; for an ingredient line they are part of the words
@@ -53,6 +55,12 @@ _ELSE = re.compile(r"(?<![\w-])(?:and|or|with|plus|to|into|in|on|onto|over|for|t
 _SLASH = re.compile(r"\s*[/=≈~]\s*")
 _ALSO = re.compile(r"\s*(?:\+|\b(?:plus|and|und)\b)?\s*", re.I)
 _DOT = re.compile(r"\.(?=\s*[(\[/,;]|\s+[^\sA-Z])")  # "8 oz. cream cheese"
+
+
+def unit_of(word: str) -> str:
+    """The unit a word stands for, or "": "T" is a tablespoon and "t" a teaspoon."""
+    word = word.rstrip(".")
+    return _SPOONS.get(word) or UNITS.get(word.casefold(), "")
 
 
 class Size(NamedTuple):
@@ -97,7 +105,7 @@ class Value:
 def _readable(text: str) -> tuple[str, list[int]]:
     """The text with "½" as " 1/2" and "1 and 1/2" as "1 1/2", and the place in ``text`` of each of its characters."""
     out, at = [], []
-    for n, char in enumerate(joined(text)):
+    for n, char in enumerate(spoken(text)):
         plain = unicodedata.normalize("NFKC", char).replace("⁄", "/")
         if "/" in plain and char != "/" and len(plain) > 1:
             plain = f" {plain}"
@@ -176,7 +184,8 @@ def _amounts_in(text: str, taken: list[tuple[int, int]]) -> list[Value]:
             continue
         word = _UNIT.match(text, end)
         said = " ".join((word.group(1) or word.group(2)).casefold().replace(".", " ").split()) if word else ""
-        unit = "fl oz" if said.startswith(("fl oz", "fluid")) else _STEP_UNITS.get(said, "")
+        unit = "fl oz" if said.startswith(("fl oz", "fluid")) else \
+            _SPOONS.get((word.group(1) or "") if word else "") or _STEP_UNITS.get(said, "")
         if shape == "word":
             if checks._value(m.group()) is None or _ONE_BY_ONE.match(text, end):
                 continue
@@ -374,6 +383,114 @@ def left(these: list, those: list) -> list[str]:
 
 def same(these: list, those: list) -> bool:
     return not left(these, those) and not left(those, these)
+
+
+# Where the words about one value end and those about the next begin.
+_NEXT = re.compile(r"[;:!?\n]|[.,](?!\d)|\b(?:and|then|or|plus|after|before|und|dann|oder|nach|vor)\b", re.I)
+_TIME_WORD = re.compile(r"(?:sec|min|hour|hr|day|degree|fahrenheit|celsius|sekunde|stunde|tag|grad|overnight)", re.I)
+
+
+def placed(texts: list[str], kind: str, near: bool = True) -> list[tuple[Value, set[str], int, int]]:
+    """The values of a kind in these steps, in order: (value, what it is about, which text, which one there). It is about
+    the words beside it and, with ``near``, about the time or temperature beside it."""
+    out, rows, at = [], {}, 0
+    for t, text in enumerate(texts):
+        for k, some in values(text).items():
+            rows.setdefault(k, []).extend((v, v.start + at, (v.second or v).end + at, t, i) for i, v in enumerate(some))
+        at += len(text) + 1
+    whole, mine = "\n".join(texts), rows.get(kind, [])
+    others = [(k, v, a, b) for k in rows if {k, kind} == {"times", "temps"} for v, a, b, _, _ in rows[k]]
+    for n, (v, start, end, t, i) in enumerate(mine):
+        first = max((m.end() for m in _NEXT.finditer(whole, 0, start)), default=0)
+        last = min([len(whole), *(m.start() for m in _NEXT.finditer(whole, end))][:2])
+        first = max(first, mine[n - 1][2] if n else 0)
+        last = min(last, mine[n + 1][1] if n + 1 < len(mine) else last)
+        about = _about(whole[end:last]) if kind == "amounts" else set()
+        about = about or _about(f"{whole[first:start]} {whole[end:last]}")
+        if near and others:
+            k, other, _, _ = min(others, key=lambda o: max(o[2] - end, start - o[3]))
+            about = about | {f"{k} {other.key}"}
+        out.append((v, about, t, i))
+    return out
+
+
+_NOTHING = {"until", "done", "ready", "well", "about"}  # they stand beside any time
+
+
+def _about(text: str) -> set[str]:
+    return {w.rstrip("s") for w in re.findall(r"[^\W\d_]{3,}", text.casefold())
+            if w not in _STEP_UNITS and w not in easy._STOP | easy._ARTICLES | _NOTHING and not _TIME_WORD.match(w)}
+
+
+def beside(text: str, value: Value, kind: str) -> set[str]:
+    """What this value of the text is about: the words beside it."""
+    return next((x[1] for x in placed([text], kind, near=False) if x[0].start == value.start), set())
+
+
+def subject(text: str) -> set[str]:
+    """What a whole step is about, without its amounts, times and temperatures."""
+    return _about(text)
+
+
+def _shared(a: tuple, b: tuple) -> int:
+    return len(a[1] & b[1])
+
+
+def shuffled(these: list[tuple], those: list[tuple]) -> bool:
+    """As many values (both as ``placed``), but the words beside them changed places: "2 cups milk and 1 cup cream" and
+    "2 cups cream and 1 cup milk"."""
+    return len(these) == len(those) and any(
+        _shared(these[i], those[j]) + _shared(these[j], those[i]) > _shared(these[i], those[i]) + _shared(these[j], those[j])
+        for j in range(len(these)) for i in range(j) if not these[i][0].key == these[j][0].key or not those[i][0].key == those[j][0].key)
+
+
+def astray(these: list[tuple], those: list[tuple]) -> dict[int, bool]:
+    """Which values of ``these`` stand in another order in ``those`` without it being clear that they are about the same
+    there (both as ``placed``): the number -> True when they clearly changed places, False when it can't be told."""
+    keys = [[str(x[0].row[0]) for x in rows] for rows in (these, those)]
+    if keys[0] == keys[1]:
+        return dict.fromkeys(range(len(these)), True) if shuffled(these, those) else {}
+
+    def alike(i: int, j: int) -> int:
+        return _shared(these[i], those[j])
+
+    at: dict[int, int] = {}
+    for i, key in enumerate(keys[0]):
+        free = [j for j, k in enumerate(keys[1]) if k == key and j not in at.values()]
+        if free:
+            at[i] = max(free, key=lambda j: (alike(i, j), -abs(i - j)))
+    out: dict[int, bool] = {}
+    for i in at:
+        for j in at:
+            if i < j and at[i] > at[j] and keys[0][i] != keys[0][j]:
+                stay, swap = alike(i, at[i]) + alike(j, at[j]), alike(i, at[j]) + alike(j, at[i])
+                if stay <= swap:
+                    out.update({n: out.get(n, False) or stay < swap for n in (i, j)})
+    return out
+
+
+def of_another(i: int, these: list[tuple], j: int, those: list[tuple]) -> bool:
+    """The words beside another value fit better: "fry the onion 2 minutes until done" is not "rest the dough 2 minutes until done"."""
+    return max(_shared(x, y) for x, y in [(x, those[j]) for x in these] + [(these[i], y) for y in those]) > _shared(these[i], those[j])
+
+
+def unplaced(these: list[tuple], those: list[tuple]) -> set[int]:
+    """Which values of ``these`` have no certain place in ``those`` (both as ``placed``): in another order there, about
+    something else there, or the two differ already, so that the same number can be: 10 and 20 minutes here, 20 and 30 there."""
+    keys = [[str(x[0].row[0]) for x in rows] for rows in (these, those)]
+    out = set(astray(these, those))
+    if keys[0] != keys[1]:
+        out |= {i for i, key in enumerate(keys[0]) if (at := [j for j, k in enumerate(keys[1]) if k == key])
+                and all(of_another(i, these, j, those) for j in at)}
+    if all(Counter(a) - Counter(b) for a, b in (keys, keys[::-1])):
+        out |= {i for i, key in enumerate(keys[0]) if key in keys[1] and (len(keys[0]) != len(keys[1]) or keys[1][i] != key
+                                                                      or keys[0].count(key) + keys[1].count(key) > 2)}
+    return out
+
+
+def in_order(these: list, those: list) -> bool:
+    """Two lists of saved rows: the same values, each in the same place?"""
+    return len(these) == len(those) and all(a[0] == b[0] and _wording(a[2], b[2]) for a, b in zip(these, those))
 
 
 def _how_many(rows: list[Value]) -> int:

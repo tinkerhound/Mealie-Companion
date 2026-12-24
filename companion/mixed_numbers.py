@@ -52,6 +52,27 @@ def joined(text: str) -> str:
     return _BETWEEN.sub(r"\1 - ", _MIXED.sub(one, text))
 
 
+_COUNTS = {w: str(n) for n, w in enumerate(NUMBER_WORDS.split("|"), 1)}
+_AND_A_HALF = r"\s+(?:and|und|&)\s+(?:an?|one)[\s-]half\b"
+_SPOKEN = re.compile(rf"(?<![\w.,/-])(\d+|an?|{NUMBER_WORDS})(?:{_AND_A_HALF}|(\s+(?:hours?|hrs?|minutes?|mins?|days?)){_AND_A_HALF}"
+                     r"(?=\s*(?:$|[.,;:!?)]|(?:until|at|or|on|in|over|then|more|longer|to|while|before|with|if|per|and)\b)))", re.I)
+
+
+def spoken(text: str) -> str:
+    """``joined``, and also "1 and a half hours", "one and a half cups" and "1 hour and a half" as "1 1/2". For ``easy_values``, which has
+    to see that such a number was changed; the others have rules of their own for it (``measures`` gives it no size)."""
+    text = joined(text)
+
+    def one(m: re.Match) -> str:
+        count, unit = m[1].lower(), m[2] or ""
+        if named(text, m.start()) or not unit and count in ("a", "an"):
+            return m[0]
+        said = f"{_COUNTS.get(count, '1' if count in ('a', 'an') else count)} 1/2"
+        return said + " " * (len(m[0]) - len(said) - len(unit)) + unit
+
+    return _SPOKEN.sub(one, text)
+
+
 _ENDS = rf"(?P<n>\d+|{V}|\b(?:{NUMBER_WORDS}|half|quarter)\b)[*_]*"
 _AND = re.compile(rf"{_ENDS}\s*(?:\band\b|&|\+|\bplus\b|[-–—])\s*$", re.I)
 _PLUS = re.compile(rf"(?:{_ENDS}\s*(?:\+|\bplus\b)|(?:\d/\d+|{V})\s*(?:\band\b|&))\s*$", re.I)

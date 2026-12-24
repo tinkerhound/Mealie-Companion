@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, TextIO
 
@@ -35,6 +36,29 @@ _DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "ai
 # Files that show the data folder has been used before.
 # (Not the lock file: it is created before the state is read.)
 _USED_MARKERS = (STATUS_FILE, "snapshots")
+
+
+_TIME = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:?\d\d)?)?", re.I)
+CUTOFF_EXAMPLE = "for example 2026-12-01 or 2026-12-01T18:30:00 (UTC)"
+
+
+def cutoff_time(value: object, now: datetime | None = None) -> str:
+    """``value`` as Mealie compares it (UTC). ValueError when it is no real date or time, or later than ``now``: with such
+    a cutoff every recipe could count as new, or none ever again."""
+    text = value.strip() if isinstance(value, str) else ""
+    try:
+        if not _TIME.fullmatch(text):
+            raise ValueError
+        at = datetime.fromisoformat(text.upper().replace("Z", "+00:00"))
+        utc = at.astimezone(timezone.utc) if at.tzinfo else at.replace(tzinfo=timezone.utc)
+    except (ValueError, OverflowError):
+        raise ValueError(f"{value!r} is not a date or time Companion can use. Write year-month-day, {CUTOFF_EXAMPLE}") from None
+    if now and utc > now:
+        raise ValueError(f"{text} is in the future, so no recipe would count as new. Give a time that has passed, "
+                         f"{CUTOFF_EXAMPLE}")
+    if at.utcoffset():
+        return utc.replace(tzinfo=None).isoformat()
+    return text.upper().replace(" ", "T")
 
 
 def writes_stopped(data_dir: Path) -> dict | None:
@@ -143,6 +167,7 @@ class State:
         self.data: dict[str, Any] = {}
         self.problem: str | None = None  # set when the file must not be trusted or replaced
         self._dirty = False
+        self._only_cutoff = False  # the problem is the cutoff alone: the rest is kept when it is set again
 
     # --- loading ----------------------------------------------------------------------
 
@@ -162,6 +187,14 @@ class State:
                                  "Fix or remove it, then run set-cutoff.")
             else:
                 state.data = data
+                try:
+                    if data.get("cutoff") is not None:  # (the first one is Mealie's own time)
+                        cutoff_time(data["cutoff"], None if data.get("cutoffReason") == "first start"
+                                    else utc_now() + timedelta(days=1))
+                except ValueError as exc:
+                    state._only_cutoff = True
+                    state.problem = (f"The cutoff (which recipes are new) in {state.path} can't be used: {exc}. "
+                                     "Run set-cutoff.")
         elif not used_before:
             state._dirty = True  # first start: create the file at once (see Companion)
         else:
@@ -204,7 +237,9 @@ class State:
         """Set the cutoff, also repairing a missing or unreadable file."""
         if self.problem is not None:
             self.problem = None
-            self.data = {"version": STATE_VERSION, **{key: {} for key in _DICT_KEYS}}
+            if not self._only_cutoff:
+                self.data = {"version": STATE_VERSION, **{key: {} for key in _DICT_KEYS}}
+            self._only_cutoff = False
         self._set("cutoff", value)
         self._set("cutoffSetAt", iso(now or utc_now()))
         self._set("cutoffReason", reason)

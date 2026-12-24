@@ -21,14 +21,19 @@ FEATURE = "servings"
 MOST = 100
 SHOWN = 80  # characters of the recipe's words
 _WORDS = {w: n for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
-_N = rf"(?P<n>\d+|{'|'.join(_WORDS)})(?![\d.,/]*\d|\s*[½¼¾⅓⅔])"
+_N = rf"(?P<n>\d+|{'|'.join(_WORDS)})(?![\d.,/]*\d|\s*[½¼¾⅓⅔]|\s+(?:and\s+)?(?:\d+\s*[/⁄]|a\s+half))"
 _TO = rf"(?:\s*(?:-|–|—|to|or)\s*(?:\d+|{'|'.join(_WORDS)}))?"
 _ABOUT = r"(?:\s+(?:about|around|approximately|up to|at least|roughly))?"
 _PEOPLE = r"(?:people|persons?|adults|guests|servings?|portions?)"
+# What may follow the number, so that it counts people: "serves 2 dozen", "serves 2 purposes" and "serving size: 1 bar" don't.
+_END = (rf"(?=\s*(?:$|[.,;:!()\]]|[-–—]\s*[^\W\d]|(?:\w+\s+)?{_PEOPLE}\b|(?:as|generously|comfortably|easily|modestly|with|for|and|"
+        r"or|at|in|when|depending|hungry)\b))(?!\s*(?:\w+\s+)?(?:dozen|hundred|thousand)\b)"
+        r"(?!\s*(?:-|–|—|to|or)\s*\d)")
 _SAYS = [re.compile(p, re.I) for p in (
-    rf"\b(?:serves|feeds)\b\s*:?{_ABOUT}\s*{_N}{_TO}\b",
-    rf"\b(?:servings|portions|serving size)\s*[:=]\s*{_N}{_TO}\b(?!\s*(?:g|oz|ml|cups?|grams?|ounces?|tbsp|tsp|tablespoons?|teaspoons?|cookies|pieces?|slices?)\b)",
-    rf"\b(?:makes|yields?|enough for|recipe (?:is )?for)\b\s*:?{_ABOUT}\s*{_N}{_TO}\s+(?:\w+\s+)?{_PEOPLE}\b",
+    rf"\b(?:serves|feeds)\b\s*:?{_ABOUT}\s*{_N}{_TO}\b{_END}",
+    rf"\b(?:servings|portions)\s*[:=]\s*{_N}{_TO}\b{_END}",
+    rf"\bserving size\s*[:=]\s*{_N}{_TO}\s+(?:people|persons?|adults|guests|servings|portions)\b",
+    rf"\b(?:makes|yields?|enough for|recipe (?:is )?for)\b\s*:?{_ABOUT}\s*{_N}{_TO}\s+(?!(?:dozen|hundred|thousand|half)\b)(?:\w+\s+)?{_PEOPLE}\b",
 )]
 # The whole of Mealie's own field for it, "4 servings" or "4-6 people"
 _YIELD = re.compile(rf"^\s*{_N}{_TO}\s+{_PEOPLE}\s*$", re.I)
