@@ -1,0 +1,114 @@
+# Tests each new release of Mealie with Companion: a real Mealie, new and empty, thrown away afterwards. No secrets, no server of a user.
+#   every day      -> the newest release, unless there is a result for it. The result is one issue.
+#   by hand        -> the same, or the version you give (also when it was tested before)
+#   push           -> only when the test itself changes: the newest release and the newest tested one. Makes no issue.
+# GitHub only starts the first two from the default branch (main), while the code is on dev: so they check out dev.
+# What is decided is in tests/mealie_release.py, what is tested in tests/real_mealie.py.
+name: Test Mealie release
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version of Mealie, like v3.33.0 (empty = the newest release)"
+        required: false
+        default: ""
+  push:
+    branches: [dev, feature/mealie-release-test]
+    paths:
+      - .github/workflows/mealie-release.yml
+      - tests/real_mealie.py
+      - tests/mealie_release.py
+
+permissions:
+  contents: read
+
+# One at a time, so that two runs never make the same issue
+concurrency:
+  group: mealie-release
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      versions: ${{ steps.plan.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || 'dev' }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - id: plan
+        run: python -m tests.mealie_release plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ inputs.version }}
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.versions != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.plan.outputs.versions) }}
+    env:
+      VERSION: ${{ matrix.version }}  # like v3.33.0: "plan" lets nothing else through
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || 'dev' }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Start Mealie
+        run: docker run -d --name mealie -p 127.0.0.1:9925:9000 "ghcr.io/mealie-recipes/mealie:$VERSION"
+      - name: Test Companion with it
+        run: |
+          python -m tests.real_mealie http://127.0.0.1:9925 --throwaway --wait 240 --expect "$VERSION" \
+            --summary "$GITHUB_STEP_SUMMARY" --result "result-$VERSION.json"
+      - name: Mealie's log
+        if: failure()
+        run: docker logs --tail 300 mealie
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.version }}
+          path: result-*.json
+          if-no-files-found: ignore
+
+  report:
+    needs: [plan, test]
+    # Also when a check failed: that is what there is to tell
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.plan.result == 'success' && needs.plan.outputs.versions != '[]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+      - run: mkdir -p results && python -m tests.mealie_release report results
+        env:
+          GH_TOKEN: ${{ github.token }}

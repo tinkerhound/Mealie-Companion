@@ -1097,5 +1097,16 @@ AI tools help write the code; I decide what gets built, test it and fix what bre
 So far it has passed its automated tests against a simulated Mealie; testing on a real
 Mealie server is in progress.
 
+`.github/workflows/mealie-release.yml` is made to test each new release of Mealie: GitHub starts that release, new and empty,
+and `tests/real_mealie.py` has Companion parse, change, undo, copy, back up and delete in it. The result becomes an issue, and a
+person decides whether the version is added to the tested ones. You can run the same test on your computer, only on a Mealie that you
+throw away afterwards:
+```bash
+docker run -d --name mealie-test -p 127.0.0.1:9925:9000 ghcr.io/mealie-recipes/mealie:v3.33.0
+python -m tests.real_mealie http://127.0.0.1:9925 --throwaway --wait 240
+docker rm -f -v mealie-test
+```
+It refuses an address that is not your own computer, and a Mealie with recipes or backups in it.
+
 ## License
 [AGPL-3.0](LICENSE)

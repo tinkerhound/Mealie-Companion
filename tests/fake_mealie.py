@@ -370,6 +370,8 @@ class FakeMealie:
             if q.get("search"):
                 items = [r for r in items if q["search"].casefold() in r["name"].casefold()]
             return 200, self._page([_summary(r) for r in items], q)
+        if method == "POST" and path == "/api/recipes":  # like Mealie: it starts with one line and one step, and the answer is only its address
+            return 201, self.add_recipe(body["name"], ["1 Cup Flour"], steps=["Recipe steps as well as other fields in the recipe page support markdown syntax."])["slug"]
         if method == "POST" and path == "/api/recipes/test-scrape-url":
             if body.get("useOpenAI") is not False:
                 return 422, {"detail": "the fake only reads pages without AI"}
@@ -393,8 +395,11 @@ class FakeMealie:
                 return 200, self._page(copy.deepcopy(self.foods), q)
             if method == "POST":
                 return 201, copy.deepcopy(self.add_food(body["name"], body.get("pluralName")))
-        if method == "GET" and path == "/api/units":
-            return 200, self._page(copy.deepcopy(self.units), q)
+        if path == "/api/units":
+            if method == "GET":
+                return 200, self._page(copy.deepcopy(self.units), q)
+            if method == "POST":
+                return 201, copy.deepcopy(self.add_unit(body["name"], body.get("pluralName"), standard=(body.get("standardQuantity"), body.get("standardUnit"))))
         if path == "/api/organizers/categories":
             if method == "GET":
                 return 200, self._page(copy.deepcopy(self.categories), q)

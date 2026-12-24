@@ -4,6 +4,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ## Unreleased (dev branch)
 ### Added
+- **New releases of Mealie are tested by themselves:** GitHub starts each new release of Mealie, new and empty, lets Companion work with it
+  and throws it away. The result is one issue: it works, so the version can be added to the tested ones, or which checks failed. No server
+  of a user and no AI is used. This is for the project; nothing changes in Companion itself.
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,
   and deletes its copy. The Backup page and History say what was found. A damaged one gives a warning, is made again, and never costs you an
   older one. The Backup page has "Check" for each backup Companion made. `MEALIE_BACKUP_CHECK` (on) switches the check of new ones off.
