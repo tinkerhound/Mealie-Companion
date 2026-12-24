@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from companion import backup, mealie_backup, tagsettings as ts
 from companion.__main__ import main
@@ -234,6 +235,44 @@ class BackupPage(PeopleWeb):
         r = self.send(b, json.dumps(evil).encode())
         self.assertEqual(r.status_code, 303)
         self.assertNotIn("<b>x</b>", b.get("/backup").text)
+
+    def test_a_file_that_can_not_be_used_is_not_kept(self):
+        b = self.start()
+        good = json.loads(b.get("/backup/file").data)
+        half = "\ud800"
+        for evil in ({**good, "version": half}, {**good, "madeAt": half}, {**good, half: 1}, {**good, "settings": {"AI_TAG": half}},
+                     {**good, "tags": {**good["tags"], "categories": [half]}}, {**good, "tags": {"tags": {half: ["x"]}}}):
+            text = self.after(b, self.send(b, json.dumps(evil).encode()))
+            self.assertIn("text in it that can't be read", text)
+            self.assertEqual(b.get("/backup").status_code, 200)
+            self.assertNotIn("Restore this backup?", b.get("/backup").text)
+        deep = json.dumps(good)[:-1] + ', "x": ' + "[" * 500 + "]" * 500 + "}"
+        self.assertIn('class="error"', self.after(b, self.send(b, deep.encode())))
+        with mock.patch("companion.backup.plan", side_effect=TypeError("a file nobody thought of")):
+            self.app.testing = False
+            self.assertEqual(self.send(b, json.dumps(good).encode()).status_code, 500)
+        self.assertEqual(b.get("/backup").status_code, 200)
+
+    def test_a_tag_list_with_nothing_in_it(self):
+        b = self.start()
+        data = json.loads(b.get("/backup/file").data)
+        data["tags"].update({"tags": {}, "separate": [], "one_of": [], "meanings": {}})
+        form = self.form(self.after(b, self.send(b, json.dumps(data).encode())), "Restore this backup?")
+        self.assertIn("Restored: Tag list.", self.after(b, b.post("/backup", {"seen": form["seen"][0], "do": "restore", "part": "tags"})))
+        self.assertEqual(ts.load(self.data).tags, {})
+        for path in ("/tags", "/tags/options", "/tags/list", "/tags/custom", "/tags/existing", "/backup", "/backup/file", "/waiting", "/"):
+            self.assertEqual(b.get(path).status_code, 200, path)
+
+    def test_what_could_not_be_saved_is_said_before(self):
+        b = self.start()
+        before = (self.data / "settings.yml").read_bytes()
+        data = json.loads(b.get("/backup/file").data)
+        data["tags"]["merge"] = {"x" * 2000: "Drink"}
+        data["settings"]["LEAVE_ALONE_TAG"] = "a\x7fb"
+        text = self.after(b, self.send(b, json.dumps(data).encode()))
+        self.assertIn("can't be saved the way it is", text)
+        self.assertIn("a character in it that you can't see", text)
+        self.assertEqual((self.data / "settings.yml").read_bytes(), before)
 
     def test_backups_of_mealie(self):
         b = self.start()

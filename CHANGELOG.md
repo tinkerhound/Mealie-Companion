@@ -10,6 +10,18 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   wrote stays until the amount in front of it is edited or the measurements of that recipe are made again.
 - **Undo asks first in two more cases:** when Mealie's answer to a change was lost and someone edited the recipe after it, and when someone edited it
   between two changes by Companion. Before, such an edit was gone without a question.
+### Fixed (odd text)
+- A character you can't see, pasted along with an AI key, a notification address or another setting, no longer makes the settings
+  unreadable. Companion refuses it and says which box it is in. It also reads every settings file and tag list back before it replaces
+  the old one: when that does not give the same values, nothing is replaced.
+- A tag list without any tags, and names with line breaks or other odd text in `tags.yml`, are saved so that they read back the same.
+  A backup file with such a list no longer stops the Tags pages.
+- A backup file with text that can't be read is refused with a message. Before, the Backup page stayed broken until you signed out.
+- A line break in the name of a recipe can no longer start a line of its own in the log, where it could look like a failed sign-in.
+  Tracebacks are indented now.
+- `/api/v1/`: odd addresses, text that can't be read and lists in lists in lists get a 400 with the reason, not a 500. The same in
+  `settings.yml` and `tags.yml` gives the normal "is not valid" message.
+- README: "Approve or reject" also allows making easy copies. That was so already.
 
 ### Added
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,

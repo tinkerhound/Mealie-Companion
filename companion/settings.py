@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Mapping
 
-from .options import BY_KEY, GROUPS, OPTIONS, PLAIN_KEYS, SECRET_KEYS, ConfigError, as_yaml
+from .options import BY_KEY, GROUPS, OPTIONS, PLAIN_KEYS, SECRET_KEYS, ConfigError, as_text, as_yaml
 from .store import file_lock, write_text
 
 SETTINGS_FILE = "settings.yml"
@@ -86,8 +86,6 @@ def read_secrets(data_dir: Path) -> dict[str, str]:
 
 
 def _read_file(path: Path, allowed: tuple[str, ...], problems: list[str]) -> dict[str, str]:
-    import yaml  # PyYAML; only needed when a file is read
-
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -99,18 +97,24 @@ def _read_file(path: Path, allowed: tuple[str, ...], problems: list[str]) -> dic
     except (OSError, UnicodeDecodeError) as exc:
         problems.append(f"{path.name} cannot be read ({type(exc).__name__})")
         return {}
+    return _parse(path.name, text, allowed, problems)
+
+
+def _parse(file: str, text: str, allowed: tuple[str, ...], problems: list[str]) -> dict[str, str]:
+    import yaml  # PyYAML; only needed when a file is read
+
     try:
         # The plain node tree: values stay text, and a name that is there twice is noticed.
         node = yaml.compose(text, Loader=yaml.SafeLoader)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, RecursionError) as exc:  # the second: lists in lists in lists
         mark = getattr(exc, "problem_mark", None)  # the error itself could quote a secret
         where = f" near line {mark.line + 1}" if mark is not None else ""
-        problems.append(f"{path.name} is not valid YAML{where} (check quotes and colons)")
+        problems.append(f"{file} is not valid YAML{where} (check quotes and colons)")
         return {}
     if node is None:
         return {}  # empty, or only comments
     if not isinstance(node, yaml.MappingNode):
-        problems.append(f"{path.name} must be a list of settings (NAME: value)")
+        problems.append(f"{file} must be a list of settings (NAME: value)")
         return {}
     out: dict[str, str] = {}
     for name_node, value_node in node.value:
@@ -119,26 +123,43 @@ def _read_file(path: Path, allowed: tuple[str, ...], problems: list[str]) -> dic
         if key not in allowed:
             if key in BY_KEY:
                 other = SECRETS_FILE if BY_KEY[key].secret else SETTINGS_FILE
-                problems.append(f"{key} belongs in {other}, not in {path.name}")
+                problems.append(f"{key} belongs in {other}, not in {file}")
             elif allowed is SECRET_KEYS:  # not quoted: it could be a secret on the wrong side
-                problems.append(f"unknown setting on line {name_node.start_mark.line + 1} of {path.name}")
+                problems.append(f"unknown setting on line {name_node.start_mark.line + 1} of {file}")
             else:
-                problems.append(f"unknown setting {name!r} in {path.name}")
+                problems.append(f"unknown setting {name!r} in {file}")
         elif key in out:
-            problems.append(f"{key} is in {path.name} twice")
+            problems.append(f"{key} is in {file} twice")
         elif not isinstance(value_node, yaml.ScalarNode):
-            problems.append(f"{key} in {path.name} must be one value, not a list")
+            problems.append(f"{key} in {file} must be one value, not a list")
         else:
             out[key] = value_node.value
+    return out
+
+
+def texts(values: Mapping[str, object]) -> tuple[str, str]:
+    """What goes in (settings.yml, secrets.yml). Raises ConfigError if it would not read back as exactly these
+    values: a file that can't be read must never replace one that can."""
+    out, problems = (render(values), render_secrets(values)), []
+    for name, text, keys in ((SETTINGS_FILE, out[0], PLAIN_KEYS), (SECRETS_FILE, out[1], SECRET_KEYS)):
+        wrong: list[str] = []
+        back = _parse(name, text, keys, wrong)
+        if wrong:
+            problems.append(f"nothing was saved: {name} could not be read again with these values")
+        else:
+            problems += [f"{key} can't be saved the way it is" for key in keys if back.get(key) != as_text(values[key])]
+    if problems:
+        raise ConfigError(problems)
     return out
 
 
 def write(data_dir: Path, values: Mapping[str, object]) -> None:
     """Write both files from checked values (key -> value). Secrets first: settings.yml is the
     sign that the settings live here, so it must never exist without them."""
+    plain, secret = texts(values)
     with lock(data_dir):
-        write_text(secrets_path(data_dir), render_secrets(values), mode=0o600)
-        write_text(settings_path(data_dir), render(values))
+        write_text(secrets_path(data_dir), secret, mode=0o600)
+        write_text(settings_path(data_dir), plain)
 
 
 def render(values: Mapping[str, object]) -> str:

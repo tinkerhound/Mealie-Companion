@@ -133,6 +133,43 @@ class File(unittest.TestCase):
         path.write_text(path.read_text().replace("max_tags: 6", "max_tags: 3"))
         self.assertEqual(t.load(self.data).max_tags, 3)
 
+    def test_every_name_reads_back_the_same(self):
+        odd = ["a\nb", "a\r\nb", "a\tb", "a\x00b", "a\x7fb", "a\x85b", "a\u2028b", "\ufeffx", "a\ufffeb", 'a"b', "a\\b", "yes", "null",
+               "12", "a: b", "a #x", "- x", "{x}", "[x", "é\U0001F355", "~", "<<", "=", "2026-01-01"]
+        for name in odd:
+            with self.subTest(repr(name)):
+                s = t.parse({"tags": {name: [name], "yes": ["Fine"]}, "keep": [name], "never": ["z" + name], "by_hand": [name], "meanings": {name: name},
+                             "merge": {name + "1": name}, "categories": [name], "category_merge": {"q" + name: name},
+                             "separate": [[name, "B"]], "one_of": [[name, "B"]], "version": t.VERSION})
+                t.save(self.data, s)
+                self.assertEqual(t.load(self.data), s)
+                self.assertEqual(list(s.tags), [name, "yes"] if name != "yes" else ["yes"])
+
+    def test_nothing_in_it(self):
+        s = t.parse({"tags": {}, "keep": [], "meanings": {}, "separate": [], "one_of": [], "version": t.VERSION})
+        t.save(self.data, s)
+        self.assertEqual((t.load(self.data), t.load(self.data).tags), (s, {}))
+        path = self.data / t.TAGS_FILE
+        path.write_text(path.read_text().replace("tags: {}", "tags:"))  # as older versions wrote it
+        self.assertEqual(t.load(self.data), s)
+
+    def test_what_can_not_be_saved_replaces_nothing(self):
+        t.load(self.data)
+        path = self.data / t.TAGS_FILE
+        before = path.read_bytes()
+        with self.assertRaises(t.TagSettingsError):  # YAML has a limit for the name before a colon
+            t.save(self.data, t.parse({"merge": {"x" * 2000: "Drink"}}))
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_odd_files_are_a_mistake_not_a_crash(self):
+        path = self.data / t.TAGS_FILE
+        for text in ("keep: " + "[" * 20000, "keep: " + "[" * 100 + "]" * 100, "keep: [2026-13-45]", 'keep: ["a\\ud800"]', "keep: !!int ''",
+                     "keep: !!bool x", "keep: !!timestamp x", "keep: &a [*a, *a]", "tags: []", "tags: x"):
+            with self.subTest(text[:30]):
+                path.write_text(text)
+                with self.assertRaises(t.TagSettingsError):
+                    t.load(self.data)
+
 
 if __name__ == "__main__":
     unittest.main()
