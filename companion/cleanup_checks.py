@@ -32,6 +32,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
 
+from . import step_times
 from .easy_words import _VERBS
 
 MAX_STEPS = 40
@@ -335,7 +336,7 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
     for i, s in enumerate(new):
         srcs = [k - 1 for k in dict.fromkeys(s.get("from") or []) if isinstance(k, int) and 1 <= k <= n_old]
         titled = [k for k in srcs if (original_steps[k].get("title") or "").strip()]
-        timed = [k for k in srcs if original_steps[k].get("durationSeconds")]
+        timed = [k for k in srcs if _own_time(original_steps[k])]
         if len(titled) > 1:
             p.append(f"new step {i + 1} merges {len(titled)} steps that each have a title")
         if len(timed) > 1:
@@ -560,9 +561,14 @@ def _added_amounts(original_steps: list[dict], new: list[dict], foods: list[str]
     return out
 
 
+def _own_time(step: dict) -> int | None:
+    """A time that is not just the one its words say: that one is worked out again from the new words."""
+    return None if step_times.says_so(step) else step.get("durationSeconds")
+
+
 def _carries(step: dict) -> bool:
     return bool((step.get("title") or "").strip() or step.get("ingredientReferences")
-                or step.get("noteReferences") or step.get("durationSeconds") or (step.get("summary") or "").strip())
+                or step.get("noteReferences") or _own_time(step) or (step.get("summary") or "").strip())
 
 
 def _build_step(original_steps: list[dict], sources: list[int], text: str) -> dict:
@@ -572,8 +578,8 @@ def _build_step(original_steps: list[dict], sources: list[int], text: str) -> di
     step["title"] = next((s.get("title") for s in srcs if (s.get("title") or "").strip()), step.get("title") or "")
     step["summary"] = next((s.get("summary") for s in srcs if (s.get("summary") or "").strip()),
                            step.get("summary") or "")
-    step["durationSeconds"] = next((s.get("durationSeconds") for s in srcs if s.get("durationSeconds")),
-                                   step.get("durationSeconds"))
+    if any(s.get("durationSeconds") for s in srcs):
+        step["durationSeconds"] = next((t for s in srcs if (t := _own_time(s))), None) or step_times.stated(text)
     for key, ident in (("ingredientReferences", "referenceId"), ("noteReferences", "noteId")):
         merged, seen = [], set()
         for s in srcs:

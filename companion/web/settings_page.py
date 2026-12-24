@@ -88,7 +88,7 @@ def fields(group: str, config: Config, *, typed: Mapping[str, str] | None = None
 def nothing_added(config: Config) -> str:
     """Why the measurements do nothing with the saved settings, or ""."""
     measure = MeasureSettings.of(config)
-    if measure.on:
+    if measure.brackets:
         return ""
     if not measure.somewhere:
         return "Nothing is added now: everything under “Where to show it” is off."

@@ -159,6 +159,17 @@ class AgainTest(SyncTest):
         self.assertIn("Bake for 12 minutes at 375°F (190°C).", self.texts(self.copied()))
         self.quiet(comp)
 
+    def test_the_time_of_a_step_goes_along_with_its_words(self):
+        """12 minutes to 15 minutes in the original: the time Mealie shows with the step of the copy too."""
+        comp = self.pair_up()
+        n = self.at(self.copied(), "12 minutes")
+        self.copied()["recipeInstructions"][n]["durationSeconds"] = 720
+        self.edit(self.original(), "12 minutes", "15 minutes")
+        self.look(comp)
+        self.yes(comp)
+        self.assertIn("15 minutes", self.texts(self.copied())[n])
+        self.assertEqual(self.copied()["recipeInstructions"][n]["durationSeconds"], 900)
+
     def test_edited_in_the_copy_and_later_in_each_again(self):
         """The copy got its bracket from the original; the original got its new one from the copy."""
         comp = self.pair_up()

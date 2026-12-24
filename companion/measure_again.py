@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from . import step_times
 from .cleanup_feature import SuggestionStore
 from .easy_sync import CLEAR, SOURCE, TARGET, _alike, _by_text, line_facts, step_facts
 from .log import get_logger
@@ -28,6 +29,7 @@ from .writer import WriteResult, apply_change, marker_value, with_marker
 
 log = get_logger("measure")
 STEPS, LINES, NOTES = "recipeInstructions", "recipeIngredient", "notes"
+_TIME = "durationSeconds"
 _OTHER = {SOURCE[way]: TARGET[way] for way in SOURCE}
 
 
@@ -37,6 +39,7 @@ class Known:
     steps: dict[str, set[tuple]] = field(default_factory=dict)  # the words of a step -> (amount, the piece behind it)
     lines: dict[str, list[tuple[dict, set[str]]]] = field(default_factory=dict)  # by id: the line and the pieces in it
     notes: list[tuple[str, str]] = field(default_factory=list)
+    times: set[int] = field(default_factory=set)  # the times it gave to steps, in seconds
     last: dict[str, list[dict]] = field(default_factory=dict)  # the steps and lines as it left them, also for another reason
 
 
@@ -71,6 +74,8 @@ def known(store: SnapshotStore, recipe: dict) -> Known:
         out.last.update({kind: sent[kind] for kind in (STEPS, LINES) if sent.get(kind)})
         if snap.get("feature") != FEATURE or not _done_by_us(recipe):
             continue
+        out.times |= {new[_TIME] for before, new in zip(old.get(STEPS) or [], sent.get(STEPS) or [])
+                      if new.get(_TIME) and new[_TIME] != before.get(_TIME)}
         for step in sent.get(STEPS) or []:
             words = _words(_text(step))
             out.steps.setdefault(words, set()).update(
@@ -117,11 +122,18 @@ def _steps(recipe: dict, settings: MeasureSettings, mine: Known, there: Known, b
     linked = _linked_steps(base, side, was, there) if base else [set()] * len(was)
     same, steps, ours = _matched(was, now), copy.deepcopy(now), [[] for _ in now]
     for n, k in same.items():
-        before = _text(was[k])
-        text, ours[n] = followed(before, _text(now[n]), mine.steps.get(_words(before), set()) | linked[k], settings.what)
+        before, pieces = _text(was[k]), mine.steps.get(_words(_text(was[k])), set()) | linked[k]
+        if settings.steps:
+            text, ours[n] = followed(before, _text(now[n]), pieces, settings.what)
+        else:
+            text, ours[n] = _text(now[n]), sorted({x for _, x in pieces if holds(_text(now[n]), x)})
         if text != _text(now[n]):
             steps[n]["text"] = text
             out.said.append(f"Step {n + 1}: {text}")
+        time = now[n].get(_TIME)
+        if settings.times and time in mine.times and time == was[k].get(_TIME) and step_times.says_so(was[k]) and step_times.stated(text) != time:
+            steps[n][_TIME] = step_times.stated(text)  # "25 minutes" became "30 minutes", or "until golden"
+            out.said.append(f"Step {n + 1}, its time: {step_times.words(steps[n][_TIME]) if steps[n][_TIME] else 'none'}")
     if steps != now:
         out.changes[STEPS], out.ours[STEPS] = steps, ours
 
@@ -193,6 +205,7 @@ def plan(recipe: dict, settings: MeasureSettings, mine: Known, there: Known | No
     out, there = Again(), there or Known()
     if not settings.on or "undone" in marker(recipe):
         return out
+    settings = settings.that_work
     base = pair if pair and there else None
     now = recipe.get(LINES) or []
     states = _states(recipe, mine, there, base, side)
@@ -202,7 +215,7 @@ def plan(recipe: dict, settings: MeasureSettings, mine: Known, there: Known | No
         if any(new != old for (new, _), old in zip(rows, now)):
             out.changes[LINES], out.ours[LINES] = [x for x, _ in rows], [x for _, x in rows]
             out.said += [as_read(new) for (new, _), old in zip(rows, now) if new != old]
-    if settings.steps:
+    if settings.in_steps:
         _steps(recipe, settings, mine, there, base, side, out)
     if settings.note:
         bare = [_bare(x, True, Wrote(lines={x.get("referenceId"): states.get(x.get("referenceId"), (None, set()))[1]})) for x in now]
@@ -223,7 +236,7 @@ def renew(client: MealieClient, store: SnapshotStore, suggestions: SuggestionSto
     changes = {**todo.changes, "extras": with_marker(recipe.get("extras"), FEATURE, marker_value(f"{len(todo.said)} renewed", now()))}
     result = apply_change(client, store, recipe, changes, feature=FEATURE, note={"renewed": todo.ours}, now=now)
     still_fits(suggestions, recipe, result)
-    log.info("%r was edited: Companion's own other sizes are right again (undo with: undo %s): %s", recipe.get("name"), recipe["slug"],
+    log.info("%r was edited: what Companion added itself is right again (undo with: undo %s): %s", recipe.get("name"), recipe["slug"],
              "; ".join(todo.said))
     return result
 
@@ -265,6 +278,9 @@ def undo_around(store: SnapshotStore, recipe: dict, path: Path, snap: dict) -> d
                     raise Unclear()
                 if text != read(now[n]):
                     items[n].update({"text": text} if kind == STEPS else {"note": text.removeprefix(" "), "display": ""})
+            for n in here if kind == STEPS else ():
+                if item.get(_TIME) != old[kind][k].get(_TIME) and now[n].get(_TIME) == item.get(_TIME):
+                    items[n][_TIME] = old[kind][k].get(_TIME)
         out[kind] = items
     if NOTES in sent:
         now = recipe.get(NOTES) or []

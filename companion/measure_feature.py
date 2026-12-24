@@ -13,6 +13,8 @@ amount and the rule. A line that is only text (never parsed) gets nothing.
 Mealie has its own switch for units, for each browser. It converts the amount and unit of a line whose unit has a standard
 value, and leaves the note alone: "480 ml (480 ml)". So such a line gets nothing either, unless MEASURE_LINES_ALWAYS says so.
 What is there already stays, and what this put there itself is still made right when the amount changes.
+
+The time a step says (``step_times.py``, STEP_TIMES) goes in the same write: it is about the same steps, at the same moment.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable, Mapping
 
+from . import step_times
 from .cleanup_feature import SuggestionStore, ingredient_line
 from .config import Config
 from .easy_values import mismatch
@@ -56,12 +59,13 @@ class MeasureSettings:
     bigger: bool = False
     kinds: tuple[str, ...] = KINDS
     always: bool = False  # also a line that Mealie can convert itself
+    times: bool = False  # the time a step says, in Mealie's field for it
 
     @classmethod
     def of(cls, config: Config) -> "MeasureSettings":
         kinds = zip(KINDS, (config.measure_weights, config.measure_volumes, config.measure_temperatures, config.measure_lengths))
         return cls(config.measure_steps, config.measure_lines, config.measure_note, config.measure_add, config.measure_other,
-                   config.measure_smaller, config.measure_bigger, tuple(kind for kind, on in kinds if on), config.measure_lines_always)
+                   config.measure_smaller, config.measure_bigger, tuple(kind for kind, on in kinds if on), config.measure_lines_always, config.step_times)
 
     @property
     def what(self) -> What:
@@ -72,14 +76,32 @@ class MeasureSettings:
         return self.steps or self.lines != "off" or self.note
 
     @property
-    def on(self) -> bool:
+    def brackets(self) -> bool:
         return self.somewhere and not self.what.nothing
+
+    @property
+    def on(self) -> bool:
+        return self.brackets or self.times
+
+    @property
+    def in_steps(self) -> bool:
+        return self.steps or self.times
+
+    @property
+    def that_work(self) -> "MeasureSettings":
+        """Without a place for brackets when there is nothing to put in them."""
+        return self if self.brackets else replace(self, steps=False, lines="off", note=False)
+
+    @property
+    def name(self) -> str:
+        """What this adds, for people."""
+        return "other measurements and step times" if self.brackets and self.times else "step times" if self.times else "other measurements"
 
     @property
     def why_nothing(self) -> str:
         """Which settings are why nothing is added, or ""."""
         if not self.somewhere:
-            return "MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE are all off"
+            return "MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE are all off, and STEP_TIMES too"
         if not (self.other or self.smaller or self.bigger):
             return "MEASURE_OTHER, MEASURE_SMALLER and MEASURE_BIGGER are all off"
         if not self.kinds:
@@ -203,6 +225,7 @@ def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None, un
     out, what = MeasurePlan(), settings.what
     if not settings.on:
         return out
+    settings = settings.that_work
     ours = _done_by_us(recipe)
     old_steps, old_lines, old_notes = (recipe.get(k) or [] for k in ("recipeInstructions", "recipeIngredient", "notes"))
     if settings.lines != "off":
@@ -217,6 +240,13 @@ def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None, un
         if changed:
             out.changes["recipeInstructions"] = steps
             out.said += [f"Step {n}: {text}" for n, text in changed]
+    if settings.times and _in_english(recipe):
+        before = out.changes.get("recipeInstructions", old_steps)
+        timed = step_times.fill(before)
+        if timed != before:
+            out.changes["recipeInstructions"] = timed
+            out.said += [f"Step {n}, its time: {step_times.words(new['durationSeconds'])}"
+                         for n, (old, new) in enumerate(zip(before, timed), 1) if new != old]
     if settings.note:
         notes = _notes(recipe, old_lines, old_notes, what, ours, known)
         if notes != old_notes:
@@ -228,6 +258,12 @@ def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None, un
     if settings.steps:
         out.doubts += [f"Step {n}: {said}" for n, s in enumerate(steps, 1) for said in _doubts(s["text"], what)]
     return out
+
+
+def _in_english(recipe: dict) -> bool:
+    """The rules for times know only English: "alle 10 Minuten" would look like the time of the step."""
+    from .easy import language  # it imports a lot
+    return language(recipe) == "en"
 
 
 def as_read(line: dict, other: str = "") -> str:
@@ -329,7 +365,7 @@ def _notes(recipe: dict, lines: list[dict], notes: list[dict], what: What, ours:
 
 def steps_wait(suggestions: SuggestionStore, recipe_id: str, settings: MeasureSettings) -> bool:
     """Someone still has to decide about new steps, which were made for the steps as they are now."""
-    return settings.steps and suggestions.get(recipe_id) is not None
+    return settings.in_steps and suggestions.get(recipe_id) is not None
 
 
 def write(client: MealieClient, store: SnapshotStore, suggestions: SuggestionStore, recipe: dict, settings: MeasureSettings, *,
@@ -346,7 +382,7 @@ def write(client: MealieClient, store: SnapshotStore, suggestions: SuggestionSto
     result = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=dry_run, now=now)
     if not dry_run:
         still_fits(suggestions, recipe, result)
-        log.info("Added the other measurements to %r (%d texts; undo with: undo %s)", recipe.get("name"), len(todo.said), recipe["slug"])
+        log.info("Added the %s to %r (%d texts; undo with: undo %s)", settings.name, recipe.get("name"), len(todo.said), recipe["slug"])
     return todo, result
 
 

@@ -17,7 +17,7 @@
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="seen" value="{{ ask.seen }}">
 <h2>Change {{ 'this recipe' if ask['items'] | length == 1 else 'these ' ~ n(ask['items'] | length) }}?</h2>
 <ul>{% for r in ask['items'] %}<li>{{ r.name }}</li>{% endfor %}</ul>
-<p>The dry run is off, so Companion really changes them in Mealie: it reads the ingredients{% if measures %} and adds the other measurements{% endif %}, by your settings. You can undo each one on the History page{% if foods %}, but new foods stay in Mealie{% endif %}. To see every line first, turn the dry run on and do them here.</p>
+<p>The dry run is off, so Companion really changes them in Mealie: it reads the ingredients{% if measures %} and adds the {{ measures }}{% endif %}, by your settings. You can undo each one on the History page{% if foods %}, but new foods stay in Mealie{% endif %}. To see every line first, turn the dry run on and do them here.</p>
 {% if result.lines %}<p class="strong">Not now:</p><ul>{% for line in result.lines %}<li class="sm">{{ line }}</li>{% endfor %}</ul>{% endif %}
 {{ parts.backup_offer(offer) }}
 <div class="row end"><button class="b" name="do" value="cancel">Cancel</button><button class="b p" name="do" value="change">Yes, change {{ 'it' if ask['items'] | length == 1 else 'these ' ~ (ask['items'] | length) }}</button></div>

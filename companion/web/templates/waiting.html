@@ -111,7 +111,7 @@
 {% endfor %}
 {% if view.left %}<p class="mid"><a class="b" href="{{ url_for('waiting', kind=kind or none, show=more) }}">Show more ({{ view.left }} left)</a></p>{% endif %}
 {% if view.as_is %}<details><summary>{{ view.as_is | length }} recipe{{ 's' if view.as_is | length != 1 }} left as {{ 'they are' if view.as_is | length != 1 else 'it is' }}</summary>
-<p class="soft sm">Companion asks nothing about these and changes nothing by itself: no clearer steps, step names, titles, tags, easy copies or other measurements. The page Older recipes passes them over too. New ingredients are still read, and you can still ask for one of these things yourself. A recipe goes off this list when someone changes it in Mealie. Rating it, cooking it or changing its tags does not count.</p>
+<p class="soft sm">Companion asks nothing about these and changes nothing by itself: no clearer steps, step names, titles, tags, easy copies, other measurements or step times. The page Older recipes passes them over too. New ingredients are still read, and you can still ask for one of these things yourself. A recipe goes off this list when someone changes it in Mealie. Rating it, cooking it or changing its tags does not count.</p>
 <div class="card list">
 {% for r in view.as_is %}<form class="row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="show" value="{{ shown }}"><input type="hidden" name="id" value="{{ r.id }}">
 <div class="grow"><div class="strong">{{ recipe(r) }}</div><div class="soft sm">{{ r.at }}</div></div>

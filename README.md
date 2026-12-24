@@ -103,7 +103,7 @@ While the dry run is on, Companion does all its work on new recipes but writes n
 
 ### Older recipes, 10 at a time
 Companion leaves recipes from before its first start alone. On the page **Older recipes** (linked on Home and on the Dry run
-page; it needs the right to change settings) you can do them in groups of 10: the ingredients and the other measurements, by
+page; it needs the right to change settings) you can do them in groups of 10: the ingredients, the other measurements and step times, by
 your settings, the same way as new recipes. It asks the AI nothing.
 
 - **Dry run on:** the 10 go on the Dry run list, marked "Older", and nothing is changed in Mealie. Turning the dry run off does
@@ -343,6 +343,20 @@ with a unit round to the nearest quarter (1/4 cup, 1/4 tsp), and to whole number
 (grams, ml). Halves round up. A rounded amount never falls outside the range.
 
 **Limits:** when you scale a recipe in Mealie, the amount scales but the note does not.
+
+## Step times
+Mealie has a field for the time of a step and shows it with the step. With `STEP_TIMES=true` (Settings, Steps and titles; off by default)
+Companion fills it in for new recipes, from the words of the step. Plain rules, no AI.
+
+- **As Mealie's own import does it:** `Bake for 25 to 30 minutes` gets 25 minutes, the lower number. With more than one time it takes the
+  one you would set a timer for: `Fry 5 minutes, then simmer 20 minutes` gets 20 minutes.
+- **Not certain? Then no time.** `Bake 15 minutes, turn, bake 15 minutes more`, `5 minutes per side`, `every 10 minutes`, `overnight`.
+- A time that is there already stays. When you change `25 minutes` in the text to `40 minutes`, a time Companion filled in goes along;
+  one that you changed or took away yourself is left alone.
+- Only for recipes in English. It goes in the same change as the other measurements, so one undo takes both back. The dry run shows it first.
+- Older recipes: on the page Older recipes, or `measure <recipe-slug>`. A recipe that got its measurements before is not looked at
+  again by itself; use the command for it.
+- It needs a Mealie that has this field. On an older one nothing happens.
 
 ## The other measurements in brackets
 Companion can put other sizes behind each measurement in a new recipe: the other system, a smaller unit or a bigger one.
@@ -881,7 +895,7 @@ Run them in the container: `docker exec mealie-companion companion <command>` (u
 | `status` | How Companion is doing |
 | `dry-run <recipe-slug>` | Shows what one recipe would become. Changes nothing |
 | `process <recipe-slug>` | Does one recipe now, even if it was done before. In a dry run it only shows it; `--for-real` writes this one |
-| `measure <recipe-slug>` | Adds the other measurements to one recipe, as set under Measurements. `--for-real` as above |
+| `measure <recipe-slug>` | Adds the other measurements and the step times to one recipe, by your settings. `--for-real` as above |
 | `undo <recipe-slug>` | Takes back the latest change; again: the one before. `--force`: also if someone edited it since. `--back`: takes back the last undo |
 | `eval parse /data/list.txt` | Tries a list of recipes (one slug per line) and writes a report. Changes nothing |
 | `set-cutoff` | Chooses which recipes count as new. `set-cutoff --help` shows how |

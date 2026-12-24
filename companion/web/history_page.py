@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import server
+from .. import server, step_times
 from ..cleanup_feature import ingredient_line
 from ..config import Config
 from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, by_words, change_and_snapshot,
@@ -29,7 +29,7 @@ OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and 
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup", "names", "easy", "easy-sync")),
-    "measurements": ("Measurements", ("measure",)), "titles": ("Titles", ("titles",)),
+    "measurements": ("Measurements and times", ("measure",)), "titles": ("Titles", ("titles",)),
     "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
 SHOWN_LINES = 5
@@ -146,7 +146,8 @@ def _ingredients(side: dict, split: bool, plain: bool = False) -> list[dict[str,
 
 
 def _steps(side: dict) -> list[dict[str, str]]:
-    return [{"title": x.get("title") or "", "summary": x.get("summary") or "", "text": x.get("text") or ""}
+    return [{"title": x.get("title") or "", "summary": x.get("summary") or "", "text": x.get("text") or "",
+             "time": step_times.words(x["durationSeconds"]) if isinstance(x.get("durationSeconds"), int) else ""}
             for x in side.get("recipeInstructions") or []]
 
 

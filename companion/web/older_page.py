@@ -44,7 +44,7 @@ JOB = "older"
 BATCH = 10
 SHOWN_LINES = 25
 FILE = "older-recipes.json"
-ONLY_LATER = "its other measurements wait until you have said yes or no to its new steps, on the Waiting page"
+ONLY_LATER = "its {} wait until you have said yes or no to its new steps, on the Waiting page"
 
 
 def work_mark(config: Config) -> str:
@@ -152,7 +152,7 @@ def _next(config: Config, client: MealieClient, job: Job, book: Book, todo: list
             lines.append(f"{name}: locked by its owner, so Companion may not edit it.")
         elif not reads and steps_wait(suggestions, rid, measure):
             book.later[rid] = upd
-            lines.append(f"{name}: {ONLY_LATER}.")
+            lines.append(f"{name}: {ONLY_LATER.format(measure.name)}.")
         else:
             yield recipe
 
@@ -249,7 +249,7 @@ def change(config: Config, client: MealieClient, job: Job, items: list[dict], sa
             if exc.stop:
                 ended, bad = f" It stopped at {item['name']}: {exc}{'' if str(exc).endswith(('.', '?')) else '.'}", True
                 if item["id"] in changed:  # one part was done before it went wrong
-                    said.append("its ingredients are done, but adding the other measurements did not work.")
+                    said.append(f"its ingredients are done, but adding the {MeasureSettings.of(config).name} did not work.")
                 break
             book.later[item["id"]] = item["updatedAt"]
             said.append(str(exc))
@@ -301,7 +301,7 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
         if measures_of(recipe, outcome, measure, catalog.units):
             if steps_wait(suggestions, rid, measure):
                 book.later[rid] = (written or recipe)["updatedAt"]
-                return said.append(f"{ONLY_LATER}. After that, do the older recipes again.")
+                return said.append(f"{ONLY_LATER.format(measure.name)}. After that, do the older recipes again.")
             _, result = measure_feature.write(client, store, suggestions, written or recipe, measure, now=now)
             if result:
                 written = result.recipe
@@ -322,4 +322,4 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
         log.exception("Doing the older recipe %r failed", item["name"])
         why = "something went wrong, the log of the container says more"
     book.later[rid] = (written or item)["updatedAt"]
-    said.append(f"{'the other measurements were not added' if written else 'not changed'}, because {why}.")
+    said.append(f"{f'the {measure.name} were not added' if written else 'not changed'}, because {why}.")

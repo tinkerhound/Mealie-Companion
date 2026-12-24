@@ -178,6 +178,10 @@ OPTIONS: tuple[Option, ...] = (
            choices=STEP_NAMES_MODES),
     Option("STEP_SECTIONS", CLEANUP, "bool", False, "Also suggest section titles",
            "For recipes with 6 or more steps and clear parts, such as Dough and Filling. Only while step names are on."),
+    Option("STEP_TIMES", CLEANUP, "bool", False, "Fill in step times",
+           "Mealie has a field for the time of a step and shows it with the step. When a step of a new recipe says one, like Bake for 25 to 30 minutes, "
+           "Companion fills it in: 25 minutes, the lower number, as Mealie does. A time that is there stays, and a step where it is not certain "
+           "gets none. No AI needed. Only for recipes in English. While a suggestion for clearer steps waits for your OK, this waits too."),
     Option("TITLE_REMOVE_WORDS", CLEANUP, "text", "", "Words to take out of names",
            "Words or phrases to take out of the names of new recipes, with commas, for example: Recipe, Easy, The Best. "
            "Empty = off. No AI needed. Mealie makes a new web address from a new name, so old links and bookmarks to "

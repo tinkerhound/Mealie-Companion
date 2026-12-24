@@ -356,7 +356,7 @@ class LoopTests(ServiceTest):
         self.add(comp)
         self.cycles(comp)
         change = recipe_changes(self.data)[0]
-        self.assertIn("other measurements added", describe_change(change))
+        self.assertIn("other measurements or step times added", describe_change(change))
         path = SnapshotStore(self.data).history(change.recipe_id)[-1][1]
         lines, steps, notes = before_after(change, path)
         self.assertEqual([p["name"] for p in (lines, steps, notes)], ["Ingredients", "Steps", "Notes"])

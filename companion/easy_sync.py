@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import easy, easy_prep, easy_words
+from . import easy, easy_prep, easy_words, step_times
 from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .easy_values import UNIT_WORDS, UNITS, Value, amounts_said, differ, is_size, left, mismatch, same, values
@@ -1117,7 +1117,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
         changes["recipeIngredient"] = lines
     if [(s.get("title") or "", s["text"]) for s in out] != [(s.get("title") or "", s.get("text") or "")
                                                             for s in current] or changes:
-        changes["recipeInstructions"] = out
+        changes["recipeInstructions"] = step_times.follow(current, out)
     return {**plan, **({"changes": changes} if changes else {"nothing": True})}
 
 
@@ -1345,7 +1345,7 @@ def plan_to_original(base: dict, now: dict, original: dict, copy_recipe: dict) -
             step["ingredientReferences"] = [r for r in step.get("ingredientReferences") or []
                                             if r.get("referenceId") in have]
     if any(made_in.values()) or changes:
-        changes["recipeInstructions"] = steps
+        changes["recipeInstructions"] = step_times.follow(original.get("recipeInstructions") or [], steps)
     marked = [{**s, "_m": m} for m, s in enumerate(steps)]
     return {**({"changes": changes} if changes else {"nothing": True}), "came": list(range(len(steps))), "link": link,
             "touched": {"steps": _touched(original.get("recipeInstructions") or [], marked),

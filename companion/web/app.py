@@ -306,7 +306,7 @@ def create_app(site: Site) -> Flask:
         except Exception as exc:  # any shape of damage in the file
             log.error("The dry run list can't be shown", exc_info=exc)
             view = None
-        return render_template("dry_run.html", title="Dry run", view=view, ask=ask, note=note, dry_run=config.dry_run, does_older=preview_page.does_older(config),
+        return render_template("dry_run.html", title="Dry run", view=view, ask=ask, note=note, dry_run=config.dry_run, added=MeasureSettings.of(config).name, does_older=preview_page.does_older(config),
                                more=shown + waiting_page.SHOWN)
 
     @app.route("/older-recipes", methods=["GET", "POST"])
@@ -339,7 +339,7 @@ def create_app(site: Site) -> Flask:
         return render_template("older.html", title="Older recipes", note=note, job=job, ask=ask, why=why, busy=site.jobs.busy(),
                                result=job.result if job and not job.running and (ask or not (job.result or {}).get("ask")) else None,
                                left=older_page.left_before(config), batch=older_page.BATCH, dry_run=config.dry_run,
-                               measures=MeasureSettings.of(config).on, foods=config.create_foods,
+                               measures=MeasureSettings.of(config).name if MeasureSettings.of(config).on else "", foods=config.create_foods,
                                offer=site.backup_offer(config, day_and_time) if ask else None)
 
     @app.route("/connect", methods=["GET", "POST"])

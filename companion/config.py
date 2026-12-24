@@ -99,6 +99,7 @@ class Config:
     leave_alone_tag: str = default("LEAVE_ALONE_TAG")
     undo_days: int = default("UNDO_DAYS")
     update_check: bool = default("UPDATE_CHECK")
+    step_times: bool = default("STEP_TIMES")
     measure_steps: bool = default("MEASURE_STEPS")
     measure_lines: str = default("MEASURE_LINES")
     measure_lines_always: bool = default("MEASURE_LINES_ALWAYS")
@@ -229,6 +230,7 @@ class Config:
             "UNDO_DAYS": str(self.undo_days) if self.undo_days else "0 (forever)",
             "LEAVE_ALONE_TAG": self.leave_alone_tag or "(off)",
             "UPDATE_CHECK": str(self.update_check).lower(),
+            "STEP_TIMES": str(self.step_times).lower(),
             "MEASURE_STEPS": str(self.measure_steps).lower(),
             "MEASURE_LINES": self.measure_lines,
             "MEASURE_LINES_ALWAYS": str(self.measure_lines_always).lower(),

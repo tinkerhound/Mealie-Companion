@@ -67,6 +67,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   what a newer one would bring. Home has a line when there is a newer one. Companion asks GitHub twice a day, without
   anything about you or your recipes; `UPDATE_CHECK=false` turns that off. The status for access keys has `build`,
   `build_date` and `update_available`.
+- **Step times:** when a step of a new recipe says how long it takes ("Bake for 25 to 30 minutes"), Companion fills in Mealie's own field for
+  it: 25 minutes, the lower number, as Mealie does. Plain rules, no AI; where it is not certain there is none, and a time that is
+  there stays. Only for recipes in English. `STEP_TIMES`, off unless you switch it on.
 - **The other measurements in brackets:** 350°F (175°C), 9x13-inch (23x33 cm), 500 g (1.1 lb). For new recipes, in the
   steps, small under each ingredient and/or in one note; each has its own switch, and all are off (`MEASURE_STEPS`,
   `MEASURE_LINES`, `MEASURE_NOTE`, `MEASURE_ADD`). It works both ways, metric to US too. Companion does the math, not the

@@ -30,8 +30,8 @@ and gets its AI pass once the AI is back. One alert when a recipe has waited
 A program of the owner's own can say that the AI is paused (ai_pause.py): then it is not asked, and
 there are no alerts about it. When the pause is over the AI is tried at once.
 
-Then the measure stage (``MEASURE_STEPS``, ``MEASURE_LINES``, ``MEASURE_NOTE``; no AI): it adds the other system of
-measurement. It comes last, so the AI and the person who checks its steps see the recipe as it was written: a recipe
+Then the measure stage (``MEASURE_STEPS``, ``MEASURE_LINES``, ``MEASURE_NOTE``, ``STEP_TIMES``; no AI): it adds the other system of
+measurement, and the time a step says. It comes last, so the AI and the person who checks its steps see the recipe as it was written: a recipe
 waits while the AI still has to look at its steps, or while new steps wait for an OK.
 Every ``OLDER_EVERY``, older recipes that a person had measured (so not on the list of step 4) are compared by ``updatedAt``:
 in an edited one Companion's own brackets are made right again, and nothing else is done to it.
@@ -516,7 +516,7 @@ class Companion:
         for rid, name in self.state.to_measure.items():
             if done >= MAX_PER_CYCLE or self.stop.is_set() or WRITES_STOPPED in self.problems:
                 return
-            for_ai = self._ai_stage_on and self.config.cleanup and self.measure.steps and rid in self.state.ai_waiting
+            for_ai = self._ai_stage_on and self.config.cleanup and self.measure.in_steps and rid in self.state.ai_waiting
             if for_ai or measure_feature.steps_wait(self.suggestions, rid, self.measure):
                 continue
             done += 1
@@ -929,7 +929,7 @@ class Companion:
         """The steps may still change: new ones wait for an OK, or the other measurements go in first."""
         if self.suggestions.get(rid) is not None:
             return True
-        return self.measure.steps and not self.config.dry_run and rid in self.state.to_measure
+        return self.measure.in_steps and not self.config.dry_run and rid in self.state.to_measure
 
     def _release_names(self) -> None:
         """Recipes whose steps are settled now go back to the AI stage for their names."""
@@ -1983,7 +1983,7 @@ class Companion:
         if c.get("stepsApplied"):
             lines.append(f"Steps: {c['stepsApplied']} recipes got clearer steps without asking.")
         if c.get("measured"):
-            lines.append(f"Measurements: {c['measured']} recipes got the other ones too.")
+            lines.append(f"Measurements and step times: added to {c['measured']} recipes.")
         if any(c.get(k) for k in ("tagged", "tidied", "tagsDeleted")):
             lines.append(f"Tags: {c.get('tagged', 0)} recipes tagged, {c.get('tidied', 0)} tidied, "
                          f"{c.get('tagsDeleted', 0)} unused tags deleted.")

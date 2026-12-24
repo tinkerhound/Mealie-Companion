@@ -25,7 +25,7 @@ from .waiting_page import CantDo, _changing
 
 log = get_logger("web")
 SHOWN_NAMES, SHOWN_FOODS = 5, 30
-ONLY_LATER = ("Nothing was changed: only the other measurements are left to do here, and they wait until you have said yes or "
+ONLY_LATER = ("Nothing was changed: only the {} are left to do here, and they wait until you have said yes or "
               "no to the new steps for this recipe, on the Waiting page.")
 
 
@@ -109,7 +109,7 @@ def question(config: Config, recipe_id: str, seen: str, at: Callable[[str], str]
     entry = find(config, recipe_id, seen)
     later = measures_wait(config, entry)
     if later and not entry["of"]:
-        raise CantDo(ONLY_LATER)
+        raise CantDo(ONLY_LATER.format(MeasureSettings.of(config).name))
     return {**card(entry, at, link), "later": later}
 
 
@@ -144,7 +144,7 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str, ch
     name, measure = entry["name"], MeasureSettings.of(config)
     later = measures_wait(config, entry)
     if later and not entry["of"]:
-        raise CantDo(ONLY_LATER)
+        raise CantDo(ONLY_LATER.format(MeasureSettings.of(config).name))
     if why := problem_first(config):
         raise CantDo(f"Nothing was changed, because {why}")
     leave = _left_as_text(entry, chosen)
@@ -173,10 +173,10 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str, ch
         lines.append(f"{len(leave)} line{' stays' if len(leave) == 1 else 's stay'} as text, and Companion does not read "
                      f"{'it' if len(leave) == 1 else 'them'} again by itself.")
     if leave and entry.get("measures"):
-        lines.append("The other measurements are not in it yet, because you left something as text. They come "
+        lines.append(f"The {measure.name} are not in it yet, because you left something as text. They come "
                      + ("when you do the older recipes again." if entry.get("older") else "once the dry run is off."))
     elif later:
-        lines.append("The other measurements are not in it yet: new steps for this recipe wait for your OK first. They come "
+        lines.append(f"The {measure.name} are not in it yet: new steps for this recipe wait for your OK first. They come "
                      + ("when you do the older recipes again after that." if entry.get("older") else "after that, once the dry run is off."))
     lines.append("Look at it in Mealie. If it isn't right: History, Undo. The dry run is still on for all other recipes.")
     return {"text": f"{name} is changed in Mealie now.", "lines": lines, "bad": bool(outcome.failed_foods)}

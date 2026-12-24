@@ -68,7 +68,7 @@ def dry_run(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     after = outcome.write.recipe if outcome.write else recipe
     more = plan_measures(after, MeasureSettings.of(config), wrote(SnapshotStore(config.data_dir), after), catalog.units)
     if more.said:
-        print("The other measurements that would be added:", file=out)
+        print(f"The {MeasureSettings.of(config).name} that would be added:", file=out)
         for text in more.said:
             print(f"  {text}", file=out)
     _print_doubts(more.doubts, out)
@@ -138,7 +138,7 @@ def measure_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
         return ERROR
     _header(recipe, out)
     if result is None:
-        print("Nothing to add: no measurements, the other ones are there already, or Mealie can convert the ingredient itself.", file=out)
+        print("Nothing to add: no measurements or times, they are there already, or Mealie can convert the ingredient itself.", file=out)
         _print_doubts(todo.doubts, out)
         return OK
     for text in todo.said:

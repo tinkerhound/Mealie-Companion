@@ -305,7 +305,7 @@ def _tag_changes(snap: dict) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 # --- in words, for the history command ------------------------------------------------------
 
 FEATURE_WORDS = {"parse": "ingredients parsed", "cleanup": "steps made clearer", "tags": "tagged",
-                 "tidy": "tags tidied", "measure": "other measurements added",
+                 "tidy": "tags tidied", "measure": "other measurements or step times added",
                  "names": "steps named", "titles": "title cleaned up", "easy": "easy to follow version",
                  "easy-sync": "synced between a recipe and its easy copy"}
 STATUS_WORDS = {UNDONE: "undone since", FAILED: "failed, nothing changed", PENDING: "result unknown"}
