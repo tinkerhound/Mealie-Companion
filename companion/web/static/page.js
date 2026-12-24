@@ -82,7 +82,8 @@ if (live()) {
         }
       }
     } catch { /* try again */ }
-    setTimeout(look, live().dataset.state.includes("working") ? 3000 : 30000);
+    const state = live().dataset.state;
+    setTimeout(look, state.includes("working") ? 3000 : state === "waits" ? 10000 : 30000);
   };
-  setTimeout(look, live().dataset.state.includes("working") ? 3000 : 30000);
+  setTimeout(look, 3000); // after Continue it starts in a moment
 }
