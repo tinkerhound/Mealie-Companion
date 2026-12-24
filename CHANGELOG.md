@@ -4,6 +4,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ## Unreleased (dev branch)
 ### Added
+- **What's missing:** a page, linked on Home, that lists the recipes without servings, a photo or a category, and those with
+  ingredient lines that are only text, with a link to each one in Mealie. It only shows them. Mealie is read when you
+  press "Look now"; the next look only reads the recipes that were changed.
 - Approve only some of a suggestion: single changes of clearer steps, single step names, and on "Do this one for real?" single
   ingredient lines can be switched off first. That part of the recipe stays word for word as it is. Steps that were split, joined or
   moved together, or that got something from each other, are one change. (Clearer steps that were already waiting before this

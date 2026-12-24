@@ -1,0 +1,284 @@
+"""The page What's missing: it looks when a person asks, keeps what it found, and never changes a recipe."""
+
+import html
+import json
+import re
+import time
+import unittest
+from unittest import mock
+
+from companion import server
+from companion.config import save_changes
+from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, person_mark
+from companion.state import stop_writes
+from companion.store import Renames, read_json, write_json
+from companion.web import missing_page
+from companion.writer import MARKERS
+from tests.fake_mealie import SUMMARY_FIELDS
+from tests.test_web import NOW, WebTest
+
+PAGE = "/whats-missing"
+
+
+class MissingTests(WebTest):
+    def start(self, **env):
+        self.connected(**env)
+        self.flour, self.dinner = self.fake.add_food("flour"), self.fake.add_category("Dinner")
+        return self.signed_in()
+
+    def recipe(self, name, text=0, **more):
+        """Complete, but for ``text`` lines that are only text and what is in ``more``."""
+        made = self.fake.add_recipe(name, [f"{n + 2} cups flour" for n in range(text)])
+        live = self.fake.recipes[made["slug"]]
+        live["recipeIngredient"].append({**self.fake.text_line(""), "quantity": 1, "food": self.flour})
+        live.update({"image": "abcd", "recipeCategory": [self.dinner], **more})
+        return live
+
+    def edit(self, live, **changes):
+        live.update(changes, updatedAt=self.fake.now())
+
+    def finish(self):
+        for _ in range(500):
+            if not self.page.jobs.busy():
+                return
+            time.sleep(0.02)
+        self.fail("the job did not end")
+
+    def text(self, b, path=PAGE):
+        r = b.get(path)
+        self.assertEqual(r.status_code, 200)
+        return html.unescape(r.text)
+
+    def look(self, b):
+        self.assertEqual(b.post(PAGE, {"do": "look"}).status_code, 303)
+        self.finish()
+        return self.text(b)
+
+    def rows(self, page):
+        return dict(re.findall(r'<div><div class="strong">(?:<a [^>]*>)?([^<]*)(?:</a>)?</div><div class="sm">([^<]*)</div></div>', page))
+
+    def reads(self):
+        """Single recipes that were read since the last time this was asked."""
+        n = sum(r["method"] == "GET" and r["path"].startswith("/api/recipes/") for r in self.fake.requests)
+        self.fake.requests.clear()
+        return n
+
+    def test_it_lists_what_each_recipe_lacks(self):
+        b = self.start()
+        self.recipe("Complete")
+        self.recipe("Bare", 3, recipeServings=0, image=None, recipeCategory=[])
+        self.recipe("One line", 1)
+        self.recipe("Cookies", recipeServings=0, recipeYieldQuantity=12, recipeYield="cookies", image="no image")
+        titled = self.recipe("Sections")
+        titled["recipeIngredient"] += [self.fake.text_line("", "For the sauce"), self.fake.text_line("  ")]
+        before = json.dumps(self.fake.recipes)
+        self.assertIn(f'href="{PAGE}"', b.get("/").text)
+        self.fake.requests.clear()
+        page = self.text(b)
+        self.assertIn("Nobody looked yet", page)
+        self.assertFalse([r for r in self.fake.requests if r["path"].startswith("/api/recipes")])  # opening it reads nothing
+        page = self.look(b)
+        self.assertEqual(self.rows(page), {"Bare": "No servings, no photo, no category, 3 lines are only text",
+                                           "Cookies": "No photo", "One line": "1 line is only text"})
+        self.assertIn("Looked at today, 18:00", page)
+        self.assertIn("3 of 5 recipes lack something", page)
+        self.assertIn(f'href="{self.fake.url}/g/home/r/bare" target="_blank"', page)
+        self.assertEqual(re.findall(r'>([^<>]+) <span class="sm">(\d+)</span></a>', page),
+                         [("All", "3"), ("No servings", "1"), ("No photo", "2"), ("No category", "1"), ("Lines that are only text", "2")])
+        self.assertEqual(set(self.rows(self.text(b, f"{PAGE}?kind=photo"))), {"Bare", "Cookies"})
+        self.assertEqual(len(self.rows(self.text(b, f"{PAGE}?kind=nonsense"))), 3)
+        self.assertEqual(json.dumps(self.fake.recipes), before)
+        self.assertEqual({r["method"] for r in self.fake.requests}, {"GET"})
+
+    def test_a_second_look_only_reads_what_changed(self):
+        b = self.start()
+        recipes = [self.recipe(f"Soup {n}", 1) for n in range(4)]
+        self.look(b)
+        self.assertEqual(self.reads(), 4)
+        self.assertEqual(self.rows(self.look(b)), {f"Soup {n}": "1 line is only text" for n in range(4)})
+        self.assertEqual(self.reads(), 0)
+        self.edit(recipes[0], recipeIngredient=[])
+        recipes[1]["image"] = None  # in the list, so it is seen without reading the recipe
+        del self.fake.recipes["soup-2"]
+        page = self.look(b)
+        self.assertEqual(self.reads(), 1)
+        self.assertEqual(self.rows(page), {"Soup 1": "No photo, 1 line is only text", "Soup 3": "1 line is only text"})
+        self.assertNotIn("Soup 2", (self.data / missing_page.FILE).read_text())
+        with mock.patch.object(missing_page, "RULE", 2):
+            self.look(b)
+        self.assertEqual(self.reads(), 3)
+
+    def test_what_the_list_does_not_say_comes_from_the_recipe(self):
+        b = self.start()
+        self.recipe("Bare", recipeServings=0, image=None, recipeCategory=[])
+        fields = tuple(f for f in SUMMARY_FIELDS if f not in ("image", "recipeServings", "recipeCategory"))
+        with mock.patch("tests.fake_mealie.SUMMARY_FIELDS", fields):
+            for _ in range(2):
+                self.assertEqual(self.rows(self.look(b)), {"Bare": "No servings, no photo, no category"})
+        self.assertEqual(self.reads(), 1)
+
+    def test_copies_are_left_out_and_left_alone_ones_are_not(self):
+        b = self.start(LEAVE_ALONE_TAG="Hands off")
+        self.recipe("Stew", image=None)
+        by_marker = self.recipe("Stew (Easy to follow)", image=None)
+        by_marker["extras"] = {MARKERS["easy"]: "v1"}
+        paired = self.recipe("Stew 2", image=None)
+        write_json(self.data / "easy-pairs.json", {"x": {"copyId": paired["id"]}})
+        self.recipe("Mine", image=None, tags=[self.fake.add_tag("Hands off")])
+        for _ in range(2):
+            page = self.look(b)
+            self.assertEqual(set(self.rows(page)), {"Stew", "Mine"})
+            self.assertIn("2 of 2 recipes lack something", page)
+
+    def test_mealie_away_half_way_keeps_the_last_result(self):
+        b = self.start()
+        recipes = [self.recipe(f"Soup {n}", 1) for n in range(3)]
+        self.look(b), self.reads()
+        for r in recipes:
+            self.edit(r, recipeIngredient=[])
+        self.fake.fail_next("GET", f"/api/recipes/{recipes[1]['id']}", "drop", times=4)
+        page = self.look(b)
+        self.assertIn("can't reach Mealie. Is it running, and is the address right? Below is what the last look found.", page)
+        self.assertEqual(len(self.rows(page)), 3)
+        self.reads()
+        self.assertIn("Nothing is missing in 3 recipes.", self.look(b))
+        self.assertEqual(self.reads(), 2)  # the first one was read already
+        self.fake.fail_next("GET", "/api/recipes", 401)
+        self.assertIn("did not expect (401)", self.look(b))
+
+    def test_stop(self):
+        b = self.start()
+        for n in range(3):
+            self.recipe(f"Soup {n}", 1)
+        real = missing_page.select_lines
+
+        def then_stop(lines):
+            self.page.stop_missing()
+            return real(lines)
+        with mock.patch.object(missing_page, "select_lines", then_stop):
+            page = self.look(b)
+        self.assertIn("Stopped, as you asked.", page)
+        self.assertIn("Nobody looked yet", page)
+        self.assertEqual(self.reads(), 1)
+        self.assertEqual(len(self.rows(self.look(b))), 3)
+        self.assertEqual(self.reads(), 2)
+
+    def test_while_it_runs(self):
+        b = self.start()
+        job = self.page.jobs
+        job.start(missing_page.JOB, lambda job: time.sleep(0.5) or {"text": ""}, stop=False)
+        page = self.text(b)
+        for words in ('http-equiv="refresh"', "Looking at your recipes", 'value="stop"'):
+            self.assertIn(words, page)
+        b.post(PAGE, {"do": "stop"})
+        self.assertIn("Stopping after this recipe", self.text(b))
+        b.post(PAGE, {"do": "look"})
+        self.assertIn("still busy", self.text(b))
+        self.finish()
+
+    def test_one_that_can_not_be_read_does_not_stop_the_others(self):
+        b = self.start()
+        odd, gone, fine = self.recipe("Odd", image=None), self.recipe("Gone", 1), self.recipe("Fine", 1)
+        odd["recipeIngredient"] = ["not a line"]
+        self.fake.fail_next("GET", f"/api/recipes/{gone['id']}", 404)  # deleted just now
+        page = self.look(b)
+        self.assertEqual(self.rows(page), {"Odd": "No photo", "Fine": "1 line is only text"})
+        self.assertIn("could not read 1 recipe, so the ingredient lines were not checked there: Odd.", page)
+        self.edit(odd, recipeIngredient=[])
+        self.assertNotIn("could not read", self.look(b))
+
+    def test_it_gives_up_when_mealie_gives_none(self):
+        b = self.start()
+        for n in range(8):
+            self.recipe(f"Soup {n}", 1)
+        self.fake.fail_next("GET", "/api/recipes/", 500, times=100)
+        page = self.look(b)
+        self.assertIn("did not expect (500)", page)
+        self.assertIn("Nobody looked yet", page)
+        self.assertEqual(self.reads(), missing_page.GIVE_UP * 4)
+
+    def test_another_mealie(self):
+        b = self.start()
+        self.recipe("Soup", 1)
+        self.look(b)
+        path = self.data / server.SERVER_FILE
+        write_json(path, {**read_json(path), "other": {"id": "another", "at": "2026-12-15T00:00:00Z"}})
+        page = self.text(b)
+        self.assertIn("looks like another Mealie", page)
+        self.assertNotIn("Soup", page)
+        self.assertIn(missing_page.FILE, server.BELONGS)
+        before = (self.data / missing_page.FILE).read_text()
+        with mock.patch.object(self.fake, "user", {**self.fake.user, "groupId": "another group"}):
+            self.look(b)
+        self.assertEqual((self.data / missing_page.FILE).read_text(), before)
+        self.assertIn("looks like another Mealie", self.page.jobs.of(missing_page.JOB).error)
+
+    def test_another_mealie_half_way(self):
+        b = self.start()
+        self.recipe("Soup", 1)
+        real, path = missing_page.select_lines, self.data / server.SERVER_FILE
+
+        def then_other(lines):
+            write_json(path, {**read_json(path), "fresh": "new"})
+            return real(lines)
+        with mock.patch.object(missing_page, "select_lines", then_other):
+            self.assertIn("another Mealie in the meantime", self.look(b))
+        self.assertFalse((self.data / missing_page.FILE).exists())
+
+    def test_damaged_file(self):
+        b = self.start()
+        self.recipe("Soup", 1)
+        good = {"rule": 1, "at": "2026-12-15T00:00:00Z", "count": 1, "found": [], "unread": [], "read": {}}
+        for broken in ("{ broken", "[]", "{}", json.dumps({**good, "found": [{"id": "x"}]}), json.dumps({**good, "read": {"x": 1}}),
+                       json.dumps({**good, "unread": None})):
+            (self.data / missing_page.FILE).write_text(broken)
+            self.assertIn("Nobody looked yet", self.text(b))
+            self.assertEqual(self.rows(self.look(b)), {"Soup": "1 line is only text"})
+
+    def test_empty_library(self):
+        page = self.look(self.start())
+        self.assertIn("There are no recipes in Mealie yet.", page)
+        self.assertNotIn('class="filters"', page)
+
+    def test_names_are_only_text(self):
+        b = self.start()
+        self.recipe("<script>alert(1)</script> & co", image=None)
+        self.look(b)
+        page = b.get(PAGE).text
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &amp; co", page)
+        self.assertNotIn("<script>alert", page)
+
+    def test_a_long_list_and_a_new_address(self):
+        b = self.start()
+        for n in range(25):
+            self.recipe(f"Soup {n:02}", image=None)
+        page = self.look(b)
+        self.assertEqual(len(self.rows(page)), 20)
+        more = re.search(r'href="([^"]+)">Show more \(5 left\)', self.text(b, f"{PAGE}?kind=photo"))[1]
+        self.assertEqual(len(self.rows(self.text(b, more))), 25)
+        Renames(self.data).add(self.fake.recipes["soup-00"]["id"], "soup-00", "good-soup")
+        self.assertIn("/r/good-soup", self.text(b))
+
+    def test_in_a_dry_run_and_with_stopped_writes(self):
+        b = self.start(DRY_RUN="true")
+        self.recipe("Soup", 1)
+        stop_writes(self.data, "test", NOW)
+        self.assertEqual(self.rows(self.look(b)), {"Soup": "1 line is only text"})
+        save_changes(self.data, {"DRY_RUN": "false"})
+        self.assertEqual(self.rows(self.look(b)), {"Soup": "1 line is only text"})
+        self.assertFalse((self.data / "snapshots").exists())
+
+    def test_the_right_permission(self):
+        self.start()
+        robin = next(p["user"]["id"] for p in self.fake.people if p["user"]["username"] == "robin")
+        b = self.signed_in("robin")
+        self.page.people.save_person(robin, NO_ACCESS, {k: k in (SEE, APPROVE) for k in PERMISSIONS}, person_mark(self.page.people.load(), robin))
+        self.assertEqual(b.get(PAGE).status_code, 403)
+        self.assertEqual(b.post(PAGE, {"do": "look"}, page="/").status_code, 403)
+        self.assertNotIn(PAGE, b.get("/").text)
+        self.assertEqual(self.signed_in().raw_post(PAGE, {"do": "look"}).status_code, 400)  # no token
+        self.assertIsNone(self.page.jobs.of(missing_page.JOB))
+
+
+if __name__ == "__main__":
+    unittest.main()
