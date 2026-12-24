@@ -8,7 +8,7 @@
 {% set in_settings = page in ('settings', 'settings_group', 'access_keys', 'backup_page', 'version_page') %}
 {% set in_people = page in ('people', 'person', 'people_groups') %}
 {# The phone's bar has room for two pages and More: Home with Waiting, or with History for who has no Waiting. #}
-{% set in_more = in_tags or in_settings or in_people or page in ('my_notifications', 'dry_run_page', 'easy_page', 'older_recipes', 'whats_missing', 'author') or (page == 'history' and may_wait) %}
+{% set in_more = in_tags or in_settings or in_people or page in ('my_notifications', 'dry_run_page', 'easy_page', 'older_recipes', 'whats_missing', 'author', 'photo') or (page == 'history' and may_wait) %}
 {# The highlight is a thing of its own, so it glides to the next item when the page changes. #}
 {% macro item(href, icon, name, on, wide=false, count=0, counted='', unfolded=false) %}
 <a{% if wide or on %} class="{{ 'wide' if wide }}{{ ' on' if on }}"{% endif %} href="{{ href }}"{% if on %}{% if unfolded %} aria-expanded="true"{% else %} aria-current="page"{% endif %}{% endif %}>{% if on %}<span class="glow"></span>{% endif %}{{ parts.icon(icon) }}<span class="lb">{{ name }}</span>{{ number(count, counted) }}</a>

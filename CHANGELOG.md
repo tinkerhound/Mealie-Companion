@@ -15,6 +15,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   reads the recipe's web page once more, Companion shows the author, links, email address and site published there, and a button keeps
   exactly that with the recipe (in its extra fields, which Mealie does not show to readers), with undo. `KEEP_AUTHOR` (off unless you
   switch it on) does it for each new recipe, once. Nothing is guessed.
+- **Missing photo:** for a recipe without a photo, "Look up the photo" on What's missing finds the one that the recipe's own web page
+  publishes. You see it on that site first; a button then has Mealie fetch it, with undo. A photo that is there is never replaced or
+  removed.
 - Approve only some of a suggestion: single changes of clearer steps, single step names, and on "Do this one for real?" single
   ingredient lines can be switched off first. That part of the recipe stays word for word as it is. Steps that were split, joined or
   moved together, or that got something from each other, are one change. (Clearer steps that were already waiting before this

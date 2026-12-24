@@ -30,7 +30,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import author_page, easy_page, history_page, missing_page, older_page, preview_page, tags_page, waiting_page
+from . import author_page, easy_page, history_page, missing_page, older_page, photo_page, preview_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -397,6 +397,30 @@ class Site:
     def keep_author(self, config: Config, recipe_id: str, seen: str) -> dict:
         try:
             note = author_page.keep(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), recipe_id, seen)
+        except waiting_page.CantDo as exc:
+            return {"text": str(exc), "lines": [], "bad": True}
+        except HttpError as exc:
+            return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
+        log.info("On the web page%s: %s", self._by(), note["text"])
+        return note
+
+    # --- a missing photo --------------------------------------------------------------------------
+
+    def look_up_photo(self, config: Config, recipe_id: str) -> None:
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+
+        def run(job: Job) -> Any:
+            with self.in_words():
+                return photo_page.look(config, client, recipe_id, self.now)
+
+        if not self.jobs.start(photo_page.JOB, run, id=recipe_id):
+            raise Refused(STILL_BUSY, 409)
+
+    def add_photo(self, config: Config, recipe_id: str, seen: str) -> dict:
+        if self.jobs.busy():  # a look at what is missing would write its own list over this
+            return {"text": STILL_BUSY, "lines": [], "bad": True}
+        try:
+            note = photo_page.add(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), self.pictures, recipe_id, seen)
         except waiting_page.CantDo as exc:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:

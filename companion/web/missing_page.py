@@ -2,7 +2,7 @@
 
 It shows them, with a link to Mealie, and never asks the AI. Looking writes nothing, so it also works in a dry run and while writes
 are stopped. One thing can be done here: when a recipe without servings says them in its own words, a person can fill them in
-(``fill_servings``). Mealie is only read when a person asks. Mealie's list says everything but the ingredients; for
+(``fill_servings``), and the photo that a recipe's own page has can be looked up (``photo_page.py``). Mealie is only read when a person asks. Mealie's list says everything but the ingredients; for
 those each recipe is read once, and again when it was changed.
 
 ``<data>/whats-missing.json``: the last look that was finished, and what was read of each recipe (also by one that was not):
@@ -30,7 +30,7 @@ from ..log import get_logger
 from ..mealie import MealieClient
 from ..state import iso
 from ..store import Renames, SnapshotStore, read_checked, write_json
-from ..writer import LeftAlone
+from ..writer import LeftAlone, has_photo
 from .jobs import Job
 from .waiting_page import CantDo, _changing
 
@@ -72,8 +72,8 @@ def lacks(data: dict) -> dict[str, bool]:
     out = {}
     if "recipeServings" in data and "recipeYieldQuantity" in data:  # "12 cookies" is as good: Mealie can scale it
         out["servings"] = not data["recipeServings"] and not data["recipeYieldQuantity"]
-    if "image" in data:  # Mealie writes "no image" when an import found none
-        out["photo"] = str(data["image"] or "").strip().lower() in ("", "no image")
+    if "image" in data:
+        out["photo"] = not has_photo(data)
     if "recipeCategory" in data:
         out["category"] = not data["recipeCategory"]
     return out
@@ -159,7 +159,7 @@ def fill_servings(config: Config, client: MealieClient, recipe_id: str, number: 
                 raise CantDo("Nothing was changed: that recipe is not in Mealie any more.") from None
             raise
         if not servings.missing(recipe):
-            _filled(config, recipe_id)
+            filled(config, recipe_id, "servings")
             raise CantDo(f"Nothing was changed: {recipe['name']} has servings by now.")
         if (servings.stated(recipe) or (None,))[0] != item["says"][0]:
             raise CantDo(f"Nothing was changed: {recipe['name']} was edited in Mealie and does not say this any more. Please look again.")
@@ -167,16 +167,16 @@ def fill_servings(config: Config, client: MealieClient, recipe_id: str, number: 
             servings.apply(client, SnapshotStore(config.data_dir), recipe, item["says"][0])
         except LeftAlone:
             raise CantDo(f"Nothing was changed: {recipe['name']} has the tag that tells Companion to leave it alone. You can fill it in in Mealie.") from None
-        _filled(config, recipe_id)
+        filled(config, recipe_id, "servings")
     return {"text": f"{recipe['name']} has {number} serving{'' if number == '1' else 's'} now. Undo is on the History page.", "lines": [], "bad": False}
 
 
-def _filled(config: Config, recipe_id: str) -> None:
+def filled(config: Config, recipe_id: str, kind: str) -> None:
     """Off the list, without looking at everything again."""
     data = load(config.data_dir)
     for x in data.get("found", []):
         if x["id"] == recipe_id:
-            x["no"], x["says"] = [k for k in x["no"] if k != "servings"], None
+            x["no"], x["says"] = [k for k in x["no"] if k != kind], None if kind == "servings" else x.get("says")
     data["found"] = [x for x in data.get("found", []) if x["no"] or x["lines"]]
     write_json(Path(config.data_dir) / FILE, data)
 
@@ -201,4 +201,4 @@ def build(config: Config, *, kind: str, shown: int, at: Callable[[str], str], li
                         *({"kind": k, "word": word, "count": sum(k in x for x in kinds.values())} for k, word in KINDS.items())],
             "unread": len(unread), "unread_names": ", ".join(unread[:SHOWN_NAMES]) + (f" and {len(unread) - SHOWN_NAMES} more" if len(unread) > SHOWN_NAMES else ""),
             "rows": [{"name": x["name"], "link": link(Renames.now_at(renamed, x["id"], x["slug"])), "what": in_words(x),
-                      "id": x["id"], "says": x.get("says"), "author": x.get("author") or ""} for x in wanted[:shown]]}
+                      "id": x["id"], "says": x.get("says"), "author": x.get("author") or "", "photo": "photo" in x["no"]} for x in wanted[:shown]]}

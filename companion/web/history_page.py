@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import author, server, step_times
+from .. import author, photo, server, step_times
 from ..cleanup_feature import ingredient_line
 from ..config import Config
 from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, by_words, change_and_snapshot,
@@ -74,6 +74,11 @@ def _author(snap: dict) -> list[str]:
     return [f"By {author.names(now)}" + (f" (was {was})" if was else ""), f"Read from: {now['source']}"] if now else []
 
 
+def _photo(snap: dict) -> list[str]:
+    url = photo.usable((snap.get("sent") or {}).get("image"))
+    return [f"From: {photo.site(url)}"] if url else []
+
+
 def _titles(snap: dict) -> list[str]:
     old, sent = snap.get("old") or {}, snap.get("sent") or {}
     return [f"Was: {old.get('name')}", f"Now: {sent['name']}"] if "name" in sent else []
@@ -114,7 +119,7 @@ def build(data_dir: Path, *, kind: str, find: str, shown: int, at: Callable[[str
         events = ActivityLog(data_dir).recent(limit=shown + 1, want=lambda e: (
             (not kind or (e.get("kind") in OWN_KINDS) == (kind == OWN)) and sees(e) and _event_has(e, find)))
     buttons = undo_ids(data_dir, [c for c, _ in changes]) if may_undo else set()
-    rows = newest_first([(c.at, {**(row := change_row(c, link, buttons)), "lines": _titles(snap) + _servings(snap) + (_author(snap) if c.feature == author.FEATURE else []) + row["lines"],
+    rows = newest_first([(c.at, {**(row := change_row(c, link, buttons)), "lines": _titles(snap) + _servings(snap) + (_author(snap) if c.feature == author.FEATURE else _photo(snap) if c.feature == photo.FEATURE else []) + row["lines"],
                                   "parts": before_after(c, snap)}) for c, snap in changes]
                         + [(e.get("at", ""), event_row(e)) for e in events])
     return {"filters": [{"kind": k, "word": word} for k, (word, _) in FILTERS.items()],
@@ -190,7 +195,7 @@ def question(data_dir: Path, change_id: str, *, edited: bool = False) -> dict[st
     parts = [word for key, word in PARTS.items() if key in (snap.get("old") or {})]
     return {"id": change_id, "name": change.name or change.slug or "?", "what": what(change), "edited": edited,
             "removes": bool(snap.get("createdCopyOf")),
-            "back": change.feature == "undo", "author": author.FEATURE in (change.feature, change.undoes),
+            "back": change.feature == "undo", "author": author.FEATURE in (change.feature, change.undoes), "photo": change.feature == photo.FEATURE,
             "parts": _in_words(parts) if parts else "", "added": change.added, "removed": change.removed,
             "foods": [str(f) for f in snap.get("createdFoods") or []]}
 

@@ -193,6 +193,9 @@ def undo_cmd(config: Config, slug: str, force: bool, out: TextIO, client: Mealie
     if back:
         print(f"Put back: {result.recipe['name']} is as it was before the undo.", file=out)
         return OK
+    if "image" in result.body:
+        print(f"Undone: the photo that Companion added to {result.recipe['name']} is removed.", file=out)
+        return OK
     print(f"Undone: {result.recipe['name']} ({', '.join(sorted(result.body))} restored). "
           "Run undo again to go back one more change.", file=out)
     if result.foods_left:

@@ -11,6 +11,8 @@ It copies the behaviours of Mealie v3.33.0 that matter to Companion (see BRIEF.m
 - Duplicating a recipe gives new ids, delete removes it, ``search`` matches names, cookbooks are kept as sent.
 - "test-scrape-url" answers with the recipe data a web page publishes (``pages``, by address), or with a sentence as plain
   text when there is no recipe on it. It stores nothing.
+- A photo: POST .../image with an address "downloads" it and gives the recipe a new ``image`` key, also over a photo that is there; DELETE
+  takes it away. Both count as a save, and the answer says nothing. ``bad_images``: addresses that are no picture (400).
 - A wrong token gets 401 on everything except /api/app/about.
 - Signing in: 5 wrong passwords lock an account (423), and only a good sign-in sets the count
   back. Username or email, capitals don't matter. Accounts with single sign-on get 401.
@@ -21,6 +23,7 @@ or a dropped connection. Every request is recorded in ``requests``.
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import re
@@ -34,6 +37,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from companion.writer import slugify
 
 TOKEN = "fake-good-token"
+TINY_PHOTO = base64.b64decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA")  # a real webp of one pixel
 SUMMARY_FIELDS = ("id", "userId", "householdId", "groupId", "name", "slug", "image", "recipeServings",
                   "recipeYieldQuantity", "recipeYield", "description", "recipeCategory", "tags", "tools",
                   "rating", "orgURL", "dateAdded", "dateUpdated", "createdAt", "updatedAt")
@@ -73,6 +77,8 @@ class FakeMealie:
         self.faults: list[tuple[str, str, object]] = []  # (method, path prefix, action)
         self.requests: list[dict] = []
         self.pictures: dict[str, bytes] = {}  # user id -> profile.webp; no sign-in needed, as in Mealie
+        self.recipe_photos: dict[str, bytes] = {}  # recipe id -> its photo
+        self.bad_images: set[str] = set()
         self.parse_results: dict[str, dict] = {}  # line -> ParsedIngredient override
         self.pages: dict[str, object] = {}  # web address -> its schema.org recipe data, whatever the site made of it
         self.patch_mutator = None  # callable(recipe) run after a PATCH: simulates a wrong save
@@ -273,6 +279,9 @@ class FakeMealie:
         m = re.fullmatch(r"/api/media/users/([^/]+)/profile\.webp", path)
         if m and method == "GET":
             return (200, self.pictures[m.group(1)]) if m.group(1) in self.pictures else (404, {"detail": "not found"})
+        m = re.fullmatch(r"/api/media/recipes/([^/]+)/images/min-original\.webp", path)
+        if m and method == "GET":
+            return (200, self.recipe_photos[m.group(1)]) if m.group(1) in self.recipe_photos else (404, {"detail": "not found"})
         token = (auth or "").removeprefix("Bearer ")
         user = self.user if token == self.token else self.tokens.get(token)
         if user is None:
@@ -283,6 +292,10 @@ class FakeMealie:
         if m and method == "POST":
             recipe = self._find_recipe(unquote(m.group(1)))
             return (404, {"detail": "not found"}) if recipe is None else (201, self._duplicate(recipe, body or {}))
+        m = re.fullmatch(r"/api/recipes/([^/]+)/image", path)
+        if m and method in ("POST", "DELETE"):
+            recipe = self._find_recipe(unquote(m.group(1)))
+            return (404, {"detail": "not found"}) if recipe is None else self._photo(recipe, method, body or {})
         if path == "/api/households/cookbooks":
             if method == "GET":
                 return 200, self._page(copy.deepcopy(self.cookbooks), q)
@@ -464,6 +477,16 @@ class FakeMealie:
         stamp = self.now()
         recipe["updatedAt"] = recipe["dateUpdated"] = stamp
         return 200, copy.deepcopy(recipe)
+
+    def _photo(self, recipe, method, body):
+        if method == "POST" and body.get("url") in self.bad_images:
+            return 400, {"detail": "Url is not an image"}
+        status, _ = self._patch(recipe, {"image": new_id()[:4] if method == "POST" else None})
+        if status == 200 and method == "POST":
+            self.recipe_photos[recipe["id"]] = TINY_PHOTO
+        elif status == 200:
+            self.recipe_photos.pop(recipe["id"], None)
+        return status, None
 
     def _store_line(self, line):
         """Like Mealie's auto_init: unknown or missing ids create new rows."""

@@ -171,7 +171,7 @@ def recipe_changes(data_dir: Path, limit: int | None = 100) -> list[Change]:
         rows = []
         for path, snap in reversed(history):
             next_ = False
-            if not marked and snap.get("feature") != "undo" and snap.get("status") == WRITTEN:
+            if not marked and snap.get("feature") != "undo" and snap.get("status") == WRITTEN and "photoGone" not in snap:
                 next_, marked = not trimmed(snap), True
             rows.append(_change(path, snap, next_, slugs))
         changes += rows
@@ -256,7 +256,7 @@ def undoable(data_dir: Path, recipe_id: str) -> set[str]:
         if last_undo:
             out.add(f"{recipe_id}/{last_undo[0].name}")
         for path, snap in reversed(history):
-            if snap.get("feature") == "undo":
+            if snap.get("feature") == "undo" or "photoGone" in snap:  # that photo is not Companion's any more
                 continue
             if trimmed(snap):
                 break  # and everything before it too
@@ -306,7 +306,7 @@ def _tag_changes(snap: dict) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 
 FEATURE_WORDS = {"parse": "ingredients parsed", "cleanup": "steps made clearer", "tags": "tagged",
                  "tidy": "tags tidied", "measure": "other measurements or step times added",
-                 "names": "steps named", "servings": "servings filled in", "author": "author and source kept", "titles": "title cleaned up", "easy": "easy to follow version",
+                 "names": "steps named", "servings": "servings filled in", "author": "author and source kept", "photo": "photo added", "titles": "title cleaned up", "easy": "easy to follow version",
                  "easy-sync": "synced between a recipe and its easy copy"}
 STATUS_WORDS = {UNDONE: "undone since", FAILED: "failed, nothing changed", PENDING: "result unknown"}
 
