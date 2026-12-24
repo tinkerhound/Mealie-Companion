@@ -137,6 +137,28 @@ nothing and asks the AI nothing, so it also works in a dry run.
 - Easy to follow copies are left out, because their original is on the list already. Recipes with your `LEAVE_ALONE_TAG`, or with
   "Leave as is", are on it like all others: Companion leaves those alone, but you may still want to know.
 
+### Source links (web pages that are gone)
+Web sites disappear. The page **Source links** (linked on Home and on What's missing; it needs the right to change settings) lists the recipes
+whose web page is gone, with a link to the recipe in Mealie and the address. It only tells you: nothing is changed in Mealie, so it also works
+in a dry run.
+
+- Companion only looks when you press **Look now**, never by itself. You see how far it is and can stop it. One look asks up to 300 addresses;
+  the next one goes on with the rest, and does not ask again for what was clear in the last 24 hours. An address on several recipes is asked once.
+- **Gone** means that the site says "not found" (404) or "removed" (410), or that the site's name does not exist any more, twice, at least two
+  minutes apart. A site with several internet addresses is asked at another one the second time. When no other page can be opened either,
+  nothing is called gone: then it may be your own internet connection or DNS.
+- **Not sure** is a list of its own: sites that keep programs out or want you to sign in, sites with a problem, no answer in time, trouble with
+  the certificate, or a site that sends you to its front page or to another site where the page is not found. Such pages often work in your
+  browser. Addresses that Companion does not visit are here too: not public, or with an unusual port. A source that is no web address
+  ("Grandma's book") is only counted.
+- Open the address yourself before you change anything. A site can answer "not found" to programs only, and a DNS filter at home can hide a site.
+  The other way around, a page can be listed as there while the recipe on it is not: Companion does not read the page.
+- **Who visits the sites:** Companion itself, from your server, because Mealie gives the same answer for a page that is gone and a page without a
+  recipe. A site sees your internet address, as when you open its page, but no cookies and nothing about you, Mealie or your recipes. Companion
+  only visits public addresses, never one in your home, one at a time and with a pause between two pages of the same site. A site that gives
+  trouble three times in a row is left alone until the next look.
+- When you change the address of a recipe in Mealie, the old result does not count for it any more. Easy to follow copies are left out.
+
 ### From the recipe's page (author, nutrition and more)
 Mealie keeps the link to a recipe's web page, but not who wrote it. The page **From the recipe's page** (linked on Home and on What's missing; it
 needs the right to change settings) keeps the author with the recipe, and

@@ -133,7 +133,7 @@ def read_checked(path: Path, check: Callable[[dict], object] | None = None, *, a
         if strict:
             raise
         log.warning("Cannot read %s (%s)", path.name, exc)
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         if not aside:
             log.warning("%s is damaged and skipped (%s: %s)", path.name, type(exc).__name__, exc)
             return None
