@@ -6,6 +6,7 @@ The question (``question``) works out what approving would write, with the chang
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .. import measure_feature, server
@@ -20,9 +21,9 @@ from ..measure_feature import MeasureSettings
 from ..state import State
 from ..step_names import NameSuggestionStore
 from ..step_times import words as time_words
-from ..store import SnapshotStore
+from ..store import PENDING, SnapshotStore, read_json
 from ..waiting import STEPS
-from ..writer import find_or_create_tag, refuse_left_alone
+from ..writer import EditedMeanwhile, find_or_create_tag, refuse_left_alone
 from .author_page import _refuse_locked
 from .preview_page import DIFFERENT, STILL_ON, may_ask, writing
 from .waiting_page import CantDo, _changing, _look_up, mark
@@ -71,13 +72,16 @@ def _plan(config: Config, client: MealieClient, saved: dict, chosen: list[str] |
     would = apply_steps(client, SnapshotStore(data), SuggestionStore(data), recipe, dry_run=True, ai_tag=config.ai_tag, only=chosen)
     has = {t.get("id") for t in recipe.get("tags") or []}
     tag = next((t for t in would.body.get("tags") or [] if t.get("id") not in has), None)
-    pair, easy = EasyStore(data).pair(recipe["id"]), EasyStore(data).get(recipe["id"])
+    pair = EasyStore(data).pair(recipe["id"])
+    old, new = ([s.get("text") or "" for s in r.get("recipeInstructions") or []] for r in (recipe, would.recipe))
+    bare = lambda texts: [re.sub(r"\s*\([^()]*\)", "", t).strip() for t in texts]  # noqa: E731  (as step_names.follow_own_write: then the names still fit)
     card = {"id": f"{STEPS}:{recipe['id']}", "name": recipe.get("name") or recipe["slug"], "on": chosen,
             "left_out": len(saved["changes"]) - len(set(chosen)) if chosen is not None else 0,
             "old": _steps(recipe, recipe), "new": _steps(would.recipe, recipe),
             "text_only": bool(saved.get("textOnly")), "tag": tag["name"] if tag else "", "new_tag": bool(tag) and not tag.get("id"),
             "has_copy": bool(pair) and not pair.get("unfinished") and not pair.get("gone"), "later": _measures(config, client, recipe, would.recipe),
-            "again": [what for what, there in (("step names", NameSuggestionStore(data).get(recipe["id"])), ("Easy to follow version", easy)) if there]}
+            "again": [what for what, store, other in (("step names", NameSuggestionStore(data), bare(old) != bare(new)),
+                                                      ("Easy to follow version", EasyStore(data), old != new)) if other and store.get(recipe["id"])]}
     sent = {k: v for k, v in would.body.items() if k != "extras"}  # there: the time of the note about it
     return recipe, {**card, "card": mark({"card": card, "sent": sent, "of": mark(saved), "version": recipe["updatedAt"]})}
 
@@ -104,14 +108,29 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
         recipe, now = _plan(config, client, _look_up(data, item_id, seen), chosen)
         if now["card"] != card:
             raise CantDo(DIFFERENT)
+        store = SnapshotStore(data)
+        saves = lambda: set(store.root.glob(f"{recipe['id']}/*.json"))  # noqa: E731
+        had = saves()
         try:
-            apply_steps(client, SnapshotStore(data), SuggestionStore(data), recipe, ai_tag=config.ai_tag, only=chosen)
-        except Exception:
+            apply_steps(client, store, SuggestionStore(data), recipe, ai_tag=config.ai_tag, only=chosen)
+        except Exception as exc:
             if now["new_tag"]:
                 left += _tag_left(client, now["tag"])
+            if _sent(exc) and any(read_json(p)["status"] == PENDING for p in saves() - had):
+                raise CantDo(f"Mealie did not say whether it saved the new steps, so {now['name']} may have been changed. Look at the recipe in Mealie, "
+                             "and at History here.", outdated=isinstance(exc, EditedMeanwhile)) from exc
             raise
     return {"text": f"{now['name']} has the {'changes you left on. The rest of its steps stays as it was' if now['left_out'] else 'new steps'}.", "bad": False,
             "lines": [*([now["later"]] if now["later"] else []), f"Look at it in Mealie. If it isn't right: History, Undo. {STILL_ON}"]}
+
+
+def _sent(exc: BaseException | None) -> bool:
+    """False: it went wrong while reading the recipe, before the save. (Reading it again after a save without an answer has that save behind it.)"""
+    methods = []
+    while exc:
+        methods.append(getattr(exc, "method", ""))
+        exc = exc.__context__
+    return methods[0] != "GET" or "PATCH" in methods
 
 
 def _tag_left(client: MealieClient, name: str) -> list[str]:

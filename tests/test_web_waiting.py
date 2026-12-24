@@ -11,15 +11,15 @@ from companion import tagsettings as ts
 from companion.ai import AiClient
 from companion.cleanup_feature import SuggestionStore, suggest
 from companion.config import save_changes
-from companion.easy import EasyStore
+from companion.easy import EasyStore, basis
 from companion.easy_sync import first_baseline
 from companion.health import HARD
-from companion.httpclient import HttpError
+from companion.httpclient import HttpError, JsonClient
 from companion.loop import Companion
 from companion.history import DELETE_REJECTED, NAME_APPROVED, NAME_REJECTED, TAG_DELETED, ActivityLog, recipe_changes
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, SETTINGS, person_mark
 from companion.state import stop_writes, write_lock, writes_stopped
-from companion.store import write_json
+from companion.store import SnapshotStore, write_json
 from companion.tag_cleanup import look_for_unused
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
 from companion.waiting import TagQueue, count_waiting, list_waiting
@@ -862,6 +862,65 @@ class WaitingTests(WebTest):
         self.assertIn("The new tag “AI enhanced” is in Mealie now.", page)
         self.assertEqual([s["text"] for s in self.live(r)["recipeInstructions"]], [s["text"] for s in r["recipeInstructions"]])
         self.assertEqual(len(list_waiting(self.data)), 1)
+
+    def test_what_waits_too_is_only_named_when_the_words_change(self):
+        b = self.start(DRY_RUN="true", AI_TAG="")
+        r = self.linked_wait(old=("Mix the butter and salt together.", "stir in the flour", "bake 12 minutes at 350°F"))  # for step 1 only a new link
+        names, easy, state = step_names.NameSuggestionStore(self.data), EasyStore(self.data), step_names._state(r["recipeInstructions"])
+        names.save({"recipeId": r["id"], "slug": r["slug"], "name": r["name"], "basedOnUpdatedAt": r["updatedAt"], "names": {"2": "Stir"}, "sections": {}, "oldSteps": state, "createdAt": "2026-12-24T00:00:00Z"})
+        easy.save({"recipeId": r["id"], "slug": r["slug"], "name": r["name"], "basedOnUpdatedAt": r["updatedAt"], "basis": basis(r), "createdAt": "2026-12-24T00:00:00Z", "oldSteps": state,
+                   "items": [{"text": s["text"], "from": n, "title": ""} for n, s in enumerate(r["recipeInstructions"], 1)], "newSteps": state, "model": "m", "language": "en"})
+        self.assertIn("made from the old steps: step names and Easy to follow version.", self.for_real(b, "Clearer steps for")[0])
+        card, yes = self.for_real(b, "Clearer steps for", on=["0"])
+        self.assertIn("New links: 1 cup butter", card)
+        self.assertNotIn("made from the old steps", card)
+        self.send(b, yes)
+        self.assertEqual(names.get(r["id"])["oldSteps"], step_names._state(self.live(r)["recipeInstructions"]))  # it does still fit
+        self.assertEqual((easy.get(r["id"])["basis"], easy.get(r["id"]).get("remake")), (basis(self.live(r)), None))
+
+    def lost(self, then):
+        """Mealie takes the save, its answer is lost, and then this happens."""
+        send = JsonClient._send
+
+        def lose(client, method, *a, **k):
+            answer = send(client, method, *a, **k)
+            if method == "PATCH":
+                then()
+                raise HttpError("network", "connection failed", method=method)
+            return answer
+        return mock.patch.object(JsonClient, "_send", lose), mock.patch("companion.httpclient.pause")
+
+    def test_an_answer_that_got_lost(self):
+        for edited in (False, True):
+            with self.subTest(edited=edited):
+                self.setUp()
+                b = self.start(DRY_RUN="true")
+                r = self.linked_wait()
+                _, yes = self.for_real(b)
+                live = self.fake.recipes[r["slug"]]
+                (lose, quick) = self.lost((lambda: live.update(description="Edited.", updatedAt=self.fake.now())) if edited else self.fake.stop)
+                with lose, quick:
+                    page = self.send(b, yes)
+                self.assertEqual(live["recipeInstructions"][1]["text"], "Stir in the flour.")
+                self.assertIn("Mealie did not say whether it saved the new steps, so Butter Cookies may have been changed. Look at the recipe in Mealie, and at History here.", page)
+                self.assertNotIn("nothing was changed", page)
+                self.assertIn("Butter Cookies", b.get("/history").text)
+
+    def test_not_reached_before_anything_was_sent(self):
+        b = self.start(DRY_RUN="true")
+        r = self.linked_wait()
+        _, yes = self.for_real(b)
+        save = SnapshotStore.save
+
+        def and_gone(*a, **k):
+            path = save(*a, **k)
+            self.fake.stop()
+            return path
+        with mock.patch.object(SnapshotStore, "save", and_gone), mock.patch("companion.httpclient.pause"):
+            page = self.send(b, yes)
+        self.assertIn("can't reach Mealie", page)
+        self.assertNotIn("may have been changed", page)
+        self.assertEqual(self.fake.recipes[r["slug"]]["recipeInstructions"][1]["text"], "stir in the flour")
 
     def test_a_wrong_answer_for_real_stops_writing(self):
         b = self.start(DRY_RUN="true")
