@@ -7,8 +7,10 @@ for. When that is not certain there is none: a time that is missing is seen, and
 from __future__ import annotations
 
 import copy
+import html
 import re
 
+from .mixed_numbers import FRACTION, NUMBER_WORDS, joined, left_open, named
 from .timing import _FRACTIONS, _WAITING, _WORKING
 
 LONGEST = 24 * 3600
@@ -17,15 +19,15 @@ _WORDS = {w: float(n) for n, w in enumerate("one two three four five six seven e
     "a": 1.0, "an": 1.0, "half a": 0.5, "half an": 0.5}
 _UNITS = {"s": 1, "m": 60, "h": 3600}
 _VULGAR = "".join(_FRACTIONS)
-_NUM = (rf"(?:\d+\s+\d/\d|\d/\d|\d+\s?[{_VULGAR}]|\d+(?:[.,]\d+)?|[{_VULGAR}]|"
+_NUM = (rf"(?:\d+\s+\d/\d|\d/\d|\d+\s*[{_VULGAR}]|\d+(?:[.,]\d+)?|[{_VULGAR}]|"
         rf"\b(?:{'|'.join(sorted(_WORDS, key=len, reverse=True))})\b)")
 _UNIT = r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|h)\b"
 _TO = r"\s*(?:-|–|—|\bto\b|\bor\b)\s*"
 _MORE = r"(?:\s+(?:more|additional|extra|full|whole))?"
 _ONE = rf"{_NUM}{_MORE}[\s-]*{_UNIT}\.?"
 # "1 hour 30 minutes", "1 hour and 30 minutes". Not "10 minutes 5 minutes": the second one has to be a smaller unit (see ``_seconds``).
-_WHOLE = rf"{_ONE}(?:\s*(?:,|and)?\s*(?:\d+|half an)[\s-]*{_UNIT}\.?)?"
-_TIME = re.compile(rf"(?<![\w.,/])(?P<low>{_NUM}(?={_TO}{_NUM}{_MORE}[\s-]*{_UNIT})|{_WHOLE})(?:{_TO}(?P<high>{_WHOLE}))?", re.I)
+_WHOLE = rf"{_ONE}(?:\s*(?:,|and|&)?\s*(?:\d+|half an)[\s-]*{_UNIT}\.?)?"
+_TIME = re.compile(rf"(?<![\w.,/])(?<!\d:)(?P<low>{_NUM}(?={_TO}{_NUM}{_MORE}[\s-]*{_UNIT})|{_WHOLE})(?:{_TO}(?P<high>{_WHOLE}))?", re.I)
 _PART = re.compile(rf"({_NUM}){_MORE}[\s-]*({_UNIT})", re.I)
 
 # How long the step takes is something else: "every 10 minutes", "after 20 minutes", "for the last 5 minutes", "up to 2 hours".
@@ -33,13 +35,33 @@ _NOT_AFTER = re.compile(r"\b(?:every|each|after|last|first|final|within|up to|at
                         r"\s+(?:the\s+)?(?:about\s+|another\s+)?$", re.I)
 # "30 minutes before baking", "5 minutes per side", "2 inches apart", "a 5-minute rice"
 _NOT_BEFORE = re.compile(r"\s*(?:\(?\s*(?:per|each|a side|(?:on|for) (?:each|the (?:other|second|first)|one|both)\b|on (?:low|high)\b.*\bon (?:low|high)\b|prior|ahead|in advance|"
-                         r"earlier|later|after\b|less|longer than|old|apart|into|in,|left|remain))", re.I)
+                         r"/\s*side\b|earlier|later|after\b|less|longer than|old|apart|into|in,|left|remain))", re.I)
 _KEEPING = re.compile(r"\b(?:keeps|will (?:keep|last)|keep (?:in|for|up)|lasts|stor(?:e|es|ed|age|ing)|leftovers?)\b", re.I)
 _BEFORE = re.compile(r"\s*before\b", re.I)  # "rest 5 minutes before slicing" is one, "heat the oven 30 minutes before baking" is not
 _TOTAL = re.compile(r"^\s*(?:in\s+)?(?:total|all\s+together|altogether|in all)\b", re.I)
 _MAYBE = re.compile(r"\b(?:if|optional(?:ly)?|alternatively|unless|instead|or overnight)\b", re.I)
 _MICROWAVE_OR = re.compile(r"\bon low\b.*\bon high\b|\bon high\b.*\bon low\b", re.I | re.S)
 _SENTENCE = re.compile(r"(?<=[!?;])\s+|(?<=[a-z)\d]\.)\s+(?=[A-Z\d(])|\n")
+
+# Said in words, or short: as a number and a unit.
+_H, _M = r"(?:hours?|hrs?)", r"(?:minutes?|mins?)"
+_FROM = r"(?<![\w.,/:])(?<!\d\s)(?<!\d/\s)"
+_IN_WORDS = [(re.compile(pattern, re.I), plain) for pattern, plain in (
+    (rf"{_FROM}(\d+|{NUMBER_WORDS})\s+and\s+(?:a|one)[\s-]+half\s+(?={_H}\b|{_M}\b)", lambda m: f"{_number(m[1]) + 0.5:g} "),
+    (rf"{_FROM}(\d+|an?|{NUMBER_WORDS})\s+({_H}|{_M})\s+and\s+(?:(?:a|one)[\s-]+)?(half|(?:three\s+)?quarters?|1/[24]|3/4|[¼½¾])(?!\w|/|\s*(?:an?\s+|of\s+an?\s+)?(?:{_H}|{_M})\b)",
+     lambda m: f"{_number(m[1]) + _PART_OF.get(' '.join(m[3].lower().split()), 0):g} {m[2]}"),
+    (r"\b(?:three[\s-]+quarters|3/4)\s+of\s+an\s+hour\b", lambda m: "45 minutes"),
+    (r"\b(?:(?:an?|one)\s+)?quarter\s+(?:of\s+an\s+)?hour\b", lambda m: "15 minutes"),
+    (r"\b(?:(?:an?|one)\s+)?half\s+(?:an?\s+)?(hour|minute)\b", lambda m: "30 minutes" if m[1].lower() == "hour" else "30 seconds"),
+    (rf"{_FROM}(\d+)\s*(?:h|{_H})\.?\s*(\d{{1,2}})\s*(?:m|{_M})\b", lambda m: f"{m[1]} hours {m[2]} minutes"),
+    (rf"{_FROM}(\d+)\s*h([0-5]\d)\b", lambda m: f"{m[1]} hours {m[2]} minutes"))]
+_PART_OF = {"half": 0.5, "1/2": 0.5, "½": 0.5, "quarter": 0.25, "1/4": 0.25, "¼": 0.25, "three quarters": 0.75, "3/4": 0.75, "¾": 0.75}
+# "1:30 hours", "1.30 hours", "11/2 hours"
+_NOT_READ = re.compile(rf"\d:\d\d\s*{_UNIT}|\d\.[1-5]0\s*h|(?:\d\d/\d+|\d/\d\d+)[\s-]*{_UNIT}", re.I)
+# What stands before or behind a time and makes it another one: "2 days and 3 hours", "3 x 20 minutes", "1 hour, plus 20 minutes".
+_ADDS_BEFORE = re.compile(rf"(?:\b(?:days?|nights?|weeks?)\s*,?|\b{_UNIT}\.?)\s*(?:\band\b|&|\bplus\b|\+)?\s*$|(?:\d|\b(?:{NUMBER_WORDS}))\s*(?:[x×&+]|\btimes\b)\s*$", re.I)
+_ADDS_BEHIND = re.compile(rf"\s*,?\s*(?:(?:\band\b|&|\bplus\b|\+)\s*(?:(?:an?|one)[\s-]+)?(?:half|(?:three\s+)?quarters?|{FRACTION})\b(?!\s*[^\W\d_])|(?:\band\b|&)?\s*\d{{1,2}}\s*(?:[.,;)]|$)|"
+                          rf"(?:\bplus\b|\+)\s+(?:about\s+|another\s+|an?\s+additional\s+)*(?:overnight\b|{_NUM}{_MORE}[\s-]*{_UNIT}))", re.I)
 
 
 def _number(text: str) -> float:
@@ -75,7 +97,9 @@ def _times(sentence: str) -> tuple[list[tuple[float, bool, bool]], bool]:
         seconds = _seconds(low)
         if _NOT_AFTER.search(before) or _NOT_BEFORE.match(after) or (_BEFORE.match(after) and not _WAITING.search(before)) or re.search(r"-\s*(?:minute|min|hour|second)$", m[0], re.I):
             continue
-        if seconds is None:
+        high, number = m["high"] and _seconds(m["high"]), re.match(_NUM, m["low"], re.I)[0]
+        if seconds is None or high is not None and high <= seconds or _ADDS_BEHIND.match(after) or _ADDS_BEFORE.search(sentence[:m.start()]) \
+                or left_open(sentence, m.start(), bool(re.match(FRACTION, number))) or (m["high"] or "/" in number) and named(sentence, m.start()):
             sure = False
             continue
         clause = before + re.split(r"[,.;]", after)[0]
@@ -85,9 +109,11 @@ def _times(sentence: str) -> tuple[list[tuple[float, bool, bool]], bool]:
 
 def stated(text: str) -> int | None:
     """The time of the step in seconds, or None when it says none or it is not certain which one it is."""
-    text = re.sub(r"<[^>]+>|\*\*|__", " ", (text or "").replace("⁄", "/").replace("\u00a0", " "))
-    if _MICROWAVE_OR.search(text):
+    text = re.sub(r"<[^>]+>|\*\*|__", " ", joined(html.unescape(text or "")).replace("\u00a0", " "))
+    if _MICROWAVE_OR.search(text) or _NOT_READ.search(text):
         return None
+    for pattern, plain in _IN_WORDS:
+        text = pattern.sub(plain, text)
     found: list[tuple[float, bool, bool]] = []
     for sentence in _SENTENCE.split(text):
         if not sentence or _KEEPING.search(sentence):

@@ -6,12 +6,14 @@ person presses the button. The lower number of a range, and none when the recipe
 
 from __future__ import annotations
 
+import html
 import re
 from typing import Callable
 
 from .cleanup_feature import SuggestionStore
 from .measure_feature import still_fits
 from .mealie import MealieClient
+from .mixed_numbers import FRACTION, joined
 from .store import SnapshotStore, utc_now
 from .writer import WriteResult, apply_change
 
@@ -30,6 +32,7 @@ _SAYS = [re.compile(p, re.I) for p in (
 )]
 # The whole of Mealie's own field for it, "4 servings" or "4-6 people"
 _YIELD = re.compile(rf"^\s*{_N}{_TO}\s+{_PEOPLE}\s*$", re.I)
+_AND_A_PART = re.compile(rf"\s*(?:(?:-|–|—|to|or|and|&)\s*)?(?:\d+\s*)?{FRACTION}|\s+and\s+a\s+half\b", re.I)  # "Serves 1 1/2"
 _NOT = re.compile(r"\b(?:double|triple|halve|half|doubled|tripled|halved|scale|batch(?:es)?|if)\b|\bper serving\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
 
@@ -49,10 +52,11 @@ def stated(recipe: dict) -> tuple[int, str] | None:
     if m := _YIELD.match(recipe.get("recipeYield") or ""):
         found.append((_number(m["n"]), m[0].strip()))
     for text in _texts(recipe):
-        for sentence in _SENTENCE.split(re.sub(r"<[^>]+>|\*\*|__", " ", text)):
+        for sentence in _SENTENCE.split(re.sub(r"<[^>]+>|\*\*|__", " ", joined(html.unescape(text)))):
             if _NOT.search(sentence):
                 continue
-            found += [(_number(m["n"]), " ".join(m[0].split())) for p in _SAYS for m in p.finditer(sentence)]
+            found += [(_number(m["n"]), " ".join(m[0].split())) for p in _SAYS for m in p.finditer(sentence)
+                      if not _AND_A_PART.match(sentence, m.end("n")) and not _AND_A_PART.match(sentence, m.end())]
     if len({n for n, _ in found}) != 1 or not 1 <= found[0][0] <= MOST:
         return None
     return found[0][0], found[0][1][:SHOWN]

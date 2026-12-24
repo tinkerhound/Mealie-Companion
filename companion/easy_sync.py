@@ -485,6 +485,7 @@ def revert(new: dict, old: dict, rest: list[dict]) -> dict | None:
 # --- the saved facts of a pair --------------------------------------------------------------------
 
 VERSION = 2  # of pair["sync"]: each step has a "uid", and "from" of a step of the copy is one
+READS = 2  # how amounts are read (2: "2 and 1/2 cups" is one): what was saved by an earlier build is read again from its text
 
 
 def _stripped(side: dict) -> dict:
@@ -501,6 +502,9 @@ def first_baseline(original: dict, copy_recipe: dict, items: list[dict]) -> dict
 
 def _upgraded(base: dict) -> dict:
     """Also what an earlier version saved: there ``from`` was the number of the step."""
+    if base.get("reads") != READS:
+        base = {**base, "reads": READS, **{side: {**base[side], "steps": [
+            {**s, **{kind: [v.row for v in rows] for kind, rows in values(s["text"]).items()}} for s in base[side]["steps"]]} for side in ("original", "copy")}}
     if base.get("v") == VERSION:
         return base
     base = {**base, "v": VERSION, "original": _stripped(base["original"]), "copy": _stripped(base["copy"])}
@@ -558,7 +562,7 @@ def _saved(base: dict, sides: dict, refs: dict) -> dict:
     moved = {ours[k]["uid"]: here[n]["uid"] for k, n in _moved_to(ours, here).items()}
     theirs = [{**s, "from": moved.get(s["from"])} if isinstance(s.get("from"), str) and s["from"] not in uids else s
               for s in sides["copy"]["steps"]]
-    return {"v": VERSION, "original": _stripped(sides["original"]), "copy": _stripped({**sides["copy"], "steps": theirs}),
+    return {"v": VERSION, "reads": READS, "original": _stripped(sides["original"]), "copy": _stripped({**sides["copy"], "steps": theirs}),
             "refs": refs}
 
 

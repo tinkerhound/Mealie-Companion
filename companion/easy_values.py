@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from . import cleanup_checks as checks
 from . import easy, measures
+from .mixed_numbers import joined
 
 UNIT_WORDS = {
     "cup": "cup cups c", "tbsp": "tbsp tbsps tablespoon tablespoons tbs el", "tsp": "tsp tsps teaspoon teaspoons tl",
@@ -94,9 +95,9 @@ class Value:
 
 
 def _readable(text: str) -> tuple[str, list[int]]:
-    """The text with "½" as " 1/2", and the place in ``text`` of each of its characters."""
+    """The text with "½" as " 1/2" and "1 and 1/2" as "1 1/2", and the place in ``text`` of each of its characters."""
     out, at = [], []
-    for n, char in enumerate(text):
+    for n, char in enumerate(joined(text)):
         plain = unicodedata.normalize("NFKC", char).replace("⁄", "/")
         if "/" in plain and char != "/" and len(plain) > 1:
             plain = f" {plain}"

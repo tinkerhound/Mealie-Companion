@@ -33,6 +33,7 @@ from .log import get_logger
 from .mealie import MealieClient
 from .measures import (BOTH, KINDS, METRIC, US, What, add_other, in_own_bracket, is_amount, other_amount, own_pairs, pairs, put_in, renewed, rule_for,
                        says_other, says_own, without)
+from .mixed_numbers import FRACTION, V, joined
 from .store import PENDING, WRITTEN, SnapshotStore, utc_now
 from .writer import MARKERS, WriteResult, apply_change, marker_value, with_marker
 
@@ -319,6 +320,10 @@ def _for_line(line: dict, what: What) -> What:
     return what if not what.same or _own_already(line) is None else replace(what, smaller=False, bigger=False)
 
 
+# 2 without a unit, and the note "and 1/2 cups milk", "to 3 cups milk": the amount is in two places, so no bracket
+_GOES_ON = re.compile(rf"\s*(?:(?:and\b|&|\+|plus\b|to\b|or\b|[-–—])\s*(?:\d|{V})|{FRACTION})", re.I)
+
+
 def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None = None, units: Mapping[str, dict] | None = None) -> dict:
     if not line.get("quantity"):
         return line
@@ -331,6 +336,8 @@ def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None
     what = _for_line(bare, settings.what)
     quantity, unit = line["quantity"], line.get("unit")
     text = rule_for(unit, what, quantity) if settings.lines == "rule" and is_amount(quantity) else other_amount(quantity, unit, what)
+    if not text and not unit and _GOES_ON.match(joined(old)):
+        return line
     if not text:
         note = add_other(old, what)  # 1 can, "14 oz": the size of the can stays the same with other servings
     elif (own := in_own_bracket(quantity, unit, old or (bare.get("food") or {}).get("name") or "", what)) is not None:

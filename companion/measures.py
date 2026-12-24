@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Mapping
+
+from .mixed_numbers import FRACTION, V as _V, VULGAR as _VULGAR, joined, left_open, named
 
 METRIC, US, BOTH = "metric", "us", "both"  # which one to add; both = the other one, whichever the recipe has
 DIRECTIONS = (BOTH, METRIC, US)
@@ -93,20 +95,20 @@ _BIGGER: dict[tuple[str, float], _Next] = {
     ("volume", 29.5735): (8, "cup", "cups", 0.25, 8, math.inf), ("volume", _CUP): (4, "quart", "quarts", 0.5, 4, math.inf),
     ("volume", 473.176): (2, "quart", "quarts", 0.5, 2, math.inf), ("volume", 946.353): (4, "gallon", "gallons", 0.5, 4, math.inf)}
 
-_VULGAR = {"¼": 1 / 4, "½": 1 / 2, "¾": 3 / 4, "⅓": 1 / 3, "⅔": 2 / 3, "⅛": 1 / 8, "⅜": 3 / 8, "⅝": 5 / 8, "⅞": 7 / 8,
-           "⅕": 1 / 5, "⅙": 1 / 6}
-_V = "[" + "".join(_VULGAR) + "]"
-_NUM = rf"(?:\d{{1,3}}(?:,\d{{3}})+(?![\d,])|\d+\s?{_V}|{_V}|\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
-_RANGE = rf"(?P<{{0}}1>{_NUM})(?:(?:-(?=\s*(?:to|or)\b))?\s*(?:-|–|—|\bto\b|\bor\b)\s*(?P<{{0}}2>{_NUM}))?"
+# (all of these are looked for in a ``joined`` text: there "1-1/2" and "1 and 1/2" are "1 1/2")
+_NUM = rf"(?:\d{{1,3}}(?:,\d{{3}})+(?![\d,])|\d+\s*{_V}|{_V}|\d+\s+{FRACTION}|{FRACTION}|\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
+_SCALE = r"(?:fahrenheit|celsius|centigrade|[FC])\b"
+_DEGREES = r"(?:[°º˚]|degrees?\b)"
+_TO = r"(?:(?:-(?=\s*(?:to|or)\b))?\s*(?:-|–|—|\bto\b|\bor\b)\s*)"
 _START = r"(?<![\w.,°º˚×-])(?<!\d/)"  # not inside another number, word, size or fraction
 _UNITS = "|".join(sorted((re.escape(u) for u in (*_OF, *_SPOONS)), key=len, reverse=True))
 _SIDE = rf"(?:{_NUM})"
 _ONE = re.compile(
     rf"{_START}(?:"
-    rf"{_RANGE.replace('{0}', 't')}\s*(?:[°º˚]\s*|\s?degrees?\s+|\s?deg\.?\s+)?(?P<scale>fahrenheit|celsius|centigrade|[FC])\b"
+    rf"(?P<t1>{_NUM})(?:(?:\s*{_DEGREES}?\s*(?P<s1>{_SCALE})-(?=\d)|(?:\s*{_DEGREES})?{_TO})(?P<t2>{_NUM}))?\s*(?:[°º˚]\s*|\s?degrees?\s+|\s?deg\.?\s+)?(?P<scale>{_SCALE})"
     rf"|(?P<a>{_SIDE})\s*(?P<q1>[\"”″]|-(?=\s*by\b))?\s*(?:x|×|\bby\b)\s*(?P<b>{_SIDE})(?:\s*(?P<q2>[\"”″]|-(?=\s*by\b))?\s*(?:x|×|\bby\b)\s*(?P<c>{_SIDE}))?"
     rf"(?:[\s-]*(?P<dim>inch(?:es)?|cm|centimet(?:er|re)s?|in\.)(?!\w)|\s*(?P<quote>[\"”″]))"
-    rf"|{_RANGE.replace('{0}', 'n')}[\s-]*(?P<unit>{_UNITS})(?![\w°º˚])"
+    rf"|(?P<n1>{_NUM})(?:(?:[\s-]*(?P<u1>{_UNITS})\.?-(?=\d|{_V})|(?P<to>{_TO}))(?P<n2>{_NUM}))?[\s-]*(?P<unit>{_UNITS})(?![\w°º˚])"
     rf")", re.I)
 _URL = re.compile(r"(?:https?://|www\.)\S+", re.I)
 _TOGETHER = re.compile(r"(?:\s|[()\[/=~≈+]|\bplus\b|\babout\b|\bapprox(?:imately)?\b\.?|\broughly\b)*", re.I)
@@ -121,19 +123,25 @@ _SUM = re.compile(r"\s*(?:\+|\b(?:plus|and)\b)?\s*", re.I)
 # Behind a size: then it is of one piece or one pack, or the depth of a pan.
 _EACH = re.compile(r"\b(?:each|per|apiece|cans?|tins?|jars?|pack(?:age|et)?s?|bags?|box(?:es)?|bottles?|containers?|cartons?|tubs?|blocks?|"
                    r"fan|deep|high|tall|thick)\b", re.I)
+_PACK = re.compile(r"\b(?:cans?|tins?|jars?|pack(?:age|et)?s?|pkgs?|bags?|box(?:es)?|bottles?|containers?|cartons?|tubs?|blocks?|envelopes?|bars?)\b", re.I)
 _MORE = re.compile(r"=|\b(?:for|more|extra|reserved|plus)\b", re.I)  # another amount, or a rule: "1 lb = 454 g"
 _BETWEEN = re.compile(r"(?:\s|[(\[/,;=~≈-]|\bor\b|\babout\b|\bapprox(?:imately)?\b\.?|\broughly\b)*", re.I)
 
 
 def _value(text: str) -> float:
-    text = text.strip().replace(",", "")
+    """Raises ValueError for what is not one number for certain: "1.500 g" can be 1500, "11/2 cups" is 1 1/2 without its space,
+    "8/10 oz" is 8 to 10."""
+    text = re.sub(r"\s*/\s*", "/", text.strip())
+    if re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", text):
+        raise ValueError("a thousand or a decimal")
+    text = text.replace(",", "")
     if text[-1] in _VULGAR:
         return (float(text[:-1]) if text[:-1].strip() else 0.0) + _VULGAR[text[-1]]
     total = 0.0
     for part in text.split():
+        if "/" in part and not re.fullmatch(FRACTION, part):
+            raise ValueError("not a fraction for certain")
         top, _, bottom = part.partition("/")
-        if bottom and not float(bottom):
-            raise ValueError("a fraction of nothing")
         total += float(top) / float(bottom) if bottom else float(top)
     return total
 
@@ -141,13 +149,10 @@ def _value(text: str) -> float:
 def _values(first: str, second: str | None) -> list[float]:
     """One number, or the two of a range. Raises ValueError when it is not clear what is meant."""
     values = [_value(first)] + ([_value(second)] if second else [])
-    if len(values) == 2 and values[1] <= values[0]:
-        if values[1] < 1 and values[0] == int(values[0]) and ("/" in second or second in _VULGAR):
-            values = [values[0] + values[1]]  # "1-1/2 cups"
-        else:
-            raise ValueError("not a range")
     if not values[0] > 0:
         raise ValueError("nothing")
+    if len(values) == 2 and values[1] <= values[0]:
+        raise ValueError("not a range")
     return values
 
 
@@ -262,6 +267,7 @@ class _Found:
     other: str  # in the other system; "" = nothing to add (spoons)
     values: tuple[float, ...] = ()  # weight in grams, volume in millilitres
     size: float = 0  # one of the unit, in the same
+    said: str = ""  # as written
 
     @property
     def group(self) -> str:
@@ -269,9 +275,39 @@ class _Found:
         return "amount" if self.kind in ("weight", "volume") else self.kind
 
 
+# "1 cup and a half", "350°F to 375"
+_AND_A_HALF = re.compile(rf"\.?\s*(?:\band\b|&|\bplus\b)\s+(?:(?:an?|one)[\s-]+)?(?:(?:half|quarter|third)\b|{FRACTION}(?=\s*(?:of\b|[.,;:)]|$)))", re.I)
+_TO_MORE = re.compile(rf"\s*(?:-|–|—|\bto\b|\bor\b)\s*\d{{3}}\b(?!\s*(?:-|–|—|\bto\b|\bor\b)\s*\d)(?!\s*[^\W\d_°º˚])(?!\s*{_DEGREES}\s*{_SCALE})", re.I)
+
+
+def _unclear(m: re.Match) -> bool:
+    """The words around it make it another amount, or may do so. No bracket is better than a wrong one."""
+    text, first = m.string, m["t1"] or m["a"] or m["n1"]
+    behind = text[m.end():m.end() + 60]
+    if left_open(text, m.start(), bool(re.match(FRACTION, first))) and not (m["a"] and not re.match(FRACTION, first)):
+        return True
+    if (m["t2"] or m["n2"] or re.search(rf"\d\s+{FRACTION}$", first)) and named(text, m.start()):
+        return True  # "Step 1 - 2 cups flour"
+    if m["scale"]:
+        return bool(_TO_MORE.match(behind) or m["s1"] and m["s1"][0].lower() != m["scale"][0].lower())
+    if m["a"]:
+        return False
+    if _AND_A_HALF.match(behind):
+        return True
+    pack = _PACK.search(re.split(r"[.,;()]", re.sub(r"^\s*\([^()]*\)", "", behind))[0])
+    if re.fullmatch(r"\d{3}", first) and re.search(r"(?<![\w.,/])\d{1,3}\s$", text[:m.start()][-6:]) and _OF.get(m["unit"].lower(), ("", "", 0))[1:] == (METRIC, 1.0):
+        return not pack  # "1 500 g" is 1500 g, or one of 500 g
+    if m["to"] and m["to"].strip() in ("-", "–", "—") and first.isdigit() and 0 < int(first) <= 12:
+        many = _value(m["n2"]) / int(first)  # "1 - 8 oz package", "2-15 oz cans", "1-3 lb roast". Not "90 g (1-3 oz)"
+        return many > 1.5 if pack else many >= 3 and not re.search(r"[(\[/]\s*$", text[:m.start()][-6:])
+    return False
+
+
 def _look(m: re.Match) -> _Found | None:
     """None: it is not certain what it means, or it is nothing in a kitchen."""
     try:
+        if _unclear(m):
+            return None
         if m["scale"]:
             scale = m["scale"][0].lower()
             values = _values(m["t1"], m["t2"])
@@ -287,7 +323,17 @@ def _look(m: re.Match) -> _Found | None:
                 return _Found(m, "length", METRIC, "x".join(_fraction(_near(s / 2.54, 0.5)) for s in sides) + " inches")
             return _Found(m, "length", US, "x".join(_plain(_near(s * 2.54, 1)) for s in sides) + " cm")
         unit = " ".join(m["unit"].lower().split())
-        values = _values(m["n1"], m["n2"])
+        one = " ".join((m["u1"] or unit).lower().split())
+        if one != unit:  # "900 g-1.35 kg", "2 cups-3 cup"
+            (kind, system, size), (kind1, system1, size1) = _OF[unit], _OF[one]
+            if (kind, system) != (kind1, system1):
+                return None
+            low = _values(m["n1"], None)[0] * size1 / size
+            values = [low, _value(m["n2"])]
+            if values[1] <= low:
+                return None
+        else:
+            values = _values(m["n1"], m["n2"])
         if unit in _SPOONS:
             return _Found(m, "volume", US, "", tuple(v * _SPOONS[unit] for v in values))
         kind, system, size = _OF[unit]
@@ -299,7 +345,8 @@ def _look(m: re.Match) -> _Found | None:
 
 def _all(text: str) -> list[_Found | None]:
     links = [m.span() for m in _URL.finditer(text)]
-    return [_look(m) for m in _ONE.finditer(text) if not any(a <= m.start() < b for a, b in links)]
+    found = [_look(m) for m in _ONE.finditer(joined(text)) if not any(a <= m.start() < b for a, b in links)]
+    return [x and replace(x, said=text[slice(*x.match.span())]) for x in found]
 
 
 @dataclass(frozen=True)
@@ -366,7 +413,7 @@ def pairs(text: str) -> list[Pair]:
             start -= 1  # "1 cup plus 2 tablespoons (270 ml)"
         judge = not _EACH.search(_behind(text, this)) and not re.search(rf"{_TIMES}$", gap)
         if judge and not re.search(r"(?:\bplus|\+)\s*$", text[:found[start].match.start()], re.I):
-            out.append(Pair(" plus ".join(f.match.group() for f in found[start:i]), this.match.group(), this.match.start(), before.other))
+            out.append(Pair(" plus ".join(f.said for f in found[start:i]), this.said, this.match.start(), before.other))
     return out
 
 
@@ -582,7 +629,7 @@ def renewed(text: str, pieces: Iterable[str], what: What | str, stale: Callable[
     says. Where that is nothing they stay, unless ``stale`` ("2 kg (1400 g)"): the amount in front is another one now."""
     text, were = _taken_out(text, pieces)
     new, usual = dict(_additions(text, _as_what(what))), dict(_additions(text, What(), beside=True))
-    amounts = {f.match.end(): f.match.group() for f in _all(text) if f}
+    amounts = {f.match.end(): f.said for f in _all(text) if f}
     for at, piece in sorted(were.items(), reverse=True):
         put = new.get(at) or f" {piece}"
         amount = amounts.get(at) or amounts.get(at - 1)
@@ -660,7 +707,7 @@ def taken_back(now: str, sent: str, old: str, pieces: Iterable[str]) -> str | No
 
 def wording(text: str) -> str:
     """The text without its measurements."""
-    return _ONE.sub(" ", text)
+    return _ONE.sub(" ", joined(text))
 
 
 def holds(text: str, piece: str) -> int:
@@ -671,7 +718,7 @@ def holds(text: str, piece: str) -> int:
 def own_pairs(text: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Two sizes in one system: (those that say the same, "1.4 kg" and "1400 g", those that do not)."""
     found = _all(text)
-    alike, unlike = ([(found[a].match.group(), found[b].match.group()) for a, b in rows] for rows in _own_system(text, found))
+    alike, unlike = ([(found[a].said, found[b].said) for a, b in rows] for rows in _own_system(text, found))
     return alike, unlike
 
 
@@ -736,7 +783,7 @@ def in_own_bracket(quantity: Any, unit: Mapping[str, Any] | None, note: str, wha
     if any(x and x.group == "amount" and x.other and x.system != found[1] for x in _all(last[0])):
         return None  # "(400 g can)", "(50 g extra for the top)": ``says_other`` found that this is another amount
     # As it would be in a step.
-    front = f"{quantity:.3f} {next(word for word, unit in _OF.items() if unit == found)} "
+    front = f"{quantity:.4f} {next(word for word, unit in _OF.items() if unit == found)} "
     new = add_other(front + last[0], what)
     return note[:last.start()] + new[len(front):] if new.startswith(front) else note
 
@@ -767,7 +814,7 @@ def says_other(quantity: Any, unit: Mapping[str, Any] | None, *texts: str) -> st
                     or re.search(rf"{_TIMES}$", text[:this.match.start()]):
                 return ""
             if wrong is None and _on_its_own(text, this):
-                wrong = this.match.group()
+                wrong = this.said
     return wrong
 
 
@@ -784,5 +831,5 @@ def says_own(quantity: Any, unit: Mapping[str, Any] | None, *texts: str) -> str 
                 if _alike(amount, this, 0.06):
                     return ""
                 if wrong is None and _on_its_own(text, this):
-                    wrong = this.match.group()
+                    wrong = this.said
     return wrong

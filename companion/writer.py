@@ -526,7 +526,11 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
             edited = around is None and _edited_between(store, recipe["id"], path)
         except measure_again.Unclear:
             edited = True
-    if snap["status"] == WRITTEN and edited and not force:
+    if snap["status"] == PENDING and around is None:  # when it was saved is not known, so only what it says can tell
+        edited = not _still_there(snap, recipe)
+    elif not edited and around is None:
+        edited = _chain_broken(store, recipe["id"], path) and not _still_there(snap, recipe)
+    if edited and not force:
         raise EditedSince(f"{recipe['name']!r} was changed after Companion's last write; "
                           "use --force to undo anyway (later edits to these fields are lost)")
 
@@ -549,15 +553,28 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
         extras = changes.get("extras", recipe.get("extras") or {})
         changes["extras"] = {**(extras or {}), feature_key: marker_value("undone", now())}
 
-    forced = snap["status"] == WRITTEN and edited
     result = apply_change(client, store, recipe, changes, feature="undo",
-                          note={"undoes": path.name, **({"forced": True} if forced else {})}, now=now)
+                          note={"undoes": path.name, **({"forced": True} if edited else {})}, now=now)
     store.update(path, status=UNDONE, undoneAt=now().isoformat())
     created = snap.get("createdFoods") or []
     if created:
         log.info("Undo of %r does not remove foods Companion created: %s", recipe["name"], ", ".join(created))
         result.foods_left = tuple(created)
     return result
+
+
+def _still_there(snap: dict, recipe: dict) -> bool:
+    """What a change wrote is in the recipe just as it was written, so undoing it loses nothing of a person."""
+    ours = set(MARKERS.values())  # these say what Companion did since
+    plain = lambda extras: {k: v for k, v in (extras or {}).items() if k not in ours}  # noqa: E731
+    sent = {k: plain(v) if k == "extras" else v for k, v in snap["sent"].items()}
+    return not verify_answer(sent, recipe, {**recipe, "extras": plain(recipe.get("extras"))} if "extras" in sent else recipe)
+
+
+def _chain_broken(store: SnapshotStore, recipe_id: str, first: Path) -> bool:
+    """From that change on, the recipe was not always as Companion had left it the time before, or that is not known."""
+    writes = [snap for path, snap in store.history(recipe_id) if path.name >= first.name and snap["status"] != FAILED]
+    return any(not a.get("updatedAtAfter") or a["updatedAtAfter"] != b.get("updatedAtBefore") for a, b in zip(writes, writes[1:]))
 
 
 def _edited_between(store: SnapshotStore, recipe_id: str, first: Path) -> bool:

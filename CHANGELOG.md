@@ -3,6 +3,14 @@
 All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3-beta.1`.
 
 ## Unreleased (dev branch)
+### Fixed
+- **Wrong sizes and times for amounts in fractions:** "2 and 1/2 cups" was read as 1/2 cup, "1⁄2 cup" (with the slash many sites use) as 2 cups, and only one
+  end of "1-1/2 to 2 cups" and "350°F-375°F" was seen. All of these are read right now, also for easy copies, step times and servings.
+  Where it is not certain what is meant ("1 - 8 oz package", "1.500 g", "11/2 cups", "1:30 hours") nothing is added. A bracket that an earlier version
+  wrote stays until the amount in front of it is edited or the measurements of that recipe are made again.
+- **Undo asks first in two more cases:** when Mealie's answer to a change was lost and someone edited the recipe after it, and when someone edited it
+  between two changes by Companion. Before, such an edit was gone without a question.
+
 ### Added
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,
   and deletes its copy. The Backup page and History say what was found. A damaged one gives a warning, is made again, and never costs you an
