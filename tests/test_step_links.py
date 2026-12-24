@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -224,6 +225,104 @@ class CertainTests(unittest.TestCase):
         peppers = ["bell pepper", "black pepper"]
         self.assertEqual(self.one(peppers, "Add the pepper."), [])
         self.assertEqual(links(peppers, "Chop the bell pepper.", "Add the pepper and fry.", uses=[[1], [2]])[1], [])
+
+    def split(self, text):
+        return [x.strip() for x in text.replace("\n", "|").split("|") if x.strip()]
+
+    def test_a_word_that_can_mean_two_lines_stops_only_these(self):
+        for foods, first, later, stay in (
+                (["egg noodles", "rice noodles", "butter"], "Mix the egg noodles, rice noodles and butter.", "Add the noodles.", ["butter"]),
+                (["cheddar", "parmesan", "butter"], "Mix the cheddar, parmesan and butter.", "Scatter with cheese.", ["butter"]),
+                (["cheddar", "butter"], "Mix the cheddar and butter.", "Then the cheese.", ["butter"]),
+                (["cheddar", "butter"], "Mix the cheddar and butter.", "Top the potatoes with butter and cheese.", []),
+                (["walnuts", "butter"], "Mix the walnuts and butter.", "Serve with the nuts.", ["butter"]),
+                (["walnuts", "butter"], "Mix the walnuts and butter.", "Add the water and nuts.", ["butter"]),
+                (["green beans", "kidney beans", "butter"], "Mix the green beans, kidney beans and butter.", "Add the beans.", ["butter"]),
+                (["chocolate chips", "corn chips", "butter"], "Mix the chocolate chips, corn chips and butter.", "Press a few chips on top.", ["butter"]),
+                (["brown sugar", "sugar", "butter"], "Mix the brown sugar, sugar and butter.", "Add both sugars.", ["butter"])):
+            self.assertEqual(links(foods, first, later), [stay, []], later)
+            self.assertEqual(links(foods, first, "Serve.", old=[first, later]), [stay, []], later)
+            self.assertEqual(links(foods, later, first, uses=[[], list(range(1, len(foods) + 1))]), [[], stay], later)
+
+    def test_a_word_in_no_line_can_be_anything(self):
+        for later in ("Add the crisps.", "Add the noodles and crisps.", "Top with the crispy bits.", "Add the crunchy noodles.", "Top the noodles with croutons.", "Stir in the herbs and noodles."):
+            self.assertEqual(links(["butter", "egg noodles", "rice noodles"], "Melt the butter.", later), [[], []], later)
+
+    def test_the_last_word_alone_when_no_other_line_has_it(self):
+        for food, text in (("egg noodles", "Add the noodles."), ("beef broth", "Pour in the broth."), ("kidney beans", "Stir in the beans."), ("Dijon mustard", "Stir in the mustard."),
+                           ("mini marshmallows", "Top with marshmallows."), ("red wine vinegar", "Stir in vinegar.")):
+            self.assertEqual(self.one([food, "salt"], text if text[:3] != "Top" else "Add the marshmallows."), [food], text)
+        noodles = line("egg noodles")
+        for other in ("rice noodles", "spaghetti", line("chicken", note="with noodles"), line("", note="1 pack noodles", ref="t"), {**line("soup"), "originalText": "1 can noodle soup"}):
+            self.assertEqual(self.one([noodles, other], "Add the noodles."), [], other)
+        for foods, text in ((["chicken broth", "vegetable stock"], "Add the broth."), (["cream cheese", "feta"], "Add the cheese."), (["mustard powder", "Dijon mustard"], "Add the mustard."),
+                            (["egg yolks", "eggs"], "Whisk the yolks."), (["cream of mushroom"], "Add the mushrooms.")):
+            self.assertEqual(self.one(foods, text), [], text)
+
+    def test_the_last_word_alone_is_not_for_parts_or_what_is_made(self):
+        for food, text in (("soy sauce", "Add the sauce."), ("lemon juice", "Add the juice."), ("peanut butter", "Melt the butter."), ("sesame oil", "Heat the oil."), ("bell pepper", "Add the pepper."),
+                           ("oreo cookies", "Put the cookies on a tray."), ("bay leaves", "Add the leaves."), ("pie crust", "Bake the crust.")):
+            self.assertEqual(self.one([food], text), [], text)
+
+    def test_the_short_word_counts_as_a_second_use(self):
+        for first, second in (("Add the egg noodles.", "Add the noodles."), ("Add half the noodles.", "Add the noodles."), ("Add the noodles.", "Top with noodles.")):
+            self.assertEqual(links(["egg noodles"], first, second, uses=[[1], [1]]), [[], []], second)
+
+    def test_a_part_of_another_ingredient(self):
+        for text in ("Add the sugar and half the butter.", "Whisk the sugar with 2 tablespoons of the butter.", "Add the sugar, the salt and the rest of the butter.", "Add the sugar and remaining butter."):
+            self.assertIn("sugar", self.one([line("sugar", 1, "cup"), "butter", "salt"], text), text)
+            self.assertNotIn("butter", self.one([line("sugar", 1, "cup"), "butter", "salt"], text), text)
+        for text in self.split("""Add half the butter and sugar. | Add half the butter and the sugar. | Add the rest of the butter, the sugar and the salt. | Add the sugar to half the butter.
+                Sprinkle the sugar over half the butter. | Add the sugar, half in the butter. | Add the sugar and salt, half of each. | Add the salt and half the sugar. | Add the sugar and butter alternately."""):
+            self.assertNotIn("sugar", self.one([line("sugar", 1, "cup"), "butter", "salt"], text), text)
+
+    def test_the_verb_or_some_of_it(self):
+        foods = ["cheese", "rice"]
+        for second in self.split("""Bake and rest. | Let it rest. | Rest for 10 minutes. | Rest until cool. | Scoop into a bowl. | Mash and scoop into a bowl. | Fry spoonfuls in the pan. | Drop spoonfuls of the batter into the pan.
+                Add water, a little at a time. | Mix in another big bowl. | Boil the rice, saving a little for later."""):
+            self.assertIn("cheese", links(foods, "Stir in the cheese.", second)[0], second)
+        for second in self.split("""Add rest. | Rest on top. | Sprinkle half, rest on the plate. | Then the rest. | A scoop into each bowl. | Add one scoop into the pan. | Drop a spoonful on top. | Add a little to each bowl. | A little to finish.
+                Save some for the top. | Saving a little for the top. | Add a little at the end. | Finish with extras."""):
+            self.assertEqual(links(foods, "Stir in the cheese and rice.", second), [[], []], second)
+
+    def test_sprinkled_over_when_it_was_just_made(self):
+        self.assertEqual(links(["sugar", "cinnamon", "cheese"], "Stir in the cheese.", "Mix the sugar and cinnamon and sprinkle over.", uses=[[3], [1, 2]]), [["cheese"], ["sugar", "cinnamon"]])
+        self.assertEqual(links(["parsley", "cheese"], "Stir in the cheese.", "Chop the parsley and scatter over the soup.", uses=[[2], [1]]), [["cheese"], ["parsley"]])
+        for second in ("Sprinkle over.", "Whisk well and drizzle over.", "Stir the rice and scatter over the top.", "Mix the rice and sprinkle over.", "Mix the rice and salt and sprinkle some over.",
+                       "Mix the rice and salt and sprinkle over with more.", "Drain the rice. Sprinkle over."):
+            self.assertEqual(links(["cheese", "rice", "salt"], "Stir in the cheese.", second), [[], []], second)
+
+    def test_what_goes_over_something_that_is_in_already(self):
+        for last in ("Scatter over the noodles.", "Stir through the noodles.", "Sprinkle the noodles.", "Top the noodles.", "Dust the noodles."):
+            self.assertEqual(links(["cheese", "egg noodles"], "Boil the noodles.", "Stir in the cheese.", last, uses=[[2], [1], []]), [[], [], []], last)
+
+    def test_served_with(self):
+        for text in ("Serve with the rice.", "Garnish with rice.", "Finish with rice and beans.", "Fill the bowl with the rice."):
+            self.assertIn("rice", self.one(["rice", "beans"], text), text)
+        for text in self.split("""Serve the rice. | Serve with extra rice. | Serve with rice to taste. | Serve with rice, if you like. | Serve with rice or beans. | Garnish with a few of the rice. | Fill half the peppers with rice.
+                Fill the first peppers with rice. | Garnish each with rice. | Fill the peppers with half of the rice. | Finish with enough rice."""):
+            self.assertNotIn("rice", self.one(["rice", "beans"], text), text)
+
+    def test_other_harmless_words(self):
+        for text in self.split("""Add the sugar last. | Add the sugar just before serving. | Mash the sugar with a fork. | Work in the sugar. | Lay the sugar in a shallow dish. | Add the sugar, a little at a time. | Mash the sugar to a smooth paste."""):
+            self.assertEqual(self.one(["sugar"], text), ["sugar"], text)
+        for text in self.split("""Add the last sugar. | Add the last of the sugar. | Add the sugar a little at a time, to taste. | Add a little sugar at a time. | Work in enough sugar. | Work in sugar until it holds together. | Lay the sugar aside.
+                Set the sugar aside. | Discard the sugar. | Halve the sugar and add one half. | Add both sugars. | Work in the sugar, saving some."""):
+            self.assertEqual(self.one(["sugar"], text), [], text)
+
+    def test_the_end_of_a_name_that_two_lines_share(self):
+        self.assertEqual(self.one(["onion", "garlic powder", "onion powder"], "Add the onion and garlic powder."), ["garlic powder"])
+        self.assertEqual(self.one(["onion", "garlic powder"], "Add the onion and garlic powder."), ["onion", "garlic powder"])
+
+    def test_words_in_other_names_that_say_only_a_part(self):
+        for other, text in (("half-and-half", "Add the sugar and half."), ("egg substitute", "Add the sugar, substitute honey."), ("extra firm tofu", "Add extra sugar.")):
+            self.assertNotIn("sugar", self.one(["sugar", other], text), text)
+
+    def test_long_texts_are_fast(self):
+        for words in ("a few ", "sugar, ", "chips and ", "sprinkle over ", "save some ", "and half the ", "mix the sugar and ", "to a smooth ", "and scoop "):
+            start = time.monotonic()
+            links(["sugar", "egg noodles", "cheddar"], (words * 5000)[:5000])
+            self.assertLess(time.monotonic() - start, 3, words)
 
     def test_not_used(self):
         for text in ("Mix without the sugar.", "Do not add the sugar yet.", "Do not add the salt, milk or sugar.", "Leave out the sugar.",
