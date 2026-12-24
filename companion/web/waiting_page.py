@@ -101,7 +101,7 @@ def mark_all(data_dir: Path, items: Iterable[Item]) -> str:
 def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: set, at: Callable[[str], str],
           link: Callable[[str], str], first: str = "", versions: dict[str, str] | None = None, kinds: tuple[str, ...] = tuple(KINDS)) -> dict[str, Any]:
     """Everything the template needs. ``kind``: "" for all; ``first``: the item to put on top;
-    ``kinds``: what this person may see; ``versions``: recipe id -> updatedAt at the last check."""
+    ``kinds``: what this person may see; ``versions``: recipe id -> the newest updatedAt Companion knows."""
     items = [i for i in list_waiting(data_dir) if i.kind in kinds]
     counts = {k: sum(i.kind == k for i in items) for k in kinds}
     wanted = sorted((i for i in items if not kind or i.kind == kind), key=lambda i: i.id != first)
