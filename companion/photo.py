@@ -30,19 +30,24 @@ from .store import SnapshotStore, file_lock, read_checked, utc_now, write_json
 from .writer import PHOTO as FEATURE, WriteResult, add_photo
 
 FILE = "photos.json"
+_RELATIVE = re.compile(r"\.{0,2}/|[^\s:.]+\.(?:jpe?g|png|webp|gif|avif)(?:\?\S*)?$", re.I)  # "/a.jpg", "../a.jpg", "images/a.jpg"
 MOST, DEEP = 50, 4  # pictures looked at in one list, and lists in lists
 
 
 def usable(value: Any) -> str:
     """The address of a picture that Mealie may be sent to, else "". A page can name any address, also one inside someone's home."""
     url = web_link(value, SOURCE_CHARS)
-    host = (urlsplit(url).hostname or "").rstrip(".") if url else ""
+    try:  # as it is looked up: "127.0.0。1" is 127.0.0.1 too
+        host = (urlsplit(url).hostname or "").encode("idna").decode().lower().rstrip(".") if url else ""
+    except ValueError:
+        return ""
     if re.search(r"(?:^|\.)(?:\d+|0x[0-9a-f]*)$", host) or ":" in host:
         try:
-            return url if ipaddress.ip_address(host).is_global else ""
+            ip = ipaddress.ip_address(host)
+            return url if ip.is_global and not ip.is_multicast else ""
         except ValueError:
             return ""
-    return "" if host.endswith((".local", ".internal", ".localhost", ".lan", ".home.arpa")) else url
+    return "" if host.endswith((".local", ".internal", ".localhost", ".lan", ".home", ".home.arpa")) else url
 
 
 def site(url: str) -> str:
@@ -64,7 +69,7 @@ def _pictures(value: Any, source: str, size: float = 0, depth: int = 0) -> Itera
     if isinstance(value, str):
         text = value.strip().replace("&amp;", "&")
         try:
-            url = usable(urljoin(source, text) if text.startswith("/") else text)
+            url = usable(urljoin(source, text) if _RELATIVE.match(text) else text)
         except ValueError:
             url = ""
         if url:

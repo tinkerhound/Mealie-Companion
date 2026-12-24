@@ -77,7 +77,7 @@ def add(config: Config, client: MealieClient, pictures: Pictures, recipe_id: str
             raise CantDo("Someone edited the recipe in Mealie at the same moment, so nothing was changed. Please look again.") from None
         except PhotoUnclear:
             raise CantDo("Mealie did not say whether it worked, and Companion does not try again by itself. The photo may still come: look at the recipe in a "
-                         "minute.") from None
+                         "minute. Undo is not offered for it, because Companion can't be sure whose photo it is.") from None
         except HttpError as exc:
             if exc.method == "POST" and exc.kind not in (AUTH, FORBIDDEN):
                 raise CantDo("Nothing was changed: Mealie could not use that picture.") from None

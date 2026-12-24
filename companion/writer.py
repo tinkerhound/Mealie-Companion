@@ -374,8 +374,8 @@ def add_photo(client: MealieClient, store: SnapshotStore, base: dict, url: str, 
               now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Have Mealie fetch the picture at ``url`` for the recipe read as ``base``, which has no photo. Never replaces one.
 
-    Raises ``PhotoUnclear`` when Mealie gave no answer and the photo is not there (yet). The snapshot then stays pending, and a
-    photo that turns up later is never taken for ours: a person may have put it there."""
+    Raises ``PhotoUnclear`` when Mealie gave no answer. The snapshot then stays pending, and a photo that is there or turns up later is
+    never taken for ours: a person may have put it there, and undo would delete it."""
     def check(recipe: dict) -> None:
         _check_tag(client, recipe, PHOTO)
         if has_photo(recipe):
@@ -397,21 +397,18 @@ def add_photo(client: MealieClient, store: SnapshotStore, base: dict, url: str, 
     for earlier, snap in store.history(base["id"]):
         if earlier != path and snap["feature"] == PHOTO and snap["status"] == PENDING:
             store.update(earlier, status=FAILED, failure="the photo never came")
-    lost = None
     try:
         client.add_photo(fresh["slug"], url)
     except HttpError as exc:
-        if not _no_answer(exc):
-            store.update(path, status=FAILED, failure=str(exc))
-            raise
-        lost = exc
+        if _no_answer(exc):
+            raise PhotoUnclear(str(exc)) from exc
+        store.update(path, status=FAILED, failure=str(exc))
+        raise
     try:
         after = client.get_recipe(base["id"])
     except HttpError as exc:
         raise PhotoUnclear(str(exc)) from exc
     problems = verify_answer({}, fresh, after) + ([] if has_photo(after) else ["the photo is not there"])
-    if lost and problems:  # not there yet, or someone was at the recipe too
-        raise PhotoUnclear(str(lost)) from lost
     store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"], imageAfter=after.get("image"))
     _follow_own_write(store, fresh, after, PHOTO)
     if problems:

@@ -49,15 +49,21 @@ class PublishedTests(unittest.TestCase):
     def test_addresses_as_sites_write_them(self):
         self.assertEqual(pic("//cdn.example.com/a.jpg"), "https://cdn.example.com/a.jpg")
         self.assertEqual(pic("/a.jpg"), "https://example.com/a.jpg")
+        for given, whole in (("a.jpg", "blog/a.jpg"), ("./a.jpg", "blog/a.jpg"), ("../img/a", "img/a"), ("images/a.WEBP?w=2", "blog/images/a.WEBP?w=2")):
+            self.assertEqual(published({"image": given}, "https://example.com/blog/cake"), "https://example.com/" + whole)
+        for text in ("none", "a nice photo.jpg", "example.com/a.jpg", "data:image/a.jpg"):
+            self.assertEqual(published({"image": text}, "https://example.com/blog/cake"), "", text)
         self.assertEqual(pic("https://example.com/a?w=1&amp;copy=2"), "https://example.com/a?w=1&copy=2")
 
     def test_only_what_mealie_may_be_sent_to(self):
-        for bad in ("", "a.jpg", "data:image/png;base64,AA", "javascript:alert(1)", "ftp://example.com/a", "https://u:p@example.com/a", 'https://example.com/"a', "https://example.com/a b",
+        for bad in ("", "data:image/png;base64,AA", "javascript:alert(1)", "ftp://example.com/a", "https://u:p@example.com/a", 'https://example.com/"a', "https://example.com/a b",
                     "http://localhost/a", "http://127.0.0.1/a", "http://192.168.1.4/a", "http://10.1/a", "http://0x7f.0x1/a", "http://[::1]/a", "http://[::ffff:10.0.0.1]/a",
-                    "http://nas.local/a", "http://nas.local./a", "http://[bad/a", "https://example.com/" + "a" * 3000, None, 4, {}, []):
+                    "http://nas.local/a", "http://nas.local./a", "http://127.0.0。1/a", "http://169.254.169。254/a", "http://nas.local。/a", "http://nas.ｌocal/a", "http://router.home/a", "http://224.0.0.1/a",
+                    "http://[bad/a", "https://example.com/" + "a" * 3000, None, 4, {}, []):
             self.assertEqual(usable(bad), "", bad)
             self.assertEqual(pic([bad]), "", bad)
         self.assertEqual(usable("http://8.8.8.8/a"), "http://8.8.8.8/a")
+        self.assertEqual(usable("https://bücher.example.com/a"), "https://bücher.example.com/a")
 
     def test_random_garbage(self):
         rnd = random.Random(146)
@@ -150,12 +156,23 @@ class WriterTests(unittest.TestCase):
             self.add()
         self.assertEqual((self.snaps(), self.posts()), ([("photo", FAILED)], 1))
 
-    def test_a_lost_answer_is_looked_up(self):
+    def test_a_photo_after_a_lost_answer_is_not_called_ours(self):
         self.fake.fail_next("POST", IMAGE, "lost")
-        self.add()
-        self.assertEqual((self.snaps(), self.posts()), ([("photo", WRITTEN)], 1))
-        self.undo()
-        self.assertIsNone(self.live["image"])
+        with self.assertRaises(PhotoUnclear):
+            self.add()
+        self.assertEqual((self.snaps(), self.posts()), ([("photo", PENDING)], 1))
+        self.assertTrue(self.live["image"])
+
+    def test_someones_own_photo_during_a_lost_request_stays(self):
+        def person_was_first(slug, url):
+            self.person(image="mine")
+            raise HttpError("timeout", "no answer")
+        self.client.add_photo = person_was_first
+        with self.assertRaises(PhotoUnclear):
+            self.add()
+        with self.assertRaises(UndoRefused):
+            self.undo(force=True)
+        self.assertEqual((self.live["image"], undoable(self.data, self.rid)), ("mine", set()))
 
     def test_no_answer_and_no_photo_stays_pending(self):
         for fault in ("drop", 500, 408):
