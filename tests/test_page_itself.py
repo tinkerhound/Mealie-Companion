@@ -59,7 +59,7 @@ class FindTests(unittest.TestCase):
     def test_never_someone_else(self):
         review = {"@type": "Review", "author": {"@type": "Person", "name": "Bob"}}
         for data in ({**JANE, "@id": REF + "2"}, {**JANE, "@id": REF.upper()}, {**JANE, "@id": [REF]}, {**RECIPE, "review": [review]}, {"@type": "Person", "name": "Jane"},
-                     [JANE, {**JANE, "name": "Bob"}], {**JANE, "name": ""}, {**JANE, "name": "https://a.example.com"}, {**JANE, "@type": "WebSite"},
+                     [JANE, {**JANE, "name": "Bob"}], {**JANE, "name": ""}, {**JANE, "name": "https://a.example.com"}, *({**JANE, "@type": x} for x in ("WebSite", "CreativeWork", "Review", "Blog", "Comment", "Book")),
                      {**JANE, "@type": ["Person", "https://schema.org/ProfilePage"]}, {"publisher": {"@type": "Organization", "name": "Pie Site"}}):
             with self.subTest(data):
                 self.assertEqual(self.names(page(data)), {})
@@ -241,7 +241,7 @@ class PageTests(test_author.WebTest):
 
     def test_not_found_and_not_read(self):
         b = self.start()
-        for given, words in ((answer(page(RECIPE)), author.NOT_THERE), (says(403), f"{author.NO_VISIT} The site did not let Companion look (403).")):
+        for given, words in ((answer(page(RECIPE)), author.NOT_THERE), (answer(page(JANE, {**JANE, "name": "Bob"})), author.NOT_THERE), (says(403), f"{author.NO_VISIT} The site did not let Companion look (403).")):
             self.sites.add("a.example.com/pie", given)
             shown = html.unescape(self.look(b))
             self.assertIn(f"{author.NOT_PASSED} {words} Nothing was changed.", shown)
@@ -249,7 +249,29 @@ class PageTests(test_author.WebTest):
             self.assertIn("200", re.search(r'class="checks".*?</div>', shown, re.S)[0])  # the rest is still offered
         self.sites.names["a.example.com"] = ["192.168.1.5"]
         self.assertIn(links.PRIVATE, self.look(b))
-        self.assertEqual((len(self.sites.connected), self.patches()), (2, 0))
+        self.assertEqual((len(self.sites.connected), self.patches()), (3, 0))
+
+    def test_some_of_them_and_a_visit_that_fails(self):
+        b = self.start({"name": "Al"}, {"@id": REF})
+        self.sites.add("a.example.com/pie", says(403))
+        shown = html.unescape(self.look(b))
+        self.assertIn(f"{author.PARTLY} {author.NO_VISIT} The site did not let Companion look (403).<", shown)
+        self.assertIn('value="keep"', shown)
+        self.sites.add("a.example.com/pie", answer(page(RECIPE)))
+        self.assertIn(f"{author.PARTLY}<", self.look(b))
+
+    def test_a_reference_that_means_nothing_elsewhere(self):
+        b = self.start({"@id": "_:b0"})
+        self.assertIn(f"{author.NOT_PASSED} Nothing was changed.", html.unescape(self.look(b)))
+        self.fake.pages[URL]["author"] = [{"name": "Al"}, {"@id": "_:b0"}]
+        self.assertIn(f"{author.PARTLY}<", self.look(b))
+        self.assertEqual((self.sites.urls(), self.sites.looked_up), ([], []))
+        self.fake.pages[URL]["author"] = [{"@id": "_:b0"}, {"@id": REF}]
+        with mock.patch.object(page_itself, "look", wraps=page_itself.look) as look:
+            shown = html.unescape(self.look(b))
+        look.assert_called_once_with(URL, [REF])
+        self.assertIn("Jane & Co", shown)
+        self.assertIn(f"{author.PARTLY}<", shown)
 
     def test_no_visit_without_a_reason(self):
         b = self.start()

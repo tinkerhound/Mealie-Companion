@@ -51,10 +51,10 @@ NAME_CHARS, LINK_CHARS, SOURCE_CHARS, SAVED_CHARS = 120, 300, 2000, 30_000
 CUT_OFF, TOO_LONG = "Companion was stopped while the page was being read.", "The page took too long to answer."
 NOT_READ, NO_RECIPE = "Mealie could not read the page.", "Mealie found no recipe on the page."
 NOT_PASSED = "The page names an author, but Mealie does not pass the name on."
-NO_VISIT, NOT_THERE = "Companion tried to look at the page itself:", "Companion looked at the page itself and could not find the name there either."
+NO_VISIT, NOT_THERE = "Companion tried to look at the page itself:", "Companion looked at the page itself, but could not tell the name for sure there either."
 PARTLY = "The page names another author whose name could not be read."
 NODES = 100_000  # of a page's data, at most
-_NO_ONE = re.compile(r"(?:WebSite|Page|Article|Posting|Recipe|Object)$")  # their name is a title
+_NO_ONE = re.compile(r"(?:WebSite|Page|Article|Posting|Recipe|Object|CreativeWork|Review|Blog|Comment|Book)$")  # their name is a title
 _EMAIL = re.compile(r"[A-Za-z0-9._+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}")
 _JOINERS = "\u200c\u200d"  # not to be seen, but some scripts need them
 
@@ -308,14 +308,15 @@ def ask(client: MealieClient, store: AuthorStore, recipe: dict, now: Callable[[]
         else:
             refs = references(data)
             known = named(data, refs, source) if refs else {}
-            left, why = [x for x in refs if x not in known], NOT_PASSED
-            if left and visit:
-                more, trouble = visit(source, left)
+            left, trouble, looked = [x for x in refs if x not in known], "", ""
+            can = [x for x in left if _whole(x, source)]
+            if can and visit:
+                more, trouble = visit(source, can)
                 known, left = {**known, **more}, [x for x in left if x not in more]
-                why += f" {NO_VISIT} {trouble}" if trouble else f" {NOT_THERE}"
+                looked = f" {NO_VISIT} {trouble}" if trouble else f" {NOT_THERE}"
             found = published(data, source, now(), known)
             if left:
-                entry["why"] = PARTLY if found else why
+                entry["why"] = PARTLY + (looked if trouble else "") if found else NOT_PASSED + looked
             entry.update({"result": FOUND, "found": found} if found else {"result": FAILED if left else NONE}, page=_name(_plain(data.get("name"))), more=page_data.taken(data))
     store.put(recipe["id"], entry)
     return entry
