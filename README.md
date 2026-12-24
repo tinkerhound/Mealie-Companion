@@ -524,6 +524,7 @@ AI-only extras (step clean-up and AI tags now; food matching planned) need an
 OpenAI-compatible server, such as a local [Ollama](https://ollama.com). Set `AI_BASE_URL`
 (for example `http://192.168.1.20:11434/v1`) and `AI_MODEL`.
 `companion status` shows whether the AI can be reached.
+On the web page (Settings, AI), "Show the models on this server" lists what the server offers, if it gives a list.
 
 **When the AI is asleep or unreachable**, parsing goes on and only the AI work waits. The
 container stays healthy. `AI_UNAVAILABLE` says what a new recipe does:

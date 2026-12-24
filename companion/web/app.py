@@ -27,7 +27,7 @@ from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import api, author_page, history_page, home, links_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, settings_page, tags_page, version_view, waiting_page
+from . import ai_page, api, author_page, history_page, home, links_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -773,8 +773,15 @@ def create_app(site: Site) -> Flask:
             abort(404)
         need(g.person.admin or group not in settings_page.ADMIN_GROUPS)
         config, typed, errors, problems, status, confirm = g.config, None, {}, [], 200, ""
-        if request.method == "POST":
-            typed, changes = settings_page.read_form(group, request.form, config, g.person.admin)
+        form, models = request.form.to_dict(), {}
+        if slug == "ai" and form.get("pick_model"):  # chosen from the list of models, not typed
+            form["AI_MODEL"] = form["pick_model"]
+        if slug == "ai" and form.get("do") == "models":
+            typed, changes = settings_page.read_form(group, form, config, g.person.admin)
+            models = ai_page.models(config, typed, {k: v for k, v in changes.items() if k == "AI_API_KEY"}, site.make_ai)
+            g.seen = form.get("seen", "")  # saving is still about the settings this form was made from
+        elif request.method == "POST":
+            typed, changes = settings_page.read_form(group, form, config, g.person.admin)
             if not changes:
                 return redirect(url_for("settings_group", slug=slug), 303)
             asks = ("dry-run" if changes.get("DRY_RUN") == "false" else
@@ -806,7 +813,7 @@ def create_app(site: Site) -> Flask:
         return render_template(
             "settings.html", title=settings_page.NAMES.get(group, group), slug=slug, about=settings_page.ABOUT[group],
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
-                "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
+                "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else None), models=models, problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
             mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(config) if confirm == "dry-run" else None,
             offer=site.backup_offer(config, day_and_time) if confirm else None,
             saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status

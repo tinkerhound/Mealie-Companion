@@ -1,0 +1,51 @@
+"""Settings, AI: the models the AI server offers, looked up when someone presses "Show models"."""
+
+from __future__ import annotations
+
+from typing import Any, Callable, Mapping
+
+from ..ai import AiClient, AiUnavailable
+from ..config import Config, save_changes
+from ..options import ConfigError
+from ..store import Busy
+from .settings_page import in_words
+
+NOT_YET = "not-chosen-yet"  # the address can't be checked without a model, and that is what is looked for
+MOST = 1000
+
+
+def models(config: Config, typed: Mapping[str, str], key: Mapping[str, str], make_ai: Callable[[Config], AiClient | None]) -> dict[str, Any]:
+    """What to show under the model: ``names``, and ``text`` that says how it went (``bad``: not well).
+
+    ``typed`` is the form, ``key`` a new AI key in it ("" = to be removed). Nothing is saved, but it goes through the same
+    checks as saving does: the saved key is never sent to an address it was not entered for.
+    """
+    def bad(text: str) -> dict[str, Any]:
+        return {"names": [], "text": text, "bad": True}
+
+    address = typed.get("AI_BASE_URL", "")
+    if not address:
+        return bad("Fill in the AI address first.")
+    try:
+        new = save_changes(config.data_dir, {"AI_BASE_URL": address, "AI_MODEL": typed.get("AI_MODEL") or NOT_YET, **key}, only_check=True)
+    except ConfigError as exc:
+        return bad(in_words("; ".join(exc.problems)) + ".")
+    except Busy:
+        return bad("Companion was busy. Try again in a minute.")
+    try:
+        names = make_ai(new).models()
+    except AiUnavailable as exc:
+        if exc.status in (404, 405, 501):
+            return bad(f"This address gives no list of models (HTTP {exc.status}). Check that it is right (it mostly ends in /v1), or type "
+                       "the model's name yourself.")
+        said = exc.for_people.removesuffix(" Nothing was changed.")
+        return bad(said.replace(new.ai_api_key, "***") if new.ai_api_key else said)
+    if names is None:
+        return bad("This address answers, but not with a list of models. Check that it is right (it mostly ends in /v1), or type the "
+                   "model's name yourself.")
+    if not names:
+        return bad("The AI server answers, but has no models yet. Add one there first.")
+    many = f"{len(names)} models" if len(names) != 1 else "1 model"
+    return {"names": sorted(names, key=str.casefold)[:MOST], "bad": False, "retype": bool(key.get("AI_API_KEY")),
+            "text": f"{many} found{f', the first {MOST} are shown' if len(names) > MOST else ''}. Choose one, or type the name above. "
+                    "Then press Save."}

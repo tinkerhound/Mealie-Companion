@@ -122,6 +122,16 @@ same question again, so the person goes on by themselves. #}
 </div>
 {% endmacro %}
 
+{# Under the AI model: what the server offers, after a press. The page's script puts this part in place by itself. #}
+{% macro models(found) %}
+<div class="models" data-models>
+{% if found.text %}<p class="{{ 'error' if found.bad else 'soft' }} sm" role="{{ 'alert' if found.bad else 'status' }}">{{ found.text }}{% if found.retype %}<noscript> Type the AI key again too.</noscript>{% endif %}</p>{% endif %}
+{% if found.names %}<label for="pick_model">Models on this server</label>
+<select id="pick_model" name="pick_model"><option value="">As typed above</option>{% for n in found.names %}<option>{{ n }}</option>{% endfor %}</select>{% endif %}
+<button class="b" name="do" value="models">{{ 'Look again' if found.text else 'Show the models on this server' }}</button>
+</div>
+{% endmacro %}
+
 {# Work in the background: the page loads itself again until it is done. #}
 {% macro progress(job, text, things='recipes') %}
 <div class="card" role="status"><p class="strong">{{ text }}</p>

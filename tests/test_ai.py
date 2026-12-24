@@ -184,6 +184,16 @@ class AiClientTests(unittest.TestCase):
         self.assertIn("not listed", other.check())
 
 
+    def test_models(self):
+        self.fake.models = ["b", "a", "b"]
+        self.assertEqual(self.ai.models(), ["b", "a"])
+        for body, names in (([{"id": "x"}], ["x"]), ({"data": [{"id": 5}, "y", {"id": " z"}, {"id": "ok:1"}, {"id": "a\nb"}]}, ["ok:1"]),
+                            ({"data": []}, []), ({"data": None}, None), ({"error": "no"}, None), ("text", None)):
+            self.fake.model_list = (200, body)
+            self.assertEqual(self.ai.models(), names, body)
+            self.assertIn("reachable", self.ai.check())
+
+
 class AiKeyTests(unittest.TestCase):
     def test_key_sent_and_refused(self):
         with FakeAI(key=KEY) as fake:

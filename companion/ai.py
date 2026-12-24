@@ -107,15 +107,23 @@ class AiClient:
 
     def check(self) -> str:
         """Quick reachability check: lists models. Returns a short status line."""
-        try:
-            with _ONE_AT_A_TIME:
-                answer = self.http.request("GET", "/models", timeout=min(self.timeout, 15))
-        except HttpError as exc:
-            raise _unavailable(exc) from None
-        names = [m.get("id") for m in (answer or {}).get("data", []) if isinstance(m, dict)]
+        with _ONE_AT_A_TIME:
+            names = self.models() or []
         if names and self.model not in names:
             return f"reachable, but model {self.model!r} is not listed (has: {', '.join(names[:10])})"
         return f"reachable, model {self.model!r}" + (" listed" if names else "")
+
+    def models(self) -> list[str] | None:
+        """The names of the models this server offers; None when it answers, but not with a list."""
+        try:
+            answer = self.http.request("GET", "/models", timeout=min(self.timeout, 15))
+        except HttpError as exc:
+            raise _unavailable(exc) from None
+        found = answer.get("data", answer.get("models")) if isinstance(answer, dict) else answer  # some send only the list
+        if not isinstance(found, list):
+            return None
+        names = [m.get("id") for m in found if isinstance(m, dict)]
+        return list(dict.fromkeys(n for n in names if isinstance(n, str) and n.strip() == n and 0 < len(n) <= 200 and n.isprintable()))
 
     def ask(self, task: str, data: Any, schema: dict, *, schema_name: str = "reply",
             max_tokens: int = 4096, accept: dict | None = None) -> AiReply:

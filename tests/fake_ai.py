@@ -25,6 +25,8 @@ class FakeAI:
     def __init__(self, *, key: str | None = None, models: list[str] | None = None, delay: float = 0):
         self.key = key
         self.models = models if models is not None else ["fake-model"]
+        self.model_list: tuple | None = None  # (status, body) instead of the usual list of models
+        self.looks: list[str | None] = []  # the Authorization of each request for the list
         self.delay = delay
         self.replies: list = []
         self.down = False  # True: every chat request gets 503, like an AI that is not up
@@ -71,9 +73,12 @@ class FakeAI:
                 return True
 
             def do_GET(self):
+                fake.looks.append(self.headers.get("Authorization"))
                 if not self.authorised():
                     return
-                if self.path == "/v1/models":
+                if self.path == "/v1/models" and fake.model_list:
+                    self.send(*fake.model_list)
+                elif self.path == "/v1/models":
                     self.send(200, {"object": "list", "data": [{"id": m} for m in fake.models]})
                 else:
                     self.send(404, {"error": "not found"})
