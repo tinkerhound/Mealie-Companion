@@ -4,9 +4,11 @@ import unittest
 from unittest import mock
 
 from companion.cleanup_checks import check_suggestion
+from companion.history import recipe_changes
 from companion.measure_feature import MeasureSettings, plan
 from companion.step_times import fill, follow, says_so, stated, words
 from companion.store import SnapshotStore
+from companion.web.history_page import before_after
 from companion.writer import MARKERS, undo
 from tests.test_measure_feature import ServiceTest, recipe
 
@@ -186,6 +188,13 @@ class LoopTests(ServiceTest):
         self.assertEqual((self.times(slug), self.history(slug)), ([None, None], []))
         from companion.preview import PreviewStore
         self.assertEqual(PreviewStore(self.data).all()[0]["measures"], ["Step 2, its time: 25 minutes"])
+
+    def test_the_history_shows_the_time(self):
+        comp = self.only()
+        slug = self.add(comp, steps=self.STEPS)
+        self.cycles(comp)
+        [steps] = before_after(recipe_changes(self.data)[0], self.history(slug)[-1][1])
+        self.assertEqual(([x["time"] for x in steps["old"]], [x["time"] for x in steps["new"]]), (["", ""], ["", "25 minutes"]))
 
     def test_waits_for_new_steps(self):
         comp = self.only()
