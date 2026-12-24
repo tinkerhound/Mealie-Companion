@@ -335,7 +335,7 @@ def _approve_name(config: Config, client: MealieClient, saved: dict, chosen: lis
                  bool(r.failed))
 
 
-def _delete(config: Config, client: MealieClient, ids: list[str]) -> dict:
+def _delete(config: Config, client: MealieClient, ids: Iterable[str]) -> dict:
     settings = load(config.data_dir)
     if config.tag_cleanup in ("off", "recipes"):
         raise CantDo("Nothing was deleted: “Tidy tags” is set so that Companion never deletes tags. You can change it "
@@ -506,16 +506,34 @@ def _sync_again(config: Config, ai: AiClient, client: MealieClient, key: str) ->
             f"{name} and its easy copy say the same here now, so this is off the list.", "lines": [], "bad": False}
 
 
+def _not_done(n: int) -> str:
+    return f"Stopped: {'the last one was' if n == 1 else f'the other {n} were'} not done and still wait{'s' if n == 1 else ''}."
+
+
 def approve_all(config: Config, client: MealieClient, items: list[tuple[str, str]], step: Callable[[], None],
-                trouble: Callable[[HttpError], str]) -> dict:
-    """Approve these (id, mark) one by one; what goes wrong is listed and still waits."""
+                trouble: Callable[[HttpError], str], stopped: Callable[[], bool] = lambda: False) -> dict:
+    """Approve these (id, mark) one by one; what goes wrong is listed and still waits. ``stopped``: asked before each one."""
     if items[0][0].startswith(DELETE_TAG):  # one look at Mealie for all of them
         with _changing(config):
             for item_id, seen in items:
                 _look_up(config.data_dir, item_id, seen)
-            return _delete(config, client, [i.partition(":")[2] for i, _ in items])
+            left: list[str] = []
+
+            def until_stopped() -> Iterator[str]:
+                for n, (item_id, _) in enumerate(items):
+                    if stopped():
+                        left.append(_not_done(len(items) - n))
+                        return
+                    yield item_id.partition(":")[2]
+                    step()
+
+            said = _delete(config, client, until_stopped())
+            return {**said, "lines": left + said["lines"]}
     good, lines, bad = 0, [], False
-    for item_id, seen in items:
+    for n, (item_id, seen) in enumerate(items):
+        if stopped():
+            lines.insert(0, _not_done(len(items) - n))
+            break
         saved = saved_item(config.data_dir, item_id) or {}
         name = saved.get("name") or saved.get("slug") or "?"
         try:

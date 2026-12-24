@@ -11,9 +11,10 @@
 {% if saved %}<p class="good" role="status">Saved.</p>{% endif %}
 {{ parts.problem(problem) }}
 {% if job and job.running %}
-{{ parts.progress(job, 'The AI is sorting your tags and categories') }}
+{{ parts.progress(job, 'Stopping after this question to the AI' if job.about.stop else 'The AI is sorting your tags and categories') }}
+{{ parts.stop(job) }}
 {% else %}
-{% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and not job.result.wrote %}<p class="good" role="status">Nothing to sort: every tag already has a clean name.</p>{% endif %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result.stopped %}<p class="good" role="status">Stopped. Nothing was saved or changed.</p>{% elif job and not job.result.wrote %}<p class="good" role="status">Nothing to sort: every tag already has a clean name.</p>{% endif %}
 {% if state == 'not-sorted' %}
 <div class="card"><h2>Not sorted yet</h2>
 <p>The AI can look at the tags and categories already in Mealie, and propose what to keep, merge (Drinks into Drink) and take off (junk from websites). It only makes a list: you check it here first.</p>

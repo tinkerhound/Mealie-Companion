@@ -19,7 +19,8 @@
 “Leave as is” puts away everything that waits for that recipe, and Companion asks nothing more until the recipe changes in Mealie.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if all and all.running %}
-{{ parts.progress(all, 'Approving all of them', 'of them' if not all.total else 'items') }}
+{{ parts.progress(all, 'Stopping after this one' if all.about.stop else 'Approving all of them', 'of them' if not all.total else 'items') }}
+{{ parts.stop(all) }}
 {% elif confirm %}
 <form class="card tint" method="post" action="{{ here }}">{{ hidden(confirm) }}
 <h2>{{ 'Delete' if confirm.kind == 'delete-tag' else 'Approve' }} {{ confirm.what }}?</h2>

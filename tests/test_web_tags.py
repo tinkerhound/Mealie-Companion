@@ -3,6 +3,7 @@
 import html
 import json
 import re
+import threading
 import time
 import unittest
 
@@ -46,6 +47,59 @@ class TagsTests(WebTest):
         while self.page.jobs.busy():
             self.assertLess(time.monotonic(), end)
             time.sleep(0.02)
+
+    def stop_during_the_first_question(self, b, path, replies):
+        """Presses Stop while the AI answers. The page after it."""
+        inside, go = threading.Event(), threading.Event()
+        self.addCleanup(go.set)
+
+        class Slow(list):
+            def pop(self, index=-1):
+                inside.set()
+                go.wait(10)
+                return super().pop(index)
+
+        self.ai.replies = Slow(replies)
+        yield
+        self.assertTrue(inside.wait(10))
+        self.assertIn('value="stop">Stop', b.get(path).text)
+        self.assertEqual(b.post(path, {"do": "stop"}).status_code, 303)
+        self.assertIn("Stopping after this", b.get(path).text)
+        go.set()
+        self.wait()
+        self.assertEqual(sum(r["path"].endswith("/chat/completions") for r in self.ai.requests), 1)
+
+    def test_a_stopped_sort_saves_nothing(self):
+        for category in (True, False):  # stopped before the second question, and during the last one
+            with self.subTest(category=category):
+                self.setUp()
+                b = self.with_ai()
+                self.fake.add_tag("Lavender")
+                if category:
+                    self.fake.add_category("Beverages")
+                keep = [{"name": "Lavender", "action": "keep", "into": "", "why": "a flavour"}]
+                steps = self.stop_during_the_first_question(b, "/tags/existing", [json.dumps(
+                    {"categories": [{"name": "Beverages", "action": "merge", "into": "Drink", "why": "same"}]} if category else {"tags": keep})])
+                next(steps)
+                b.post("/tags/existing", {"do": "sort"})
+                self.assertIsNone(next(steps, None))
+                page = b.get("/tags/existing").text
+                self.assertIn("Stopped. Nothing was saved or changed.", page)
+                self.assertIn("Not sorted yet", page)
+                self.assertFalse((self.data / "tags.yml").exists())
+
+    def test_a_stopped_try_shows_what_was_tried(self):
+        b = self.with_ai()
+        for name in ("Pie", "Jam", "Cake"):
+            self.fake.add_recipe(name, ["2 cups flour"], steps=["Bake."])
+        steps = self.stop_during_the_first_question(b, "/tags/custom", [json.dumps({
+            "time": {"handsOnMinutes": 20, "totalMinutes": 60, "eveningMinutes": 60, "overnight": False}, "categories": [], "tags": ["Roast"], "newNames": []})])
+        next(steps)
+        self.save(b, "/tags/custom", name="Roast", meaning="meat from the oven", mode="auto", do="try")
+        self.assertIsNone(next(steps, None))
+        page = b.get("/tags/custom").text
+        self.assertIn("1 of 1 recipes would get it", page)
+        self.assertIn("Stopped: 1 of 3 recipes were tried.", page)
 
     def test_menu_and_only_admins(self):
         self.connected()

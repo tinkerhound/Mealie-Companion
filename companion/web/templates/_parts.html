@@ -129,6 +129,8 @@ same question again, so the person goes on by themselves. #}
 <p class="soft sm">This can take a few minutes. You can leave this page and come back.</p></div>
 {% endmacro %}
 
+{% macro stop(job) %}<form method="post" action="{{ here }}">{{ token() }}<div class="row end"><button class="b" name="do" value="stop"{% if job.about.stop %} disabled{% endif %}>Stop</button></div></form>{% endmacro %}
+
 {# Asked when Mealie does not look like the one Companion worked for. Nothing is chosen for the person. #}
 {% macro same_mealie(asked, action, cancel=false, wide=false) %}<form class="card{% if not wide %} narrow{% endif %}" method="post" action="{{ action }}">{{ token() }}
 <h2>Is this the same Mealie?</h2>

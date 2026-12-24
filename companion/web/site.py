@@ -64,6 +64,25 @@ def _in_words(seconds: float) -> str:
     return f"{-(-minutes // 60)} hours"
 
 
+class _JobStopped(Exception):
+    """Someone pressed Stop."""
+
+
+class _UntilStopped:
+    """The AI for a job that saves nothing until it is done: no more questions after Stop."""
+
+    def __init__(self, ai: AiClient, job: Job):
+        self._ai, self._job = ai, job
+
+    def check(self) -> None:
+        if self._job.about["stop"]:
+            raise _JobStopped()
+
+    def ask(self, *args, **kwargs):
+        self.check()
+        return self._ai.ask(*args, **kwargs)
+
+
 class Site:
     def __init__(self, data_dir: Path, *, start: Mapping[str, str] | None = None, tz=None, now=utc_now,
                  clock=time.monotonic):
@@ -231,15 +250,20 @@ class Site:
                 raise JobFailed(why)
             tags, categories, recipes = client.list_tags(), client.list_categories(), list(client.iter_recipes())
             own = config.own_tags
-            by_category = tag_sorting.sort_categories(ai, categories, recipes, settings)
-            by_tag = tag_sorting.sort_tags(ai, tags, recipes, settings, own_tags=own)
+            try:
+                asking = _UntilStopped(ai, job)
+                by_category = tag_sorting.sort_categories(asking, categories, recipes, settings)
+                by_tag = tag_sorting.sort_tags(asking, tags, recipes, settings, own_tags=own)
+                asking.check()
+            except _JobStopped:
+                return {"wrote": False, "stopped": True}
             try:
                 wrote = tag_sorting.save_proposal(self.data_dir, settings, by_category, by_tag, by="web")
             except tag_sorting.AlreadyReviewed:
                 raise JobFailed("Not saved: someone marked the sorting as right in the meantime.") from None
-            return {"wrote": wrote}
+            return {"wrote": wrote, "stopped": False}
 
-        self._ask_ai("sort", config, work)
+        self._ask_ai("sort", config, work, stop=False)
 
     def try_tag(self, config: Config, tag: Mapping[str, str], new: bool) -> None:
         """Which of the newest recipes would get this own tag? Asks exactly as for a new recipe.
@@ -260,6 +284,8 @@ class Site:
             wanted = list(client.iter_recipes())[-TRY_RECIPES:][::-1]
             job.total, out = len(wanted), []
             for r in wanted:
+                if job.about["stop"]:
+                    break
                 recipe = client.get_recipe(r["id"])
                 row = {"name": recipe["name"], "slug": recipe["slug"], "would": False, "word": "No", "why": ""}
                 out.append(row)
@@ -279,7 +305,7 @@ class Site:
                 job.done += 1
             return out
 
-        self._ask_ai("try", config, work, tag=dict(tag), new=new)
+        self._ask_ai("try", config, work, tag=dict(tag), new=new, stop=False)
 
     # --- what waits for an OK -----------------------------------------------------------------
 
@@ -515,14 +541,20 @@ class Site:
                 job.done += 1
 
             try:
-                return waiting_page.approve_all(config, client, marked, step, self._mealie_trouble)
+                return waiting_page.approve_all(config, client, marked, step, self._mealie_trouble, lambda: bool(job.about["stop"]))
             except waiting_page.CantDo as exc:
                 raise JobFailed(str(exc)) from None
             except HttpError as exc:
                 raise JobFailed(self._mealie_trouble(exc)) from None
 
-        if not self.jobs.start("all", work, what=kind):
+        if not self.jobs.start("all", work, what=kind, stop=False):
             raise Refused(STILL_BUSY, 409)
+
+    def stop_job(self, kind: str) -> None:
+        """It stops before its next item or question to the AI."""
+        job = self.jobs.of(kind)
+        if job and job.running:
+            job.about["stop"] = True
 
     def do_for_real(self, config: Config, recipe_id: str, seen: str, chosen: list[str] | None = None) -> dict:
         """One recipe of the dry run list, really. Returns what to tell the person."""

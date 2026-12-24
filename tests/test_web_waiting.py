@@ -3,11 +3,12 @@
 import html
 import json
 import re
+import threading
 import time
 import unittest
 from unittest import mock
 
-from companion import tagsettings as ts
+from companion import tag_cleanup, tagsettings as ts
 from companion.ai import AiClient
 from companion.cleanup_feature import SuggestionStore, suggest
 from companion.config import save_changes
@@ -638,6 +639,53 @@ class WaitingTests(WebTest):
         self.assertIn("Old: Nothing was changed", page)
         self.assertEqual((self.names(pie), self.names(old)), (["Easy", "Christmas", "AI enhanced"], ["Mine"]))
         self.assertEqual([i.title for i in list_waiting(self.data)], ["Tags for Old"])
+
+    def held(self, target, name):
+        """``target.name`` waits in its first call until the second event is set: (it is in there, go on)."""
+        inside, go, real = threading.Event(), threading.Event(), getattr(target, name)
+
+        def wait_first(*args, **kw):
+            if not inside.is_set():
+                inside.set()
+                go.wait(10)
+            return real(*args, **kw)
+
+        patch = mock.patch.object(target, name, wait_first)
+        patch.start(), self.addCleanup(patch.stop), self.addCleanup(go.set)
+        return inside, go
+
+    def test_stop_between_two_items(self):
+        b = self.start(APPROVE_ALL="everything")
+        recipes = [self.tags_wait(n) for n in ("Pie", "Jam", "Old")]
+        inside, go = self.held(waiting_page, "approve")
+        self.all_of(b, "tags")
+        self.assertTrue(inside.wait(10))
+        self.assertIn('value="stop">Stop', b.get("/waiting").text)
+        self.assertEqual(b.post("/waiting", {"do": "stop"}).status_code, 303)
+        page = b.get("/waiting").text
+        self.assertIn("Stopping after this one", page)
+        self.assertIn('value="stop" disabled', page)
+        go.set()
+        self.wait()
+        page = b.get("/waiting").text
+        self.assertIn("Approved 1 of 3 tag suggestions.", page)
+        self.assertIn("Stopped: the other 2 were not done and still wait.", page)
+        self.assertEqual((sum(bool(self.names(r)) for r in recipes), len(list_waiting(self.data))), (1, 2))
+        b.post("/waiting", {"do": "stop"})  # too late: nothing
+        self.assertEqual(len(list_waiting(self.data)), 2)
+
+    def test_stop_deleting_tags(self):
+        b = self.start(ai=False)
+        self.unused_wait("Coal", "Ash", "Soot")
+        inside, go = self.held(tag_cleanup, "delete_unused")
+        self.all_of(b, "delete-tag")
+        self.assertTrue(inside.wait(10))
+        b.post("/waiting", {"do": "stop"})
+        self.assertIn("0 of 3 items done", b.get("/waiting").text)
+        go.set()
+        self.wait()
+        self.assertIn("Stopped: the other 2 were not done and still wait.", b.get("/waiting").text)
+        self.assertEqual((len(self.client.list_tags()), len(list_waiting(self.data))), (2, 2))
 
     # --- when not to write ---
 

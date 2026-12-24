@@ -31,10 +31,11 @@
 {% if removed %}<p class="good" role="status">Removed from your list. Recipes that have the tag keep it.</p>{% endif %}
 {{ parts.problem(problem) }}
 {% if job and job.running %}
-{{ parts.progress(job, 'Trying “' ~ job.about.tag.name ~ '” on your newest recipes') }}
+{{ parts.progress(job, 'Stopping after this recipe' if job.about.stop else 'Trying “' ~ job.about.tag.name ~ '” on your newest recipes') }}
+{{ parts.stop(job) }}
 {% else %}
 {% if job and job.error %}{{ parts.problem(job.error) }}{% elif job %}
-<div class="card list" role="status"><div><span class="strong">“{{ job.about.tag.name }}”: {{ job.result | selectattr('would') | list | length }} of {{ job.result | length }} recipes would get it</span><p class="soft sm">Only a try: nothing was saved or changed.</p></div>
+<div class="card list" role="status"><div><span class="strong">“{{ job.about.tag.name }}”: {{ job.result | selectattr('would') | list | length }} of {{ job.result | length }} recipes would get it</span><p class="soft sm">{% if job.about.stop and job.result | length < job.total %}Stopped: {{ job.result | length }} of {{ job.total }} recipes were tried. {% endif %}Only a try: nothing was saved or changed.</p></div>
 {% for r in job.result %}<div class="row"><span class="grow">{{ r.name }}{% if r.why %} <span class="soft sm">({{ r.why }})</span>{% endif %}</span><span class="pill{{ ' ok' if r.would }}">{{ r.word }}</span></div>
 {% endfor %}
 </div>

@@ -566,6 +566,11 @@ def create_app(site: Site) -> Flask:
             do, item, seen = (request.form.get(k, "") for k in ("do", "id", "seen"))
             back = url_for("waiting", **({"kind": kind} if kind else {}),
                            **({"show": shown} if shown > waiting_page.SHOWN else {}))
+            if do == "stop":  # who may approve these may also stop it
+                running = site.jobs.of("all")
+                need(running is None or running.about["what"] in kinds)
+                site.stop_job("all")
+                return redirect(back, 303)
             need((request.form.get("all", "") if do == "all" else waiting_page.STEPS if do == "ask" else item.partition(":")[0]) in kinds)
             for done in ("again", "all"):  # its outcome has been read by now
                 site.jobs.forget(done)
@@ -992,6 +997,9 @@ def create_app(site: Site) -> Flask:
     @app.route("/tags/custom", methods=["GET", "POST"])
     def tags_own():
         config, problem, status, draft, edited = g.config, "", 200, None, None
+        if request.form.get("do") == "stop":
+            site.stop_job("try")
+            return redirect(url_for("tags_own"), 303)
         if request.method == "POST":
             typed, do, new = tags_page.read_own(request.form), request.form.get("do"), request.form.get("new") == "yes"
             seen = request.form.get("seen_tags", "")
@@ -1027,6 +1035,9 @@ def create_app(site: Site) -> Flask:
     @app.route("/tags/existing", methods=["GET", "POST"])
     def tags_existing():
         config, problem, status = g.config, "", 200
+        if request.form.get("do") == "stop":
+            site.stop_job("sort")
+            return redirect(url_for("tags_existing"), 303)
         tags, seen = site.tags()
         rows = tags_page.rows(tags, sorting_notes(site.data_dir))
         if request.method == "POST":
