@@ -25,6 +25,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   removed.
 - **One recipe for real on two more pages:** while the dry run is on, Missing photo and From the recipe's page have "Do this one for real" too.
   A question first shows exactly what is written to that one recipe. The dry run stays on for all others, and undo works.
+- **Clearer steps for one recipe for real:** while the dry run is on, clearer steps on the Waiting page have "Do this one for real". The
+  question shows the old and new steps, the new ingredient links and what comes after it. Exactly that is written, or nothing.
 - When adding what a recipe's page says goes wrong after a new tag was made, Companion names the tag that is in Mealie now, or may be. A
   recipe that its owner locked is refused before that.
 - **Source links:** a page, linked on Home and on What's missing, that lists the recipes whose web page is gone, with a link to the recipe in

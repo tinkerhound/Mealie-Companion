@@ -99,6 +99,10 @@ While the dry run is on, Companion does all its work on new recipes but writes n
 - The pages **Missing photo** and **From the recipe's page** have the same button for one recipe: add its photo, keep its author, or add the
   nutrition, serving size and tags you ticked. A question first names the recipe and shows exactly what is written. If the recipe or
   what was found changed since, nothing is written.
+- On the **Waiting** page, **clearer steps** have it too, for one recipe at a time. The question shows the steps before and after, with the
+  new ingredient links and without the changes you switched off, and what comes after it: a tag for AI steps, or other measurements and
+  step times that waited for the steps (those come later, not in a dry run). This needs the permission to approve and the one
+  to change settings. Tags, titles, step names, easy copies and "approve all" only show what would happen.
 - Amounts are shown as fractions, such as 1/4 or 1 1/3. Mealie stores them as decimals (0.25, 1.333) and shows fractions
   too, unless "fraction" is off for that unit in Mealie. Then Companion shows the decimals as well.
 - When you turn the dry run off, Companion says how many recipes it starts with, and which.
@@ -616,7 +620,7 @@ docker exec mealie-companion companion apply <recipe-slug>     # write it (undo 
 docker exec mealie-companion companion reject <recipe-slug>    # drop it
 docker exec mealie-companion companion eval cleanup /data/list.txt   # try many, change nothing
 ```
-With `DRY_RUN=true`, `apply` only shows what it would do.
+With `DRY_RUN=true`, `apply` only shows what it would do. On the Waiting page you can do one recipe for real.
 With `DRY_RUN=true` and `CLEANUP=true`, the service still saves suggestions, so you can
 try the AI before writing anything (`AI_DURING_DRY_RUN=false` turns that off). Once
 `DRY_RUN` is off and the recipe is parsed for real, such a suggestion is checked again and stays
@@ -955,7 +959,8 @@ does not look at those.
 - **Many at once:** by default only for deleting unused tags. `APPROVE_ALL` (Settings, General; only Mealie admins) can be `off`,
   `unused-tags` or `everything`. It always asks if you are sure.
 
-In a dry run, Approve only shows what would happen.
+In a dry run, Approve only shows what would happen. Clearer steps can be written for one recipe with **Do this one for real**, with a
+question first.
 
 **History** shows everything Companion changed, newest first, and who did it: a person, Companion itself or a
 command (changes from before this was stored say nothing). Filter by kind, or find a recipe, a tag or a person:
