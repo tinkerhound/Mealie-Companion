@@ -16,10 +16,11 @@ from ..config import Config
 from ..easy import EasyStore
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
+from ..parse_feature import is_locked_for
 from ..store import SnapshotStore
-from ..writer import LeftAlone, is_left_alone
+from ..writer import EditedMeanwhile, LeftAlone, is_left_alone
 from .easy_page import FOUND
-from .preview_page import DIFFERENT, OFF_NOW, STILL_ON, writing
+from .preview_page import DIFFERENT, STILL_ON, may_ask, writing
 from .waiting_page import CantDo, _changing
 
 JOB = "author"
@@ -45,6 +46,12 @@ def why_not(config: Config, recipe: dict) -> str:
     if is_left_alone(recipe, config.leave_alone_tag):
         return "This recipe has the tag that tells Companion to leave it alone."
     return "" if author.source_of(recipe) else "This recipe has no web address as its source in Mealie, so there is no page to look at."
+
+
+def _refuse_locked(client: MealieClient, recipe: dict) -> None:
+    """Mealie would refuse the change, but a new tag would be there by then."""
+    if is_locked_for(None, recipe) and is_locked_for(client.current_user(), recipe):
+        raise CantDo("Nothing was changed. Its owner locked this recipe in Mealie, so Companion's account can't change it.")
 
 
 def _shown(data: dict | None, at: Callable[[str], str]) -> dict[str, Any] | None:
@@ -96,16 +103,14 @@ def look(config: Config, client: MealieClient, recipe_id: str, now: Callable[[],
 def question(config: Config, client: MealieClient, recipe_id: str, what: str, seen: str, on: list[str], *, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
     """The card for "Do this one for real?" in a dry run. ``what``: "keep" (the author) or "add" (``on``: what was ticked). Its ``seen`` also
     stands for this version of the recipe. Raises CantDo or HttpError."""
-    if not config.dry_run:
-        raise CantDo(OFF_NOW)
+    may_ask(config, client)
     if what == "add" and not on:
         raise CantDo("Nothing was changed: nothing was ticked.")
-    if why := server.confirm(config.data_dir, client):
-        raise CantDo(why)
     recipe = _read(client, recipe_id)
     view = build(config, client, recipe, at=at, link=link)
     if view["why"]:
         raise CantDo(f"Nothing was changed. {view['why']}")
+    _refuse_locked(client, recipe)
     more = view["more"] or {"list": [], "seen": ""}
     picks = [x for x in more["list"] if x["id"] in on] if what == "add" else []
     if (more if what == "add" else view)["seen"] != seen or not (len(picks) == len(set(on)) if what == "add" else view["new"]):
@@ -125,6 +130,7 @@ def keep(config: Config, client: MealieClient, recipe_id: str, seen: str, *, rea
             raise CantDo(DIFFERENT)
         if why := why_not(config, recipe):
             raise CantDo(f"Nothing was changed. {why}")
+        _refuse_locked(client, recipe)
         try:
             author.apply(client, SnapshotStore(config.data_dir), recipe, entry["found"])
         except LeftAlone:
@@ -132,8 +138,9 @@ def keep(config: Config, client: MealieClient, recipe_id: str, seen: str, *, rea
     return {"text": f"Kept with {recipe['name']}: by {author.names(entry['found'])}. Undo is on the History page.", "lines": [STILL_ON] if dry else [], "bad": False}
 
 
-def add(config: Config, client: MealieClient, recipe_id: str, seen: str, on: list[str], now: Callable[[], datetime], *, real: bool = False) -> dict[str, Any]:
-    """Write what was ticked of the other things the page showed. As ``keep``."""
+def add(config: Config, client: MealieClient, recipe_id: str, seen: str, on: list[str], now: Callable[[], datetime], *, real: bool = False, left: list[str] | None = None) -> dict[str, Any]:
+    """Write what was ticked of the other things the page showed. As ``keep``. ``left``: see ``page_data.apply``."""
+    left = [] if left is None else left
     dry, config = config.dry_run, writing(config, real)
     if not on:
         raise CantDo("Nothing was changed: nothing was ticked.")
@@ -143,6 +150,7 @@ def add(config: Config, client: MealieClient, recipe_id: str, seen: str, on: lis
         recipe = _read(client, recipe_id)
         if why := why_not(config, recipe):
             raise CantDo(f"Nothing was changed. {why}")
+        _refuse_locked(client, recipe)
         entry, chosen = author.AuthorStore(config.data_dir).get(recipe["id"]), []
         if entry and "more" in entry and entry["source"] == author.source_of(recipe):
             offered, tags, settings = _offers(config, client, recipe, entry)
@@ -151,7 +159,9 @@ def add(config: Config, client: MealieClient, recipe_id: str, seen: str, on: lis
         if not chosen or len(chosen) != len(set(on)):
             raise CantDo(DIFFERENT)
         try:
-            page_data.apply(client, SnapshotStore(config.data_dir), recipe, chosen, tags, settings, now=now)
+            page_data.apply(client, SnapshotStore(config.data_dir), recipe, chosen, tags, settings, now=now, left=left)
         except LeftAlone:
-            raise CantDo("Nothing was changed: this recipe has the tag that tells Companion to leave it alone.") from None
+            raise CantDo(f"{'The recipe was not' if left else 'Nothing was'} changed: this recipe has the tag that tells Companion to leave it alone.") from None
+        except EditedMeanwhile:
+            raise CantDo(f"Someone edited the recipe in Mealie at the same moment, so {'the recipe was not' if left else 'nothing was'} changed. Please look again.") from None
     return {"text": f"Added to {recipe['name']}. Undo is on the History page.", "lines": [x["text"] for x in chosen] + ([STILL_ON] if dry else []), "bad": False}

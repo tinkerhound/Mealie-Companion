@@ -161,7 +161,8 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
   - The serving size has no place in Mealie, so it is kept in the extra fields, under `mealieCompanionServingSize`. (`mealieCompanionPage`
     there says when Companion added something.)
   - Cuisine and diet are offered as tags, by the rules of your tag lists. A tag that Mealie has is ticked; a new one is not, and neither is a
-    diet that the ingredients contradict or that Companion is not sure about. A new tag stays in Mealie after an undo.
+    diet that the ingredients contradict or that Companion is not sure about. A new tag stays in Mealie after an undo, and when
+    Mealie refuses the recipe after the tag was made; Companion then says so.
 - An Easy to follow copy gets the author when the original had one at the moment the copy was made. It is not added to a copy later.
 
 ### Parsing

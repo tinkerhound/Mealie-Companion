@@ -438,14 +438,18 @@ class PageTests(WebTest):
 
     def test_for_real_not_while_something_is_wrong(self):
         b = self.start(DRY_RUN="true")
-        _, yes = self.ask(b, self.look(b))
+        page = self.look(b)
+        _, yes = self.ask(b, page)
+        question = {**yes, "do": "ask", "seen": re.search(r'name="seen" value="(\w+)"', page)[1]}
         write_json(self.data / "status.json", {"problems": [{"code": "self_test", "level": HARD, "message": "Self-test failed"}]})
-        self.assertIn("Self-test failed", self.send(b, yes))
+        for data in (question, yes):  # no card either
+            self.assertIn("Self-test failed", self.send(b, data))
         write_json(self.data / "status.json", {"problems": []})
         with mock.patch("companion.server.confirm", return_value="Another Mealie?"):
             self.assertIn("Another Mealie?", self.send(b, yes))
         stop_writes(self.data, "a test", utc_now())
-        self.assertIn("stopped changing recipes: a test", self.send(b, yes))
+        for data in (question, yes):
+            self.assertIn("stopped changing recipes: a test", self.send(b, data))
         self.assertEqual((self.posts(), recipe_changes(self.data)), (0, []))
 
     def test_the_dry_run_off_since_the_page_was_opened(self):
@@ -458,7 +462,9 @@ class PageTests(WebTest):
         self.assertIn("the dry run is off now", page)
         self.assertIn("Add this photo", page)
         self.assertNotIn("Do this one for real", page)
-        page = self.send(b, yes)
+        self.assertIn("the dry run is off now", self.send(b, yes))  # the card said that it stays on
+        self.assertEqual((self.posts(), recipe_changes(self.data)), (0, []))
+        page = self.add(b, page)
         self.assertIn("has a photo now", page)
         self.assertNotIn("dry run is still on", page)
 

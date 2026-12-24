@@ -188,13 +188,17 @@ def _look_up(data_dir: Path, item_id: str, seen: str) -> dict:
     return saved
 
 
-@contextmanager
-def _changing(config: Config) -> Iterator[None]:
-    """Around everything that changes Mealie: one writer at a time, and none while writing is stopped."""
+def refuse_stopped(config: Config) -> None:
     stopped = writes_stopped(config.data_dir)
     if stopped and not config.dry_run:
         raise CantDo(f"Companion has stopped changing recipes: {stopped.get('reason')}. Check that recipe in Mealie, then "
                      "run “companion resume” in the container.", stop=True)
+
+
+@contextmanager
+def _changing(config: Config) -> Iterator[None]:
+    """Around everything that changes Mealie: one writer at a time, and none while writing is stopped."""
+    refuse_stopped(config)
     try:
         with write_lock(config.data_dir, timeout=LOCK_WAIT):
             yield

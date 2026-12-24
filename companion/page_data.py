@@ -27,12 +27,13 @@ from . import author
 from .cleanup_feature import SuggestionStore
 from .diets import diet_problem
 from .measure_feature import still_fits
+from .httpclient import HttpError
 from .mealie import MealieClient
 from .store import SnapshotStore, utc_now
 from .tag_cleanup import avoid_old, find_item
 from .tagging import MAX_NEW_NAME_LEN, _names, _resolve
 from .tagsettings import TagSettings, name_key
-from .writer import WriteResult, apply_change, marker_value
+from .writer import WriteResult, _no_answer, apply_change, marker_value
 
 FEATURE = "page"
 KEY = "mealieCompanionServingSize"
@@ -200,8 +201,9 @@ def mark(recipe: dict, offered: dict[str, Any]) -> str:
 
 
 def apply(client: MealieClient, store: SnapshotStore, recipe: dict, chosen: list[dict], tags: list[dict], settings: TagSettings, *,
-          now: Callable[[], datetime] = utc_now) -> WriteResult:
-    """Add exactly these offers in one write; undo works. A tag that Mealie does not have yet is made first."""
+          now: Callable[[], datetime] = utc_now, left: list[str] | None = None) -> WriteResult:
+    """Add exactly these offers in one write; undo works. A tag that Mealie does not have yet is made first. ``tags`` gets it too. When it
+    goes wrong after that, ``left`` gets a line about each new tag that is in Mealie now, or may be."""
     values = {x["id"]: x["value"] for x in chosen if x["kind"] == "nutrition"}
     names = [x["name"] for x in chosen if x["kind"] == "tag"]
     note = marker_value(", ".join(x["id"] for x in chosen), now())
@@ -210,10 +212,20 @@ def apply(client: MealieClient, store: SnapshotStore, recipe: dict, chosen: list
     if values:
         changes["nutrition"] = {**(recipe.get("nutrition") or dict.fromkeys(NUTRITION)), **values}
     created: list[str] = []
-    if names:
-        found, created = _resolve(client, names, "tag", create=True, existing=tags, settings=settings)
-        changes["tags"] = [dict(t) for t in recipe.get("tags") or []] + found
-    result = apply_change(client, store, recipe, changes, feature=FEATURE, note={"markerValue": note, "createdNames": created}, now=now)
+    before, making = len(tags), bool(names)
+    try:
+        if names:
+            found, created = _resolve(client, names, "tag", create=True, existing=tags, settings=settings)
+            changes["tags"] = [dict(t) for t in recipe.get("tags") or []] + found
+        making = False
+        result = apply_change(client, store, recipe, changes, feature=FEATURE, note={"markerValue": note, "createdNames": created}, now=now)
+    except Exception as exc:
+        if left is not None:
+            left += [f"The new tag “{t['name']}” is in Mealie now." for t in tags[before:]]
+            if making and isinstance(exc, HttpError) and _no_answer(exc):  # it stopped at the first one that is not in the list
+                name = next(n for n in names if not find_item(tags, n, avoid=avoid_old("tag", settings)))
+                left.append(f"The new tag “{name}” may be in Mealie now: Mealie did not say whether it was made.")
+        raise
     still_fits(SuggestionStore(store.root.parent), recipe, result)
     return result
 

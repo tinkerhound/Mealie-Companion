@@ -21,7 +21,7 @@ from ..preview import Changed, PreviewStore, do_for_real, mark
 from ..state import STATUS_FILE, State
 from ..store import Renames
 from ..writer import LeftAlone
-from .waiting_page import CantDo, _changing
+from .waiting_page import CantDo, _changing, refuse_stopped
 
 log = get_logger("web")
 SHOWN_NAMES, SHOWN_FOODS = 5, 30
@@ -128,12 +128,22 @@ def writing(config: Config, real: bool) -> Config:
     """For a page about one recipe: the config to write it with. ``real``: a person said yes to "Do this one for real?", which only
     counts for this one write; the dry run itself stays on. Raises CantDo."""
     if not config.dry_run:
+        if real:  # the question said that it stays on
+            raise CantDo(OFF_NOW)
         return config
     if not real:
         raise CantDo("Nothing was changed: the dry run is on.")
     if why := problem_first(config):
         raise CantDo(f"Nothing was changed, because {why}")
     return dataclasses.replace(config, dry_run=False)
+
+
+def may_ask(config: Config, client: MealieClient) -> None:
+    """Before the question of such a page: what would refuse the Yes anyway. Raises CantDo or HttpError."""
+    config = writing(config, True)
+    if why := server.confirm(config.data_dir, client):
+        raise CantDo(why)
+    refuse_stopped(config)
 
 
 def _left_as_text(entry: dict, chosen: list[str] | None) -> frozenset[int]:

@@ -484,15 +484,31 @@ class PageTests(WebTest):
 
     def test_for_real_not_while_something_is_wrong(self):
         b = self.start(DRY_RUN="true")
-        _, yes = self.ask(b, "keep", self.seen(self.look(b)))
+        page = self.look(b)
+        _, yes = self.ask(b, "keep", self.seen(page))
+        questions = [{"do": "ask", "what": what, "id": yes["id"], "seen": seen, "on": ["calories"]} for what, seen in (("author", self.seen(page)), ("more", re.findall(r'name="seen" value="(\w+)"', page)[-1]))]
         write_json(self.data / "status.json", {"problems": [{"code": "self_test", "level": HARD, "message": "Self-test failed"}]})
-        self.assertIn("Self-test failed", self.send(b, yes))
+        for data in (*questions, yes):  # no card either
+            self.assertIn("Self-test failed", self.send(b, data))
         write_json(self.data / "status.json", {"problems": []})
         with mock.patch("companion.server.confirm", return_value="Another Mealie?"):
             self.assertIn("Another Mealie?", self.send(b, yes))
         stop_writes(self.data, "a test", NOW)
-        self.assertIn("stopped changing recipes: a test", self.send(b, yes))
+        for data in (*questions, yes):
+            self.assertIn("stopped changing recipes: a test", self.send(b, data))
         self.assertEqual((self.patches(), recipe_changes(self.data)), (0, []))
+
+    def test_the_dry_run_off_since_the_page_was_opened(self):
+        b = self.start(DRY_RUN="true")
+        page = self.look(b)
+        _, yes = self.ask(b, "keep", self.seen(page))
+        save_changes(self.data, {"DRY_RUN": "false"})
+        for data in ({**yes, "do": "ask", "what": "author", "seen": self.seen(page)}, yes):
+            self.assertIn("the dry run is off now", self.send(b, data))
+        self.assertEqual((self.patches(), recipe_changes(self.data)), (0, []))
+        page = self.keep(b, page)
+        self.assertIn("Kept with Apple Pie", page)
+        self.assertNotIn("dry run is still on", page)
 
     def test_where_it_is_not_offered(self):
         b = self.start(LEAVE_ALONE_TAG="Hands off")

@@ -24,6 +24,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   removed.
 - **One recipe for real on two more pages:** while the dry run is on, Missing photo and From the recipe's page have "Do this one for real" too.
   A question first shows exactly what is written to that one recipe. The dry run stays on for all others, and undo works.
+- When adding what a recipe's page says goes wrong after a new tag was made, Companion names the tag that is in Mealie now, or may be. A
+  recipe that its owner locked is refused before that.
 - **Names in capitals and odd names:** with `TITLE_TIDY` (off unless you switch it on), "GRANDMA'S BEST BBQ RIBS!!!" becomes "Grandma's
   Best BBQ Ribs!". Also names without any capitals, doubled spaces, codes like `&amp;` and loose dashes. Plain rules, no AI; what is not
   clearly odd or not certain stays. It goes with the words you take out in one suggestion, waits for your OK in the same way, and

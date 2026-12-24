@@ -255,6 +255,78 @@ class PageTests(WebTest):
         self.assertIn("has stopped changing recipes", self.send(b, yes))
         self.assertEqual((self.patches(), recipe_changes(self.data)), (0, []))
 
+    def test_the_card_says_what_mealie_does_not_show(self):
+        b = self.start(DRY_RUN="true")
+        seen, shows, off, size = self.last(self.look(b)), "Mealie only shows it when “Show nutrition values” is on", "for this recipe it is off", "Mealie does not show the serving size"
+        for on, there in (("calories", (True, True, False)), ("serving", (False, False, True)), ("tag:Italian", (False, False, False))):
+            card, _ = self.ask(b, "add", seen, on)
+            self.assertEqual((shows in card, off in card, size in card), there, on)
+        self.live["settings"]["showNutrition"] = True
+        card, _ = self.ask(b, "add", self.last(self.text(b)), "calories", "serving")
+        self.assertEqual((shows in card, off in card, size in card), (True, False, True))
+
+    def test_the_dry_run_off_since_the_page_was_opened(self):
+        b = self.start(DRY_RUN="true")
+        _, yes = self.ask(b, "add", self.last(self.look(b)), "calories", "tag:Klingon")
+        save_changes(self.data, {"DRY_RUN": "false"})
+        self.assertIn("the dry run is off now", self.send(b, yes))
+        self.assertEqual((self.patches(), self.fake.count("POST", "/api/organizers/tags")), (0, 0))
+
+    def test_a_new_tag_that_stays_is_named(self):
+        made, maybe = "The new tag “{}” is in Mealie now.", "The new tag “{}” may be in Mealie now: Mealie did not say whether it was made."
+        tags, patch = "/api/organizers/tags", "/api/recipes/"
+        real, edit = self.fake.add_tag, []
+
+        def add_tag(name):
+            if edit:
+                self.live["updatedAt"] = self.fake.now()
+            return real(name)
+        for dry in ("true", "false"):
+            for faults, changed, words, not_words in (
+                    ([("PATCH", patch, 403)], False, [made.format("Klingon"), made.format("Vegan")], ["may be"]),
+                    ("edit", False, ["the recipe was not changed", made.format("Klingon"), made.format("Vegan")], ["nothing was changed", "may be"]),
+                    ([("POST", tags, 500)], False, [maybe.format("Klingon")], ["Vegan” ", "is in Mealie now"]),
+                    ([("POST", tags, "lost")], False, [maybe.format("Klingon")], ["Vegan” ", "is in Mealie now"]),
+                    ([("POST", tags, ("body", b"[]"))], False, [maybe.format("Klingon")], ["Vegan” ", "is in Mealie now"]),
+                    ([("POST", tags, 403)], False, ["did not expect (403)"], ["The new tag"]),
+                    ([("GET", patch, 500)] * 9, False, [], ["The new tag"])):
+                with self.subTest(dry=dry, faults=faults):
+                    self.setUp()
+                    b, real = self.start(DRY_RUN=dry), self.fake.add_tag
+                    self.fake.add_tag = add_tag
+                    seen, on = self.last(self.look(b)), ("calories", "tag:Klingon", "tag:Vegan")
+                    yes = self.ask(b, "add", seen, *on)[1] if dry == "true" else {"do": "add", "id": self.live["id"], "seen": seen, "on": list(on)}
+                    edit[:] = [1] if faults == "edit" else []
+                    for fault in faults if faults != "edit" else ():
+                        self.fake.fail_next(*fault)
+                    b.post("/author", yes, page="/")
+                    edit.clear()
+                    self.fake.faults.clear()
+                    page = html.unescape(self.text(b))
+                    for w in words:
+                        self.assertIn(w, page)
+                    for w in not_words:
+                        self.assertNotIn(w, page)
+                    self.assertEqual((self.live["nutrition"]["calories"], self.live["tags"]), (None, []))
+
+    def test_a_recipe_that_someone_else_locked(self):
+        for dry in ("true", "false"):
+            with self.subTest(dry=dry):
+                self.setUp()
+                b = self.start(DRY_RUN=dry)
+                self.fake.user["admin"] = False
+                page = self.look(b)
+                yes = {"do": "add", "id": self.live["id"], "seen": self.last(page), "on": ["tag:Klingon"]}
+                cards = [self.ask(b, "add", self.last(page), "tag:Klingon")[1], self.ask(b, "keep", self.seen(page))[1]] if dry == "true" else [yes]
+                self.live.update(userId="someone else", settings={**self.live["settings"], "locked": True})
+                asks = [{"do": "ask", "what": what, "id": self.live["id"], "seen": yes["seen"], "on": yes["on"]} for what in ("more", "author")] if dry == "true" else []
+                for data in (*cards, *asks):
+                    self.assertIn("Its owner locked this recipe in Mealie", self.send(b, data), data)
+                self.assertEqual((self.patches(), self.fake.count("POST", "/api/organizers/tags")), (0, 0))
+                self.fake.user["admin"] = True  # an admin may
+                page = self.text(b)
+                self.assertIn("Added to", self.send(b, self.ask(b, "add", self.last(page), "tag:Klingon")[1] if dry == "true" else {**yes, "seen": self.last(page)}))
+
     def test_for_real_when_the_tags_or_the_page_changed_since(self):
         b = self.start(DRY_RUN="true")
         _, yes = self.ask(b, "add", self.last(self.look(b)), "tag:Klingon")

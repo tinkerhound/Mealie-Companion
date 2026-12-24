@@ -398,12 +398,13 @@ class Site:
     def keep_author(self, config: Config, recipe_id: str, seen: str, on: list[str] | None = None, *, real: bool = False) -> dict:
         """``on``: not the author, but these other things the page says. ``real``: also in a dry run, someone said yes to the question."""
         client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        left: list[str] = []  # new tags that stay although it went wrong
         try:
-            note = author_page.keep(config, client, recipe_id, seen, real=real) if on is None else author_page.add(config, client, recipe_id, seen, on, self.now, real=real)
+            note = author_page.keep(config, client, recipe_id, seen, real=real) if on is None else author_page.add(config, client, recipe_id, seen, on, self.now, real=real, left=left)
         except waiting_page.CantDo as exc:
-            return {"text": str(exc), "lines": [], "bad": True}
+            return {"text": str(exc), "lines": left, "bad": True}
         except HttpError as exc:
-            return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
+            return {"text": self._mealie_trouble(exc), "lines": left, "bad": True}
         log.info("On the web page%s%s: %s", self._by(), ", during the dry run" if config.dry_run else "", note["text"])
         return note
 

@@ -18,7 +18,7 @@ from ..store import PENDING, SnapshotStore
 from ..writer import EditedMeanwhile, LeftAlone, PhotoUnclear, has_photo
 from . import missing_page
 from .author_page import _read, why_not
-from .preview_page import DIFFERENT, OFF_NOW, STILL_ON, writing
+from .preview_page import DIFFERENT, STILL_ON, may_ask, writing
 from .pictures import EMPTY, Pictures
 from .waiting_page import CantDo, _changing
 
@@ -57,10 +57,7 @@ def look(config: Config, client: MealieClient, recipe_id: str, now: Callable[[],
 
 def question(config: Config, client: MealieClient, recipe_id: str, seen: str, *, link: Callable[[str], str]) -> dict[str, Any]:
     """The card for "Do this one for real?" in a dry run. Raises CantDo or HttpError."""
-    if not config.dry_run:
-        raise CantDo(OFF_NOW)
-    if why := server.confirm(config.data_dir, client):
-        raise CantDo(why)
+    may_ask(config, client)
     view = build(config, client, recipe_id, link=link)
     if view["image"]:
         raise CantDo("Nothing was changed: this recipe has a photo by now.")
