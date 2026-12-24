@@ -9,6 +9,8 @@ It copies the behaviours of Mealie v3.33.0 that matter to Companion (see BRIEF.m
 - A non-owner cannot edit a locked recipe (403).
 - Recipe lists are summaries without ingredients or extras.
 - Duplicating a recipe gives new ids, delete removes it, ``search`` matches names, cookbooks are kept as sent.
+- "test-scrape-url" answers with the recipe data a web page publishes (``pages``, by address), or with a sentence as plain
+  text when there is no recipe on it. It stores nothing.
 - A wrong token gets 401 on everything except /api/app/about.
 - Signing in: 5 wrong passwords lock an account (423), and only a good sign-in sets the count
   back. Username or email, capitals don't matter. Accounts with single sign-on get 401.
@@ -72,6 +74,7 @@ class FakeMealie:
         self.requests: list[dict] = []
         self.pictures: dict[str, bytes] = {}  # user id -> profile.webp; no sign-in needed, as in Mealie
         self.parse_results: dict[str, dict] = {}  # line -> ParsedIngredient override
+        self.pages: dict[str, object] = {}  # web address -> its schema.org recipe data, whatever the site made of it
         self.patch_mutator = None  # callable(recipe) run after a PATCH: simulates a wrong save
         self._clock = datetime(2026, 12, 13, 12, 0, 0)
         self._lock = threading.Lock()
@@ -318,6 +321,10 @@ class FakeMealie:
             if q.get("search"):
                 items = [r for r in items if q["search"].casefold() in r["name"].casefold()]
             return 200, self._page([_summary(r) for r in items], q)
+        if method == "POST" and path == "/api/recipes/test-scrape-url":
+            if body.get("useOpenAI") is not False:
+                return 422, {"detail": "the fake only reads pages without AI"}
+            return 200, copy.deepcopy(self.pages.get(body["url"], "recipe_scrapers was unable to scrape this URL"))
         m = re.fullmatch(r"/api/recipes/([^/]+)", path)
         if m:
             recipe = self._find_recipe(unquote(m.group(1)))

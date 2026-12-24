@@ -98,6 +98,7 @@ class Config:
     approve_all: str = default("APPROVE_ALL")
     leave_alone_tag: str = default("LEAVE_ALONE_TAG")
     undo_days: int = default("UNDO_DAYS")
+    keep_author: bool = default("KEEP_AUTHOR")
     update_check: bool = default("UPDATE_CHECK")
     step_times: bool = default("STEP_TIMES")
     measure_steps: bool = default("MEASURE_STEPS")
@@ -229,6 +230,7 @@ class Config:
             "APPROVE_ALL": self.approve_all,
             "UNDO_DAYS": str(self.undo_days) if self.undo_days else "0 (forever)",
             "LEAVE_ALONE_TAG": self.leave_alone_tag or "(off)",
+            "KEEP_AUTHOR": str(self.keep_author).lower(),
             "UPDATE_CHECK": str(self.update_check).lower(),
             "STEP_TIMES": str(self.step_times).lower(),
             "MEASURE_STEPS": str(self.measure_steps).lower(),

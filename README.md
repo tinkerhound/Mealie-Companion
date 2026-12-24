@@ -128,6 +128,22 @@ nothing and asks the AI nothing, so it also works in a dry run.
 - Easy to follow copies are left out, because their original is on the list already. Recipes with your `LEAVE_ALONE_TAG`, or with
   "Leave as is", are on it like all others: Companion leaves those alone, but you may still want to know.
 
+### Author and source
+Mealie keeps the link to a recipe's web page, but not who wrote it. The page **Author and source** (linked on Home and on What's missing; it
+needs the right to change settings) keeps the author with the recipe.
+
+- Find a recipe and press **Look up the author**. Mealie then visits the recipe's source page once. Companion opens no web page itself, and
+  asks the AI nothing. You see what the page says, and nothing is changed until you press **Keep with the recipe**. Undo is on the History page.
+- Kept is only what the page publishes in its recipe data: the author's name, their web and social links and email address, and the name of the
+  site. Phone numbers and postal addresses are left out. When the page names no author, nothing is kept: Companion never guesses one.
+- It is kept in the recipe's extra fields ("API extras", under `mealieCompanionAuthor`), so it is in Mealie's backups too. Mealie does not show
+  those to readers; Companion's page does. The source link in Mealie is never changed.
+- An author that is there already stays, unless you press **Replace it**.
+- `KEEP_AUTHOR` (Settings, General; default `false`) does this by itself for recipes added from then on, one at each check. Every page is asked
+  once: when it fails, Companion does not try again, but you can. Older recipes are never looked up by themselves, also not with
+  "Include older recipes". In a dry run it waits.
+- An Easy to follow copy gets the author when the original had one at the moment the copy was made. It is not added to a copy later.
+
 ### Parsing
 | Setting | Default | What it does |
 |---|---|---|

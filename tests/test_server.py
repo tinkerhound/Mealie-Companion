@@ -70,7 +70,7 @@ class ServerTest(WebTest):
         state.add_skip(recipe["id"], name="Old", updated_at=recipe["updatedAt"], reason="test", now=NOW)
         state.save()
         TagQueue(self.data).want_name("Soup", kind="tag", recipe_id="old-recipe", recipe_name="Old")
-        for name in ("easy-pairs.json", "easy-making.json", "older-recipes.json", "whats-missing.json"):
+        for name in ("easy-pairs.json", "easy-making.json", "older-recipes.json", "whats-missing.json", "authors.json"):
             write_json(self.data / name, {})
         write_json(self.data / "left-as-is.json", {"recipes": {}, "again": {}})
         for folder in ("snapshots", "suggestions", "easy-suggestions", "easy-sync"):

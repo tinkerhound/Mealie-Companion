@@ -7,8 +7,8 @@ those each recipe is read once, and again when it was changed.
 
 ``<data>/whats-missing.json``: the last look that was finished, and what was read of each recipe (also by one that was not):
 
-    {"rule", "at", "count": recipes looked at, "found": [{"id", "name", "slug", "no": [kinds], "lines", "says": [number, words]?}], "unread": [names],
-     "read": {id: {"updatedAt", "no": [kinds], "lines", "copy", "says"}}}
+    {"rule", "at", "count": recipes looked at, "found": [{"id", "name", "slug", "no": [kinds], "lines", "says": [number, words]?, "author"?}], "unread": [names],
+     "read": {id: {"updatedAt", "no": [kinds], "lines", "copy", "says", "author"?}}}
 
 Easy to follow copies are left out: their original is there already. Recipes with the leave-alone tag, or left as they are, do count:
 that is about what Companion changes, and here a person does it.
@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import server, servings
+from .. import author, server, servings
 from ..config import Config
 from ..easy import EasyStore
 from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
@@ -50,6 +50,8 @@ def _says(x: Any) -> bool:
 
 
 def _check(data: dict) -> None:
+    if not all(isinstance(x.get("author", ""), str) for x in [*data["read"].values(), *data.get("found", [])]):
+        raise ValueError("author")
     if not isinstance(data["read"], dict) or not all(isinstance(x["no"], list) and isinstance(x["lines"], int) and _says(x.get("says")) for x in data["read"].values()):
         raise ValueError("read")
     if "at" in data:
@@ -104,7 +106,7 @@ def look(config: Config, client: MealieClient, job: Job, now: Callable[[], datet
                 recipe = client.get_recipe(rid)
                 read[rid] = {"updatedAt": recipe["updatedAt"], "no": [k for k, no in {**lacks(summary), **lacks(recipe)}.items() if no],
                              "lines": len(select_lines(recipe["recipeIngredient"])[0]), "copy": copies.is_copy(recipe),
-                             "says": list(servings.stated(recipe) or ()) or None}
+                             "says": list(servings.stated(recipe) or ()) or None, "author": author.names(author.kept(recipe))}
                 recipes[rid] = recipe  # newer than the list
                 in_a_row = 0
             except HttpError as exc:
@@ -127,7 +129,7 @@ def look(config: Config, client: MealieClient, job: Job, now: Callable[[], datet
                 continue
             no = {**dict.fromkeys(known["no"], True), **lacks(r)}
             item = {"id": rid, "name": r["name"] or r["slug"], "slug": r["slug"], "no": [k for k in KINDS if no.get(k)], "lines": known["lines"],
-                    "says": known.get("says") if no.get("servings") else None}
+                    "says": known.get("says") if no.get("servings") else None, "author": known.get("author") or ""}
             if item["no"] or item["lines"]:
                 found.append(item)
         if not same():
@@ -199,4 +201,4 @@ def build(config: Config, *, kind: str, shown: int, at: Callable[[str], str], li
                         *({"kind": k, "word": word, "count": sum(k in x for x in kinds.values())} for k, word in KINDS.items())],
             "unread": len(unread), "unread_names": ", ".join(unread[:SHOWN_NAMES]) + (f" and {len(unread) - SHOWN_NAMES} more" if len(unread) > SHOWN_NAMES else ""),
             "rows": [{"name": x["name"], "link": link(Renames.now_at(renamed, x["id"], x["slug"])), "what": in_words(x),
-                      "id": x["id"], "says": x.get("says")} for x in wanted[:shown]]}
+                      "id": x["id"], "says": x.get("says"), "author": x.get("author") or ""} for x in wanted[:shown]]}

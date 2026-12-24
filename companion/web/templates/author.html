@@ -1,0 +1,52 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro out(href, text) %}<a href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ text }}</a>{% endmacro %}
+{% macro who(x) %}{% for a in x.authors %}<div class="strong">{{ a.name }}</div>
+{% for l in a.links %}<div class="sm">{{ out(l.href, l.text) }}</div>{% endfor %}
+{% if a.email %}<div class="sm"><a href="mailto:{{ a.email }}">{{ a.email }}</a></div>{% endif %}
+{% endfor %}
+{% if x.site %}<div class="sm">Site: {% if x.site.links %}{{ out(x.site.links[0].href, x.site.name) }}{% else %}{{ x.site.name }}{% endif %}</div>{% endif %}{% endmacro %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('author') if view else url_for('home_page') }}">{{ 'Find another recipe' if view else 'Home' }}</a></p>{% endblock %}
+{% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% elif view %}
+<h2>{% if view.link %}{{ out(view.link, view.name) }}{% else %}{{ view.name }}{% endif %}</h2>
+<div class="card"><p><span class="soft sm">Source</span><br>{% if view.source %}{{ out(view.source, view.source) }}{% else %}None{% endif %}</p>
+<div class="soft sm">Author</div>
+{% if view.kept %}{{ who(view.kept) }}<div class="soft sm">Kept with the recipe. Read {{ view.kept.at }}{% if view.moved %} from {{ out(view.kept.source, view.kept.source) }}. The recipe has another source now{% endif %}.</div>
+{% elif view.odd %}<p>There is something in the recipe's extra field for the author that Companion can't read. It stays as it is, unless you replace it.</p>
+{% else %}<p>Not kept yet.</p>{% endif %}</div>
+{% if job and job.running %}
+<p class="card tint" role="status">Mealie is reading the web page. This can take a minute or two.</p>
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% endif %}
+{% if view.new and not view.why %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><input type="hidden" name="seen" value="{{ view.seen }}">
+<p>The page{% if view.asked.page %} “{{ view.asked.page }}”{% endif %} says:</p>
+{{ who(view.new) }}
+{% if dry_run %}<p class="soft sm">With the dry run off you can keep this with the recipe.</p>
+{% else %}<p class="soft sm">Companion keeps exactly this in the recipe's extra fields. Mealie does not show it to readers.{% if view.kept or view.odd %} It replaces what is there now.{% endif %}</p>
+<div class="row end"><button class="b p" name="do" value="keep">{{ 'Replace it' if view.kept or view.odd else 'Keep with the recipe' }}</button></div>{% endif %}</form>
+{% elif view.same and note %}
+{% elif view.same %}<p class="soft">The page says the same as what is kept.</p>
+{% elif view.asked and view.asked.result == 'none' %}<div class="card">The page does not say who wrote the recipe, so there is nothing to keep.</div>
+{% elif view.asked and view.asked.why %}<div class="card">{{ view.asked.why }} Nothing was changed.</div>{% endif %}
+{% if view.why %}<p class="soft">{{ view.why }}</p>
+{% else %}<form class="row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><p class="soft sm grow">Mealie visits the source page once, and Companion shows what the author published there. Looking changes nothing.</p><button class="b{{ ' p' if not view.asked and not view.kept }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view.asked or view.kept else 'Look up the author' }}</button></form>
+{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}{% endif %}
+{% endif %}
+{% else %}
+<p class="soft">Mealie does not keep who wrote a recipe. Find a recipe here to see its author, or to look the author up on the recipe's own web page. Only what the author published there is kept.</p>
+<form class="find" method="get" action="{{ here }}" role="search"><input type="search" name="find" value="{{ find }}" maxlength="{{ find_max }}" placeholder="Find a recipe by name" aria-label="Find a recipe by name" autocomplete="off"><button class="b">Find</button></form>
+{% if recipes %}
+<div class="card list">
+{% for r in recipes %}<div><a href="{{ url_for('author', id=r.id) }}">{{ r.name }}</a></div>
+{% endfor %}
+</div>
+{% elif find and not note %}<div class="card soft">No recipe with that name.</div>{% endif %}
+{% if not always %}<p class="soft sm">Companion can do this for every new recipe: switch on “Keep the author of new recipes” in <a href="{{ url_for('settings_group', slug='running') }}#KEEP_AUTHOR">Settings, General</a>.</p>{% endif %}
+{% endif %}
+{% endblock %}

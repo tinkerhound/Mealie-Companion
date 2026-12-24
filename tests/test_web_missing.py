@@ -56,7 +56,7 @@ class MissingTests(WebTest):
         return self.text(b)
 
     def rows(self, page):
-        return dict(re.findall(r'<div><div class="strong">(?:<a [^>]*>)?([^<]*)(?:</a>)?</div><div class="sm">([^<]*)</div></div>', page))
+        return dict(re.findall(r'<div><div class="strong">(?:<a [^>]*>)?([^<]*)(?:</a>)?</div><div class="sm">([^<]*)</div>', page))
 
     def reads(self):
         """Single recipes that were read since the last time this was asked."""

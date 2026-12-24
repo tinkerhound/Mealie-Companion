@@ -11,7 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
-from companion import ai_pause, cleanup_checks as checks, commands, easy, titles
+from companion import ai_pause, author, cleanup_checks as checks, commands, easy, titles
 from companion.ai import AiClient
 from companion.cleanup_feature import Outdated, SuggestionRejected
 from companion.httpclient import HttpError
@@ -441,6 +441,19 @@ class EasyTest(test_loop_ai.AiStageTest):
         self.assertEqual(pair["copyId"], made["id"])
         self.assertEqual(pair["basedOn"]["copy"], made["updatedAt"])
         self.assertEqual(self.store.waiting(), [])
+
+    def test_the_author_goes_along_with_a_new_copy_and_is_no_change_to_hand_on(self):
+        comp, r = self.made()
+        found = {"authors": [{"name": "Jane Doe"}], "source": "https://example.com/pie", "at": "2026-12-23T10:00:00Z"}
+        author.apply(comp.client, SnapshotStore(self.data), comp.client.get_recipe(r["id"]), found)
+        self.apply(comp, r)  # what waited still fits
+        self.assertEqual(author.kept(self.the_copy()), found)
+        author.apply(comp.client, SnapshotStore(self.data), comp.client.get_recipe(r["id"]), {**found, "authors": [{"name": "Bob"}]})
+        for _ in range(3):
+            self.clock.advance(120)
+            comp.cycle()
+        self.assertEqual(comp.sync.waiting(), [])
+        self.assertEqual(author.kept(self.the_copy()), found)  # a copy is left as it is
 
     def test_companion_skips_its_copy_everywhere(self):
         comp, r = self.made()

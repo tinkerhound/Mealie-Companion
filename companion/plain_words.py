@@ -164,6 +164,8 @@ HELP = {
     "DRY_RUN": "On = Companion only shows what it would do. Nothing in Mealie changes, except when you press Undo or do "
                "one recipe for real.",
     "LEAVE_ALONE_TAG": "The name of a tag, for example Hands off. Companion never touches a recipe that has it.",
+    "KEEP_AUTHOR": "Mealie visits the web page of each new recipe once more, and Companion keeps the name, links and email address the "
+                   "author published there. You see them on the page Author and source, not in Mealie.",
     "UNDO_DAYS": "After that a change can't be undone any more, but it stays in the history. 0 = forever.",
     "REMEMBER_DAYS": "For people who tick “Remember me” when they sign in. 0 = switched off, and everyone it remembers has to "
                      "sign in again.",

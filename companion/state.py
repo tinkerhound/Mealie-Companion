@@ -30,7 +30,7 @@ WRITE_LOCK_FILE = "write.lock"  # held while a recipe is being changed (service 
 CUTOFF_REQUEST_FILE = "set-cutoff.json"  # left by set-cutoff while the service runs
 STOP_FILE = "writes-stopped.json"  # present while writing is stopped; resume deletes it
 STATE_VERSION = 1
-_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure", "names", "titles", "easy", "older")
+_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure", "names", "titles", "easy", "older", "authors")
 
 # Files that show the data folder has been used before.
 # (Not the lock file: it is created before the state is read.)
@@ -401,6 +401,21 @@ class State:
 
     def titled(self, recipe_id: str) -> None:
         if self.data["titles"].pop(recipe_id, None) is not None:
+            self._dirty = True
+
+    # --- new recipes whose author is still to be looked up, oldest first ({id: name}) -----
+
+    @property
+    def to_author(self) -> dict[str, str]:
+        return dict(self.data["authors"])
+
+    def author_later(self, recipe_id: str, name: str) -> None:
+        if recipe_id not in self.data["authors"]:
+            self.data["authors"][recipe_id] = name
+            self._dirty = True
+
+    def authored(self, recipe_id: str) -> None:
+        if self.data["authors"].pop(recipe_id, None) is not None:
             self._dirty = True
 
     # --- daily summary: counts since the last one, and the day it was sent --------------

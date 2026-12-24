@@ -1,0 +1,93 @@
+"""The page Author and source: who wrote a recipe, as the author published it on the recipe's own web page (see ``author.py``).
+
+Looking it up has Mealie visit that web page and changes nothing, so it also works in a dry run. What it finds is shown first; it is
+only kept with the recipe when a person says so, exactly as shown.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Callable
+
+from .. import author, server
+from ..config import Config
+from ..easy import EasyStore
+from ..httpclient import NOT_FOUND, HttpError
+from ..mealie import MealieClient
+from ..store import SnapshotStore
+from ..writer import LeftAlone, is_left_alone
+from .easy_page import FOUND
+from .waiting_page import CantDo, _changing
+
+JOB = "author"
+
+
+def _read(client: MealieClient, recipe_id: str) -> dict:
+    try:
+        return client.get_recipe(recipe_id)
+    except HttpError as exc:
+        if exc.kind == NOT_FOUND:
+            raise CantDo("That recipe is not in Mealie any more.") from None
+        raise
+
+
+def found(client: MealieClient, text: str) -> list[dict[str, str]]:
+    return [{"id": r["id"], "name": r["name"] or r["slug"]} for r in client.search_recipes(text, FOUND)]
+
+
+def why_not(config: Config, recipe: dict) -> str:
+    """Why the author of this recipe can't be looked up here, or ""."""
+    if EasyStore(config.data_dir).is_copy(recipe):
+        return "This is an Easy to follow copy, which Companion leaves as it is. Look at the original recipe."
+    if is_left_alone(recipe, config.leave_alone_tag):
+        return "This recipe has the tag that tells Companion to leave it alone."
+    return "" if author.source_of(recipe) else "This recipe has no web address as its source in Mealie, so there is no page to look at."
+
+
+def _shown(data: dict | None, at: Callable[[str], str]) -> dict[str, Any] | None:
+    """For the template: every address with the words to show for it."""
+    def who(x: dict) -> dict[str, Any]:
+        return {**x, "links": [{"href": link, "text": link.partition("://")[2].rstrip("/")} for link in x.get("links") or []]}
+    return data and {**data, "at": (when := at(data["at"]))[:1].lower() + when[1:], "authors": [who(a) for a in data["authors"]], "site": who(data["site"]) if data.get("site") else None}
+
+
+def build(config: Config, client: MealieClient, recipe_id: str, *, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any]:
+    """Reads this one recipe. Raises CantDo or HttpError."""
+    recipe = _read(client, recipe_id)
+    kept, source, entry = author.kept(recipe), author.source_of(recipe), author.AuthorStore(config.data_dir).get(recipe["id"])
+    if entry and entry["source"] != source:  # about another page
+        entry = None
+    new = entry["found"] if entry and entry["result"] == author.FOUND else None
+    return {"id": recipe["id"], "name": recipe["name"] or recipe["slug"], "link": link(recipe["slug"]), "source": source, "why": why_not(config, recipe),
+            "kept": _shown(kept, at), "odd": author.raw(recipe) is not None and not kept, "moved": bool(kept) and kept["source"] != source,
+            "asked": entry, "same": author.same(new, kept), "new": None if author.same(new, kept) else _shown(new, at), "seen": author.mark(recipe, new) if new else ""}
+
+
+def look(config: Config, client: MealieClient, recipe_id: str, now: Callable[[], datetime]) -> None:
+    """The job. What came of it is in ``AuthorStore``."""
+    if why := server.confirm(config.data_dir, client):
+        raise CantDo(why)
+    recipe = _read(client, recipe_id)
+    if why := why_not(config, recipe):
+        raise CantDo(why)
+    author.ask(client, author.AuthorStore(config.data_dir), recipe, now)
+
+
+def keep(config: Config, client: MealieClient, recipe_id: str, seen: str) -> dict[str, Any]:
+    """Write what the page showed: {"text", "lines", "bad"}. Raises CantDo or HttpError."""
+    if config.dry_run:
+        raise CantDo("Nothing was changed: the dry run is on.")
+    if why := server.confirm(config.data_dir, client):
+        raise CantDo(why)
+    with _changing(config):
+        recipe = _read(client, recipe_id)
+        entry = author.AuthorStore(config.data_dir).get(recipe["id"])
+        if not entry or entry["result"] != author.FOUND or entry["source"] != author.source_of(recipe) or author.mark(recipe, entry["found"]) != seen:
+            raise CantDo("Nothing was changed: this is different now from what you saw. Please look again.")
+        if why := why_not(config, recipe):
+            raise CantDo(f"Nothing was changed. {why}")
+        try:
+            author.apply(client, SnapshotStore(config.data_dir), recipe, entry["found"])
+        except LeftAlone:
+            raise CantDo("Nothing was changed: this recipe has the tag that tells Companion to leave it alone.") from None
+    return {"text": f"Kept with {recipe['name']}: by {author.names(entry['found'])}. Undo is on the History page.", "lines": [], "bad": False}

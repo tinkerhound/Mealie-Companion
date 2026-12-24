@@ -319,6 +319,10 @@ OPTIONS: tuple[Option, ...] = (
            "Days. After that the old version of the recipe is thrown away: the change stays in the history, but can't "
            "be undone any more. 0 = keep it forever. More than 180 is a lot of old recipes to keep.", minimum=0,
            maximum=3650, unit="days"),
+    Option("KEEP_AUTHOR", ADVANCED, "bool", False, "Keep the author of new recipes",
+           "Mealie does not keep who wrote a recipe. true = Mealie reads the web page of each new recipe once more, and Companion keeps the "
+           "author there with the recipe: the name, and the links and email address the author published. Mealie does not show it to "
+           "readers; Companion does. Not in a dry run. For one recipe at a time: the page Author and source."),
     Option("APPROVE_ALL", ADVANCED, "choice", "unused-tags", "Approve many at once",
            "Buttons on the Waiting page: off = always one by one; unused-tags = also delete all unused tags at once; "
            "everything = also approve all step suggestions, new titles, tag suggestions or new names at once. It asks if "

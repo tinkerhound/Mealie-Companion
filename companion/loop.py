@@ -39,6 +39,9 @@ in an edited one Companion's own brackets are made right again, and nothing else
 Then title clean-up (``TITLE_REMOVE_WORDS``; no AI), once the other stages of a recipe are over: listed words come
 off the name. The new name waits for an OK (``TITLE_APPLY=ask``, and always in a dry run) or is written (``auto``).
 
+Then the author (``KEEP_AUTHOR``; no AI, not in a dry run): Mealie reads the page of a new recipe once more, one recipe a cycle and
+once for each, and who wrote it is kept with the recipe (author.py).
+
 Hourly, the tidy stage (``AI_TAGS=true``, a reviewed tags.yml, ``TAG_CLEANUP`` not off, no dry
 run): older recipes with ``existing_recipes: auto``, then tags left on no recipe, which wait for
 the owner (``approve``) or are deleted (``auto``).
@@ -80,7 +83,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_ma
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
 from .store import WRITTEN, SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
-from . import ai_pause, easy, easy_sync, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
+from . import ai_pause, author, easy, easy_sync, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -202,6 +205,7 @@ class Companion:
         self.previews = PreviewStore(self.data_dir)
         self.gone = GoneRecipes(self.data_dir)
         self.as_is = AsIsStore(self.data_dir)
+        self.authors = author.AuthorStore(self.data_dir)
         self._as_is_seen: dict[str, list] = {}  # id -> both updatedAt of a pair that was left as it is
         self._tags_file_problem = ""
         self._next_tidy: datetime | None = None  # None: at the next cycle
@@ -423,6 +427,7 @@ class Companion:
         self._measure_stage()
         self._older_stage(now)
         self._title_stage()
+        self._author_stage()
         self._sync_stage(now)
         self._tidy_stage(now)
         self._check_tag_queue()
@@ -774,6 +779,70 @@ class Companion:
             self.state.ai_finish(rid, after["updatedAt"])
         self._note("processed", name, f"{name} is now called {after['name']} (undo with: undo {after['slug']})")
         self._tell(PROCESSED, after, f"{name} is now called {after['name']}. You can undo that under History.")
+        return True
+
+    # --- who wrote it (no AI) -------------------------------------------------------------
+
+    def _queue_for_author(self, recipe: dict) -> None:
+        """Only recipes added since Companion started, also with BACKFILL: each one is a visit to a web site."""
+        since = self.state.data  # (with set-cutoff a person can also let Companion do older ones)
+        first = (_parse_iso(self.state.cutoff) if since.get("cutoffReason") == "first start" else None) or _parse_iso(since.get("cutoffSetAt"))
+        made = _parse_iso(recipe["createdAt"])
+        if (self.config.keep_author and first and made and made > first and author.source_of(recipe) and author.raw(recipe) is None
+                and not self.authors.get(recipe["id"])):
+            self.state.author_later(recipe["id"], recipe.get("name") or recipe["slug"])
+
+    def _author_stage(self) -> None:
+        if not self.config.keep_author:
+            for rid in self.state.to_author:
+                self.state.authored(rid)
+            return
+        if self.config.dry_run or self.stop.is_set() or any(p.level == HARD for p in self.problems.values()):
+            return
+        for rid, name in self.state.to_author.items():
+            if rid in self.state.to_title or self._title_must_wait(rid):
+                continue
+            try:
+                if self._author_one(rid, name):
+                    self.state.authored(rid)
+            except Exception as exc:
+                if isinstance(exc, _Abort):
+                    raise
+                log.exception("Looking up the author of %r failed", name)  # a bug: not again and again
+                self.state.authored(rid)
+            return  # one a cycle
+
+    def _author_one(self, rid: str, name: str) -> bool:
+        """False: it stays in the queue. What the page said is remembered, so it is not asked again then."""
+        try:
+            recipe = self.client.get_recipe(rid)
+            if (self._leave(recipe) or self._locked_for_us(recipe) or self.as_is.holds(recipe) or self.easy.is_copy(recipe)
+                    or author.raw(recipe) is not None or not author.source_of(recipe)):
+                return True
+            answer = self.authors.get(rid) or author.ask(self.client, self.authors, recipe, self.now)
+            if answer["result"] != author.FOUND or answer["source"] != author.source_of(recipe):
+                log.info("No author for %r: %s", name, answer.get("why") or "the page does not say who wrote it")
+                return True
+            with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
+                result = author.apply(self.client, self.store, recipe, answer["found"], now=self.now)
+        except LeftAlone:
+            return True
+        except (Busy, EditedMeanwhile) as exc:
+            log.info("The author of %r waits for the next cycle: %s", name, exc)
+            return False
+        except VerifyError as exc:
+            self.state.stop_writes(str(exc), self.now())
+            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            return True
+        except HttpError as exc:
+            if exc.kind in (NETWORK, TIMEOUT, AUTH):
+                self._mealie_failed(exc)
+                raise _Abort() from None
+            if exc.kind != NOT_FOUND:
+                log.warning("The author of %r: Mealie refused (%s)", name, exc)
+            return True
+        self._our_own_edit(recipe, result.recipe)
+        log.info("Kept the author of %r (undo with: undo %s)", name, result.recipe["slug"])
         return True
 
     # --- the AI stage -------------------------------------------------------------------
@@ -1788,6 +1857,7 @@ class Companion:
                 self._queue_for_ai(rid, name, upd)
                 self._queue_for_measures(recipe)
                 self._queue_for_titles(recipe)
+                self._queue_for_author(recipe)
                 return
             if self._locked_for_us(recipe):
                 self._skip(rid, name, upd, "locked by its owner; Companion's user may not edit it")
@@ -1836,6 +1906,7 @@ class Companion:
                 self._queue_for_ai(rid, name, outcome.write.recipe["updatedAt"])
                 self._queue_for_measures(recipe)
                 self._queue_for_titles(recipe)
+                self._queue_for_author(recipe)
             elif outcome.outcome == DONE:  # dry run: report once, remember only in memory
                 report["processed"] += 1
                 self._dry_seen.add((rid, upd))
@@ -1843,12 +1914,14 @@ class Companion:
                 self._observed.pop(rid, None)
                 self._queue_for_ai(rid, name, upd)  # a suggestion changes nothing in Mealie
                 self._queue_for_titles(recipe)
+                self._queue_for_author(recipe)
             else:
                 self.totals["nothingToDo"] += 1
                 self._done(rid, upd)
                 self._queue_for_ai(rid, name, upd)
                 self._queue_for_measures(recipe)
                 self._queue_for_titles(recipe)
+                self._queue_for_author(recipe)
                 measures = measures_of(recipe, outcome, self.measure, catalog.units) if self.config.dry_run else []
                 if measures:  # its ingredients are fine, but this would still change it
                     self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures)))

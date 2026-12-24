@@ -8,6 +8,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   ingredient lines that are only text, with a link to each one in Mealie. Mealie is read when you
   press "Look now"; the next look only reads the recipes that were changed. When a recipe without servings says them in its own
   words ("Serves 4 to 6"), a button fills them in, with undo.
+- **Author and source:** Mealie does not keep who wrote a recipe. On the new page Author and source you look it up for one recipe: Mealie
+  reads the recipe's web page once more, Companion shows the author, links, email address and site published there, and a button keeps
+  exactly that with the recipe (in its extra fields, which Mealie does not show to readers), with undo. `KEEP_AUTHOR` (off unless you
+  switch it on) does it for each new recipe, once. Nothing is guessed.
 - Approve only some of a suggestion: single changes of clearer steps, single step names, and on "Do this one for real?" single
   ingredient lines can be switched off first. That part of the recipe stays word for word as it is. Steps that were split, joined or
   moved together, or that got something from each other, are one change. (Clearer steps that were already waiting before this

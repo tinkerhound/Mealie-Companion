@@ -16,7 +16,8 @@
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}{{ fields }}
 <h2>{{ 'Take back the undo for' if ask.back else 'Undo this change to' }} {{ ask.name }}?</h2>
 <p class="strong">{{ ask.what }}</p>
-{% if ask.edited %}<p role="alert"><span class="pill bad">Check</span> Someone edited this recipe in Mealie after Companion's last change.{% if ask.parts %} Undo puts the old {{ ask.parts }} back, so edits made to the {{ ask.parts }} since then are lost. Other edits stay.{% endif %}</p>
+{% if ask.edited %}<p role="alert"><span class="pill bad">Check</span> Someone edited this recipe in Mealie after Companion's last change.{% if ask.parts %} Undo puts the old {{ ask.parts }} back, so edits made to the {{ ask.parts }} since then are lost. Other edits stay.{% elif ask.author %} Undo puts the recipe's extra fields (API extras) back as they were, so edits made to those since then are lost. Other edits stay.{% endif %}</p>
+{% elif ask.author and not ask.back %}<p>The author and source that Companion kept come off the recipe. If it had others before that, those come back. The source link in Mealie stays, and Companion does not add them again by itself.</p>
 {% elif ask.back %}<p>The recipe gets {% if ask.parts %}the {{ ask.parts }} {% else %}everything {% endif %}back that it had just before the undo.</p>
 {% elif ask.parts %}<p>The recipe gets its old {{ ask.parts }} back, and Companion does not make this change again by itself.</p>
 {% else %}<p>You will not see a difference in the recipe: Companion only noted there that it had looked at it.</p>{% endif %}

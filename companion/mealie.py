@@ -18,6 +18,7 @@ from .httpclient import BAD_RESPONSE, HttpError, JsonClient, path_part
 
 PAGE_SIZE = 100
 BACKUP_TIMEOUT = 600  # a full backup of a large server takes minutes
+SCRAPE_TIMEOUT = 90  # Mealie tries a slow web site a few times before it gives up
 
 
 def _check(data: Any, kind: type, keys: tuple[str, ...], what: str) -> Any:
@@ -214,6 +215,20 @@ class MealieClient:
             _check(item["ingredient"], dict, ("quantity", "unit", "food", "note"), f"parser answer line {i + 1}")
             _check(item["confidence"], dict, (), f"parser answer line {i + 1} confidence")
         return data
+
+    # --- a recipe's web page ----------------------------------------------------------
+
+    def scrape_page(self, url: str) -> dict | None:
+        """The recipe data (schema.org) that a web page publishes, as it is; None when Mealie finds none.
+
+        A POST that stores nothing (Mealie's own "test" of its importer), so it is also fine in a dry run. But Mealie visits
+        that web site for it: only call it for one recipe at a time, and never again by itself. Not retried.
+        """
+        data = self.http.request("POST", "/api/recipes/test-scrape-url", body={"url": url, "useOpenAI": False}, retry=False,
+                                 timeout=max(self.http.timeout, SCRAPE_TIMEOUT))
+        if isinstance(data, str):  # a sentence that says it did not work
+            return None
+        return _check(data, dict, (), "page data")
 
     # --- foods, units, tags ---------------------------------------------------------
 

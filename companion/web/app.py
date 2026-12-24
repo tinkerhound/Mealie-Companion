@@ -26,7 +26,7 @@ from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import api, history_page, home, missing_page, my_page, older_page, people_page, preview_page, settings_page, tags_page, version_view, waiting_page
+from . import api, author_page, history_page, home, missing_page, my_page, older_page, people_page, preview_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -41,7 +41,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,),
+         "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "author": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -246,7 +246,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
+        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("author"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"), url_for("version_page"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
@@ -366,6 +366,36 @@ def create_app(site: Site) -> Flask:
                                more=shown + waiting_page.SHOWN, view=None if why else missing_page.build(
                                    config, kind=kind, shown=shown, at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                                    link=lambda slug: home.recipe_link(mealie, group, slug)))
+
+    @app.route("/author", methods=["GET", "POST"])
+    def author():
+        """Who wrote a recipe. Looking a page up takes a while, so that is a job; keeping it is a second button."""
+        config, rid = g.config, request.values.get("id", "")[:100]
+        if request.method == "POST":
+            if request.form.get("do") == "look":
+                try:
+                    site.look_up_author(config, rid)
+                except Refused as exc:
+                    g.person.note = {"text": str(exc), "lines": [], "bad": True}
+            elif request.form.get("do") == "keep":
+                g.person.note = site.keep_author(config, rid, request.form.get("seen", ""))
+            return redirect(url_for("author", id=rid or None), 303)
+        note, g.person.note = g.person.note, None
+        find, view, recipes, why = request.args.get("find", "").strip()[:easy_pages.FIND_MAX], None, [], server.question(config.data_dir)
+        mealie, group = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
+        try:
+            client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+            if rid and not why:
+                view = author_page.build(config, client, rid, at=lambda t: home.day_and_time(t, site.now(), site.tz or timezone.utc), link=lambda slug: home.recipe_link(mealie, group, slug))
+            elif find and not why:
+                recipes = author_page.found(client, find)
+        except waiting_page.CantDo as exc:
+            note = note or {"text": str(exc), "lines": [], "bad": True}
+        except HttpError as exc:
+            note = note or {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
+        job = site.jobs.of(author_page.JOB)
+        return render_template("author.html", title="Author and source", note=note, why=why, view=view, recipes=recipes, find=find, find_max=easy_pages.FIND_MAX,
+                               job=job if job and job.about["id"] == rid else None, busy=site.jobs.busy(), dry_run=config.dry_run, always=config.keep_author)
 
     @app.route("/connect", methods=["GET", "POST"])
     def connect():

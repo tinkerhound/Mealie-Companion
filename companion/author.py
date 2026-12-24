@@ -1,0 +1,231 @@
+"""Who wrote a recipe: what the author published about themselves on the recipe's own page, kept with the recipe.
+
+Mealie has no field for the author and throws the name away on import. Companion asks Mealie to read the page of the recipe's
+source link (``orgURL``) once more (``MealieClient.scrape_page``; Companion opens no web page itself) and takes the author from the
+recipe data (schema.org) in it. Nothing is guessed: no name, no author. The site that published it is kept as the site.
+
+It is kept in the recipe's ``extras``, under ``KEY``, as text:
+
+    {"authors": [{"name", "links": [...]?, "email"?}], "site": {"name", "links"?}?, "source": the page, "at": when it was read}
+
+Mealie does not show extras to readers. The source link itself stays Mealie's own: it is never changed here.
+
+``<data>/authors.json`` remembers what was asked, so that the service (``KEEP_AUTHOR``) asks once for each recipe, also when it failed:
+
+    {id: {"source", "at", "result": "found" | "none" | "failed", "why"?, "page"?: the title there, "found"?: as above}}
+
+Everything from a web page, and everything read back from Mealie, goes through ``_who``: anyone can have written it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlsplit
+
+from .cleanup_feature import SuggestionStore
+from .httpclient import AUTH, FORBIDDEN, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
+from .measure_feature import still_fits
+from .mealie import MealieClient
+from .state import iso
+from .store import SnapshotStore, file_lock, read_checked, utc_now, write_json
+from .writer import WriteResult, apply_change
+
+FEATURE = "author"
+KEY = "mealieCompanionAuthor"
+FILE = "authors.json"
+FOUND, NONE, FAILED = "found", "none", "failed"
+AUTHORS, LINKS = 5, 8
+NAME_CHARS, LINK_CHARS, SOURCE_CHARS, SAVED_CHARS = 120, 300, 2000, 30_000
+CUT_OFF, TOO_LONG = "Companion was stopped while Mealie read the page.", "The page took too long to answer."
+NOT_READ, NO_RECIPE = "Mealie could not read the page.", "Mealie found no recipe on the page."
+_EMAIL = re.compile(r"[A-Za-z0-9._+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}")
+_JOINERS = "\u200c\u200d"  # not to be seen, but some scripts need them
+
+
+# --- what was published -----------------------------------------------------------------
+
+
+def _texts(value: Any) -> list[str]:
+    return [x for x in (value if isinstance(value, list) else [value]) if isinstance(x, str)]
+
+
+def _name(value: Any) -> str:
+    """The name as it is written, or "" when it is not a name: a link, code, or far too long."""
+    for text in _texts(value):
+        text = " ".join("".join(c for c in " ".join(text[:5000].split()) if c.isprintable() or c in _JOINERS).split())
+        if 0 < len(text) <= NAME_CHARS and any(c.isalnum() for c in text) and not re.search(r"[<>]|^(?:https?:|www\.)", text, re.I):
+            return text
+    return ""
+
+
+def web_link(value: Any, longest: int = LINK_CHARS) -> str:
+    """The address, when it is a whole http(s) one that is safe to put on a page; else ""."""
+    text = value.strip() if isinstance(value, str) else ""
+    if not 0 < len(text) <= longest or any(not c.isprintable() or c.isspace() or c in '<>"\\' for c in text):
+        return ""
+    try:
+        parts = urlsplit(text)
+        parts.port  # a bad port raises here
+    except ValueError:
+        return ""
+    ok = parts.scheme in ("http", "https") and "." in (parts.hostname or "").strip(".") and "@" not in parts.netloc
+    return text if ok else ""
+
+
+def _email(value: Any) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    text = text[7:] if text[:7].lower() == "mailto:" else text
+    return text if len(text) <= 254 and _EMAIL.fullmatch(text) else ""
+
+
+def _who(data: Any, links: list, emails: list) -> dict | None:
+    name = _name(data)
+    if not name:
+        return None
+    good: dict[str, str] = {}
+    for link in filter(None, map(web_link, links[:50])):
+        good.setdefault(link.rstrip("/"), link)  # each once
+    email = next((x for x in map(_email, emails[:50]) if x), "")
+    return {"name": name, **({"links": list(good.values())[:LINKS]} if good else {}), **({"email": email} if email else {})}
+
+
+def _published_who(data: Any) -> dict | None:
+    if isinstance(data, str):
+        return _who(html.unescape(data), [], [])
+    if not isinstance(data, dict):
+        return None
+    same = _texts(data.get("sameAs"))  # (many sites write their names for a web page: "Tom &amp; Jo")
+    return _who([html.unescape(x) for x in _texts(data.get("name"))], _texts(data.get("url")) + same, _texts(data.get("email")) + same)
+
+
+def published(data: dict, source: str, now: datetime) -> dict | None:
+    """What to keep of a page's recipe data. None: it does not say who wrote it."""
+    given = data.get("author")
+    authors: list[dict] = []
+    for one in (given if isinstance(given, list) else [given])[:50]:
+        who = _published_who(one)
+        if who and who not in authors:
+            authors.append(who)
+    if not authors:
+        return None
+    publisher = data.get("publisher")
+    publisher = publisher[0] if isinstance(publisher, list) and publisher else publisher
+    site = _published_who({k: publisher.get(k) for k in ("name", "url")} if isinstance(publisher, dict) else publisher)  # no more than that
+    return {"authors": authors[:AUTHORS], **({"site": site} if site else {}), "source": source, "at": iso(now)}
+
+
+def _checked(data: Any) -> dict | None:
+    """What was kept, looked at again. None: not something that can be shown."""
+    if not isinstance(data, dict) or not isinstance(data.get("authors"), list):
+        return None
+
+    def who(x: Any) -> dict | None:
+        return _who(x.get("name"), _texts(x.get("links")), _texts(x.get("email"))) if isinstance(x, dict) else None
+    authors, site = [a for a in map(who, data["authors"][:AUTHORS]) if a], who(data.get("site"))
+    source, at = web_link(data.get("source"), SOURCE_CHARS), data.get("at")
+    if not authors or not source or not isinstance(at, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at):
+        return None
+    try:
+        datetime.fromisoformat(at.replace("Z", "+00:00"))
+    except ValueError:  # month 13
+        return None
+    return {"authors": authors, **({"site": site} if site else {}), "source": source, "at": at}
+
+
+# --- with the recipe --------------------------------------------------------------------
+
+
+def raw(recipe: dict) -> str | None:
+    """What is under Companion's key now, whatever it is."""
+    value = (recipe.get("extras") or {}).get(KEY)
+    return None if value is None else str(value)
+
+
+def kept(recipe: dict) -> dict | None:
+    text = raw(recipe)
+    try:
+        return _checked(json.loads(text)) if text and len(text) <= SAVED_CHARS else None
+    except (ValueError, RecursionError):
+        return None
+
+
+def names(data: dict | None) -> str:
+    return ", ".join(a["name"] for a in (data or {}).get("authors") or [])
+
+
+def source_of(recipe: dict) -> str:
+    """The recipe's own source link, "" when it is not a web address."""
+    return web_link(recipe.get("orgURL"), SOURCE_CHARS)
+
+
+def same(a: dict | None, b: dict | None) -> bool:
+    """But for when it was read."""
+    return bool(a and b) and {**a, "at": ""} == {**b, "at": ""}
+
+
+def mark(recipe: dict, found: dict) -> str:
+    """Stands for what someone saw: what would be kept, and what it would replace."""
+    return hashlib.sha256(json.dumps([found, raw(recipe), recipe.get("orgURL")]).encode()).hexdigest()[:16]
+
+
+def apply(client: MealieClient, store: SnapshotStore, recipe: dict, found: dict, *, now: Callable[[], datetime] = utc_now) -> WriteResult:
+    """Only this one key of the extras changes; undo works. The caller looked whether it may replace what is there."""
+    value = json.dumps(found, ensure_ascii=False)
+    result = apply_change(client, store, recipe, {"extras": {**(recipe.get("extras") or {}), KEY: value}}, feature=FEATURE,
+                          note={"markerValue": value}, now=now)  # so undo finds it when Mealie's answer got lost
+    still_fits(SuggestionStore(store.root.parent), recipe, result)
+    return result
+
+
+# --- asking -------------------------------------------------------------------------------
+
+
+def _fits(data: dict) -> None:
+    for x in data.values():
+        if not isinstance(x["source"], str) or not isinstance(x["at"], str) or x["result"] not in (FOUND, NONE, FAILED):
+            raise ValueError("an answer is damaged")
+        if not all(isinstance(x.get(k, ""), str) for k in ("why", "page")) or (x["result"] == FOUND) != (_checked(x.get("found")) is not None):
+            raise ValueError("an answer is damaged")
+
+
+class AuthorStore:
+    def __init__(self, data_dir: Path):
+        self.path = Path(data_dir) / FILE
+
+    def get(self, recipe_id: str) -> dict | None:
+        return (read_checked(self.path, _fits) or {}).get(recipe_id)
+
+    def put(self, recipe_id: str, entry: dict | None) -> None:
+        with file_lock(self.path):
+            data = read_checked(self.path, _fits, strict=True) or {}
+            data.pop(recipe_id, None)
+            write_json(self.path, {**data, **({recipe_id: entry} if entry else {})})
+
+
+def ask(client: MealieClient, store: AuthorStore, recipe: dict, now: Callable[[], datetime] = utc_now) -> dict:
+    """Have Mealie read the recipe's page, and remember what came of it. Changes nothing in Mealie. Raises HttpError when it is about
+    Mealie and not about the page; then it does not count as asked."""
+    source, before = source_of(recipe), store.get(recipe["id"])
+    entry = {"source": source, "at": iso(now()), "result": FAILED}
+    store.put(recipe["id"], {**entry, "why": CUT_OFF})  # first: a page that brings everything down is not asked again and again
+    try:
+        data = client.scrape_page(source)
+    except HttpError as exc:
+        if exc.kind in (AUTH, FORBIDDEN, NOT_FOUND, REDIRECT):
+            store.put(recipe["id"], before)
+            raise
+        entry["why"] = TOO_LONG if exc.kind == TIMEOUT or exc.status == 408 else NOT_READ
+    else:
+        if data is None:
+            entry["why"] = NO_RECIPE
+        else:
+            found = published(data, source, now())
+            entry.update({"result": FOUND, "found": found} if found else {"result": NONE}, page=_name([html.unescape(x) for x in _texts(data.get("name"))]))
+    store.put(recipe["id"], entry)
+    return entry
