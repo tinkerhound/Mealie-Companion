@@ -4,7 +4,7 @@
 {% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block above %}<p class="above"><a href="{{ url_for('home_page') }}">Home</a></p>{% endblock %}
 {% block content %}
-<p class="soft">Recipes without servings, a photo or a category, or with ingredient lines that are only text. You add what is missing in Mealie. When a recipe without servings says them in its own words, you can fill them in here.</p>
+<p class="soft">Recipes without servings, a photo or a category, or with ingredient lines that are only text. You add what is missing in Mealie. When a recipe without servings says them in its own words, you can fill them in here. A missing photo can be looked up on the recipe's own web page.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if why %}
 <div class="card">{{ why }}</div>
@@ -30,7 +30,7 @@
 {% if view.rows %}
 <div class="card list">
 {% for r in view.rows %}<div><div class="strong">{% if r.link %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</div><div class="sm">{{ r.what }}</div>
-<div class="sm"><a href="{{ url_for('author', id=r.id) }}" aria-label="{{ 'Author' if r.author else "From the recipe's page" }} of {{ r.name }}">{{ 'By ' ~ r.author if r.author else "From the recipe's page" }}</a></div>
+<div class="sm"><a href="{{ url_for('author', id=r.id) }}" aria-label="{{ 'Author' if r.author else "From the recipe's page" }} of {{ r.name }}">{{ 'By ' ~ r.author if r.author else "From the recipe's page" }}</a>{% if r.photo %} · <a href="{{ url_for('photo', id=r.id) }}" aria-label="Look up the photo of {{ r.name }}">Look up the photo</a>{% endif %}</div>
 {%- if r.says %}<div class="row"><div class="grow soft sm">It says “{{ r.says[1] }}”.{% if dry_run %} With the dry run off you can fill that in here.{% endif %}</div>{% if not dry_run and not busy %}
 <form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="number" value="{{ r.says[0] }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="show" value="{{ shown }}"><button class="b" name="do" value="servings">Fill in {{ r.says[0] }} serving{{ 's' if r.says[0] != 1 }}</button></form>{% endif %}</div>{% endif %}</div>
 {% endfor %}

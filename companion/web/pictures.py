@@ -1,6 +1,6 @@
-"""Mealie's profile pictures, passed on, so the browser doesn't have to reach Mealie.
+"""Mealie's profile pictures and recipe photos, passed on, so the browser doesn't have to reach Mealie.
 
-Mealie gives them to anyone who knows the user id, so no token is sent. They are kept in memory for a few
+Mealie gives them to anyone who knows the id, so no token is sent. They are kept in memory for a few
 minutes. Without a picture, or while Mealie is away, the page gets an empty one: the first letter of the
 name is behind it and shows. That works without any script.
 """
@@ -27,14 +27,19 @@ class Pictures:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self._lock = threading.Lock()  # one at a time: the others then know at once that Mealie is away
-        self._kept: dict[tuple[str, str], tuple[float, bytes | None]] = {}  # (Mealie, person) -> (until, picture)
+        self._kept: dict[tuple[str, str], tuple[float, bytes | None]] = {}  # (Mealie, path) -> (until, picture)
         self._away: tuple[str, float] = ("", 0.0)  # this Mealie gives no answer; don't ask until then
 
     def get(self, mealie_url: str, user_id: str) -> tuple[bytes, str]:
-        """(the picture, its type)."""
-        if not _ID.fullmatch(user_id):
-            return EMPTY
-        key = (mealie_url, user_id)
+        """Of a person: (the picture, its type)."""
+        return self._get(mealie_url, f"/api/media/users/{path_part(user_id)}/profile.webp") if _ID.fullmatch(user_id) else EMPTY
+
+    def recipe(self, mealie_url: str, recipe_id: str, image: str) -> tuple[bytes, str]:
+        """``image``: what the recipe says about its photo; another photo has another one."""
+        return self._get(mealie_url, f"/api/media/recipes/{path_part(recipe_id)}/images/min-original.webp?version={path_part(image)}") if _ID.fullmatch(recipe_id) else EMPTY
+
+    def _get(self, mealie_url: str, path: str) -> tuple[bytes, str]:
+        key = (mealie_url, path)
         with self._lock:
             now = self.clock()
             until, picture = self._kept.get(key, (now, None))
@@ -44,14 +49,14 @@ class Pictures:
         return (picture, WEBP) if picture else EMPTY
 
     def _ask(self, key: tuple[str, str], old: bytes | None) -> tuple[float, bytes | None]:
-        url, user_id = key
+        url, path = key
         http = JsonClient(url, {"Accept": WEBP}, timeout=TIMEOUT_S, retries=0)
         try:
-            data = http.download(f"/api/media/users/{path_part(user_id)}/profile.webp", limit=MAX_BYTES)
+            data = http.download(path, limit=MAX_BYTES)
         except HttpError as exc:
             if exc.kind == NOT_FOUND:
                 return self.clock() + KEEP, None
-            log.debug("No profile picture from Mealie (%s)", exc.kind)
+            log.debug("No picture from Mealie (%s)", exc.kind)
             if exc.retryable:
                 self._away = (url, self.clock() + RETRY_AFTER)
             return self.clock() + RETRY_AFTER, old

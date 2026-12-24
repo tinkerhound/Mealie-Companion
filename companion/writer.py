@@ -9,6 +9,8 @@
 - After the PATCH, the answer must show exactly what was sent, and the fields that were
   not sent must be unchanged. If not, ``VerifyError``: the caller stops all writing and
   alerts. The snapshot lets ``undo`` put it back.
+
+One thing can't be sent with a PATCH: a photo. ``add_photo`` has Mealie fetch one for a recipe that has none, in the same steps.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup",
            "tidy": "mealieCompanionTidy", "measure": "mealieCompanionMeasure",
            "names": "mealieCompanionNames", "titles": "mealieCompanionTitle",
            "easy": "mealieCompanionEasyOf"}  # in an Easy to follow copy: the id of the original
+PHOTO = "photo"  # the feature of add_photo
 WRITABLE = ("name", "recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes", "recipeServings", "nutrition")
 
 # Fields that a PATCH of other fields must leave exactly as they were.
@@ -59,6 +62,10 @@ def is_left_alone(recipe: dict, tag: str) -> bool:
 def refuse_left_alone(client: MealieClient, recipe: dict) -> None:
     if is_left_alone(recipe, client.leave_alone):
         raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} has the tag {client.leave_alone!r}, so Companion leaves it alone")
+
+
+class PhotoUnclear(Exception):
+    """Mealie gave no clear answer when it was asked to fetch a photo: it may still come."""
 
 
 class VerifyError(Exception):
@@ -251,6 +258,47 @@ def name_taken(client: MealieClient, recipe: dict, name: str) -> bool:
 # --- the write path ------------------------------------------------------------------
 
 
+def has_photo(recipe: dict) -> bool:
+    """Mealie writes "no image" when an import found none."""
+    return str(recipe.get("image") or "").strip().lower() not in ("", "no image")
+
+
+def _check_tag(client: MealieClient, recipe: dict, feature: str, note: dict | None = None) -> None:
+    if feature != "undo":
+        refuse_left_alone(client, recipe)
+    # "renewed": only sizes that Companion put there itself (measure_again.py)
+    if feature not in ("undo", "easy", "easy-sync") and "renewed" not in (note or {}) and MARKERS["easy"] in (recipe.get("extras") or {}):
+        raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} is an Easy to follow copy, which Companion "
+                        "leaves as it is")
+
+
+def _new_snapshot(base: dict, feature: str, sent: dict, now: datetime) -> dict:
+    return {
+        "companionVersion": __version__,
+        "feature": feature,
+        "recipeId": base["id"],
+        "slug": base["slug"],
+        "name": base.get("name"),
+        "takenAt": now.isoformat(),
+        "updatedAtBefore": base["updatedAt"],
+        "updatedAtAfter": None,
+        "status": PENDING,
+        "old": {k: copy.deepcopy(base.get(k)) for k in sent},
+        "sent": sent,
+        **actor.current().stamp(),
+    }
+
+
+def _follow_own_write(store: SnapshotStore, before: dict, after: dict, feature: str) -> None:
+    """Tell the others that this was Companion and not a person."""
+    from .easy_sync import own_write  # here: it imports this module
+    own_write(store.root.parent, before, after, feature)
+    from . import as_is, easy, step_names  # here: they import this module
+    as_is.follow_own_write(store.root.parent, before, after)
+    easy.follow_own_write(store.root.parent, before, after)
+    step_names.follow_own_write(store.root.parent, before, after)
+
+
 def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes: dict, *, feature: str,
                  note: dict | None = None, dry_run: bool = False,
                  now: Callable[[], datetime] = utc_now) -> WriteResult:
@@ -260,31 +308,12 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         raise ValueError(f"cannot write fields {sorted(unknown) or 'none'}")
     body = copy.deepcopy(changes)
 
-    def check_tag(recipe: dict) -> None:
-        if feature != "undo":
-            refuse_left_alone(client, recipe)
-        # "renewed": only sizes that Companion put there itself (measure_again.py)
-        if feature not in ("undo", "easy", "easy-sync") and "renewed" not in (note or {}) and MARKERS["easy"] in (recipe.get("extras") or {}):
-            raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} is an Easy to follow copy, which Companion "
-                            "leaves as it is")
-
-    check_tag(base)
+    _check_tag(client, base, feature, note)
     if dry_run:
         return WriteResult({**copy.deepcopy(base), **copy.deepcopy(body)}, body, None, dry_run=True)
 
     snapshot = {
-        "companionVersion": __version__,
-        "feature": feature,
-        "recipeId": base["id"],
-        "slug": base["slug"],
-        "name": base.get("name"),
-        "takenAt": now().isoformat(),
-        "updatedAtBefore": base["updatedAt"],
-        "updatedAtAfter": None,
-        "status": PENDING,
-        "old": {k: copy.deepcopy(base.get(k)) for k in body},
-        "sent": body,
-        **actor.current().stamp(),
+        **_new_snapshot(base, feature, body, now()),
         "markerValue": (body.get("extras") or {}).get(MARKERS.get(feature, ""), None),
         **(note or {}),
     }
@@ -296,7 +325,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         nonlocal landed
         current = client.get_recipe(base["id"])
         if current["updatedAt"] == fresh["updatedAt"]:
-            check_tag(current)
+            _check_tag(client, current, feature, note)
             return None
         if not verify_answer(body, fresh, current):
             return current  # the save did arrive
@@ -308,7 +337,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         fresh = client.get_recipe(base["id"])
         if fresh["updatedAt"] != base["updatedAt"]:
             raise EditedMeanwhile(f"{base['name']!r} changed while it was being processed; will retry")
-        check_tag(fresh)
+        _check_tag(client, fresh, feature, note)
         after = client.patch_recipe(fresh["slug"], body, before_retry=before_retry)
     except EditedMeanwhile:
         if not landed:  # else it stays pending, so that undo can still find it
@@ -322,12 +351,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         raise
 
     store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"])
-    from .easy_sync import own_write  # here: it imports this module
-    own_write(store.root.parent, fresh, after, feature)
-    from . import as_is, easy, step_names  # here: they import this module
-    as_is.follow_own_write(store.root.parent, fresh, after)
-    easy.follow_own_write(store.root.parent, fresh, after)
-    step_names.follow_own_write(store.root.parent, fresh, after)
+    _follow_own_write(store, fresh, after, feature)
     if "name" in body:
         from .titles import follow_rename  # here: titles imports this module
         follow_rename(store.root.parent, fresh, after)
@@ -338,6 +362,108 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
     return WriteResult(after, body, path)
 
 
+# --- a photo ---------------------------------------------------------------------------
+
+
+def _no_answer(exc: HttpError) -> bool:
+    """It may have been done all the same. (A clear refusal changed nothing.)"""
+    return exc.status is None or exc.status >= 500 or exc.status == 408
+
+
+def add_photo(client: MealieClient, store: SnapshotStore, base: dict, url: str, *, dry_run: bool = False,
+              now: Callable[[], datetime] = utc_now) -> WriteResult:
+    """Have Mealie fetch the picture at ``url`` for the recipe read as ``base``, which has no photo. Never replaces one.
+
+    Raises ``PhotoUnclear`` when Mealie gave no answer and the photo is not there (yet). The snapshot then stays pending, and a
+    photo that turns up later is never taken for ours: a person may have put it there."""
+    def check(recipe: dict) -> None:
+        _check_tag(client, recipe, PHOTO)
+        if has_photo(recipe):
+            raise EditedMeanwhile(f"{recipe.get('name') or recipe['slug']!r} has a photo by now")
+
+    check(base)
+    sent = {"image": url}
+    if dry_run:
+        return WriteResult(copy.deepcopy(base), sent, None, dry_run=True)
+    path = store.save(_new_snapshot(base, PHOTO, sent, now()), now())
+    try:
+        fresh = client.get_recipe(base["id"])
+        if fresh["updatedAt"] != base["updatedAt"]:
+            raise EditedMeanwhile(f"{base['name']!r} changed while it was being processed")
+        check(fresh)
+    except (EditedMeanwhile, HttpError) as exc:  # nothing was asked yet
+        store.update(path, status=FAILED, failure=str(exc))
+        raise
+    for earlier, snap in store.history(base["id"]):
+        if earlier != path and snap["feature"] == PHOTO and snap["status"] == PENDING:
+            store.update(earlier, status=FAILED, failure="the photo never came")
+    lost = None
+    try:
+        client.add_photo(fresh["slug"], url)
+    except HttpError as exc:
+        if not _no_answer(exc):
+            store.update(path, status=FAILED, failure=str(exc))
+            raise
+        lost = exc
+    try:
+        after = client.get_recipe(base["id"])
+    except HttpError as exc:
+        raise PhotoUnclear(str(exc)) from exc
+    problems = verify_answer({}, fresh, after) + ([] if has_photo(after) else ["the photo is not there"])
+    if lost and problems:  # not there yet, or someone was at the recipe too
+        raise PhotoUnclear(str(lost)) from lost
+    store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"], imageAfter=after.get("image"))
+    _follow_own_write(store, fresh, after, PHOTO)
+    if problems:
+        store.update(path, verifyProblems=problems)
+        raise VerifyError(f"{base['name']!r} is not as expected after adding a photo: " + "; ".join(problems))
+    return WriteResult(after, sent, path)
+
+
+def _photo_is_ours(snap: dict, recipe: dict) -> bool:
+    """Mealie gives every photo a new key."""
+    return has_photo(recipe) and recipe["image"] == snap.get("imageAfter")
+
+
+def _refuse_other_photo(store: SnapshotStore, recipe: dict, path: Path) -> None:
+    """Steps aside for good, so that the changes before it can still be undone."""
+    store.update(path, photoGone=True)
+    raise UndoRefused(f"The photo of {recipe['name']!r} is not the one that Companion added: someone put in another one, so it stays"
+                      if has_photo(recipe) else f"The photo that Companion added to {recipe['name']!r} is not there any more")
+
+
+def _remove_photo(client: MealieClient, store: SnapshotStore, recipe: dict, added: Path, snap: dict,
+                  now: Callable[[], datetime]) -> WriteResult:
+    """Undoing a photo deletes it. Only the photo changes, so edits made to the recipe since then stay."""
+    path = store.save({**_new_snapshot(recipe, "undo", {"image": None}, now()), "undoes": added.name}, now())
+    try:
+        fresh = client.get_recipe(recipe["id"])
+        if fresh["updatedAt"] != recipe["updatedAt"] or not _photo_is_ours(snap, fresh):
+            raise EditedMeanwhile(f"{recipe['name']!r} was edited at the same moment")
+    except (EditedMeanwhile, HttpError) as exc:
+        store.update(path, status=FAILED, failure=str(exc))
+        raise
+    lost = None
+    try:
+        client.delete_photo(fresh["slug"])
+    except HttpError as exc:
+        if not _no_answer(exc):
+            store.update(path, status=FAILED, failure=str(exc))
+            raise
+        lost = exc
+    after = client.get_recipe(recipe["id"])
+    problems = verify_answer({}, fresh, after) + (["the photo is still there"] if has_photo(after) else [])
+    if lost and problems:
+        raise lost
+    store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"])
+    store.update(added, status=UNDONE, undoneAt=now().isoformat())
+    _follow_own_write(store, fresh, after, "undo")
+    if problems:
+        store.update(path, verifyProblems=problems)
+        raise VerifyError(f"{recipe['name']!r} is not as expected after removing the photo: " + "; ".join(problems))
+    return WriteResult(after, {"image": None}, path)
+
+
 # --- undo ----------------------------------------------------------------------------
 
 
@@ -345,6 +471,8 @@ def _latest_undoable(store: SnapshotStore, recipe: dict) -> tuple[Path, dict] | 
     """The most recent change that is not itself an undo and has not been undone."""
     for path, snap in reversed(store.history(recipe["id"])):
         if snap["feature"] == "undo":
+            continue
+        if snap["feature"] == PHOTO and not _photo_is_ours(snap, recipe):  # someone else's now, or never came
             continue
         if trimmed(snap):
             if snap["status"] == WRITTEN:
@@ -379,6 +507,9 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     ``only``: the snapshot file name of the change someone looked at; nothing else is undone.
     """
     recipe = _recipe_for_undo(client, store, slug_or_id)
+    for path, snap in store.history(recipe["id"]) if only else ():
+        if path.name == only and snap["feature"] == PHOTO and snap["status"] == WRITTEN and not _photo_is_ours(snap, recipe):
+            _refuse_other_photo(store, recipe, path)
     found = _latest_undoable(store, recipe)
     if only and (found is None or found[0].name != only):
         raise NotTheLatest(f"That is not the latest change by Companion to {recipe['name']!r}")
@@ -387,6 +518,8 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     path, snap = found
     if snap.get("createdCopyOf"):
         return _remove_copy(client, store, recipe, path, now)
+    if snap["feature"] == PHOTO:
+        return _remove_photo(client, store, recipe, path, snap, now)
     last = _last_write_time(store, recipe["id"])
     edited, around = recipe["updatedAt"] != last, None
     if not edited:
@@ -432,9 +565,9 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
 
 def _edited_between(store: SnapshotStore, recipe_id: str, first: Path) -> bool:
     """Someone edited the recipe between that change and a later one by Companion. Asked for where changes of an easy
-    copy were carried over: there are several of those in a row."""
+    copy were carried over (there are several of those in a row), and where a photo was added: undoing that asks nothing."""
     writes = [snap for path, snap in store.history(recipe_id) if path.name >= first.name and snap["status"] != FAILED]
-    return any(snap.get("feature") == "easy-sync" for snap in writes) and any(
+    return any(snap.get("feature") in ("easy-sync", PHOTO) for snap in writes) and any(
         a.get("updatedAtAfter") and b.get("updatedAtBefore") and a["updatedAtAfter"] != b["updatedAtBefore"]
         for a, b in zip(writes, writes[1:]))
 
@@ -487,6 +620,7 @@ def undo_to_take_back(history: list[tuple[Path, dict]]) -> tuple[Path, dict] | N
             continue
         again = str(snap.get("undoes") or "").endswith("-undo.json")  # taken back before: undo the change itself
         ok = snap.get("feature") == "undo" and snap.get("status") == WRITTEN and not again and not trimmed(snap)
+        ok = ok and not str(snap.get("undoes") or "").endswith(f"-{PHOTO}.json")  # the photo is gone: look it up again
         return (path, snap) if ok else None
     return None
 

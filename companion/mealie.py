@@ -230,6 +230,18 @@ class MealieClient:
             return None
         return _check(data, dict, (), "page data")
 
+    # --- a recipe's photo ---------------------------------------------------------------
+
+    def add_photo(self, slug: str, url: str) -> None:
+        """Mealie downloads this picture and makes it the recipe's photo, also over one that is there. Only for
+        writer.add_photo, which looks first. Never retried. The answer says nothing: read the recipe again."""
+        self.http.request("POST", f"/api/recipes/{path_part(slug)}/image", retry=False, timeout=max(self.http.timeout, SCRAPE_TIMEOUT),
+                          body={"url": url, "includeTags": False, "includeCategories": False})
+
+    def delete_photo(self, slug: str) -> None:
+        """Only for writer.undo, which makes sure whose photo it is."""
+        self.http.request("DELETE", f"/api/recipes/{path_part(slug)}/image", retry=False)
+
     # --- foods, units, tags ---------------------------------------------------------
 
     def list_foods(self) -> list[dict]:

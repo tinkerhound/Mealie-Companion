@@ -18,13 +18,14 @@
 <p class="strong">{{ ask.what }}</p>
 {% if ask.edited %}<p role="alert"><span class="pill bad">Check</span> Someone edited this recipe in Mealie after Companion's last change.{% if ask.parts %} Undo puts the old {{ ask.parts }} back, so edits made to the {{ ask.parts }} since then are lost. Other edits stay.{% elif ask.author %} Undo puts the recipe's extra fields (API extras) back as they were, so edits made to those since then are lost. Other edits stay.{% endif %}</p>
 {% elif ask.author and not ask.back %}<p>The author and source that Companion kept come off the recipe. If it had others before that, those come back. The source link in Mealie stays, and Companion does not add them again by itself.</p>
+{% elif ask.photo %}<p>The photo that Companion added comes off the recipe. If someone put in another photo since, that one stays. You can't take this undo back, but you can look the photo up again.</p>
 {% elif ask.back %}<p>The recipe gets {% if ask.parts %}the {{ ask.parts }} {% else %}everything {% endif %}back that it had just before the undo.</p>
 {% elif ask.parts %}<p>The recipe gets its old {{ ask.parts }} back, and Companion does not make this change again by itself.</p>
 {% else %}<p>You will not see a difference in the recipe: Companion only noted there that it had looked at it.</p>{% endif %}
 {{ parts.bubbles({'added': ask.removed, 'removed': ask.added, 'state': ''}, 'Goes back on', 'Comes off') }}
 {% if dry_run %}<p><span class="strong">Dry run is on, but this is real:</span> it changes this recipe in Mealie.</p>{% endif %}
 {% if ask.foods %}<p>New foods stay in Mealie: {{ ask.foods | join(', ') }}. Delete them there if you don't want them.</p>{% endif %}
-{% if not ask.back %}<p class="soft sm">You can take this undo back, as long as nobody changes the recipe after it.</p>{% endif %}
+{% if not ask.back and not ask.photo %}<p class="soft sm">You can take this undo back, as long as nobody changes the recipe after it.</p>{% endif %}
 <input type="hidden" name="id" value="{{ ask.id }}">{% if ask.edited %}<input type="hidden" name="force" value="yes">{% endif %}
 <div class="row end"><a class="b" href="{{ url_for('history', **place) }}">Cancel</a><button class="b p" name="do" value="undo">{{ 'Undo anyway' if ask.edited else 'Yes, put it back' if ask.back else 'Yes, undo it' }}</button></div>
 </form>

@@ -122,6 +122,11 @@ nothing and asks the AI nothing, so it also works in a dry run.
 - **Servings:** when a recipe without servings says them in its own words, such as "Serves 4 to 6", the page shows those words with a button
   "Fill in 4 servings" (the lower number). Nothing is filled in without that button, and Undo on the History page takes it back. When the
   recipe says two different numbers there is no button. Only for recipes in English, and not while the dry run is on.
+- **Photo:** for a recipe without a photo, **Look up the photo** has Mealie visit the recipe's source page once. When that page names a photo in
+  its recipe data, you get a link to look at it there, and **Add this photo** has Mealie fetch exactly that picture. Companion downloads
+  nothing from that site itself. One recipe at a time, and never over a photo that is there. Undo on the History page removes the photo, but only while it is still
+  the one Companion added; that undo can't be taken back, but you can look the photo up again. When Mealie gives no answer, Companion
+  does not try again by itself, and does not count a photo that turns up later as its own.
 - Mealie is only read when you press **Look now**, one recipe at a time. The first look at a large library takes a while, and
   you can stop it. After that only the recipes that were changed are read again. The result stays until the next look.
 - A yield such as "12 cookies" counts as servings. Section titles, empty lines and links to another recipe don't count as text.

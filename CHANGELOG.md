@@ -19,6 +19,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - **Nutrition and more from the recipe's page:** the same look also shows nutrition, serving size, cuisine and diet that the page
   publishes and Mealie does not have yet. You tick what to add, and it is added in one change, with undo. Only clear numbers are used,
   nothing that is there is replaced, and a new tag is only made when you tick it.
+- **Missing photo:** for a recipe without a photo, "Look up the photo" on What's missing finds the one that the recipe's own web page
+  publishes. You see it on that site first; a button then has Mealie fetch it, with undo. A photo that is there is never replaced or
+  removed.
 - Approve only some of a suggestion: single changes of clearer steps, single step names, and on "Do this one for real?" single
   ingredient lines can be switched off first. That part of the recipe stays word for word as it is. Steps that were split, joined or
   moved together, or that got something from each other, are one change. (Clearer steps that were already waiting before this

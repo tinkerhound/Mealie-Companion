@@ -1,0 +1,34 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro out(href, text) %}<a href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ text }}</a>{% endmacro %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('whats_missing', kind='photo') }}">What's missing</a></p>{% endblock %}
+{% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% elif view %}
+<h2>{% if view.link %}{{ out(view.link, view.name) }}{% else %}{{ view.name }}{% endif %}</h2>
+<div class="card"><p><span class="soft sm">Source</span><br>{% if view.source %}{{ out(view.source, view.source) }}{% else %}None{% endif %}</p>
+<div class="soft sm">Photo</div>
+{% if view.image %}<img class="photo" src="{{ url_for('recipe_photo', recipe_id=view.id, k=view.image) }}" alt="The photo of {{ view.name }} in Mealie">
+{% else %}<p>This recipe has no photo in Mealie.</p>{% endif %}</div>
+{% if job and job.running %}
+<p class="card tint" role="status">Mealie is reading the web page. This can take a minute or two.</p>
+{% elif not view.image %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% endif %}
+{% if view.pending and not note %}<p><span class="pill">Note</span> Mealie was asked for a photo before and did not say whether it worked. There is none now, so you can try again.</p>{% endif %}
+{% if view.url and not view.why %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><input type="hidden" name="seen" value="{{ view.seen }}">
+<p>The page has this photo: {{ out(view.url, 'See it on ' ~ view.site) }}</p>
+{% if dry_run %}<p class="soft sm">With the dry run off you can add it to the recipe.</p>
+{% else %}<p class="soft sm">Look at it first. Mealie then fetches exactly this picture and keeps its own copy.</p>
+<div class="row end"><button class="b p" name="do" value="add"{% if busy %} disabled{% endif %}>Add this photo</button></div>{% endif %}</form>
+{% elif view.asked and view.asked.result == 'none' %}<div class="card">The page names no photo that can be used. Nothing was changed.</div>
+{% elif view.asked and view.asked.why %}<div class="card">{{ view.asked.why }} Nothing was changed.</div>{% endif %}
+{% if view.why %}<p class="soft">{{ view.why }}</p>
+{% else %}<form class="row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><p class="soft sm grow">Mealie visits the source page once, and Companion shows where its photo is. Looking changes nothing.</p><button class="b{{ ' p' if not view.asked }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view.asked else 'Look up the photo' }}</button></form>
+{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can go on when that is done.</p>{% endif %}{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}
