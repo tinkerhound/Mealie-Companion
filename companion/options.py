@@ -378,11 +378,26 @@ def quoted(text: str) -> str:
     return _ESCAPE.sub(lambda m: f"\\u{ord(m[0]):04x}", json.dumps(text, ensure_ascii=False))
 
 
+CANT_SEND = "it has a character in it that can't be sent (such as € or a curly quote), so the AI can't be asked. Copy the key again"
+
+
+def can_be_sent(key: str) -> bool:
+    """A key goes along in a header, which can only hold these characters."""
+    try:
+        key.encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def unseen(o: Option, value: Any) -> str:
-    """What is wrong with a new value that has a character in it nobody can see, or "". Never quotes the value."""
+    """What is wrong with a new value that has a character in it nobody can see, or one that can't be sent, or "".
+    Never quotes the value."""
     text = as_text(value).strip()
     if _UNSEEN.search(text) or ((o.secret or o.kind == "url") and _NO_WIDTH.search(text)):
         return f"{o.key} has a character in it that you can't see. Type it, or copy it again without what is around it"
+    if o.key == "AI_API_KEY" and not can_be_sent(text):
+        return f"{o.key} can't be used: {CANT_SEND}"
     return ""
 
 

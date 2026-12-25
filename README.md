@@ -524,16 +524,18 @@ AI-only extras (step clean-up and AI tags now; food matching planned) need an
 OpenAI-compatible server, such as a local [Ollama](https://ollama.com). Set `AI_BASE_URL`
 (for example `http://192.168.1.20:11434/v1`) and `AI_MODEL`.
 `companion status` shows whether the AI can be reached.
-On the web page (Settings, AI), "Show the models on this server" lists what the server offers, if it gives a list.
+On the web page (Settings, AI), "Show the models on this server" lists what the server offers, if it gives a list within 15 seconds.
 
 Companion asks for answers in an exact form (a JSON schema). If a service refuses that, it asks for plain JSON, and else only in
 words. The answer is always checked in the same strict way; one that does not fit is not used. `companion status` says which way is used.
 
 `AI_EXTRA` (Settings, AI, Advanced options) is one JSON object that goes along with every question, for settings that only some services
 know. Example: `{"reasoning_effort": "none"}` for no long thinking first. It can't hold what Companion sets itself (such as `model`,
-`messages`, `response_format`, `max_tokens`, `stream`). **Never put a key or password in it**: it is shown on the page and in the history.
-If an answer was cut off, Companion still asks once more without thinking, whatever is in here. In `settings.yml` it needs quotes
-around it: `AI_EXTRA: '{"reasoning_effort": "none"}'`.
+`messages`, `response_format`, `max_tokens`, `stream`), and at most 2000 characters the way it is saved (a letter like é counts for 6).
+**Never put a key or password in it**: it is shown on the page and in the history. What looks like one is refused.
+If an answer was cut off, Companion asks once more without thinking: with `reasoning_effort` `none`, and without `reasoning` or `thinking` from
+here. Other ways to switch thinking on, such as in `chat_template_kwargs`, stay as you wrote them. In `settings.yml` it needs quotes around it:
+`AI_EXTRA: '{"reasoning_effort": "none"}'`.
 
 **When the AI is asleep or unreachable**, parsing goes on and only the AI work waits. The
 container stays healthy. `AI_UNAVAILABLE` says what a new recipe does:

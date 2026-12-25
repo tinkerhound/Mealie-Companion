@@ -14,6 +14,7 @@ from typing import Mapping
 from . import __version__, release
 from .config import ConfigError, NotSetUp, data_dir_of, load_config
 from .log import get_logger, setup_logging
+from .options import CANT_SEND, can_be_sent
 from .store import Busy
 
 
@@ -234,6 +235,8 @@ def run(config, env: Mapping[str, str], not_set_up: NotSetUp | None = None) -> i
         log.info("Settings:")
         for key, value in config.summary().items():
             log.info("  %-15s %s", key, value)
+        if not can_be_sent(config.ai_api_key):
+            log.warning("AI_API_KEY can't be used: %s", CANT_SEND)
         client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
         Companion(config, client, notifier=notifier, stop=stop, check_now=site.check_now, progress=site.progress).run()
     finally:

@@ -3,12 +3,16 @@ import json
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
+from urllib.parse import quote
 
 from companion.ai import AiBadReply, AiClient, AiUnavailable, check_schema, server_error, way_of
 from companion.commands import ai_status
 from companion.config import ConfigError, load_config
+from companion.log import get_logger
 from tests.fake_ai import KEY, FakeAI, chat
 
 BASE = {"MEALIE_URL": "http://mealie.test:9925", "MEALIE_TOKEN": "tok-abc"}
@@ -223,12 +227,25 @@ class ExtraSettingsTests(unittest.TestCase):
         self.assertIn("twice", self.problem('{"a": 1, "a": 2}'))
         self.assertIn("at most", self.problem('{"a": "' + "x" * 2000 + '"}'))
 
+    def test_what_is_saved_can_be_read_again(self):
+        """The saved text can be longer than what was typed: that is what counts."""
+        for text in (json.dumps({"stop": ["é" * 400]}, ensure_ascii=False), '{"stop_ids":[' + "1," * 899 + "1]}"):
+            self.assertLess(len(text), 2000)
+            self.assertIn("at most 2000 characters the way it is saved", self.problem(text))
+        most = '{"a":"' + "é" * 331 + "x" * 5 + '"}'
+        self.assertEqual(len(self.load(most)), 2000)
+        self.assertEqual(self.load(self.load(most)), self.load(most))
+
     def test_what_companion_sets_itself(self):
         for key in ("model", "Model", " MODEL ", "me\u017f\u017fages", "messages", "response_format", "stream", "max_tokens", "models", "tools",
-                    "maxTokens", "max-completion-tokens", "\uff4dodel", "Response Format", "num_predict", "api_base"):
+                    "maxTokens", "max-completion-tokens", "\uff4dodel", "Response Format", "num_predict", "api_base",
+                    "system_instruction", "systemInstruction", "system_prompt", "chat_template"):
             self.assertIn("Companion sets that itself", self.problem(json.dumps({"ok": 1, key: "x"})), key)
             self.assertIn("Companion sets that itself", self.problem(json.dumps({"extra_body": {"extra_body": {key: "x"}}})), key)
         self.assertIn("sets that itself", self.problem('{"mod\\u0065l": "x"}'))
+        for text in ('{"options": {"num_predict": 5}}', '{"options": {"num_ctx": 1, "Num-Predict": 5}}', '{"extra_body": {"options": {"num_predict": 5}}}'):
+            self.assertIn("Companion sets that itself", self.problem(text))
+        self.assertTrue(self.load('{"options": {"num_ctx": 8192, "stop": ["x"]}, "chat_template_kwargs": {"enable_thinking": false}}'))
         for key in ("m\u043edel", "model\u200b\u0301", "top k", ""):  # a Cyrillic o; marks nobody sees
             self.problem(json.dumps({key: "x"}))
         fine = '{"reasoning": {"max_tokens": 9}, "provider": {"only": ["a"]}, "extra_body": {"google": {"x": 1}}}'
@@ -251,6 +268,20 @@ class ExtraSettingsTests(unittest.TestCase):
         self.assertEqual(ctx.exception.problems, ["AI_EXTRA must not hold the AI key: it is shown on the page"])
         self.assertTrue(self.load('{"prompt_cache_key": "a", "skip_special_tokens": true}'))
 
+    def test_more_ways_to_write_a_secret(self):
+        for value in ({"x": "gsk_abc123"}, {"x": "AIzaSyAbc"}, {"x": "Basic dXNlcjpwYXNz"}, {"x": "basic dXNlcjpwYXNzMQ=="}, {"bearer": "abc"},
+                      {"auth": "abc123"}, {"x": {"proxy-auth": "abc123"}}, {"url": "https://u:pw@h"}, {"url": "see http://me@h/x"}, {"x": "key sk-abc"},
+                      {"x": "use Bearer abc"}, {"x": {"sk-abc": 1}}, {"x": "sk-sk-abc"}, {"backend_token": "x"}, {"videos_token": "x"}):
+            self.assertIn("must not hold a key", self.problem(json.dumps(value)), value)
+        for value in ({"eos_token": "</s>"}, {"add_bos_token": True}, {"stop_token": "x"}, {"metadata": {"lang": "sk_SK"}}, {"lang": ["sk-SK", "sk_SK.UTF-8"]},
+                      {"x": "Basic instructions"}, {"x": "task-1, ask-me, desk_2"}, {"site": "https://h.test/@me?a=b@c"}, {"mail": "a@b.test"},
+                      {"author": "x"}, {"token_budget": 5}):
+            self.assertTrue(self.load(json.dumps(value)), value)
+        for key in ('my"own\\key', "my-\u00e9\u00e9n-key"):  # saved with \\ in it
+            with self.assertRaises(ConfigError) as ctx:
+                self.load(json.dumps({"user": f"abc-{key}"}), AI_API_KEY=key)
+            self.assertEqual(ctx.exception.problems, ["AI_EXTRA must not hold the AI key: it is shown on the page"])
+
     def test_sent_with_each_question(self):
         with FakeAI() as fake:
             ai = AiClient.from_config(load_config({**self.AI, "AI_BASE_URL": fake.url, "AI_EXTRA":
@@ -265,14 +296,14 @@ class ExtraSettingsTests(unittest.TestCase):
     def test_once_more_without_thinking_drops_the_other_way_to_write_it(self):
         with FakeAI() as fake:
             fake.replies += [chat("", "length"), '{"tags": []}', '{"tags": []}']
-            ai = AiClient(fake.url, "m", timeout=10, extra={"reasoning": {"effort": "high"}, "Reasoning_Effort": "high", "top_k": 5})
+            ai = AiClient(fake.url, "m", timeout=10, extra={"reasoning": {"effort": "high"}, "Reasoning_Effort": "high", "thinking": {"type": "enabled"}, "top_k": 5})
             ai.ask("t", {}, SCHEMA)
             ai.ask("t", {}, SCHEMA)
             first, *later = (r["body"] for r in fake.requests)
         self.assertEqual(first["reasoning"], {"effort": "high"})
         for body in later:
             self.assertEqual((body["reasoning_effort"], body["top_k"]), ("none", 5))
-            self.assertFalse({"reasoning", "Reasoning_Effort"} & set(body))
+            self.assertFalse({"reasoning", "Reasoning_Effort", "thinking"} & set(body))
 
     def test_refused_together_with_the_form(self):
         """The form is refused, and after that the owner's setting: nothing is remembered, and the hint is about the setting."""
@@ -313,7 +344,12 @@ class AnswerFormTests(unittest.TestCase):
     REFUSED = [(400, {"error": {"message": "This model does not support response format `json_schema`"}}),
                (422, {"detail": [{"loc": ["body", "response_format", "type"], "msg": "Input should be 'json_object'"}]}),
                (400, {"error": {"message": "Unsupported parameter", "param": "response_format"}}),
-               (400, {"error": "structured outputs are not supported by this model"})]
+               (400, {"error": "structured outputs are not supported by this model"}),
+               (400, {"error": {"message": "Unknown name \"additionalProperties\" at 'generation_config.response_schema': Cannot find field."}}),
+               (400, {"error": {"message": "json: cannot unmarshal object into Go struct field ChatRequest.format of type string"}}),
+               (400, {"message": "guided_json is not supported by this backend"}),
+               (400, {"error": {"message": "failed to parse grammar"}}),
+               (404, {"error": {"message": "No endpoints found that can handle the requested parameters."}})]
     GOOD = '{"tags": ["x"]}'
 
     def setUp(self):
@@ -363,7 +399,8 @@ class AnswerFormTests(unittest.TestCase):
     def test_other_errors_do_not_fall_back(self):
         for no in ((401, {"error": "bad key for response_format"}), (429, {"error": "response_format limit"}),
                    (404, {"error": "model with json_schema not found"}), (500, {"error": "json_schema crashed"}),
-                   (400, {"error": "context length exceeded"}), (400, {"error": "unknown model"}), (400, b""),
+                   (400, {"error": "context length exceeded"}), (400, {"error": "unknown model"}), (400, b""), (404, {"error": "No endpoints found for m."}),
+                   (400, {"error": "unknown field format_tag"}), (400, {"error": "the text has bad grammar"}),
                    (400, {"error": {"code": "json_validate_failed", "message": "Generated JSON does not match the json_schema"}})):
             self.fake.requests.clear()
             self.fake.replies.append(no)
@@ -409,6 +446,68 @@ class AiKeyTests(unittest.TestCase):
                 ai.ask("t", {}, SCHEMA)
             self.assertNotIn(KEY, "".join(logs.output))
 
+    LONG = "sk-proj-Zq7WmT4vXb9LcR2dHs8JfK1nPg6YaUe3Qo5iBtMx0wVzNhC"
+
+    def seen(self, reply, key=LONG):
+        """Everything that is shown or logged about this answer, to a question and to the list of models."""
+        out = []
+        with FakeAI() as fake, self.assertLogs("companion", "INFO") as logs:
+            get_logger("test").info("one line at least")
+            fake.model_list = reply
+            fake.replies += [reply] * 3
+            ai = AiClient(fake.url, "m", key, timeout=10)
+            for ask in (ai.models, lambda: ai.ask("t", {}, SCHEMA)):
+                try:
+                    out.append(str(ask()))
+                except AiUnavailable as exc:
+                    out += [str(exc), exc.said, exc.for_people]
+                except AiBadReply as exc:
+                    out.append(str(exc))
+        return "\n".join([*out, *logs.output])
+
+    def no_part(self, text, key=LONG):
+        for i in range(len(key) - 5):
+            self.assertNotIn(key[i:i + 6], text)
+
+    def test_a_long_answer_is_cut_in_the_middle_of_the_key(self):
+        for before in (*range(0, 60, 7), *range(60, 130, 5), *range(200, 305, 5)):
+            body = "x" * before + " " + self.LONG
+            for reply in ((401, {"error": {"message": body}}), (400, body.encode()), (200, body.encode()), (400, {"error": "json_schema " + body}),
+                          (200, chat(body)), (200, chat(json.dumps({"tags": [], self.LONG: 1})))):
+                self.no_part(self.seen(reply))
+
+    def test_a_very_long_one_too(self):
+        for size in (64 * 1024 - 20, 64 * 1024 - 54, 64 * 1024 + 5):
+            text = self.seen((401, b" " * size + self.LONG.encode() + b" the end"))
+            self.no_part(text)
+
+    def test_the_key_in_another_form(self):
+        raw = "".join(f"\\u{ord(c):04x}" if i % 2 else c for i, c in enumerate(self.LONG))
+        self.no_part(self.seen((401, b'{"error": "bad key ' + raw.encode() + b'"}')))
+        self.no_part(self.seen((401, b'{"error": "bad key \\u0073' + self.LONG[1:].encode() + b'"}')))
+        for key in ('mk"ab\\cd/efgh123456', "mk-\u00e9\u00e9n/ab+cd=123456"):
+            for body in (json.dumps({"error": f"bad key {key}"}), json.dumps({"error": f"bad key {key}"}, ensure_ascii=False),
+                         json.dumps({"error": f"bad key {key}"}).replace("/", "\\/"), json.dumps({"error": f"/x?key={quote(key, safe='')}"}), f"<p>{key}</p>"):
+                text = self.seen((401, body.encode()), key)
+                self.assertIn("***", text)
+                for part in (key[-6:], quote(key[-8:], safe=""), "cd/ef", "ab+cd"):
+                    self.assertNotIn(part, text)
+
+    def test_a_key_that_can_not_be_sent(self):
+        with FakeAI() as fake:
+            for key in ("mk-\u20acuro1234567", "mk-z\u01421234567890", "mk-\ud800abc12345", "mk-line\nbreak123"):
+                ai = AiClient(fake.url, "m", key, timeout=10)
+                for ask in (ai.models, lambda: ai.ask("t", {}, SCHEMA)):
+                    with self.assertRaises(AiUnavailable) as caught:
+                        ask()
+                    self.assertIn("The AI was not asked: the address, or the key or token, has a character in it that can't be sent. "
+                                  "Type the AI address and the AI key again", caught.exception.for_people)
+                    self.assertNotIn(key[-6:], f"{caught.exception} {caught.exception.for_people}")
+            self.assertEqual((fake.looks, fake.requests), ([], []))
+        for address in ("http://127.0.0.1:9/v\u00e9", "http://a..b/v1"):
+            with self.assertRaisesRegex(AiUnavailable, "can't be sent"):
+                AiClient(address, "m", timeout=10).models()
+
     def test_the_key_never_follows_a_redirect(self):
         with FakeAI() as other, FakeAI(key=KEY) as fake:
             fake.model_list = (302, {}, {"Location": f"{other.url}/models"})
@@ -423,6 +522,67 @@ class AiKeyTests(unittest.TestCase):
             self.assertEqual(fake.requests[0]["auth"], f"Bearer {KEY}")
             with self.assertRaisesRegex(AiUnavailable, "check AI_API_KEY"):
                 AiClient(fake.url, "fake-model", "wrong", timeout=10).ask("t", {}, SCHEMA)
+
+
+class SlowListTests(unittest.TestCase):
+    """The list of models: someone waits for it."""
+
+    def server(self, *parts, every=0.05):
+        """Sends the parts, and then one byte now and then until the other side hangs up. Returns (address, hung up)."""
+        gone = threading.Event()
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                try:
+                    conn.recv(65536)
+                    for part in parts:
+                        conn.sendall(part)
+                    while True:
+                        time.sleep(every)
+                        conn.sendall(b" ")
+                except OSError:
+                    gone.set()
+
+        threading.Thread(target=serve, daemon=True).start()
+        return f"http://127.0.0.1:{listener.getsockname()[1]}/v1", gone
+
+    def test_a_drip_ends_in_time_and_leaves_nothing_behind(self):
+        for parts in ((b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n",), (b"HTTP/1.1 200 OK\r\nContent-Length: 9999\r\n\r\n[",),
+                      (b"HTTP/1.1 401 No\r\n\r\n",), (b"HTTP/1.1 200 OK\r\nX: ",), ()):
+            with self.subTest(parts), mock.patch("companion.ai.LIST_SECONDS", 0.6):
+                url, gone = self.server(*parts)
+                start = time.monotonic()
+                with self.assertRaises(AiUnavailable) as caught:
+                    AiClient(url, "m", timeout=180).models()
+                self.assertLess(time.monotonic() - start, 3)
+                self.assertRegex(caught.exception.for_people, "0.6 s|HTTP 401")
+                self.assertTrue(gone.wait(5))
+
+    def test_too_big(self):
+        with FakeAI() as fake, mock.patch("companion.ai.LIST_BYTES", 1000):
+            fake.models = ["x" * 50] * 5
+            self.assertEqual(AiClient(fake.url, "m").models(), ["x" * 50])
+            fake.models = ["x" * 50] * 50
+            with self.assertRaises(AiUnavailable) as caught:
+                AiClient(fake.url, "m").models()
+        self.assertIn("its answer is far too big", caught.exception.for_people)
+
+    def test_cut_off(self):
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(65536)
+                conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{"data": []}')
+
+        threading.Thread(target=serve, daemon=True).start()
+        with self.assertRaisesRegex(AiUnavailable, "connection failed"):
+            AiClient(f"http://127.0.0.1:{listener.getsockname()[1]}/v1", "m").models()
 
 
 class AiUnreachableTests(unittest.TestCase):

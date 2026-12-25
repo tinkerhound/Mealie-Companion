@@ -1,6 +1,9 @@
 """Settings, AI on the web page: the list of models."""
 
 import re
+import threading
+import time
+from unittest import mock
 
 from companion.ai import AiClient
 from companion.config import load_saved, save_changes
@@ -87,6 +90,50 @@ class ModelListTests(WebTest):
             self.assertNotIn(KEY, r.text)
             self.assertNotIn("<select", r.text)
             self.assertIn('value="typed"', r.text)
+
+    def test_a_key_that_can_not_be_sent(self):
+        for key in ("mk-\u20acuro1234567", "mk-z\u01421234567890"):
+            for do in ("models", ""):
+                r = self.look(do=do, AI_API_KEY=key)
+                self.assertEqual(r.status_code, 200 if do else 400)
+                self.assertIn("a character in it that can&#39;t be sent", r.text)
+                self.assertNotIn(key[-6:], r.text)
+        self.assertEqual(self.ai.looks, [])
+        self.assertEqual(load_saved(self.data).ai_api_key, KEY)
+        secrets = self.data / "secrets.yml"  # one that was there before
+        secrets.write_text(secrets.read_text().replace(KEY, "mk-\u20acuro1234567"))
+        r = self.look()
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("The AI was not asked", r.text)
+
+    def test_a_slow_server_keeps_one_thread_and_not_for_long(self):
+        """The web page has six threads: six presses must leave some for the other pages."""
+        busy, most, wait = [], [], threading.Event()
+
+        def models(ai):
+            busy.append(1)
+            most.append(len(busy))
+            wait.wait(10)
+            busy.pop()
+            return ["a"]
+
+        page = self.b.get("/settings/ai").text
+        data = {k: re.search(rf'name="{k}" value="(\w+)"', page).group(1) for k in ("form_token", "seen")}
+        said = []
+        press = lambda: said.append(self.b.raw_post("/settings/ai", {**data, "AI_BASE_URL": self.ai.url, "do": "models"}).text)
+        with mock.patch.object(AiClient, "models", models):
+            threads = [threading.Thread(target=press) for _ in range(6)]
+            for t in threads:
+                t.start()
+            until = time.monotonic() + 8
+            while len(said) < 5 and time.monotonic() < until:
+                time.sleep(0.05)
+            self.assertEqual((len(said), max(most)), (5, 1))
+            wait.set()
+            for t in threads:
+                t.join()
+        self.assertEqual(sum("still waiting for another list" in text for text in said), 5)
+        self.assertIn("3 models found", self.look().text)  # and it is free again
 
     def test_address_not_right(self):
         self.assertIn("Fill in the AI address first", self.look(AI_BASE_URL="").text)

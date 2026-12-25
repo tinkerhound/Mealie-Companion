@@ -24,11 +24,12 @@ from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 from . import settings as files
+from .ai_extra import holds
 from .history import ADMIN, SETTINGS_CHANGED, ActivityLog, note_change
 from .plain_words import shown
 from .options import (ADMIN_GROUPS, ADMIN_KEYS, AI_UNAVAILABLE_MODES, BY_KEY, FILE_KEYS, LOG_LEVELS, NOTIFY_EVENTS, NOTIFY_GROUPINGS,  # noqa: F401
                       NOTIFY_LEVELS, NOTIFY_SWITCHES, OPTIONS, PARSERS, SECRET_KEYS, TAG_CLEANUP_MODES,
-                      ConfigError, Option, as_text, check, default, unseen)
+                      ConfigError, Option, as_text, can_be_sent, check, default, unseen)
 from .people import SETTINGS
 
 
@@ -193,7 +194,8 @@ class Config:
             "DATA_DIR": str(self.data_dir),
             "LOG_LEVEL": self.log_level,
             "AI": f"on ({self.ai_model} at {self.ai_base_url})" if self.ai_on else "off",
-            "AI_API_KEY": f"set, from {self.ai_key_source}" if self.ai_api_key else "(none)",
+            "AI_API_KEY": (f"set, from {self.ai_key_source}" + ("" if can_be_sent(self.ai_api_key) else ", but it can't be used")
+                           if self.ai_api_key else "(none)"),
             "AI_TIMEOUT_SECONDS": str(self.ai_timeout_seconds),
             "AI_EXTRA": self.ai_extra or "(none)",
             "CLEANUP": str(self.cleanup).lower(),
@@ -350,7 +352,7 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
     if v["STALE_SECONDS"] <= v["POLL_SECONDS"] and not bad & {"STALE_SECONDS", "POLL_SECONDS"}:
         problems.append(f"STALE_SECONDS ({v['STALE_SECONDS']}) must be longer than POLL_SECONDS ({v['POLL_SECONDS']})")
 
-    if len(ai_key) >= 8 and ai_key in v["AI_EXTRA"]:
+    if len(ai_key) >= 8 and holds(v["AI_EXTRA"], ai_key):
         problems.append("AI_EXTRA must not hold the AI key: it is shown on the page")
 
     # AI (optional). Both AI_BASE_URL and AI_MODEL, or neither.

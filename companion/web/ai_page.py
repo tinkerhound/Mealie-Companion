@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any, Callable, Mapping
 
 from ..ai import AiClient, AiUnavailable, way_of
@@ -12,6 +13,7 @@ from .settings_page import in_words
 
 NOT_YET = "not-chosen-yet"  # the address can't be checked without a model; what is typed there is no reason to give no list
 MOST = 1000
+_LOOKING = threading.Lock()  # one list at a time: a slow server never keeps more than one of the web page's threads
 
 
 def notes(config: Config) -> dict[str, tuple[str, bool]]:
@@ -38,6 +40,8 @@ def models(config: Config, typed: Mapping[str, str], key: Mapping[str, str], mak
         return bad(in_words("; ".join(exc.problems)) + ".")
     except Busy:
         return bad("Companion was busy. Try again in a minute.")
+    if not _LOOKING.acquire(timeout=2):
+        return bad("Companion is still waiting for another list of models. Try again in a few seconds.")
     try:
         names = make_ai(new).models()
     except AiUnavailable as exc:
@@ -45,6 +49,8 @@ def models(config: Config, typed: Mapping[str, str], key: Mapping[str, str], mak
             return bad(f"This address gives no list of models (HTTP {exc.status}). Check that it is right (it mostly ends in /v1), or type "
                        "the model's name yourself.")
         return bad(exc.for_people.removesuffix(" Nothing was changed."))
+    finally:
+        _LOOKING.release()
     if names is None:
         return bad("This address answers, but not with a list of models. Check that it is right (it mostly ends in /v1), or type the "
                    "model's name yourself.")
