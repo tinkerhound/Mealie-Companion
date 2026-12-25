@@ -107,6 +107,8 @@ _SOME = (r"\w*spoons?|\w+fuls?|half|halves|thirds?|quarters?|some|the\s+rest|rem
          r"portions?|more|extra|additional|little|enough|much|several|couple|excess|left|leftovers?|knobs?|scoops?|need|stop|all\s+of\s+it|it\s+all|everything")
 _AN_AMOUNT = re.compile(rf"\d|\b(?:{checks._NUMWORD}|{_SOME}|cups?|tbsp|tsp|ounces?|pounds?|grams?|pinch|dash|ladles?)\b")
 _MIXTURE = _words("mixture mix batter dough sauce paste blend marinade dressing filling topping glaze syrup crumbs crumb")
+# "1/3 cup (80 ml) of batter": some of what was made, not of an ingredient. Only after the names are hidden: a line can be "pizza dough".
+_OF_THE_MIX = re.compile(rf"(?:{_AMOUNT}|\b(?:an?|one|{_NUMBER})\s+(?:{'|'.join(sorted(_HOW))})?\s*(?:scoops?|ladles?|dollops?|\w+fuls?)\s+(?:of\s+)?)(?:(?:the|your)\s+)?{_HOWS}(?=(?:[a-z]+\s+)?(?:batter|dough|mixture)\b)")
 _SOME_OTHER = re.compile(rf"\b(?:an?\s+)?(?:{_SOME})\s+(?:of\s+)?(?:the\s+)?{_HOWS}§")
 _SPLIT_LINE = re.compile(rf"\b(?:for|divided|separated|plus|use|{_SOME})\b")
 # In another step: some of an ingredient that is not named there. "Sprinkle some on top", "top with another handful",
@@ -117,7 +119,7 @@ _UNNAMED = re.compile(
     rf"what(?:ever)?(?:'s|\s+is)\s+left|(?<!\bin )(?<!\binto )(?:two|three|four|five|six))|(?<![\w.,/]){_NUMBER}\s*(?:{checks._UNIT_WORDS})\b)"
     r"(?:\s+(?:more|extra|half|spoons?|\w+fuls?|cups?|pieces?|knobs?|scoops?|left))*(?:\s+over(?=\s+(?:on|over|to|for)\b))?(?:\s+(?:of\s+)?(?:it|them|that|this))?\s*"
     r"(?:[.,;:!)]|$|(?:and|then|to|into|in|on|onto|over|for|with|until|aside|back|at|if|before|when|while|as|under|around|between|inside|through|across|"
-    r"here|now|later|again|first|off|out|is|are|goes?)\b)")
+    r"here|now|later|again|first|off|out|is|are|goes?|per|each)\b)")
 _THE_REST = re.compile(r"\bingredients?\b|\b(?:everything|all)\s+else\b|\ball\s+the\s+others?\b"  # which ones? "the dry ingredients" can have some of the sugar
                        r"|\bother\s+(?:half|portion)\b(?!\s+of\s+(?:the\s+)?§)|\bextras\b|\byou\s+have\s+left\b|\bwhat\s+remains\b|\bthe\s+last\s+of\b|\brepeat(?:ed|ing)?\b(?![^.;!?]*\b(?:batter|dough|mixture|side)\b)|\bsame\s+(?:again|way|as|amount)\b|\bdo\s+the\s+same\b|\bas\s+(?:above|before)\b|\blikewise\b"
                        r"|(?:@|\b(?:second|third|another|next|last|final))\s+(?:layer|batch)\b|\blayering\b|\balternat\w+")
@@ -132,11 +134,11 @@ _TOPPING = re.compile(r"(?<!\bthe )(?<!\ba )(?<!\bof )(?<!\bon )(?<!\bfrom )\b(g
 _WITH_A_MIXTURE = re.compile(rf"\s+(?:[\w§'-]+\s+){{0,4}}?with\s+(?:[\w§'-]+\s+){{0,3}}?(?:{_MIX})\b")
 _THE_MIXTURE = re.compile(rf"\s+(?:the\s+|your\s+)?(?:[\w§'-]+\s+){{0,2}}?(?:{_MIX})\b")
 _PUT_IN = re.compile(r"\b(?:add|throw|pour|(?:stir|fold|mix|toss|beat|whisk|blend|tip|work|swirl)\s+(?:in|through))\b(?!-)(.*?)"
-                     r"(?=[.,;:!()]|$|\b(?:in|to|into|on|onto|over|with|until|and|then|for|at|while|when|if|as|from|by|so|just|before|after)\b)")
+                     r"(?=[.,;:!()]|$|\b(?:in|to|into|on|onto|over|with|until|and|then|for|at|while|when|if|as|from|by|so|just|before|after|per)\b)")
 _KNOWN = _THINGS | _MIXTURE | _words("it them all back water ice cubes veg veggies lid through together well again @")
 _KIND_ALL, _GROUPS = (re.compile(r"\b(?:add|stir|top|garnish|scatter|sprinkle|finish|fold|drizzle|toss|mix|pour)\b[^.;]*?\b(" + x) for x in (r"nuts|herbs|spices|greens|cheeses)\b", r"seasonings|aromatics|garnishes|toppings)\b"))
 # What a phrase like "add the noodles, beans and chips" adds: up to the first word that begins something else.
-_LIST_END = re.compile(r"[.;:!?()]|\b(?:in|to|into|on|onto|over|with|until|then|for|at|while|when|if|as|from|by|so|just|before|after|through|across|around|between)\b")
+_LIST_END = re.compile(r"[.;:!?()]|\b(?:in|to|into|on|onto|over|with|until|then|for|at|while|when|if|as|from|by|so|just|before|after|through|across|around|between|per)\b")
 _LIST = re.compile(r"[,&]|\b(?:and|or|plus)\b")
 _OTHER_HALF = re.compile(r"(\bhalf\s+(?:of\s+)?(?:the\s+)?[\w§]+[^.;]*?\b)(?:repeat\s+with\s+)?(?:the\s+)?(?:other\s+half|rest|remaining\s+half)\b(?!\s+of\b)")  # of the same
 _WITH = re.compile(r"\bwith\b")
@@ -434,7 +436,7 @@ def _unnamed(text: str, every: re.Pattern | None) -> tuple[set[tuple[str, ...]],
     for sentence in _sentences(text):
         sentence = _no_spans(_TO_CREAM.sub(r"\1beat", sentence))
         maybe |= set(_BOTH.findall(sentence))
-        sentence = _WET_INTO_DRY.sub("", every.sub("§", sentence) if every else sentence)
+        sentence = _OF_THE_MIX.sub("the ", _WET_INTO_DRY.sub("", every.sub("§", sentence) if every else sentence))
         sentence = _KEEP_SOME.sub(lambda m: "@" if named or "§" in sentence[:m.start()] else m.group(0), sentence)
         named = "§" in sentence
         sentence = _OTHER_HALF.sub(r"\1@", sentence)
@@ -493,7 +495,7 @@ def _said(text: str, name: re.Pattern, others: re.Pattern, line: dict, theirs: r
         if theirs:
             sentence = "".join(x if name.fullmatch(x) else theirs.sub("§", x) for x in re.split(f"({name.pattern})", sentence))
         sentence = _A_PIECE_OF.sub("§", sentence)
-        sentences.append(name.sub(lambda m: "one ¤" if m.group(0) == one else "¤", sentence))
+        sentences.append(_OF_THE_MIX.sub("the ", name.sub(lambda m: "one ¤" if m.group(0) == one else "¤", sentence)))
     out: list[str] = []
     for n, sentence in enumerate(sentences):
         for m in re.finditer("¤", sentence):

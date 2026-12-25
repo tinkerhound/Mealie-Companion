@@ -586,6 +586,18 @@ class LoopTest(unittest.TestCase):
         self.assertNotIn(STATE, comp.problems)
         self.assertEqual(self.fake.count("PATCH"), 1)
 
+    def test_a_request_for_a_cutoff_that_is_no_time_is_ignored(self):
+        self.recipe("Old")
+        comp = self.companion()
+        comp.cycle()
+        cutoff = State.load(self.data).cutoff
+        for bad in ("1.12.2026", "yesterday", "2999-01-01", 5, ""):
+            (self.data / "set-cutoff.json").write_text(json.dumps({"cutoff": bad}))
+            self.settle(comp)
+            self.assertEqual(State.load(self.data).cutoff, cutoff, bad)
+            self.assertFalse((self.data / "set-cutoff.json").exists())
+        self.assertEqual(self.fake.count("PATCH"), 0)
+
     def test_unreadable_state_is_left_alone(self):
         self.companion().cycle()
         (self.data / "state.json").write_text("{ broken")

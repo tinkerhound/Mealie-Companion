@@ -11,7 +11,7 @@ from companion.lines import Rules
 from companion.mealie import MealieClient
 from companion.parse_feature import ALREADY_DONE, DONE, NOTHING_TO_DO, ParseSettings, process_recipe
 from companion.store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore
-from companion.writer import (MARKERS, EditedMeanwhile, UndoRefused, VerifyError, apply_change, undo,
+from companion.writer import (MARKERS, EditedMeanwhile, EditedSince, UndoRefused, VerifyError, apply_change, take_back_undo, undo,
                               verify_answer)
 from tests.fake_mealie import TOKEN, FakeMealie
 
@@ -368,6 +368,88 @@ class EndToEnd(unittest.TestCase):
         self.assertIn(MARK, self.fake.recipes[slug]["extras"])
         undo(self.client, self.store, slug)
         self.assertIsNone(self.fake.recipes[slug]["recipeIngredient"][0]["food"])
+
+    # --- the answer was lost, and then a person edited it -------------------------------
+
+    def lost(self, slug, changes, feature="measure"):
+        """Saved in Mealie, but Companion never heard so."""
+        recipe = self.client.get_recipe(slug)
+        extras = {**(recipe.get("extras") or {}), MARKERS[feature]: "2026-12-24 done"}
+        result = apply_change(self.client, self.store, recipe, {**changes, "extras": extras}, feature=feature)
+        self.store.update(result.snapshot, status=PENDING, updatedAtAfter=None)
+        return result.snapshot
+
+    def texts(self, slug):
+        return [s["text"] for s in self.fake.recipes[slug]["recipeInstructions"]]
+
+    def steps(self, slug, *texts):
+        return {"recipeInstructions": [{**copy.deepcopy(self.fake.recipes[slug]["recipeInstructions"][0]), "text": t} for t in texts]}
+
+    def test_undo_asks_before_it_drops_an_edit_after_a_lost_answer(self):
+        slug = self.add("Lost", ["2 cups flour"])
+        path = self.lost(slug, self.steps(slug, "Mix it.", "Bake it."))
+        self.client.patch_recipe(slug, self.steps(slug, "Mix it.", "Bake it with cream.", "Added by hand."))
+        for only in (None, path.name):
+            with self.assertRaises(EditedSince):
+                undo(self.client, self.store, slug, only=only)
+        self.assertEqual(self.texts(slug), ["Mix it.", "Bake it with cream.", "Added by hand."])
+        undo(self.client, self.store, slug, force=True)
+        self.assertEqual(self.texts(slug), ["Mix everything.", "Bake."])
+        take_back_undo(self.client, self.store, slug)
+        self.assertEqual(self.texts(slug), ["Mix it.", "Bake it with cream.", "Added by hand."])
+        with self.assertRaises(EditedSince):  # the edit is back, so it asks again
+            undo(self.client, self.store, slug)
+
+    def test_after_a_lost_answer_every_kind_of_edit_is_seen(self):
+        for n, (ours, theirs) in enumerate((
+                ({"name": "Better name"}, {"name": "My name"}), ({"tags": []}, {"tags": [self.existing_tag, self.fake.add_tag("Mine")]}),
+                ({"extras": {"x": "1"}}, {"extras": {"x": "2"}}))):
+            slug = self.add(f"Kind {n}", ["2 cups flour"])
+            rid = self.fake.recipes[slug]["id"]
+            self.lost(slug, ours) if "extras" not in ours else self.lost(slug, {"tags": []})
+            now = self.client.get_recipe(rid)
+            theirs = {"extras": {**now["extras"], "mine": "1"}} if "extras" in theirs else theirs
+            self.client.patch_recipe(now["slug"], theirs)
+            with self.subTest(theirs), self.assertRaises(EditedSince):
+                undo(self.client, self.store, rid)
+
+    def test_an_edited_substitution_is_an_edit_too(self):
+        for n, (now, asks) in enumerate((({"note": "spelt"}, True), ({"substituteFoodId": "f2"}, True), ({}, False))):
+            slug = self.add(f"Instead {n}", ["2 cups flour"])
+            self.fake.recipes[slug]["recipeIngredient"][0]["substitutions"] = [{"substituteFoodId": None, "note": "rye"}]
+            lines = copy.deepcopy(self.client.get_recipe(slug)["recipeIngredient"])
+            lines[0]["note"] = "2 cups flour (480 ml)"
+            self.lost(slug, {"recipeIngredient": lines})
+            self.fake.recipes[slug]["recipeIngredient"][0]["substitutions"][0].update(now)
+            with self.subTest(now):
+                if asks:
+                    self.assertRaises(EditedSince, undo, self.client, self.store, slug)
+                    self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][0]["note"], "2 cups flour (480 ml)")
+                else:
+                    undo(self.client, self.store, slug)
+                    self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][0]["note"], "2 cups flour")
+
+    def test_undo_after_a_lost_answer_does_not_ask_when_nothing_of_it_was_edited(self):
+        slug = self.add("Same", ["2 cups flour"])
+        self.lost(slug, self.steps(slug, "Mix it."))
+        self.client.patch_recipe(slug, {"description": "Mine"})  # undo does not touch this
+        undo(self.client, self.store, slug)
+        self.assertEqual((self.texts(slug), self.fake.recipes[slug]["description"]), (["Mix everything.", "Bake."], "Mine"))
+
+    def test_an_edit_between_two_changes_is_asked_about_too(self):
+        """Written, edited by a person, written again: after undoing the second one, the first one still has an edit on it."""
+        for lost in (False, True):
+            slug = self.add(f"Between {lost}", ["2 cups flour"])
+            if lost:
+                self.lost(slug, self.steps(slug, "Mix it.", "Bake it."))
+            else:
+                apply_change(self.client, self.store, self.client.get_recipe(slug), self.steps(slug, "Mix it.", "Bake it."), feature="cleanup")
+            self.client.patch_recipe(slug, self.steps(slug, "Mix it.", "Bake it with cream."))
+            apply_change(self.client, self.store, self.client.get_recipe(slug), {"tags": []}, feature="tags")
+            undo(self.client, self.store, slug)
+            with self.subTest(lost=lost), self.assertRaises(EditedSince):
+                undo(self.client, self.store, slug)
+            self.assertEqual(self.texts(slug), ["Mix it.", "Bake it with cream."])
 
 
 if __name__ == "__main__":

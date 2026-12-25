@@ -85,7 +85,7 @@ from .my_notify import (AI as AI_EVENT, FOODS, PROCESSED, REVIEW, SKIPPED, SUGGE
 from .notify import notify_policy
 from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe
-from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, iso, write_lock
+from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
 from . import ai_pause, author, background, easy, easy_sync, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
@@ -1335,7 +1335,7 @@ class Companion:
         if None in stamps and any(now - self._sync_missing.get(x, now - SURE_AFTER) < SURE_AFTER for x in (rid, pair["copyId"])):
             return False  # not found once: asked again in a while (as in gone.py)
         if None not in stamps:
-            if pair.get("checked") == stamps and (pair.get("sync") or {}).get("v") == easy_sync.VERSION:
+            if pair.get("checked") == stamps and easy_sync.is_current(pair.get("sync")):
                 return False
             if self._as_is_seen.get(rid) == stamps and rid in self.as_is.all():
                 return False
@@ -1911,6 +1911,7 @@ class Companion:
         if cutoff_request.exists():
             try:
                 wanted = read_json(cutoff_request)["cutoff"]
+                wanted = None if wanted is None else cutoff_time(wanted, now + timedelta(days=1))
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 log.error("Ignoring %s: %s", cutoff_request, exc)
             else:

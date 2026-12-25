@@ -6,7 +6,7 @@ Exit codes: 0 done, 1 error (Mealie, token, settings), 3 refused (nothing change
 from __future__ import annotations
 
 import collections
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, TextIO
 
@@ -25,7 +25,7 @@ from .measure_feature import MeasureSettings, plan as plan_measures, steps_wait,
 from .parse_feature import ALREADY_DONE, NOTHING_TO_DO, ParseSettings, process_recipe
 from .report import all_decisions, describe_line, legend, outcome_lines
 from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes, service_running, stop_writes,
-                    write_lock, writes_stopped)
+                    cutoff_time, write_lock, writes_stopped)
 from .store import SnapshotStore, utc_now, write_json
 from .tag_cleanup import deleted_names
 from .writer import EditedMeanwhile, LeftAlone, UndoRefused, VerifyError, take_back_undo, undo
@@ -219,10 +219,19 @@ def set_cutoff(config: Config, at: str | None, all_recipes: bool, out: TextIO,
                client: MealieClient | None = None) -> int:
     if all_recipes:
         value = None
-    elif at:
-        value = at.strip()
+    elif at is not None:
+        try:
+            value = cutoff_time(at, utc_now())
+        except ValueError as exc:
+            print(f"Nothing was changed: {exc}.", file=out)
+            return ERROR
     else:
         value = (client or client_for(config)).newest_created_at()
+        try:
+            cutoff_time(value, utc_now() + timedelta(days=1)) if value else None
+        except ValueError as exc:
+            print(f"Nothing was changed. The time of the newest recipe can't be used ({exc}). Give one with --at.", file=out)
+            return ERROR
     shown = value or "the start (all recipes)"
     if value is None and not config.dry_run:
         print("This can change many recipes. To make a backup of Mealie first: mealie-backup now", file=out)

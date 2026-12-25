@@ -118,11 +118,15 @@ class CheckPicks(unittest.TestCase):
                                      "Sour: more than 2 new names"])
         self.assertTrue(p.empty)
 
+    def test_reasons_saved_by_an_earlier_version_in_plain_words(self):
+        self.assertEqual(Picks.from_data({"dropped": ["Easy: 13 ingredients (easy_ingredients: 10)", "Fizz: more than 2 new names"]}).dropped,
+                         ["Easy: 13 ingredients, and the limit is 10", "Fizz: more than 2 new names"])
+
     def test_new_names_never_and_auto(self):
         self.s = dataclasses.replace(self.s, new_names="never")
         p = self.check(reply([], ["Fizz"], [("Highball", "tag", "style")]))
         self.assertEqual((p.new_names, p.auto), ([], []))
-        self.assertEqual(p.dropped, ["Fizz: not on the list (new_names: never)"])
+        self.assertEqual(p.dropped, ["Fizz: not on your list, and new names are switched off"])
         self.s = dataclasses.replace(self.s, new_names="auto")
         p = self.check(reply([], [], [("Highball", "tag", "style"), ("Shrub", "tag", "x")]), auto_left=1)
         self.assertEqual([a["name"] for a in p.auto], ["Highball"])

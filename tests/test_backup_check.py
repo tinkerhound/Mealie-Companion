@@ -435,9 +435,20 @@ class OnThePage(PeopleWeb):
         self.assertIn('<span class="pill bad">Damaged</span>', b.get("/backup").text)
         name = self.fake.backups[0]["name"]
         self.fake.backup_file = backup_zip(12)
+        early, real = [], self.fake._backups  # when it reads the list, before it fetches the file
+
+        def look(method, path, user):
+            if method == "GET" and not early and self.page.backup_jobs.busy():
+                early.append("")
+                early[0] = b.get("/backup").text
+            return real(method, path, user)
+        self.fake._backups = look
         b.post("/backup", {"do": "mealie-check", "name": name})
         self.wait()
         page = b.get("/backup").text
+        self.assertIn("Checking the backup: Companion fetches the file", early[0])
+        self.assertIn("Being checked now.", early[0])
+        self.assertNotIn("being made now", early[0])
         self.assertIn("Opens fine, 12 recipes in it.", page)
         self.assertNotIn("pill bad", page)
         asked = self.fake.count("GET", DOWNLOAD)

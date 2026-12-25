@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--parser", choices=["nlp", "brute", "openai"], help="try another parser than PARSER")
     sp = sub.add_parser("set-cutoff", help="choose which recipes count as new (repairs a lost state file)")
     group = sp.add_mutually_exclusive_group()
-    group.add_argument("--at", help="a Mealie createdAt time, e.g. 2026-12-01T00:00:00 (UTC)")
+    group.add_argument("--at", help="only recipes made after this date or time (UTC) are new, e.g. 2026-12-01 or 2026-12-01T18:30:00")
     group.add_argument("--all", action="store_true", help="every recipe counts as new")
     sub.add_parser("resume", help="allow writing again after it was stopped")
     sp = sub.add_parser("server", help="which Mealie Companion works for; say whether a changed one is the same or new")

@@ -385,6 +385,24 @@ class CertainTests(unittest.TestCase):
     def test_headings_and_text_lines_get_none(self):
         self.assertEqual(self.one([line("", title="Butter", ref="h"), line("", note="1 cup butter", ref="t")], "Add the butter."), [])
 
+    def test_an_amount_of_the_batter_is_no_ingredient(self):
+        foods = [line("flour", 2, "cup"), line("sugar", 2, "tablespoon"), line("baking powder", 1, "tablespoon"), line("milk", 1.75, "cup"), line("butter", 0.5, "cup"), line("egg", 1)]
+        names = ["flour", "sugar", "baking powder", "milk", "butter", "egg"]
+        mix = "Whisk together the flour, sugar, and baking powder. Then add the milk, melted butter, and egg, and stir until just combined."
+        for last in ("Cook the waffles.", "Pour 1/3 cup (80 ml) of batter onto the waffle iron and cook for 5 minutes per waffle.", "Pour 1/3 cup batter per waffle.",
+                     "Pour about 1/4 cup of the pancake batter into the pan for each pancake.", "Drop 2 tablespoons of dough per cookie onto the tray.",
+                     "Add a large scoop of the mixture for each waffle."):
+            with self.subTest(last):
+                self.assertEqual(links(foods, mix, last), [names, []])
+        self.assertEqual(links(foods, mix + " Pour 1/3 cup of batter per waffle."), [names])
+        for last in ("Pour 1/3 cup (80 ml) in.", "Add 1/3 cup per waffle.", "Add 2 tablespoons for each waffle."):  # of what?
+            with self.subTest(last):
+                self.assertEqual(links(foods, mix, last), [[], []])
+        self.assertNotIn("milk", links(foods, mix, "Pour 1/3 cup of batter per waffle and thin it with 2 tbsp more milk.")[0])
+        for food in ("dough", "pizza dough"):  # here it is one
+            self.assertEqual(links([line(food, 2, "cup"), "cheddar"], f"Roll the {food}.", "Press 1 cup dough into the tin. Top with the cheddar.", uses=[[1], [2]]), [[], ["cheddar"]])
+            self.assertEqual(links([line(food, 2, "cup")], f"Add 1 cup {food} to the tin."), [[]])
+
 
 class GroupTests(unittest.TestCase):
     """"The dry ingredients": what is certain still gets its link."""
@@ -650,6 +668,9 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual([[x["id"] for x in part] for part in saved["linked"]],
                          [[r["referenceId"] for r in s["ingredientReferences"]] for s in saved["newSteps"][:3]] + [[]])
         self.assertIn("     Linked ingredients: 1 cup butter; 1 cup sugar", describe(saved))
+        report = describe({**saved, "oldSteps": [{"title": "", "summary": "At 350F", "text": "Bake."}], "newSteps": [{"title": "", "summary": "At 350F", "text": "Bake it."}]})
+        self.assertEqual(report.count("     Summary: At 350F"), 2)
+        self.assertNotIn("Summary", "\n".join(describe(saved)))
         self.assertNotIn("No linked ingredients", "\n".join(describe(saved)))
         self.assertTrue(nothing_to_check(saved))
         self.apply()

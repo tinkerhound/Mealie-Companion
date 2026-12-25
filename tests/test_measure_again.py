@@ -70,6 +70,15 @@ class TextTests(unittest.TestCase):
         self.assertEqual(followed("Heat to 360°F (175°C).", "Heat to 400°F (175°C).", {(behind("350°F (175°C)", ["(175°C)"])[0].says, "(175°C)")},
                                   What())[0], "Heat to 400°F (175°C).")
 
+    def test_a_size_never_stays_behind_another_amount(self):
+        was = "Add 1 cup (240 ml) milk."
+        ours = {(x.says, x.piece) for x in behind(was, ["(240 ml)"])}
+        for now, then in (("14 tablespoons", "14 tablespoons"), ("15 tbsp", "15 tbsp"), ("16 tablespoons", "16 tablespoons (240 ml)"),
+                          ("batch 2 and 1/2 cup", "batch 2 and 1/2 cup"), ("11/2 cups", "11/2 cups"), ("1 cup or 2", "1 cup or 2"),
+                          ("two cups", "two cups"), ("1 heaped cup", "1 heaped cup (240 ml)"), ("about 1 cup", "about 1 cup (240 ml)"), ("1 1/4 cups", "1 1/4 cups (300 ml)")):
+            with self.subTest(now):
+                self.assertEqual(followed(was, was.replace("1 cup", now), ours, What())[0], f"Add {then} milk.")
+
     def test_in_the_bracket_of_the_writer(self):
         for text, old, new, want in (
                 ("Melt 1 cup (8 oz) butter.", "8 oz", "12 oz", "Melt 1 cup (12 oz / 340 g) butter."),
