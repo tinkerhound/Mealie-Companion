@@ -21,7 +21,7 @@ from .log import get_logger
 from .mealie import MealieClient
 from .measure_feature import MeasureSettings
 from .parse_feature import DONE, ParseOutcome, ParseSettings, is_marked, process_recipe
-from .report import all_decisions, describe_line, review_reason
+from .report import all_decisions, describe, review_reason
 from .state import iso
 from .store import Busy, SnapshotStore, file_lock, read_json, utc_now, write_json
 
@@ -44,7 +44,7 @@ def measures_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings, 
 
 def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime, measures: list[str] | None = None) -> dict:
     lines = [{"status": d.status, "text": d.text or "",
-              "result": describe_line(d.line, d.create_food) if d.status == ACCEPTED else d.reason}
+              "result": describe(d)}
              for d in all_decisions(outcome)]
     counts = outcome.counts()
     return {"recipeId": recipe["id"], "slug": recipe["slug"], "name": outcome.recipe_name,
@@ -137,6 +137,8 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
         previews.remove(recipe_id)
         raise Changed("the recipe was edited in Mealie in the meantime. " + (
             "Older recipes, next 10, finds it again" if entry.get("older") else "Companion looks at it again by itself"))
+    moment = now()  # one for both rounds: the limit of new foods in 24 hours must have the same room in the second
+    now = lambda: moment
     dry = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=True)
     again = process_recipe(client, store, recipe, catalog, dry, now=now)
     measures = measures_of(recipe, again, measure, catalog.units)

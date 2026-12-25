@@ -23,11 +23,12 @@ from ..options import TAGS
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
                       PeopleError)
 from ..state import State, iso
+from ..store import Busy
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import api, author_page, history_page, home, links_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, settings_page, tags_page, version_view, waiting_page
+from . import api, author_page, foods_page, history_page, home, links_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
 
@@ -42,7 +43,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
+         "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -247,7 +248,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
+        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"), url_for("version_page"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
@@ -423,6 +424,31 @@ def create_app(site: Site) -> Flask:
                 away, note = True, note or {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
         return render_template("links.html", title="Source links", note=note, why=why, job=job, busy=site.jobs.busy(), view=view, away=away, kind=kind, more=shown + waiting_page.SHOWN,
                                limit=links_page.LIMIT)
+
+    @app.route("/new-foods", methods=["GET", "POST"])
+    def new_foods():
+        """What came into Mealie's lists of foods and units since a day. Mealie is only read."""
+        config, now, tz = g.config, site.now(), site.tz or timezone.utc
+        client, (kind, shown) = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), kind_and_shown(foods_page.KINDS)
+        today = now.astimezone(tz).date()
+        since = foods_page.since_day(request.values.get("since", ""), today)
+        if request.method == "POST":
+            if request.form.get("do") in ("fine", "again"):
+                try:
+                    g.person.note = foods_page.put_away(config, client, request.form.get("id", ""), request.form["do"] == "fine")
+                except (waiting_page.CantDo, HttpError, Busy) as exc:
+                    g.person.note = refusal(exc)
+            return redirect(url_for("new_foods", kind=kind or None, since=since, show=shown if shown > waiting_page.SHOWN else None), 303)
+        note, g.person.note = g.person.note, None
+        mealie, group, view, why = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", None, server.question(config.data_dir)
+        if not why:
+            try:
+                view = foods_page.build(config, client, kind=kind, since=since, shown=shown, tz=tz, at=lambda t: home.day_and_time(t, now, tz),
+                                        link=lambda slug: home.recipe_link(mealie, group, slug))
+            except HttpError as exc:
+                note = note or refusal(exc)
+        return render_template("foods.html", title="New foods", note=note, why=why, view=view, kind=kind, since=since, today=today, shown=shown, more=shown + waiting_page.SHOWN,
+                               foods_link=f"{mealie}/group/data/foods" if mealie else "", units_link=f"{mealie}/group/data/units" if mealie else "")
 
     @app.route("/author", methods=["GET", "POST"])
     def author():

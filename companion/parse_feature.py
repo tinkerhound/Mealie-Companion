@@ -11,11 +11,13 @@ from datetime import datetime
 from typing import Callable
 
 from .catalog import Catalog
+from .config import Config
 from .httpclient import FORBIDDEN, HttpError
 from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingredients, decide_lines,
-                    needs_review, select_lines)
+                    limit_new_foods, needs_review, select_lines)
 from .log import get_logger
 from .mealie import MealieClient
+from .new_foods import NewFoods
 from .store import SnapshotStore, utc_now
 from .writer import MARKERS, WriteResult, apply_change, find_or_create_tag, marker_value, with_marker, with_tag, refuse_left_alone
 
@@ -26,6 +28,10 @@ FEATURE = "parse"
 NOTHING_TO_DO = "nothing to do"
 ALREADY_DONE = "already processed"
 DONE = "done"
+
+
+def rules_of(config: Config) -> Rules:
+    return Rules(config.min_confidence, config.create_foods, config.ranges, config.new_foods_per_recipe, config.new_foods_per_day)
 
 
 @dataclass
@@ -92,8 +98,11 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
         return ParseOutcome(name, NOTHING_TO_DO, skipped=skipped)
 
     parsed = client.parse_ingredients([p.sent for p in picks], settings.parser)
-    decisions = [Decision(d.index, UNCHANGED, "you left it as text", text=d.text) if d.index in leave else d
-                 for d in decide_lines(picks, parsed, old_lines, catalog, settings.rules)]
+    foods, began = NewFoods(store.root.parent), now()
+    decisions = decide_lines(picks, parsed, old_lines, catalog, settings.rules)
+    # Before ``leave``: a line that is left out must not make room for another one than the person saw.
+    decisions = limit_new_foods(decisions, catalog, settings.rules, foods.made_in_a_day(began) if settings.rules.foods_per_day else 0)
+    decisions = [Decision(d.index, UNCHANGED, "you left it as text", text=d.text) if d.index in leave else d for d in decisions]
 
     # The review tag first: if Mealie refuses it, no foods have been made for nothing.
     review = needs_review(decisions)
@@ -125,6 +134,7 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
                 catalog.add_food(food)
                 created[d.create_food] = food
                 made.append(food["name"])
+                foods.add(food, recipe, now())
 
     new_lines = build_ingredients(old_lines, decisions, catalog, created)
     counts = {s: sum(1 for d in decisions if d.status == s) for s in (ACCEPTED, REJECTED, UNCHANGED)}

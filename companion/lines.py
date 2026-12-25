@@ -24,7 +24,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from . import line_check
+from . import food_names, line_check
 from .amounts import amount
 from .catalog import FRACTIONS, Catalog, normalize, phrase_in_text
 
@@ -35,7 +35,8 @@ REJECTED = "rejected"  # parsed but not safe to use: stays as text, recipe gets 
 UNCHANGED = "unchanged"  # parsed fine but nothing to gain (no amount, unit or known food)
 
 # Words that describe preparation or size, not the food. A new food is never created
-# with one of these in its name ("chopped onion" must not become a food).
+# with one of these in its name ("chopped onion" must not become a food), except in names of
+# products such as "crushed tomatoes": see ``food_names``.
 PREP_WORDS = frozenset("""
     chopped diced minced sliced grated shredded crushed mashed peeled cored seeded pitted
     halved quartered cubed julienned trimmed rinsed drained softened melted beaten whisked
@@ -45,10 +46,12 @@ PREP_WORDS = frozenset("""
 """.split())
 
 # Words for a part of a plant. "basil leaves" is the food basil; the part word goes to the
-# note. A new food is never created with one of these in its name.
+# note. A new food is never created with one of these in its name, except those in _LEAVES.
 PART_WORDS = frozenset("""
     leaf leaves sprig sprigs bud buds stalk stalks stem stems
 """.split())
+# "bay leaves", "leaf lettuce": here the leaf is the food.
+_LEAVES = frozenset("bay curry lime vine grape banana pandan shiso gelatin gelatine lettuce lard".split())
 
 # Words that may come off the front of a food name: "warm water" is the food water, with
 # "warm" in the note. Not all of PREP_WORDS: "crushed red pepper", "frozen yogurt", "toasted
@@ -100,6 +103,8 @@ class Rules:
     min_confidence: float = 0.85
     create_foods: bool = False
     ranges: str = "text"  # one of RANGE_MODES
+    foods_per_recipe: int = 0  # with create_foods: so many new ones at most; 0 = no limit
+    foods_per_day: int = 0
 
 
 # Short forms Mealie's parser does not know, written out before the line is sent to it. Only
@@ -140,6 +145,7 @@ class Decision:
     fallback_line: dict | None = None  # line to use if creating the food fails
     parsed: dict | None = field(default=None, repr=False)
     review: bool = False  # accepted, but the recipe still gets the review tag (an amount was chosen)
+    no_food: str = ""  # accepted, and why its food was not added to Mealie. Nothing is wrong with the line, so no review tag
 
 
 # --- choosing lines ------------------------------------------------------------------
@@ -253,14 +259,8 @@ def _new_food_problem(name: str, text: str, confidence) -> str | None:
         return "empty food name"
     if confidence is None:
         return "no food confidence"
-    if re.search(r"[\d(),;/]", name) or _HAS_NUMBER.search(name):
-        return f"food name {name!r} has digits or punctuation"
-    if set(words) & PREP_WORDS:
-        return f"food name {name!r} has preparation words"
-    if set(words) & PART_WORDS:
+    if set(words) & PART_WORDS and not set(words) & _LEAVES:
         return f"food name {name!r} names a part of a plant"
-    if len(words) > 4 or len(name) > 40:
-        return f"food name {name!r} is too long"
     if not phrase_in_text(name, text):
         return f"food name {name!r} is not in the line"
     return None
@@ -398,6 +398,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
     pending_name = None
     note_food = None  # food name kept as text in the note
     pending_note = ""  # the note once that food is created
+    no_food = ""
     parsed_food = ing.get("food")
     if parsed_food:
         food_id = parsed_food.get("id")
@@ -420,8 +421,11 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
                 food_conf = conf.get("food")
                 if (rules.create_foods and problem is None
                         and isinstance(food_conf, (int, float)) and food_conf >= rules.min_confidence):
-                    pending_name = plain or name
-                    pending_note = _join_note(taken, note)
+                    if junk := food_names.why_not(plain or name):
+                        no_food = f"{plain or name!r} does not look like the name of a food, so it was not added to Mealie: {junk}"
+                    else:
+                        pending_name = plain or name
+                        pending_note = _join_note(taken, note)
                 note_food = name
 
     base = copy.deepcopy(old)
@@ -474,6 +478,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
     d.reason = "food name kept in the note" if note_food else "ok"
     if in_range:
         d.reason = f"range {in_range[2]}: used {amount(qty, unit)} ({rules.ranges}); recipe gets the review tag"
+    d.no_food = no_food
     return d
 
 
@@ -513,6 +518,26 @@ def decide_lines(picks: list[Pick], parsed: list[dict], old_lines: list[dict],
     if len(picks) != len(parsed):
         raise ValueError(f"{len(picks)} lines sent to the parser but {len(parsed)} results")
     return [decide_line(p, old_lines[p.index], r, catalog, rules) for p, r in zip(picks, parsed)]
+
+
+def limit_new_foods(decisions: list[Decision], catalog: Catalog, rules: Rules, made_today: int) -> list[Decision]:
+    """The lines that need more new foods than the limits allow stay as text, for a person to look at."""
+    limits = [(limit - used, limit, where) for limit, used, where in ((rules.foods_per_recipe, 0, "one recipe"), (rules.foods_per_day, made_today, "24 hours")) if limit]
+    if not limits:
+        return decisions
+    room, limit, where = min(limits)
+    new = Catalog([], [])  # "shallot" and "shallots" become one food
+    count = 0
+    out = []
+    for d in decisions:
+        if d.status == ACCEPTED and d.create_food and not new.find_food_by_name(d.create_food) and not catalog.find_food_by_name(d.create_food):
+            if count >= room:
+                d = Decision(d.index, REJECTED, f"{d.create_food!r} was not added to Mealie: the limit is {limit} new food{'' if limit == 1 else 's'} in {where}", text=d.text, parsed=d.parsed)
+            else:
+                new.add_food({"id": d.create_food, "name": d.create_food})
+                count += 1
+        out.append(d)
+    return out
 
 
 # --- building the new list -----------------------------------------------------------

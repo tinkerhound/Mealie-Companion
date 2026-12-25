@@ -76,7 +76,6 @@ from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, 
 from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, follow_recipe,
                               is_cleaned, nothing_to_check, suggest, suggestions_after_parse)
-from .lines import Rules
 from .report import review_reason
 from .log import add_secrets, get_logger
 from .mealie import MealieClient
@@ -84,7 +83,7 @@ from .measure_feature import MeasureSettings
 from .my_notify import (AI as AI_EVENT, FOODS, PROCESSED, REVIEW, SKIPPED, SUGGESTION, TAGS as TAGS_WAIT, UNUSED, Courier)
 from .notify import notify_policy
 from .preview import PreviewStore, entry_of, measures_of
-from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe
+from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe, rules_of
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
@@ -140,7 +139,7 @@ def run_self_test(client: MealieClient, parser: str) -> str | None:
 
 def _parse_settings(config: Config) -> ParseSettings:
     return ParseSettings(parser=config.parser,
-                         rules=Rules(config.min_confidence, config.create_foods, config.ranges),
+                         rules=rules_of(config),
                          review_tag=config.review_tag, dry_run=config.dry_run)
 
 

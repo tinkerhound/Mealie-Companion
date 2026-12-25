@@ -1,0 +1,34 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% block above %}<p class="above"><a href="{{ url_for('home_page') }}">Home</a></p>{% endblock %}
+{% block content %}
+<p class="soft">Foods and units that are new in Mealie, so you see it when something odd came in, such as “2 cups flour” as a food. Companion only shows them: you rename, merge or delete them in Mealie.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% else %}
+<form class="card row" method="get" action="{{ here }}">{% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
+<div class="grow"><label for="since">New since</label><input id="since" type="date" name="since" value="{{ since }}" max="{{ today }}" required></div>
+<button class="b">Show</button></form>
+{% if view %}
+<div class="filters" role="group" aria-label="Show">
+{% for f in view.filters %}{% if f.count or f.kind == kind or not f.kind %}<a href="{{ url_for('new_foods', kind=f.kind or none, since=since) }}"{% if f.kind == kind %} class="on" aria-current="true"{% endif %}>{{ f.word }} <span class="sm">{{ f.count }}</span></a>
+{% endif %}{% endfor %}
+</div>
+{% if view.rows %}
+<div class="card list">
+{% for r in view.rows %}<div class="row"><div class="grow"><div class="strong">{{ r.name }}</div>
+<div class="sm">{% if r.unit %}Unit. Not made by Companion{% elif r.ours %}Made by Companion for {% if r.link %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.recipe }}</a>{% else %}{{ r.recipe }}{% endif %}{% else %}Not made by Companion{% endif %}</div>
+<div class="soft sm">{{ r.at }}</div></div>
+<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="since" value="{{ since }}"><input type="hidden" name="show" value="{{ shown }}">
+{% if r.fine %}<button class="b" name="do" value="again" aria-label="Show {{ r.name }} again">Show again</button>{% else %}<button class="b" name="do" value="fine" aria-label="{{ r.name }} is fine, don't show it again">Fine, don't show again</button>{% endif %}</form></div>
+{% endfor %}
+</div>
+{% else %}
+<div class="card soft">Nothing here since this day.</div>
+{% endif %}
+{% if view.left %}<p class="mid"><a class="b" href="{{ url_for('new_foods', kind=kind or none, since=since, show=more) }}">Show more ({{ view.left }} left)</a></p>{% endif %}
+<p class="soft sm">{% if foods_link %}To change one, look for its name under <a href="{{ foods_link }}" target="_blank" rel="noopener noreferrer">Foods in Mealie</a> or <a href="{{ units_link }}" target="_blank" rel="noopener noreferrer">Units in Mealie</a>. {% endif %}Mealie says when a food was made, but not by whom or for which recipe. Companion only knows that of the foods it made itself. The others came with an import, by hand or from Mealie's own starter list.{% if view.undated %} {{ view.undated }} {{ 'has' if view.undated == 1 else 'have' }} no date in Mealie and {{ 'is' if view.undated == 1 else 'are' }} not listed.{% endif %}</p>
+{% endif %}
+{% endif %}
+{% endblock %}

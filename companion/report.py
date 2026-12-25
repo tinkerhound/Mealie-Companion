@@ -24,6 +24,13 @@ def describe_line(line: dict | None, new_food: str | None = None) -> str:
     return text
 
 
+def describe(d: Decision) -> str:
+    """What becomes of a line, or why nothing does."""
+    if d.status != ACCEPTED:
+        return d.reason
+    return describe_line(d.line, d.create_food) + (f"  ({d.no_food})" if d.no_food else "")
+
+
 def all_decisions(outcome: ParseOutcome) -> list[Decision]:
     return sorted([*outcome.decisions, *outcome.skipped], key=lambda d: d.index)
 
@@ -33,8 +40,7 @@ def outcome_lines(outcome: ParseOutcome, *, dry_run: bool) -> list[str]:
     out = []
     for d in all_decisions(outcome):
         text = d.text or ("(section title)" if "title" in d.reason else "(empty)")
-        detail = describe_line(d.line, d.create_food) if d.status == ACCEPTED else d.reason
-        out.append(f"  {MARK.get(d.status, '?   ')} {text[:60]:<60}  {detail}")
+        out.append(f"  {MARK.get(d.status, '?   ')} {text[:60]:<60}  {describe(d)}")
     if not out:
         out.append("  (no ingredient lines)")
     if outcome.created_foods:
