@@ -4,7 +4,7 @@
 {% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block above %}<p class="above"><a href="{{ url_for('home_page') }}">Home</a></p>{% endblock %}
 {% block content %}
-<p class="soft">Recipes without servings, a photo or a category, or with ingredient lines that are only text. You add what is missing in Mealie. When a recipe without servings says them in its own words, you can fill them in here. A missing photo can be looked up on the recipe's own web page. Recipes whose web page is gone are under <a href="{{ url_for('source_links') }}">Source links</a>.</p>
+<p class="soft">Recipes without servings, a photo or a category, or with ingredient lines that are only text. You add what is missing in Mealie. When a recipe without servings says them in its own words, you can fill them in here. A missing photo can be looked up on the recipe's own web page. Recipes whose web page is gone are under <a href="{{ url_for('source_links') }}">Source links</a>, and those you may have twice under <a href="{{ url_for('same_recipes') }}">Same recipes</a>.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if why %}
 <div class="card">{{ why }}</div>

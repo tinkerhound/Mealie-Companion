@@ -1,0 +1,46 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro n(count, thing='recipe') %}{{ count }} {{ thing }}{{ 's' if count != 1 }}{% endmacro %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('whats_missing') }}">What's missing</a></p>{% endblock %}
+{% block content %}
+<p class="soft">Recipes that you may have twice. Companion only tells you, and changes or deletes nothing in Mealie.</p>
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% else %}
+{% if job and job.running %}
+{{ parts.progress(job, 'Stopping after this recipe' if job.about.stop else 'Looking at your recipes') }}
+<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b" name="do" value="stop"{% if job.about.stop %} disabled{% endif %}>Stop</button></div></form>
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error ~ (' Below is what the last look found.' if view else '')) }}{% elif job and job.result.text %}{{ parts.outcome(job.result) }}{% endif %}
+<form class="card row" method="post" action="{{ here }}">{{ parts.token() }}
+<div class="grow">{% if view %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if not view.count %}There are no recipes in Mealie yet.{% else %}{{ n(view.count) }} compared: {% if view.likely %}{{ n(view.likely, 'pair') }} {{ 'is' if view.likely == 1 else 'are' }} likely the same.{% else %}no pair is likely the same.{% endif %}{% if view.any %} What you change or delete in Mealie counts when you look again.{% endif %}{% endif %}</div>
+{% else %}<div class="strong">Nobody looked yet</div><div class="soft sm">Companion reads your recipes one by one, and changes nothing. With many recipes the first time takes a while. After that it only reads the ones that were changed.</div>{% endif %}</div>
+<button class="b{{ ' p' if not view }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view else 'Look now' }}</button></form>
+{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}
+{% endif %}
+{% if view %}
+{% if view.unread %}<p><span class="pill">Note</span> Companion could not read {{ n(view.unread) }}, so the ingredients were not compared there: {{ view.unread_names }}.</p>{% endif %}
+{% if view.most %}<p><span class="pill">Note</span> There are more pairs than these: at most {{ view.most }} of each kind are listed. Look again when you are done with some.</p>{% endif %}
+{% if view.any %}
+<div class="filters" role="group" aria-label="Show">
+{% for f in view.filters %}<a href="{{ url_for('same_recipes', kind=f.kind or none) }}"{% if f.kind == kind %} class="on" aria-current="true"{% endif %}>{{ f.word }} <span class="sm">{{ f.count }}</span></a>
+{% endfor %}
+</div>
+<p class="soft sm">{% if kind == 'away' %}You said that these are not the same. That is kept in Companion only.{% elif kind %}The same name or web address, but quite possibly two recipes: each pair says why.{% else %}Open both before you delete one in Mealie: your notes, photo and ratings can be in either. If you want to keep both, press Not the same, and they are not listed again.{% endif %}</p>
+{% if view.rows %}
+<div class="card list">
+{% for r in view.rows %}<div>{% for x in r.both %}<div><bdi class="strong">{% if x.link %}<a href="{{ x.link }}" target="_blank" rel="noopener noreferrer">{{ x.name }}</a>{% else %}{{ x.name }}{% endif %}</bdi>{% if x.about %} <span class="soft sm">{{ x.about }}</span>{% endif %}</div>{% endfor %}
+<div class="row"><div class="grow sm">{{ r.why }}{% if r.twin %} One looks like a copy of the other.{% endif %}</div>
+<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="pair" value="{{ r.key }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="show" value="{{ shown }}"><button class="b" name="do" value="{{ 'show' if kind == 'away' else 'hide' }}" aria-label="{{ 'List again' if kind == 'away' else 'Not the same' }}: {{ r.both[0].name }} and {{ r.both[1].name }}">{{ 'List again' if kind == 'away' else 'Not the same' }}</button></form></div></div>
+{% endfor %}
+</div>
+{% else %}
+<div class="card soft">No recipes here.</div>
+{% endif %}
+{% if view.left %}<p class="mid"><a class="b" href="{{ url_for('same_recipes', kind=kind or none, show=more) }}">Show more ({{ view.left }} left)</a></p>{% endif %}
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

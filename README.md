@@ -163,6 +163,23 @@ in a dry run.
   trouble three times in a row is left alone until the next look.
 - When you change the address of a recipe in Mealie, the old result does not count for it any more. Easy to follow copies are left out.
 
+### Same recipes (what you may have twice)
+The page **Same recipes** (linked on Home and on What's missing; it needs the right to change settings) lists two recipes that are possibly the
+same, with the reason and a link to both in Mealie. It only tells you: nothing is changed or deleted in Mealie, the AI is asked nothing, and it
+also works in a dry run.
+
+- **Likely:** the same web address, the same or nearly the same name, or almost the same ingredients with the same amounts. Words like "best",
+  "easy" and "recipe" in a name don't count, and ingredients that are still text count as well. When one looks like a copy of the other, it says so.
+- **Less likely:** the same name or web address, but other ingredients, or the same dish from two web pages with other amounts. These are often two
+  different recipes, such as two kinds of pancakes. Also here: the same name, when the ingredients could not be compared.
+- Ingredients alone only count with at least five of them and mostly the same amounts, because many cakes are made of the same things. So a recipe
+  that was renamed and also scaled is not found. Steps are not compared.
+- **Not the same** puts a pair away, in Companion only; use it also for a copy you want to keep. It is under the filter "Not the same", where
+  **List again** brings it back. Companion's own backup file does not have these choices.
+- Mealie is only read when you press **Look now**, one recipe at a time, and you can stop it. After that only the recipes that were changed are
+  read again. The result stays until the next look, also when you deleted one of the two in Mealie. At most 500 pairs of each kind are listed.
+- Easy to follow copies are left out. Recipes with your `LEAVE_ALONE_TAG` are in it like all others.
+
 ### From the recipe's page (author, nutrition and more)
 Mealie keeps the link to a recipe's web page, but not who wrote it. The page **From the recipe's page** (linked on Home and on What's missing; it
 needs the right to change settings) keeps the author with the recipe, and
