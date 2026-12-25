@@ -43,7 +43,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 
 ### Added
 - **Where you can take a break:** `EASY_BREAKS` (off) marks the steps of a new easy copy where you can sit down for 10 minutes or more, and
-  those where the recipe itself says that you can stop and go on later. Plain rules, and no line when it is not certain.
+  those where the recipe itself says that you can stop and go on later. Plain rules, and no line when it is not certain. When a
+  step is edited later, a line that no longer fits is offered to be taken off or corrected.
 - **How long an easy copy takes:** `EASY_TIMES` (off) puts a line above the first step of a new easy copy with the total and the hands-on
   time. Both are "about", and there is no line when the time is not known well enough.
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,

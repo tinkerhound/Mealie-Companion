@@ -1430,7 +1430,7 @@ class Companion:
         """EASY_SYNC=auto: write the change. None when that is dealt with, else why someone is asked instead."""
         if len(item["changes"]) > 1:
             return "The same thing was changed in both, so Companion asks which one goes over."
-        way = easy_sync.TO_COPY if "original" in item["changes"] else easy_sync.TO_ORIGINAL
+        [way] = item["ways"]  # (its own lines in the copy go to the copy, though the copy was changed)
         if way not in easy_sync.ready_ways(item):
             return ""  # the item says why it is by hand
         if self.config.easy_sync_where not in (way, "both"):

@@ -694,11 +694,17 @@ A second copy of a recipe where every step is one thing to do, for reading while
 - `EASY_TIMES=true` puts a line above the first step of a new copy: "Whole recipe: about 1 hour 30 minutes, hands-on about 25
   minutes". The total is the recipe's own total time, or else what the AI said when it chose the tags, checked against
   the steps. The hands-on time comes from the tags only. When a wait has no time ("rise until doubled") and the recipe gives no
-  total, there is no line. Syncing leaves the line alone, and takes it off when a time in the steps changes.
+  total, there is no line. A wait in words ("a couple of hours", "until tomorrow") counts as a wait without a time.
 - `EASY_BREAKS=true` shows where you can take a break. "You can sit down for about 45 minutes" stands above a step that only waits (bake,
-  roast, chill, cool, rise, rest, marinate, soak) for a stated time of 10 minutes or more. It does not when the step says stir, turn,
-  baste or the like, or when another step happens meanwhile. "You can stop here and go on later" is only there when the recipe
-  itself says overnight, that it can be made ahead, or to wait 4 hours or more with nothing hot; how long it keeps is what the step says, Companion adds nothing. Plain rules, no AI.
+  roast, chill, cool, rise, rest, marinate, soak) for a stated time of 10 minutes or more. Companion must understand every word of
+  the step: one it does not know means no line, and so does a later step that goes back into the wait ("halfway through, turn it"). "You
+  can stop here and go on later" is only there when the recipe itself says that it can be made ahead (in a step with no cooking in it),
+  or lets something wait overnight or 4 hours or more in the fridge or freezer, in a soak or marinade, or as rising dough. How long it
+  keeps is what the step says, Companion adds nothing. Plain rules, no AI, and they can miss something: the recipe goes first.
+- When a step or the total time is changed later, by you or by syncing, these lines are looked at again. One that no longer fits is
+  taken off or gets the new time, on the card of that change or on a card of its own, with the same **Approve** (or `auto`) as any change
+  to the copy. Until then the old line stays, and with `EASY_SYNC=off` nobody looks. A line you wrote or changed yourself is never
+  touched, and one you took off stays off.
 - `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.
 - Where a step happens at the same time as another thing, it says what with: "At the same time (while the rice cooks):
   chop the onion."

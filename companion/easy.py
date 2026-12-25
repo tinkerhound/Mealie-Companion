@@ -1350,6 +1350,8 @@ def suggest(ai: AiClient, store: EasyStore, recipe: dict, *, style: str = "stand
             "replaces": bool(pair) and not pair.get("unfinished"),
             "oldSteps": [{"title": s.get("title") or "", "summary": s.get("summary") or "", "text": s.get("text") or ""}
                          for s in steps], **made}
+    if (line := easy_notes.ours(data["items"][0].get("note"))) and line[0]:
+        data["totalTime"] = recipe.get("totalTime") or ""  # what the line was made from: ``apply``
     for before, after in writes:  # Companion changed the recipe while the AI was answering
         data = followed(data, before, after) or data
     store.save(data)
@@ -1397,6 +1399,9 @@ def apply(client: MealieClient, snapshots: SnapshotStore, store: EasyStore, reci
         raise CleanupRefused(REMAKING if saved.get("remake") else NOT_REMADE)
     if basis(recipe) != saved["basis"]:
         raise Outdated(f"{name!r} was changed after this version was made; run easy suggest again "
+                       "(easy reject removes the old one)")
+    if "totalTime" in saved and saved["totalTime"] != (recipe.get("totalTime") or ""):
+        raise Outdated(f"The total time of {name!r} was changed after this version was made; run easy suggest again "
                        "(easy reject removes the old one)")
     refuse_left_alone(client, recipe)
     there = _existing_copy(client, store, recipe["id"])
