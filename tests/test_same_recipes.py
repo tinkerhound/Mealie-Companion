@@ -2,6 +2,7 @@
 
 import html
 import json
+import os
 import random
 import re
 import threading
@@ -11,7 +12,7 @@ from unittest import mock
 
 from companion import server
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, person_mark
-from companion.same_recipes import LIKELY, MOST, WEAK, compare, foods, name_words, page_key, pair_key
+from companion.same_recipes import LIKELY, MOST, WEAK, compare, ingredients, name_words, page_key, pair_key
 from companion.state import stop_writes
 from companion.store import file_lock, write_json
 from companion.web import same_page
@@ -32,8 +33,16 @@ def lines(*texts):
     return {"recipeIngredient": [{"note": t, "food": None, "quantity": 0} for t in texts]}
 
 
+def foods(recipe):
+    return ingredients(recipe)["foods"]
+
+
 def item(name, texts=(), url="", rid=None):
-    return {"id": rid or name, "name": name, "page": page_key({"orgURL": url}), "foods": foods(lines(*texts))}
+    return {"id": rid or name, "name": name, "page": page_key({"orgURL": url}), **ingredients(texts if isinstance(texts, dict) else lines(*texts))}
+
+
+def parsed(*parts):
+    return {"recipeIngredient": [{"quantity": q, "unit": {"name": unit} if unit else None, "food": {"name": food}, "note": note} for q, unit, food, note in parts]}
 
 
 def one_of(result):
@@ -48,12 +57,12 @@ def one(a, b):
 
 class CompareTests(unittest.TestCase):
     def test_names(self):
-        for a, b in (("The Best Easy Pancakes Recipe", "Pancake"), ("Pancakes (1)", "Pancakes"), ("Pancakes - Copy", "pancakes"), ("Copy of Pancakes", "Pancakes"),
+        for a, b in (("The Best Easy Pancakes Recipe", "Pancake"), ("Pancakes (copy 2)", "Pancakes"), ("Pancakes - Copy", "pancakes"), ("Copy of Pancakes", "Pancakes"),
                      ("Crème Brûlée", "Creme Brulee"), ("Grandma's Pie", "Grandma’s pies"), ("Mac and Cheese", "Mac & Cheese"),
                      ("Mac &amp; Cheese", "Mac & Cheese"), ("PIZZA 🍕", "Pizza"), ("Soßenkuchen", "Sossenkuchen"), ("\u202eChili\u202c", "Chili"), ("Борщ", "БОРЩ")):
             self.assertEqual(name_words(a), name_words(b), a)
         for a, b in (("Chocolate Cake", "Carrot Cake"), ("Vegan Pancakes", "Pancakes"), ("Chicken Chili", "Chili Chicken"), ("Soup 1", "Soup 2"), ("Best Recipe", "Easy Recipe"),
-                     ("दाल", "दिल"), ("ブタ", "フタ"), ("Soup (Vegan)", "Soup")):
+                     ("दाल", "दिल"), ("ブタ", "フタ"), ("Soup (Vegan)", "Soup"), ("Pizza Dough (9)", "Pizza Dough (12)")):
             self.assertNotEqual(name_words(a), name_words(b), a)
         for none in ("!!!", "🍕", "", "\u200f"):
             self.assertEqual(name_words(none), (), none)
@@ -62,6 +71,12 @@ class CompareTests(unittest.TestCase):
         began = time.process_time()
         compare([item(f"{'a' * 20000} {n}{' ' * 20000}x", rid=str(n)) for n in range(5)])
         self.assertLess(time.process_time() - began, 2)
+
+    def test_a_number_behind_the_name_is_only_a_copy_when_the_name_without_it_is_there(self):
+        nine, twelve, plain = item("Pizza Dough (9)"), item("Pizza Dough (12)"), item("Pizza dough")
+        self.assertIsNone(one(nine, twelve))
+        self.assertEqual(one_of(compare([plain, twelve])), ("Pizza dough", "Pizza Dough (12)"))
+        self.assertEqual(len(compare([nine, twelve, plain])[0]), 3)
 
     def test_addresses(self):
         base = page_key({"orgURL": "https://www.example.com/pie/?utm_source=x&id=2#top"})
@@ -72,27 +87,87 @@ class CompareTests(unittest.TestCase):
                      ("http://e.com/Pie", "http://e.com/pie"), ("http://e.com/pie", "http://shop.e.com/pie")):
             self.assertNotEqual(page_key({"orgURL": a}), page_key({"orgURL": b}), a)
         self.assertEqual(page_key({"orgURL": "https://e.com/cr%C3%A8me"}), page_key({"orgURL": "https://e.com/crème"}))
-        for none in ("https://example.com/en/", "https://example.com/index.html?utm_source=x", "http://x:99999/pie", "", None, "Grandma's book", "https://example.com/", "http://[x"):
+        soup = page_key({"orgURL": "https://site.example.com/r/soup"})
+        for same in ("https://m.site.example.com/r/soup", "https://amp.site.example.com/r/soup/", "https://site.example.com/r/soup/amp/", "https://site.example.com/r/soup/print",
+                     "https://site.example.com/r/soup?print=true", "https://site.example.com/r/soup?amp", "site.example.com/r/soup", "www.site.example.com/r/soup?ref=home&si=Ab1"):
+            self.assertEqual(page_key({"orgURL": same}), soup, same)
+        for a, b in (("/view?ref=12", "/view?ref=13"), ("/pie?ref=12", "/pie?ref=13"), ("/view?si=12", "/view?si=13"), ("/recipe.php?ref=pie", "/recipe.php?ref=stew"), ("/?ref=pie", "/?ref=stew"),
+                     ("/print/12", "/print/13"), ("/r?print=12", "/r?print=13"), ("/r?amp=1", "/r?amp=2"), ("/print", "/amp")):
+            self.assertNotEqual(page_key({"orgURL": f"https://e.com{a}"}), page_key({"orgURL": f"https://e.com{b}"}), a)
+        self.assertEqual(page_key({"orgURL": "https://m.co/pie"}), "m.co/pie?")
+        for none in ("Mum's book, p.12/13", "and/or", "https://example.com/en/", "https://example.com/index.html?utm_source=x", "http://x:99999/pie", "", None, "Grandma's book", "https://example.com/", "http://[x"):
             self.assertEqual(page_key({"orgURL": none}), "", none)
 
     def test_text_and_parsed_lines_give_the_same(self):
-        parsed = {"recipeIngredient": [{"quantity": 1.5, "unit": {"name": "cup"}, "food": {"name": "yellow onions"}, "note": "chopped"},
+        read = {"recipeIngredient": [{"quantity": 1.5, "unit": {"name": "cup"}, "food": {"name": "yellow onions"}, "note": "chopped"},
                                        {"quantity": None, "unit": None, "food": {"name": "salt"}, "note": ""}, {"title": "Sauce", "note": "", "food": None}]}
-        self.assertEqual(foods(parsed), foods(lines("1 1/2 cups chopped yellow onion (about 2)", "salt, to taste")))
+        self.assertEqual(foods(read), foods(lines("1 1/2 cups chopped yellow onion (about 2)", "salt, to taste")))
         self.assertEqual(foods(lines("1½ cups milk", "½ cup oil", "2,5 dl water", "1/0 cup rice", "3 cloves")),
-                         {"milk": "1.50 cup", "oil": "0.50 cup", "dl water": "2.50", "ric": "", "clov": "3.00 clove"})
+                         {"milk": "1.50 cup", "oil": "0.50 cup", "dl water": "2.50", "ric": "1/0 cup", "clov": "3.00 clove"})
         # lines that are only text can have the quantity 1 in Mealie; the text says the amount
         self.assertEqual(foods({"recipeIngredient": [{"quantity": 1, "unit": None, "food": None, "note": "3 cups flour"}, {"quantity": 2, "unit": {"name": "Tbsp."}, "food": None, "note": "oil"}]}),
                          {"flour": "3.00 cup", "oil": "2.00 tbsp"})
         self.assertNotEqual(foods(lines("1 cup sugar")), foods(lines("1 tablespoon sugar")))
+        for text, food, amount in (("1-1/2 cups flour", "flour", "1.50 cup"), ("2 and 1/2 cups milk", "milk", "2.50 cup"), ("1 / 2 cup milk", "milk", "0.50 cup"), ("2 T milk", "milk", "2.00 tbsp"),
+                                   ("1 (28 oz) can beans", "bean", "1.00 can (28.00 oz)"), ("1 28-oz can beans", "bean", "1.00 can (28.00 oz)"), ("1 - 28 oz can beans", "bean", "1.00 can (28.00 oz)"),
+                                   ("2 x 400 g tins beans", "bean", "2.00 can (400.00 g)"), ("2-3 cups milk", "milk", "2.00 cup"), ("1 cup (2 sticks) butter", "butter", "1.00 cup"),
+                                   ("2 lb skinless, boneless chicken thighs", "chicken thigh", "2.00 lb"), ("4 lb lean, organic beef", "lean organic beef", "4.00 lb"),
+                                   ("3 cloves, crushed", "clov", "3.00 clove"), ("1 tsp ground cloves", "ground clov", "1.00 tsp"), ("1 cup half-and-half", "half and half", "1.00 cup")):
+            self.assertEqual(foods(lines(text)), {food: amount}, text)
+        self.assertEqual(foods(lines("2 cups flour", "1/4 cup flour")), {"flour": "0.25 cup + 2.00 cup"})
+        began = time.process_time()
+        for text in ("(" * 100000, "1" + " " * 100000 + "x", "1 and 1/2 " * 10000):
+            foods(lines(text))
+        self.assertLess(time.process_time() - began, 5)
+
+    def test_exactly_the_same_only_when_nothing_but_the_spelling_and_order_differs(self):
+        rest = ["1 onion", "2 cups rice", "3 carrots", "1 tsp salt", "2 bay leaves"]
+        for a, b in (("1-1/2 cups flour", "1½ cup flour"), ("2 and 1/2 cups milk", "2.5 cups milk"), ("1 T sugar", "1 tablespoon sugar"), ("2 x 400 g tins tomatoes", "2 × 400g cans tomatoes"),
+                     ("Crème fraîche", "creme fraiche"), ("1,000 g flour", "1000 g flour"), ("one egg", "1 egg"), ("a pinch of nutmeg", "1 pinch nutmeg")):
+            got = one(item("Ann's dinner", [*rest, a]), item("Monday", [b, *rest]))
+            self.assertEqual((got["level"], got["why"], got["copy"]), (LIKELY, "Exactly the same ingredients.", True), a)
+        for text, part in (("1 cup butter, softened", (1, "cup", "butter", "softened")), ("1 (28 oz) can tomatoes", (1, "can", "tomatoes", "28 oz")), ("2 large eggs", (2, None, "eggs", "large")),
+                           ("1/3 cup oil", (0.333, "cup", "oil", "")), ("2 lb boneless, skinless chicken breasts", (2, "pound", "chicken breast", "boneless, skinless"))):
+            got = one(item("Monday", [*rest, text]), item("Ann's dinner", {"recipeIngredient": lines(*rest)["recipeIngredient"] + parsed(part)["recipeIngredient"]}))
+            self.assertEqual((got["why"], got["copy"]), ("Exactly the same ingredients.", True), text)
+        for a, b in (("1-1/2 cups flour", "1 cup flour"), ("1 (28 oz) can tomatoes", "1 (14 oz) can tomatoes"), ("2 x 400 g tins tomatoes", "2 x 800 g tins tomatoes"), ("1 T sugar", "1 t sugar"),
+                     ("2 lb skinless, boneless chicken breasts", "2 lb skinless, boneless chicken thighs"), ("1 cup cheese, cheddar", "1 cup cheese, feta"), ("2-3 cloves garlic", "2 cloves garlic"),
+                     ("1 cup chocolate milk", "1 cup milk chocolate"), ("1 cup oil or 2 cups lard", "1 cup lard or 2 cups oil"), ("1.000 g flour", "1 g flour"), ("two cups milk", "three cups milk"),
+                     ("one 1/2-inch piece ginger", "1 1/2-inch piece ginger"), ("1 cup 2% milk", "1 cup 1% milk"), ("2 eggs", "2 eggs, separated"), ("1/0 cup oil", "0/1 cup oil"),
+                     ("1 cup nuts (toasted), 1 cup figs", "1 cup nuts, 1 cup figs (toasted)"), ("1 cup flour + 2 tbsp", "1 cup flour - 2 tbsp"), ("5 dates", "5 dates (2 eggs)")):
+            got = one(item("Stew", [*rest, a]), item("Stew (1)", [*rest, b])) or one(item("Stew", [*rest, a]), item("Stew", [*rest, b], rid="b"))
+            self.assertNotIn("xactly", got["why"], a)
+            self.assertFalse(got["copy"], a)
+        twice = ["2 cups flour", "1 cup sugar", "1 egg", "1 cup milk", "1/2 cup butter"]
+        self.assertIsNone(one(item("Coffee Cake", [*twice, "1/4 cup flour", "1/4 cup sugar"]), item("Snack Cake", [*twice, "1 1/2 cups flour", "1 cup sugar"])))
+        cans = ["1 onion", "2 cloves garlic", "1 tsp basil"]
+        self.assertIsNone(one(item("Red Sauce", ["1 (28 oz) can tomatoes", "1 (6 oz) can tomato paste", *cans]), item("Marinara", ["1 (14 oz) can tomatoes", "1 (12 oz) can tomato paste", *cans])))
+
+    def test_another_food_is_less_likely_and_named(self):
+        rest = ["1 onion", "2 cloves garlic", "1 egg", "1 cup breadcrumbs", "1/2 cup ketchup", "1 tsp salt", "1/2 tsp pepper", "1 tbsp worcestershire"]
+        beef, turkey = ["2 lb ground beef", *rest], ["2 lb ground turkey", *rest]
+        for a, b, level, why in (
+                (item("Mum's Meatloaf", beef), item("Turkey Loaf", turkey), WEAK, "Almost the same ingredients; only here: ground beef / ground turkey."),
+                (item("Meatloaf", beef, "https://e.com/x"), item("Turkey Loaf", turkey, "https://e.com/x"), LIKELY,
+                 "The same web address and almost the same ingredients; only here: ground beef / ground turkey."),
+                (item("Meatloaf", beef), item("Dinner", rest), WEAK, "Almost the same ingredients; only in the first: ground beef."),
+                (item("Meatloaf", beef[1:]), item("Dinner", turkey), WEAK, "Almost the same ingredients; only in the second: ground turkey."),
+                (item("Meatloaf", beef), item("Dinner", ["3 lb ground beef", *rest]), LIKELY, "Almost the same ingredients and amounts."),
+                (item("Bowl", ["1 can beans, black", *rest]), item("Dinner", ["1 can beans, kidney", *rest]), WEAK, "Almost the same ingredients; only here: beans (black) / beans (kidney)."),
+                (item("Punch", ["1 cup rum, dark", *rest]), item("Dinner", ["1 cup rum, light", *rest]), WEAK, "Almost the same ingredients; only here: rum (dark) / rum (light)."),
+                (item("Bowl", ["3 carrots, sliced", *rest]), item("Dinner", ["3 carrots, cut into chunks", *rest]), LIKELY, "Almost the same ingredients and amounts."),
+                (item("Stew", ["1 fig", "1 lime", "1 plum", "1 kale", "1 leek", *rest]), item("Stew", ["1 rye", *rest], rid="b"), WEAK,
+                 "The same name and similar ingredients; only here: fig, lime, plum and 2 more / rye.")):
+            got = one(a, b)
+            self.assertEqual((got["level"], got["why"], got["copy"]), (level, why, False))
 
     def test_likely_pairs(self):
         same_page_ = "https://example.com/p"
         for a, b, why, copy in (
                 (item("Pancakes", PANCAKES), item("Pancakes (1)", PANCAKES), "The same name and exactly the same ingredients.", True),
-                (item("Pancakes", PANCAKES), item("Best Pancakes", [*PANCAKES[:3], "1 egg", "2 cups buttermilk", "1 cup butter"]), "The same name and similar ingredients.", False),
+                (item("Pancakes", PANCAKES), item("Best Pancakes", [*PANCAKES[:3], "1 egg", "2 cups milk", "1 cup butter"]), "The same name and similar ingredients.", False),
                 (item("Pancakes", PANCAKES, same_page_), item("Sunday Breakfast", PANCAKES, same_page_), "The same web address and exactly the same ingredients.", True),
-                (item("Pancakes", PANCAKES), item("Sunday Breakfast", [*PANCAKES, "1 teaspoon vanilla"]), "Almost the same ingredients and amounts.", False),
+                (item("Pancakes", PANCAKES), item("Sunday Breakfast", [*PANCAKES[:-1], "60 grams butter"]), "Almost the same ingredients and amounts.", False),
                 (item("Spaghetti Carbonara", PANCAKES), item("Spagetti Carbonara", PANCAKES), "Nearly the same name and exactly the same ingredients.", True),
                 (item("Pie", url=same_page_), item("Tart", url=same_page_), "The same web address, but the ingredients could not be compared.", False)):
             got = one(a, b)
@@ -103,7 +178,7 @@ class CompareTests(unittest.TestCase):
         self.assertEqual((got["level"], got["copy"]), (WEAK, False))
         self.assertIn("but other ingredients", got["why"])
         self.assertEqual(one(item("Pancakes"), item("Easy Pancakes"))["level"], WEAK)
-        mine, other = item("Pancakes", PANCAKES, "https://a.com/p"), [*PANCAKES[:3], "1 egg", "2 cups buttermilk", "1 cup butter"]
+        mine, other = item("Pancakes", PANCAKES, "https://a.com/p"), [*PANCAKES[:3], "1 egg", "2 cups milk", "1 cup butter"]
         got = one(mine, item("Best Pancakes", other, "https://b.com/p"))  # by two authors
         self.assertEqual((got["level"], got["why"]), (WEAK, "The same name and similar ingredients, but from two web pages, so these may be two recipes for the same dish."))
         self.assertEqual(one(mine, item("Best Pancakes", PANCAKES, "https://b.com/p"))["level"], LIKELY)
@@ -122,7 +197,7 @@ class CompareTests(unittest.TestCase):
     def test_an_address_that_many_have_says_nothing(self):
         self.assertEqual(compare([item(name, url="https://e.com/book") for name in ("Soup", "Salad", "Bread", "Stew", "Pudding")])[0], [])
         many = [item(f"Dish {n}", url="https://e.com/book") for n in range(100)]
-        self.assertEqual(compare(many), ([], False))  # and the page does not say there are more
+        self.assertEqual(compare(many), ([], []))  # and the page does not say there are more
         self.assertEqual(one_of(compare([*many, item("Dish 7", url="https://e.com/book", rid="again")])), ("Dish 7", "again"))
 
     def test_5000_recipes_and_every_close_list_is_found(self):
@@ -133,7 +208,7 @@ class CompareTests(unittest.TestCase):
         began = time.process_time()
         pairs, more = compare(items)
         self.assertLess(time.process_time() - began, 10)
-        self.assertFalse(more)
+        self.assertEqual(more, [])
         self.assertLessEqual({pair_key(items[n]["id"], f"again {n}") for n in range(100)}, {pair_key(x["a"], x["b"]) for x in pairs})
         self.assertLess(len(pairs), 110)
 
@@ -142,10 +217,32 @@ class CompareTests(unittest.TestCase):
         began = time.process_time()
         pairs, more = compare(items)
         self.assertLess(time.process_time() - began, 10)
-        self.assertEqual((len(pairs), more), (MOST, True))
+        self.assertEqual((len(pairs), more), (MOST, [LIKELY, "name"]))
         put_away = {pair_key(x["a"], x["b"]) for x in pairs}
         pairs, _ = compare(items, put_away)  # these make room for others
         self.assertEqual(len([x for x in pairs if pair_key(x["a"], x["b"]) not in put_away]), MOST)
+
+
+    def test_the_same_foods_everywhere_and_stop(self):
+        """The slowest there is: every recipe has to be compared with every other one."""
+        items = [item(f"Dish {n}", [f"{1 if k < 7 else n + 2} cups f{chr(97 + k)}x" for k in range(12)]) for n in range(3000)]
+        began = time.process_time()
+        self.assertEqual(compare(items), ([], []))
+        self.assertLess(time.process_time() - began, 25)  # about 8 on a busy Mac
+
+        class Enough(Exception):
+            pass
+
+        calls = []
+
+        def each():
+            calls.append(1)
+            if len(calls) > 7000:
+                raise Enough
+        began = time.process_time()
+        with self.assertRaises(Enough):
+            compare(items, each=each)
+        self.assertLess(time.process_time() - began, 10)
 
 
 class PageTests(WebTest):
@@ -270,8 +367,8 @@ class PageTests(WebTest):
 
     def test_odd_names(self):
         b = self.start()
-        for name in ('<script>alert(1)</script> "x"', '<script>alert(1)</script> "x" (1)', "\u202eعجة\u202c", "\u202eعجة\u202c (1)", "W" * 400, "W" * 400 + " copy"):
-            self.recipe(name)
+        for n, name in enumerate(('<script>alert(1)</script> "x"', '<script>alert(1)</script> "x" (1)', "\u202eعجة\u202c", "\u202eعجة\u202c (1)", "W" * 400, "W" * 400 + " copy")):
+            self.recipe(name, slug=f"odd-{n}")
         self.look(b)
         raw = b.get(PAGE).text
         self.assertNotIn("<script>alert", raw)
@@ -337,6 +434,9 @@ class PageTests(WebTest):
         self.assertIn("Stopped, as you asked", self.text(b))
         self.assertIn("Nobody looked yet", self.text(b))
         self.fake.faults.clear()
+        with mock.patch.object(same_page, "compare", side_effect=lambda items, hidden, each: (self.page.stop_same_recipes(), each())):  # while comparing
+            self.assertIn("Stopped, as you asked", self.look(b))
+        self.assertIn("Nobody looked yet", self.text(b))
         self.recipe("Pancakes (1)")
         self.fake.fail_next("GET", f"/api/recipes/{self.recipe('Pancakes')['id']}", 500, times=9)
         page = self.look(b)
@@ -350,9 +450,71 @@ class PageTests(WebTest):
         self.assertLessEqual({same_page.FILE, same_page.AWAY_FILE}, set(server.BELONGS))
         write_json(self.data / same_page.AWAY_FILE, {"pairs": 3})
         self.assertEqual(len(self.pairs(self.text(b))), 1)
-        for damage in ({"read": 1}, {"read": {}, "rule": 1, "at": "x"}):
+        for damage in ({"read": 1, "rule": same_page.RULE}, {"read": {}, "rule": same_page.RULE, "at": "x"}):
             write_json(self.data / same_page.FILE, damage)
             self.assertIn("Nobody looked yet", self.text(b))
+
+    def test_the_result_of_older_rules_does_not_count(self):
+        b = self.start()
+        self.recipe("Pancakes"), self.recipe("Pancakes (1)")
+        self.look(b)
+        write_json(self.data / same_page.FILE, {**same_page.load(self.data), "rule": 1, "more": False})
+        self.assertIn("Nobody looked yet", self.text(b))  # its reasons can be wrong
+        self.assertFalse((self.data / f"{same_page.FILE}.damaged").exists())
+        self.fake.requests.clear()
+        self.assertEqual(len(self.pairs(self.look(b))), 1)
+        self.assertEqual(sum(r["path"].startswith("/api/recipes/") for r in self.fake.requests), 2)
+
+    def test_an_odd_recipe_does_not_stop_the_others(self):
+        b = self.start()
+        self.recipe("Pancakes"), self.recipe("Pancakes (1)")
+        bad = self.recipe("Pancakes (2)")
+        for change, called in (({"slug": None}, "Pancakes (2)"), ({"slug": "x", "name": 5}, "x"), ({"name": None}, "x"), ({"name": "Stew \ud800"}, "x"), ({"slug": None}, "a recipe without a name"),
+                               ({"slug": "y", "name": "Stew", "orgURL": "https://e.com/\ud800"}, "Stew"), ({"slug": ""}, "Stew")):
+            bad.update(change)
+            for _ in range(2):
+                page = self.look(b)
+                self.assertEqual(self.pairs(page), [("Pancakes", "Pancakes (1)")], change)
+                self.assertIn(f"Companion could not read 1 recipe, so the ingredients were not compared there: {called}.", page)
+        self.assertEqual(list(self.data.glob("same-recipes*.damaged")), [])
+
+    def test_files_that_cannot_be_read_or_written(self):
+        b = self.start()
+        x, y = self.recipe("Pancakes"), self.recipe("Pancakes (1)")
+        self.look(b)
+        pair = pair_key(x["id"], y["id"])
+        os.chmod(self.data, 0o500)
+        try:
+            self.assertEqual(b.post(PAGE, {"do": "hide", "pair": pair}).status_code, 303)
+            page = self.text(b)
+            self.assertIn("Companion can't read or write its data folder, so nothing was saved. The log says why.", page)
+            self.assertEqual(len(self.pairs(page)), 1)
+            self.assertIn("Companion can't read or write its data folder. The log says why.", self.look(b))
+        finally:
+            os.chmod(self.data, 0o700)
+        b.post(PAGE, {"do": "hide", "pair": pair})
+        for name in (same_page.AWAY_FILE, same_page.FILE):
+            os.chmod(self.data / name, 0)
+            try:
+                self.assertIn("Companion can't read or write its data folder, so this list can't be shown.", self.text(b))
+                b.post(PAGE, {"do": "show", "pair": pair})
+                self.assertIn("so nothing was saved", self.text(b))
+                self.look(b)
+            finally:
+                os.chmod(self.data / name, 0o600)
+        self.assertEqual(list(same_page.away(self.data)), [pair])  # the choice is not lost
+
+    def test_more_than_can_be_listed(self):
+        b = self.start()
+        for n in range(4):
+            self.recipe(f"Pancakes{f' ({n})' if n else ''}")
+        with mock.patch("companion.same_recipes.MOST", 3), mock.patch.object(same_page, "MOST", 3):
+            page = self.look(b)
+        self.assertIn("4 recipes compared: more than 3 pairs are likely the same.", page)
+        first = same_page.load(self.data)["pairs"][0]
+        b.post(PAGE, {"do": "hide", "pair": pair_key(first["a"], first["b"])})
+        self.assertIn("more than 2 pairs are likely the same.", self.text(b))
+        self.assertNotIn("more than", self.look(b).split("compared")[0])
 
 
 if __name__ == "__main__":

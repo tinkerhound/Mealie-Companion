@@ -169,9 +169,14 @@ same, with the reason and a link to both in Mealie. It only tells you: nothing i
 also works in a dry run.
 
 - **Likely:** the same web address, the same or nearly the same name, or almost the same ingredients with the same amounts. Words like "best",
-  "easy" and "recipe" in a name don't count, and ingredients that are still text count as well. When one looks like a copy of the other, it says so.
-- **Less likely:** the same name or web address, but other ingredients, or the same dish from two web pages with other amounts. These are often two
-  different recipes, such as two kinds of pancakes. Also here: the same name, when the ingredients could not be compared.
+  "easy" and "recipe" in a name don't count, and ingredients that are still text count as well. The page of a site for phones or to print is the
+  same address.
+- **Less likely:** a food that only one of the two has, such as ground beef in one and ground turkey in the other: the reason names it. It stays
+  under Likely when the web address is the same too. Also here: the same name or web address with other ingredients, the same dish from two web
+  pages with other amounts, and the same name when the ingredients could not be compared. These are often two different recipes.
+- **Exactly the same ingredients**, and that one looks like a copy of the other, is only said when every word and number of the lines is the same.
+  Only the spelling ("1-1/2 cups" or "1½ cup"), the order, and whether a line was read into amount, unit and food may differ.
+- A number behind a name, as in "Pizza dough (12)", is only taken for the mark of a copy when there is also a recipe with the name without it.
 - Ingredients alone only count with at least five of them and mostly the same amounts, because many cakes are made of the same things. So a recipe
   that was renamed and also scaled is not found. Steps are not compared.
 - **Not the same** puts a pair away, in Companion only; use it also for a copy you want to keep. It is under the filter "Not the same", where

@@ -83,8 +83,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   found" or a site that does not exist any more, twice, some time apart; what Companion can't tell is listed apart. Companion visits these
   sites itself (Mealie can't tell whether a page is gone), only public addresses, one at a time, and sends nothing about you or your recipes.
 - **Same recipes:** a page, linked on Home and on What's missing, that lists the recipes you may have twice: the same web address, the same or
-  nearly the same name, or almost the same ingredients and amounts, with the reason and a link to both in Mealie. It only looks when you press
-  the button, and changes nothing in Mealie. "Not the same" puts a pair away.
+  nearly the same name, or almost the same ingredients and amounts, with the reason and a link to both in Mealie. When a food is only in one of
+  the two, such as beef in one and turkey in the other, the pair is "Less likely" and the food is named. It only looks when you press the button,
+  and changes nothing in Mealie. "Not the same" puts a pair away.
 - **Names in capitals and odd names:** with `TITLE_TIDY` (off unless you switch it on), "GRANDMA'S BEST BBQ RIBS!!!" becomes "Grandma's
   Best BBQ Ribs!". Also names without any capitals, doubled spaces, codes like `&amp;` and loose dashes. Plain rules, no AI; what is not
   clearly odd or not certain stays. It goes with the words you take out in one suggestion, waits for your OK in the same way, and

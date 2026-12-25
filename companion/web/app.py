@@ -444,10 +444,14 @@ def create_app(site: Site) -> Flask:
             return redirect(url_for("same_recipes"), 303)
         note, g.person.note = g.person.note, None
         mealie, group, now = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", site.now()
-        why, job = server.question(config.data_dir), site.jobs.of(same_page.JOB)
-        return render_template("same_recipes.html", title="Same recipes", note=note, job=job, busy=site.jobs.busy(), why=why, kind=kind, shown=shown, more=shown + waiting_page.SHOWN,
-                               view=None if why else same_page.build(config, kind=kind, shown=shown, at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
-                                                                     link=lambda slug: home.recipe_link(mealie, group, slug)))
+        why, job, view = server.question(config.data_dir), site.jobs.of(same_page.JOB), None
+        try:
+            if not why:
+                view = same_page.build(config, kind=kind, shown=shown, at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
+                                       link=lambda slug: home.recipe_link(mealie, group, slug))
+        except waiting_page.CantDo as exc:
+            why = str(exc)
+        return render_template("same_recipes.html", title="Same recipes", note=note, job=job, busy=site.jobs.busy(), why=why, kind=kind, shown=shown, more=shown + waiting_page.SHOWN, view=view)
 
     @app.route("/author", methods=["GET", "POST"])
     def author():
