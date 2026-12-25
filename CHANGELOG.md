@@ -20,6 +20,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   changed to "for 2 hours" leaves a right sentence.
 - **`set-cutoff --at` takes only a real date or time that has passed,** such as 2026-12-01. Anything else was taken before, and could make every old recipe
   count as new, or none ever again. A state file with such a cutoff now stops Companion with a message until it is set again.
+- A step such as "Add 2 cups (110°F) water" no longer stops the measurements of that recipe.
 - Servings are no longer offered for "Serves 2 dozen", "Serving size: 1 bar" or "This serves 2 purposes".
 - An answer of the ingredient parser that is no proper answer leaves the line as it is, with the reason.
 

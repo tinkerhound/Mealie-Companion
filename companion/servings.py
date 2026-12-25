@@ -25,8 +25,10 @@ _N = rf"(?P<n>\d+|{'|'.join(_WORDS)})(?![\d.,/]*\d|\s*[½¼¾⅓⅔]|\s+(?:and\s
 _TO = rf"(?:\s*(?:-|–|—|to|or)\s*(?:\d+|{'|'.join(_WORDS)}))?"
 _ABOUT = r"(?:\s+(?:about|around|approximately|up to|at least|roughly))?"
 _PEOPLE = r"(?:people|persons?|adults|guests|servings?|portions?)"
+_EATERS = r"(?:kids|child(?:ren)?|toddlers|teen(?:ager)?s|eaters?|diners|friends|men|women|persons?|folks|mouths)"
+_LABEL = r"(?:prep(?:aration)?|cook(?:ing)?|total|active|ready|time|difficulty|level|course|cuisine|calories|ingredients|method|directions|instructions)"
 # What may follow the number, so that it counts people: "serves 2 dozen", "serves 2 purposes" and "serving size: 1 bar" don't.
-_END = (rf"(?=\s*(?:$|[.,;:!()\]]|[-–—]\s*[^\W\d]|(?:\w+\s+)?{_PEOPLE}\b|(?:as|generously|comfortably|easily|modestly|with|for|and|"
+_END = (rf"(?=\s*(?:$|[.,;:!()\]|/]|[-–—]\s*[^\W\d]|(?:\w+\s+)?{_PEOPLE}\b|(?:\w+\s+)?{_EATERS}\b|{_LABEL}(?:\s+(?:time|in))?\s*:|(?:as|generously|comfortably|easily|modestly|with|for|and|"
         r"or|at|in|when|depending|hungry)\b))(?!\s*(?:\w+\s+)?(?:dozen|hundred|thousand)\b)"
         r"(?!\s*(?:-|–|—|to|or)\s*\d)")
 _SAYS = [re.compile(p, re.I) for p in (
@@ -38,6 +40,8 @@ _SAYS = [re.compile(p, re.I) for p in (
 # The whole of Mealie's own field for it, "4 servings" or "4-6 people"
 _YIELD = re.compile(rf"^\s*{_N}{_TO}\s+{_PEOPLE}\s*$", re.I)
 _AND_A_PART = re.compile(rf"\s*(?:(?:-|–|—|to|or|and|&)\s*)?(?:an?\s+)?(?:\d+\s*)?{FRACTION}|\s+and\s+a\s+half\b", re.I)  # "Serves 1 1/2"
+_OF_TWO = re.compile(rf"(?P<fraction>{FRACTION})|\d+\s*/\s*(?P<second>\d+)", re.I)  # "Serves 4 / 6", but "Serves 3 / 4" can be a part
+_AND_OTHERS = re.compile(rf"(?:\s+\w+){{1,2}}\s*(?:\band\b|&|\+|\bplus\b)\s*(?:\d|(?:{'|'.join(_WORDS)})\b)", re.I)  # "Serves 2 adults and 2 kids"
 _NOT = re.compile(r"\b(?:double|triple|halve|half|doubled|tripled|halved|scale|batch(?:es)?|if)\b|\bper serving\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
 
@@ -61,7 +65,8 @@ def stated(recipe: dict) -> tuple[int, str] | None:
             if _NOT.search(sentence):
                 continue
             found += [(_number(m["n"]), " ".join(m[0].split())) for p in _SAYS for m in p.finditer(sentence)
-                      if not _AND_A_PART.match(sentence, m.end("n")) and not _AND_A_PART.match(sentence, m.end())]
+                      if not _AND_A_PART.match(sentence, m.end("n")) and not _AND_A_PART.match(sentence, m.end()) and not _AND_OTHERS.match(sentence, m.end("n"))
+                      and not ((two := _OF_TWO.match(sentence, m.start("n"))) and (two["fraction"] or int(two["second"]) <= int(m["n"])))]
     if len({n for n, _ in found}) != 1 or not 1 <= found[0][0] <= MOST:
         return None
     return found[0][0], found[0][1][:SHOWN]

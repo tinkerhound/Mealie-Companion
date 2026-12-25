@@ -98,7 +98,7 @@ def line_facts(ing: dict) -> dict:
     food = ((ing.get("food") or {}).get("name") or "").strip()
     food = food or ((ing.get("referencedRecipe") or {}).get("name") or "").strip()  # a sub-recipe
     unit = ((ing.get("unit") or {}).get("name") or "").strip()
-    unit = unit if unit in ("T", "t") else unit.casefold()
+    unit = unit if unit.rstrip(".") in ("T", "t") else unit.casefold()
     quantity = round(float(ing.get("quantity") or 0), 2)
     note = " ".join(str(ing.get("note") or "").split())
     parsed = bool(food or unit or quantity)
@@ -586,8 +586,12 @@ def is_current(sync: dict | None) -> bool:
 
 def _read_again(side: dict) -> dict:
     """A saved snapshot with its texts read as they are read now."""
+    def unit(saved: str) -> str:  # "tbsp." is "tbsp" now. A "t." was either spoon: see ``_same_line``
+        plain = saved.rstrip(".")
+        return plain if plain == "t" else saved if plain == saved else unit_of(plain) or saved
+
     return {**side, "steps": [{**s, **step_facts({"text": s["raw"]})} for s in side["steps"]],
-            "lines": [x if x["parsed"] else {**line_facts({"note": x["raw"]}), **{k: x[k] for k in x if k in ("ref", "at", "note", "from")}}
+            "lines": [{**x, "unit": unit(x["unit"])} if x["parsed"] else {**line_facts({"note": x["raw"]}), **{k: x[k] for k in x if k in ("ref", "at", "note", "from")}}
                       for x in side["lines"]]}
 
 

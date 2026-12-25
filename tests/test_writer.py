@@ -413,6 +413,22 @@ class EndToEnd(unittest.TestCase):
             with self.subTest(theirs), self.assertRaises(EditedSince):
                 undo(self.client, self.store, rid)
 
+    def test_an_edited_substitution_is_an_edit_too(self):
+        for n, (now, asks) in enumerate((({"note": "spelt"}, True), ({"substituteFoodId": "f2"}, True), ({}, False))):
+            slug = self.add(f"Instead {n}", ["2 cups flour"])
+            self.fake.recipes[slug]["recipeIngredient"][0]["substitutions"] = [{"substituteFoodId": None, "note": "rye"}]
+            lines = copy.deepcopy(self.client.get_recipe(slug)["recipeIngredient"])
+            lines[0]["note"] = "2 cups flour (480 ml)"
+            self.lost(slug, {"recipeIngredient": lines})
+            self.fake.recipes[slug]["recipeIngredient"][0]["substitutions"][0].update(now)
+            with self.subTest(now):
+                if asks:
+                    self.assertRaises(EditedSince, undo, self.client, self.store, slug)
+                    self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][0]["note"], "2 cups flour (480 ml)")
+                else:
+                    undo(self.client, self.store, slug)
+                    self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][0]["note"], "2 cups flour")
+
     def test_undo_after_a_lost_answer_does_not_ask_when_nothing_of_it_was_edited(self):
         slug = self.add("Same", ["2 cups flour"])
         self.lost(slug, self.steps(slug, "Mix it."))

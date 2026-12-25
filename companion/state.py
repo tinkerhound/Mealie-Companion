@@ -38,7 +38,7 @@ _DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "ai
 _USED_MARKERS = (STATUS_FILE, "snapshots")
 
 
-_TIME = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:?\d\d)?)?", re.I)
+_TIME = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?", re.I)
 CUTOFF_EXAMPLE = "for example 2026-12-01 or 2026-12-01T18:30:00 (UTC)"
 
 
@@ -49,6 +49,7 @@ def cutoff_time(value: object, now: datetime | None = None) -> str:
     try:
         if not _TIME.fullmatch(text):
             raise ValueError
+        text = re.sub(r"(\.\d{6})\d+", r"\1", text)  # Python reads no more than that
         at = datetime.fromisoformat(text.upper().replace("Z", "+00:00"))
         utc = at.astimezone(timezone.utc) if at.tzinfo else at.replace(tzinfo=timezone.utc)
     except (ValueError, OverflowError):

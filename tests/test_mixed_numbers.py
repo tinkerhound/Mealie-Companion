@@ -153,6 +153,23 @@ class AmountTests(unittest.TestCase):
                 self.assertLessEqual(abs(said * unit - float(value) * 946.353), max(0.03 * float(value) * 946.353, 26), new)
         self.assertGreater(read, 1000)
 
+    def test_a_temperature_or_length_in_the_bracket_behind_an_amount(self):
+        for text in ("Add 2 cups (110°F) water.", "Add 1 cup (2 inches) water.", "Heat 1 lb (145°F) beef"):
+            self.assertEqual(add_other(text), text)
+
+    def test_a_single_unit_behind_and(self):
+        """"2 and 1/2 cup" is one number only where nothing in front of it can own the 2."""
+        for front in ("", "Mix.\n", "- ", "(", "1. ", "Add ", "use ", "with ", "about ", "another ", "the remaining ", "plus ", "a "):
+            self.assertIn("600 ml", add_other(f"{front}2 and 1/2 cup milk"), front)
+        self.assertIn("(240-600 ml)", add_other("pour in 1 to 2 and 1/2 cup milk"))
+        for front in ("Stir batch", "Pour bowl", "Combine mixture", "Take bag", "Heat burner", "Mix item", "Add group", "Fill jar", "Pour thermos", "Stir", "Fill each jar"):
+            for text in (f"{front} 2 and 1/2 cup milk", f"{front} 2 & ½ cup milk", f"{front} 2 and 1/2 quart milk"):
+                self.assertEqual(add_other(text), text)
+        for text in ("Use rack 2 and 1/2 inch of water", "Stir batch 2 and 1/2 cups milk", "Grease pan 1 and 1/2 oz butter", "Fill bowls 1 and 2 and 1/2 cups milk", "Batch 1 - 2 cups flour"):
+            self.assertEqual(add_other(text), text)
+        for text, size in (("Fill each jar 2 and 1/2 cups", "600 ml"), ("Fill the pan 1 and 1/2 inches deep", "3.8 cm"), ("Pour 2 and 1/2 cups", "600 ml"), ("Stir 2 and 1/2 lb beef", "1.15 kg")):
+            self.assertIn(f"({size})", add_other(text))
+
     def test_every_character_stays_in_its_place(self):
         for text in [x[0] for x in WRITTEN + EXACT] + OPEN:
             self.assertEqual(len(joined(text)), len(text))
@@ -192,9 +209,41 @@ class ElsewhereTests(unittest.TestCase):
             line = {"quantity": much, "unit": unit, "food": {"name": "food"}, "note": note, "referenceId": "a"}
             todo = plan({"id": "r", "recipeIngredient": [line]}, MeasureSettings(lines="amount", note=True))
             self.assertEqual(todo.empty, stays, note)
+        for note in ("plus 3 g salt", "or 500 g"):  # also with a size of the other system in it
+            row = {**line, "note": f"{note} (240 ml)"}
+            self.assertEqual(_line(row, MeasureSettings(lines="amount"), True, Wrote(lines={"a": {"(240 ml)"}}))["note"], note)
         old = {**line, "note": "and 1/2 cups (240 ml)"}  # written by an older build
         self.assertEqual(plan({"id": "r", "extras": {"mealieCompanionMeasure": "1 added"}, "recipeIngredient": [old]}, MeasureSettings(lines="amount"),
                               Wrote(lines={"a": {"(240 ml)"}})).changes["recipeIngredient"][0]["note"], "and 1/2 cups")
+
+    def test_other_numbers_in_the_note_of_a_line(self):
+        """They are not more of the amount: the line gets its size, and one of ours stays."""
+        cup, pound = {"name": "cup", "pluralName": "cups"}, {"name": "pound", "pluralName": "pounds"}
+        for unit, size, notes in ((pound, "(905 g)", (
+                "cut into 1 to 2 inch cubes", "cut into 1-2 inch cubes", "sliced to 1/4 inch", "to 1 1/2-inch pieces", "to 2.5 cm thick", "cut to one-inch", "halved, 1 or 2 breasts",
+                "or 2 breasts", "peeled and 2 set aside", "cut into 2 to 3 ounce pieces", "cut into 2-3 ounce pieces", "half and half", "plus a pinch")),
+                (cup, "(480 ml)", ("cooled to 70°F", "warmed to 110 F", "cooled to 20 C", "from 2 and a half lemons"))):
+            for note in notes:
+                line = {"quantity": 2, "unit": unit, "food": {"name": "food"}, "note": note, "referenceId": "a"}
+                new = _line(line, MeasureSettings(lines="amount"), False)
+                self.assertEqual(new["note"], f"{note} {size}")
+                again = plan({"id": "r", "extras": {"mealieCompanionMeasure": "1 added"}, "recipeIngredient": [new]}, MeasureSettings(lines="amount"), Wrote(lines={"a": {size}}))
+                self.assertTrue(again.empty, note)
+        for note in ("to 3", "up to 3, chopped", "- 3", "and 1/2", "& 1/2", "and 1/2 packed", "and half a cup", "or a cup", "plus 2 T", "minus 1 tbsp.", "plus 2 to 3 tablespoons", "plus 4&nbsp;ounces",
+                     "**plus 4** ounces", "plus 1 more for dusting", "1/2 to 2 cups", "or 500 g"):
+            line = {"quantity": 1, "unit": cup, "food": {"name": "food"}, "note": note}
+            self.assertEqual(_line(line, MeasureSettings(lines="amount"), False), line, note)
+
+    def test_no_size_of_ours_behind_an_amount_it_was_not_made_for(self):
+        def again(was, now, note, piece, unit="pound", other=None):
+            then, line = ({"quantity": q, "unit": {"name": u}, "food": {"name": "food"}, "note": f"{n} {piece}", "referenceId": "a"}
+                          for q, u, n in ((was, unit, note), (now, other or unit, note)))
+            return measure_again._line_again(then, line, {piece}, MeasureSettings(lines="amount"))[0]["note"]
+        for was, now, note, piece, want in ((2, 2.25, "cut into 1 to 2 inch cubes", "(905 g)", "cut into 1 to 2 inch cubes (1 kg)"), (2, 2.25, "plus 4 ounces", "(905 g)", "plus 4 ounces"),
+                                            (2, 1.9, "plus 4 ounces", "(905 g)", "plus 4 ounces"), (2, 3, "plus 4 ounces", "(905 g)", "plus 4 ounces"), (2, 2, "diced", "(905 g)", "diced (905 g)")):
+            self.assertEqual(again(was, now, note, piece), want)
+        self.assertEqual(again(4, 4.5, "warmed to 110°F", "(960 ml)", "cup"), "warmed to 110°F (1.1 l)")
+        self.assertEqual(again(1, 14, "soft", "(240 ml)", "cup", "tablespoon"), "soft")  # 210 ml, and a spoon gets no size
 
     def test_an_amount_that_a_person_made_a_mixed_one(self):
         for was, now, piece, want in (("Add 2 cups (480 ml) milk.", "Add 2 and 1/2 cups (480 ml) milk.", "(480 ml)", "(600 ml)"), ("Add 2 and 1/2 cups (600 ml) milk.", "Add 3 cups (600 ml) milk.", "(600 ml)", "(720 ml)"),
@@ -268,6 +317,11 @@ class TimeTests(unittest.TestCase):
                 for around in ("Simmer for {}.", "Simmer {}, until tender.", "{}"):
                     with self.subTest(around.format(text)):
                         self.assertEqual(stated(around.format(text)), want)
+
+    def test_a_single_hour_or_minute(self):
+        for text, want in (("Bake 1 and 1/2 hour.", 5400), ("Fry each side 2 and 1/2 minutes.", 150), ("Cook the other side 1 and 1/2 minutes.", 90),
+                           ("Bake tray 2 and 1/2 hour later turn it.", None), ("Fry side 1 and 1/2 minutes.", None), ("Rotate shelf 2 and 1/2 hour.", None)):
+            self.assertEqual(stated(text), want, text)
 
     def test_not_the_number_of_a_step(self):
         self.assertEqual([stated(x) for x in ("Step 2 - 30 minutes", "Repeat step 2 and simmer 30 minutes")], [None, 1800])

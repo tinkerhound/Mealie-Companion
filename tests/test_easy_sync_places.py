@@ -373,6 +373,16 @@ class PlacesTest(SyncTest):
         old = {**easy_sync.line_facts({"note": "1 T salt"}), "unit": "t"}
         self.assertTrue(easy_sync._same_line(old, easy_sync.line_facts({"note": "1 T salt"})))
 
+    def test_a_saved_unit_with_a_dot_gives_no_card(self):
+        for name in ("Tbsp.", "oz.", "t.", "pkt.", "cup"):
+            line = {"quantity": 1, "unit": {"name": name}, "food": {"name": "flour"}, "note": "", "referenceId": "a"}
+            now = easy_sync.snap({"recipeIngredient": [line], "recipeInstructions": []})
+            saved = {**now, "lines": [{**now["lines"][0], "unit": name.lower()}]}  # as an earlier build read it
+            base = easy_sync._upgraded({"v": 2, "original": saved, "copy": saved, "refs": {}})
+            self.assertEqual(easy_sync.differences(base["original"], now), [], name)
+            other = easy_sync.snap({"recipeIngredient": [{**line, "quantity": 2}], "recipeInstructions": []})
+            self.assertEqual(len(easy_sync.differences(base["original"], other)), 1, name)
+
     def test_the_whole_amount_is_on_the_card(self):
         def lines(*notes):
             return easy_sync.differences(*(easy_sync.snap({"recipeIngredient": [{"note": x, "referenceId": "a"}]}) for x in notes))

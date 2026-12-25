@@ -11,7 +11,7 @@ from unittest import mock
 
 from companion import commands
 from companion.__main__ import drop_privileges, main
-from companion.state import CUTOFF_REQUEST_FILE, STOP_FILE, State, acquire_lock, stop_writes, write_lock
+from companion.state import CUTOFF_REQUEST_FILE, STOP_FILE, State, acquire_lock, cutoff_time, stop_writes, write_lock
 from companion.store import utc_now
 from companion.writer import MARKERS
 from tests.fake_mealie import TOKEN, FakeMealie
@@ -217,6 +217,10 @@ class CliTest(unittest.TestCase):
         self.assertIn("Requested", out)
         self.assertEqual(State.load(self.data).cutoff, "2026-01-01T00:00:00", "the service owns state.json")
         self.assertEqual(json.loads((self.data / CUTOFF_REQUEST_FILE).read_text()), {"cutoff": "2026-12-01T00:00:00"})
+
+    def test_a_time_with_more_decimals_than_python_reads(self):
+        self.assertEqual(cutoff_time("2026-12-01T10:00:00.123456789Z"), "2026-12-01T10:00:00.123456Z")
+        self.assertEqual(cutoff_time("2026-12-01T10:00:00.12"), "2026-12-01T10:00:00.12")
 
     def test_set_cutoff_takes_only_a_real_time_that_has_passed(self):
         state = State.load(self.data)

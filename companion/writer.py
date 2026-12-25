@@ -568,7 +568,10 @@ def _still_there(snap: dict, recipe: dict) -> bool:
     ours = set(MARKERS.values())  # these say what Companion did since
     plain = lambda extras: {k: v for k, v in (extras or {}).items() if k not in ours}  # noqa: E731
     sent = {k: plain(v) if k == "extras" else v for k, v in snap["sent"].items()}
-    return not verify_answer(sent, recipe, {**recipe, "extras": plain(recipe.get("extras"))} if "extras" in sent else recipe)
+    instead = lambda lines: [[(x.get("substituteFoodId") or (x.get("substituteFood") or {}).get("id"), x.get("note") or "") for x in i.get("substitutions") or []]  # noqa: E731
+                             for i in lines or []]
+    return not verify_answer(sent, recipe, {**recipe, "extras": plain(recipe.get("extras"))} if "extras" in sent else recipe) and (
+        "recipeIngredient" not in sent or instead(sent["recipeIngredient"]) == instead(recipe.get("recipeIngredient")))
 
 
 def _chain_broken(store: SnapshotStore, recipe_id: str, first: Path) -> bool:

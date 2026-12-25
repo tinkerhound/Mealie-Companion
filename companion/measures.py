@@ -539,7 +539,7 @@ def _belongs(text: str, first: _Found, this: _Found) -> bool:
     "(8 oz each)", "(from an 8 oz block)", or what no food weighs."""
     gap = text[first.match.end():this.match.start()]
     behind_it = _behind(text, this)
-    if first.group != "amount" or first.kind == this.kind or first.system != this.system or not this.other \
+    if {first.group, this.group} != {"amount"} or first.kind == this.kind or first.system != this.system or not this.other \
             or not (re.fullmatch(rf"\.?\s*[(\[]{_ABOUT}", gap, re.I) or _LISTED.fullmatch(gap)) or _EACH.search(gap + behind_it) or _MORE.search(behind_it):
         return False
     weight, volume = (max(x.values) for x in sorted((first, this), key=lambda x: x.kind == "volume"))
@@ -802,6 +802,11 @@ def _unit_of(unit: Mapping[str, Any] | None, spoons: bool = False) -> tuple[str,
         if found and found[0] != "length":
             return found
     return None
+
+
+def measured(word: str) -> bool:
+    """A unit of weight or volume, also one that gets no size."""
+    return word in ("c", "T", "t") or word.lower() in ("stick", "sticks") or _unit_of({"name": word}, spoons=True) is not None
 
 
 def rule_for(unit: Mapping[str, Any] | None, what: What | str = BOTH, quantity: Any = 0) -> str:

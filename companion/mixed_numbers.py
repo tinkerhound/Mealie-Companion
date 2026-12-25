@@ -22,6 +22,17 @@ _BETWEEN = re.compile(rf"(\bbetween\s+(?:about\s+)?(?:\d+\s+{FRACTION}|\d+\s?{V}
 # The number is the name of something: "the dough from step 2 and 1/2 cup milk", "steps 1 and 2 and 1/2 cup milk"
 _NAMED = re.compile(r"(?:\b(?:steps?|parts?|no\.?|numbers?|days?|notes?|gas|mark|levels?|settings?|speed|stages?|layers?|tips?|sections?|pages?|recipes?)|#)"
                     r"\s*(?:\d+\s*(?:,|&|\band\b|\bto\b|-)\s*)*$", re.I)
+# Also names, but as often what the amount is for: "stir batch 2 and 1/2 cup milk", "grease pan 1 and 1/2 tbsp". So then it is neither. With one
+# of these words in front it is no name: "each side 2 and 1/2 minutes".
+_MAYBE_NAMED = re.compile(r"(?<!\beach )(?<!\bper )(?<!\bevery )(?<!\bother )(?<!\bfirst )(?<!\bsecond )(?<!\bone )(?<!\bboth )(?<!\ba )(?<!\ban )(?<!\bthe )"
+                          r"\b(?:batch(?:es)?|bowls?|bags?|mixtures?|burners?|racks?|items?|groups?|pans?|trays?|shel(?:f|ves)|zones?|jars?|containers?|sides?|hal(?:f|ves))"
+                          r"\s*(?:\d+\s*(?:,|&|\band\b|\bto\b|-)\s*)*$", re.I)
+# "2 and 1/2 cup": one number has "cups", so with a single one it may be two things. It is one where nothing stands in front that the 2 can
+# belong to, or a word that asks for an amount, or the start of a range.
+_SINGLE = re.compile(rf"(?:\s*(?:-|–|—|\bto\b|\bor\b)\s*(?:\d+\s+)?(?:{FRACTION}|\d+))?[\s-]*(?:fluid\s+)?(?:cup|pint|quart|gallon|pound|ounce|inch|teaspoon|tablespoon|stick|"
+                     r"gram|kilogram|kilo|(?:milli|deci)?lit(?:er|re)|(?:centi|milli)met(?:er|re)|hour|minute|second|day)\b", re.I)
+_ASKS = re.compile(rf"(?:(?:^|\n)\s*(?:[-*•(]\s*|\d+[.)]\s+)?|\b(?:add|use|with|about|around|approximately|another|additional|extra|remaining|plus|an?|pour|measure|reserve|"
+                   rf"bake|cook|simmer|chill|rest)\s+|(?:\d|{V})\s*(?:-|–|—|\bto\b|\bor\b)\s*|\bbetween\s+\S+(?:\s+{FRACTION})?\s+(?:and|-)\s+)$", re.I)
 # "cut it in 2 and 1/2 cup of it ..." can be two things; "into 2 and 1/2 cups" can't
 _LOOSE = re.compile(r"\b(?:in|into|by|for|of|serves|feeds|makes|the|these|those|first|last|other|all|both)\s+$", re.I)
 _LIST = re.compile(r"(?<!\w)(?<!between )\d+\s*(?:,|\band|&)\s+$", re.I)  # "1 and 2 and 1/2 cups"
@@ -41,7 +52,11 @@ def before(text: str, at: int) -> str:
 
 
 def named(text: str, at: int) -> bool:
-    """The number that starts here is the name of something: "step 2"."""
+    """The number that starts here is the name of something, or may be: "step 2", "batch 2"."""
+    return _surely_named(text, at) or bool(re.compile(r"\d(?!\d)").match(text, at) and _MAYBE_NAMED.search(before(text, at)))
+
+
+def _surely_named(text: str, at: int) -> bool:
     return bool(_NAMED.search(before(text, at)))
 
 
@@ -55,6 +70,8 @@ def joined(text: str) -> str:
             if re.search(r"and\s+an?\s+$", m[2], re.I) and not _MANY.match(text, behind):
                 return m[0]  # "beat 2 and a 1/2 cup of milk"
             if named(text, m.start()) or _LIST.search(front) or _LOOSE.search(front) and not _MANY.match(text, behind):
+                return m[0]
+            if _SINGLE.match(text, behind) and not _ASKS.search(front):
                 return m[0]
         return m[1] + " " * len(m[2])
 
@@ -96,7 +113,7 @@ def left_open(text: str, at: int, fraction: bool) -> bool:
     front = before(text, at)
     if _CODE.search(front) or re.search(rf"(?:\d|{V})\s*/\s*$", front) or re.search(r"\bbetween\s+\S+\s+and\s+$", front, re.I):
         return True
-    if (m := re.search(r"(?<![\w.,])\d{1,2}\s*[.,]\s+$", front)) and not named(front, m.start()):
+    if (m := re.search(r"(?<![\w.,])\d{1,2}\s*[.,]\s+$", front)) and not _surely_named(front, m.start()):
         return not _LISTED.search(front) or not fraction and bool(re.compile(r"(?:5|25|50|75)(?!\d|\s*[/-])").match(text, at))
     if not (m := _FIRST.search(front)):
         return False
@@ -107,5 +124,5 @@ def left_open(text: str, at: int, fraction: bool) -> bool:
         return True
     if not between.strip() and m["n"].isalpha():  # "one 1/2-inch piece", but "one 1/2 cups"
         return fraction and not re.compile(rf"{FRACTION}\s*(?:-|inch|cm\b|[\"”″])", re.I).match(text, at)
-    return fraction and not (m["n"].isdigit() and named(front, m.start())) and (
+    return fraction and not (m["n"].isdigit() and _surely_named(front, m.start())) and (
         bool(re.search(r"[a-z&]", between, re.I)) or "," not in between and not m["n"].isalpha())
