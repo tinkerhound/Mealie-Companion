@@ -172,7 +172,7 @@ also works in a dry run.
   "easy" and "recipe" in a name don't count, and ingredients that are still text count as well. The page of a site for phones or to print is the
   same address.
 - **Less likely:** a food that only one of the two has, such as ground beef in one and ground turkey in the other: the reason names it. It stays
-  under Likely when the web address is the same too. Also here: the same name or web address with other ingredients, the same dish from two web
+  under Likely when the web address is the same too, or when the name is the same and one of them only has something extra. Also here: the same name or web address with other ingredients, the same dish from two web
   pages with other amounts, and the same name when the ingredients could not be compared. These are often two different recipes.
 - **Exactly the same ingredients**, and that one looks like a copy of the other, is only said when every word and number of the lines is the same.
   Only the spelling ("1-1/2 cups" or "1½ cup"), the order, and whether a line was read into amount, unit and food may differ.

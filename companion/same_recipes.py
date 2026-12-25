@@ -278,6 +278,7 @@ def _judge(a: _Recipe, b: _Recipe, near: bool, crowd: bool) -> dict[str, Any] | 
     says = [*(["the same web address"] if page else []), *(["the same name"] if name else ["nearly the same name"] if near else [])]
     kinds = _kinds(a, b)
     other_food = a.keys != b.keys or bool(kinds)
+    swapped = bool(kinds) or not (a.keys <= b.keys or b.keys <= a.keys)  # beef in one and turkey in the other, not only a line that is missing
     if exact:
         says.append("exactly the same ingredients")
     elif alike:
@@ -286,7 +287,7 @@ def _judge(a: _Recipe, b: _Recipe, near: bool, crowd: bool) -> dict[str, Any] | 
         says.append("similar ingredients")
     why = " and ".join([", ".join(says[:-1]), says[-1]] if len(says) > 1 else says)
     versions = similar and not (alike or exact or page) and bool(a.page and b.page)
-    likely = (alike or similar) and (link or not other_food and not versions) or link and not known
+    likely = (alike or similar) and (link or not versions and not (swapped if name else other_food)) or link and not known
     if not known:
         why += ", but the ingredients could not be compared"
     elif not alike and not similar:

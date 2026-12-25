@@ -161,6 +161,17 @@ class CompareTests(unittest.TestCase):
             got = one(a, b)
             self.assertEqual((got["level"], got["why"], got["copy"]), (level, why, False))
 
+    def test_the_same_name_with_a_line_more_or_less_is_likely(self):
+        rest = ["1 onion", "2 cloves garlic", "1 egg", "1 cup breadcrumbs", "1/2 cup ketchup", "1 tsp salt", "1/2 tsp pepper"]
+        beef, turkey = ["2 lb ground beef", *rest], ["2 lb ground turkey", *rest]
+        for a, b, level, end in ((beef, [*beef, "1 tbsp parsley"], LIKELY, "; only in the second: parsley."), ([*beef, "1 tbsp parsley"], beef, LIKELY, "; only in the first: parsley."),
+                                 (beef, turkey, WEAK, "; only here: ground beef / ground turkey."), ([*beef, "1 can beans, black"], [*beef, "1 can beans, kidney"], WEAK, "beans (black) / beans (kidney).")):
+            got = one(item("Meatloaf", a, rid="a"), item("Meatloaf", b, rid="b"))
+            self.assertEqual((got["level"], got["copy"]), (level, False), end)
+            self.assertTrue(got["why"].startswith("The same name and ") and got["why"].endswith(end), got["why"])
+        other = [*rest[:3], "2 cups breadcrumbs", "1 cup ketchup", "2 tsp salt", "1 tsp pepper"]  # by two authors, and a line more
+        self.assertEqual(one(item("Meatloaf", rest, "https://a.com/p"), item("Meatloaf", [*other, "1 tbsp parsley"], "https://b.com/p"))["level"], WEAK)
+
     def test_likely_pairs(self):
         same_page_ = "https://example.com/p"
         for a, b, why, copy in (
