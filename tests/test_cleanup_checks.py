@@ -581,5 +581,34 @@ class BesideAnAmountTests(unittest.TestCase):
                             self.assertEqual(out.problems == [], right, out.problems)
 
 
+class NoNumberTests(unittest.TestCase):
+    """What changes the cooking without a number that is another one."""
+
+    def answer(self, old, new):
+        new = new if isinstance(new, list) else [new]
+        foods = [{"food": {"name": n}} for n in ("sugar", "cream", "flour", "milk", "butter")]
+        return check_suggestion([{"text": old}], foods, {"steps": [{"text": t, "from": [1]} for t in new], "additions": []})
+
+    def test_refused(self):
+        for old, new in (
+                ("Add half the sugar.", "Add the sugar."), ("Add the sugar.", "Add half the sugar."), ("Fold in the remaining cream.", "Fold in the cream."), ("Add some of the flour.", "Add the flour."),
+                ("Cook over low heat.", "Cook over high heat."), ("Cook over medium-low heat.", "Cook over medium-high heat."), ("Bake in a moderate oven.", "Bake in a hot oven."), ("Cook over low heat.", "Cook."),
+                ("Add 1 cup milk.", "Add more than 1 cup milk."), ("Bake for 30 minutes.", "Bake for another 30 minutes."), ("Bake for 30 minutes.", "Bake for at least 30 minutes."), ("Add 1 cup milk.", "Add up to 1 cup milk."),
+                ("Fry on high heat, then simmer on low heat.", "Fry on low heat, then simmer on high heat."), ("Beat on medium speed.", "Beat on high speed."), ("Turn the heat down to low.", "Turn the heat up to high."), ("Cook on low for 8 hours.", "Cook on high for 8 hours."),
+                ("Simmer covered.", "Simmer uncovered."), ("Bake on the lower rack.", "Bake on the upper rack."), ("Add a scant cup of milk.", "Add a cup of milk."), ("Add 1 heaping teaspoon butter.", "Add 1 teaspoon butter.")):
+            with self.subTest(old, new=new):
+                self.assertFalse(self.answer(old, new).ok)
+
+    def test_the_same_in_other_words(self):
+        for old, new in (
+                ("Cook over medium heat.", "Heat the pan over medium heat."), ("Reduce the heat to low and simmer.", "Turn the heat down to low. Simmer."), ("Cook over medium-high heat.", "Use medium high heat."), ("Cook over medium to high heat.", "Cook over medium-high heat."),
+                ("Cook another 5 minutes.", "Cook for 5 minutes more."), ("Add half of the sugar.", "Add half the sugar."), ("Add 1/2 of the sugar.", "Add half the sugar."), ("Add the rest of the cream.", "Add the remaining cream."),
+                ("Bake 1 hour or more.", "Bake at least 1 hour."), ("Bake in a moderate oven at 350°F.", "Bake in a moderate oven at 350°F."), ("Cook on low heat until soft, then keep on low heat.", "Cook on low heat until soft. Keep on low heat."),
+                ("Cut the butter in half.", "Cut the butter in half."), ("Whip the cream to high peaks.", "Whip the cream until it has high peaks."), ("Heat oil in a pan over medium heat. Add flour.",["Heat oil in a pan over medium heat.", "Add flour."]), ("Cook on low heat. Stir. Add milk.",["Cook on low heat.", "Stir on low heat. Add milk."]),
+                ("Bake on the middle rack.", "Bake on the center rack."), ("Serve some of the cream with the butter.", "Serve cream with butter."), ("Remove the lid and simmer.", "Simmer uncovered."), ("Add a generous pinch of sugar.", "Add a generous pinch of sugar.")):
+            with self.subTest(old, new=new):
+                self.assertEqual(self.answer(old, new).problems, [])
+
+
 if __name__ == "__main__":
     unittest.main()

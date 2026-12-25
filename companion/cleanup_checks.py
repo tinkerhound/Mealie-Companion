@@ -471,7 +471,7 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
         p.append(f"a \"not\" was dropped: the original has {old_not} (not, never, without...), the suggestion {new_not}")
     if len(_UNCLEAR.findall(_whole(new_all))) < len(_UNCLEAR.findall(_whole(must))):
         p.append("an amount with \"and a half\" in it can't be read for certain, and it changed")
-    p += _changed_places(old_texts, new) + _lost_each(old_texts, new_texts) + _traded(old_texts, new) + _lost_beside("\n".join(old_texts), new_all)
+    p += _changed_places(old_texts, new) + _lost_each(old_texts, new_texts) + _traded(old_texts, new) + _lost_beside("\n".join(old_texts), new_all) + _other_heat(old_texts, new)
     if _URL_RE.search(new_all) and not _URL_RE.search(old_all):
         p.append("the suggestion contains a web address")
 
@@ -550,7 +550,9 @@ _BESIDE = [(what, re.compile(rf"(?<![\w-])(?:{front})\s+(?:the\s+|about\s+|a\s+t
     ("at most", r"at most|up to|(?:a |the )?max(?:imum|\.)?(?: of)?|(?:no|not) (?:more|longer|over|higher) than|not over|(?:not|never|n't) (?:exceed|go over)",
      r"or (?:less|fewer|under)|at (?:the )?most|(?:at )?max(?:imum)?|tops"),
     ("more than", r"(?<!no )(?<!not )more than", r"\Z\A"), ("less than", r"(?<!no )(?<!not )(?:less|fewer) than|under", r"\Z\A"),
-    ("minus", r"minus|less", r"\Z\A"), ("plus", r"plus", r"\Z\A"))]
+    ("minus", r"minus|less", r"\Z\A"), ("plus", r"plus", r"\Z\A"),
+    ("another", r"another|an? (?:extra|additional|further)", r"more|longer"))]
+_ANOTHER = re.compile(r"\b(?:another|more|longer|extra|additional|further)\b", re.I)
 _PART_OF_THE = re.compile(r"(?:(?:\b(?:half|third|quarter)|\d/\d+)\s+(?:of\s+)?|\b(?:most|rest|remainder)\s+of\s+)(?:(?:the|your|these|those|that)\s+)?$", re.I)
 
 
@@ -572,6 +574,8 @@ def _lost_beside(old: str, new: str) -> list[str]:
     (was, had), (now, has) = _beside(old), _beside(new)
     out = []
     for what, keys in was.items():
+        if what == "another":  # "another 5 minutes" can be "5 more minutes"
+            continue
         for key, many in keys.items():
             if not many or now[what][key] >= 1 and (has[key] <= had[key] or now[what][key] >= many):
                 continue
@@ -581,9 +585,63 @@ def _lost_beside(old: str, new: str) -> list[str]:
                 continue  # "half of the stock"
             out.append(f"\"{'half' if what == 'part' else what}\" lost beside an amount: {_show_key(key)}")
     out += [f"\"minus\" added beside an amount: {_show_key(key)}" for key, many in now["minus"].items() if many > was["minus"][key] and had[key]]
+    for what in ("at least", "at most", "more than", "less than", "another"):
+        out += [f"\"{what}\" added beside an amount: {_show_key(key)}" for key, many in now[what].items()
+                if many and had[key] and not was[what][key] and not (what == "another" and (has[key] > had[key] or _ANOTHER.search(old)))]
     for (values, unit), _ in had.items():
         if len(values) == 2 and unit and not has[values, unit] and any(has[(v,), unit] > had[(v,), unit] for v in values):
             out.append(f"only one end is left of {_show_key((values, unit))}")
+    return out
+
+
+_LEVEL = r"(?:very[\s-]+low|(?:medium|moderate|moderately)[\s-]+(?:to[\s-]+)?(?:low|high)|low[\s-]+(?:to[\s-]+)?medium|lowest|highest|low|medium|moderate|high)"
+_HEAT = re.compile(rf"\b({_LEVEL})[\s-]+(?:heat|flame|fire|temperature|temp|setting|speed|power|pressure|oven)\b"
+                   rf"|\b(?:heat|flame|burner|speed|power|oven|cooker|crock-?pot|mixer|microwave)\s+(?:back\s+|down\s+|up\s+)?(?:to|on|at)\s+(?:a\s+)?({_LEVEL})\b(?!-)"
+                   rf"|\b(?:cook|beat|whip|whisk|mix|microwave|simmer|fry|cover)\w*\s+(?:it\s+)?(?:on|over|at)\s+({_LEVEL})\b(?![\s-]+(?:rack|shelf|side))"
+                   r"|\b(hot|warm|slow|cool)\s+oven\b", re.I)
+_A_SHARE = re.compile(r"(?<!\bserve )\b(half|(?:a|one|two)[\s-]+(?:third|quarter)s?|three[\s-]+quarters|\d/\d|most|some)\s+(?:of\s+)?(?:the|your)\s+(?!way\b|time\b|cooking\b|heat\b)[a-z0-9]", re.I)
+_THE_REST = re.compile(r"\b(?:remaining|leftover|left-over|remainder|the\s+rest|the\s+other\s+(?:half|third|quarter))\b", re.I)
+
+
+_RACK = re.compile(r"\b(upper|lower|middle|center|centre|top|bottom)(?:[\s-]+(?:third|part))?(?:\s+of\s+the)?(?:\s+oven)?\s+(?:rack|shelf|oven)\b", re.I)
+_RACKS = {"center": "middle", "centre": "middle", "top": "upper", "bottom": "lower"}
+_SPOONED = {"scant": r"\bscant\b", "heaped": r"\bheap(?:ed|ing)\b", "rounded": r"\brounded\s+(?:tea|table)?(?:spoon|tsp|tbsp|cup)", "generous": r"\bgenerous\b"}
+
+
+def _heats(text: str) -> list[str]:
+    """The heat levels in order, one after the other the same only once: "medium-low", "high"."""
+    out: list[str] = []
+    for m in _HEAT.finditer(text):
+        level = re.sub(r"[\s-]+(?:to[\s-]+)?", " ", next(x for x in m.groups() if x).lower()).replace("moderately", "moderate").replace("moderate", "medium")
+        level = {"low medium": "medium low", "lowest": "very low"}.get(level, level)
+        if out[-1:] != [level]:
+            out.append(level)
+    return out
+
+
+def _other_heat(old_texts: list[str], new: list[dict]) -> list[str]:
+    """"Over low heat" may not become "over high heat", and "half the sugar" not "the sugar": there is no number to compare."""
+    out, before, after = [], "\n".join(old_texts), "\n".join(s.get("text") or "" for s in new)
+    for level in dict.fromkeys(_heats(before)):
+        if level not in _heats(after):
+            out.append(f"heat lost or changed: {level}")
+    for n, s in enumerate(new, 1):
+        left = iter(x for k in sorted(set(_sources(s, len(old_texts)))) for x in _heats(old_texts[k]))
+        if wrong := [x for x in _heats(s.get("text") or "") if not any(x == y for y in left)]:
+            out.append(f"heat not in the recipe there: {wrong[0]} (step {n})")
+    shares = [Counter(re.sub(r"^(?:a|one)[\s-]+|[\s-]+$", "", m[1].lower().replace("1/2", "half").replace("1/3", "third").replace("1/4", "quarter"))
+                      for m in _A_SHARE.finditer(x)) for x in (before, after)]
+    out += [f"\"{x} the ...\" lost" for x in shares[0] - shares[1]] + [f"\"{x} the ...\" added" for x in shares[1] - shares[0]]
+    of = [re.escape(m[1]) for m in re.finditer(rf"{_THE_REST.pattern}\s+(?:of\s+)?(?:the\s+)?([^\W\d_]+)", before, re.I)]
+    said = sum(bool(re.search(rf"\d\S*\s+(?:[^\W\d_]+\s+){{0,2}}{x}\b", after, re.I)) for x in of)  # "the remaining water" -> "2 cups water"
+    if len(_THE_REST.findall(after)) + said < len(_THE_REST.findall(before)):
+        out.append("\"the remaining ...\" lost")
+    was, now = ({_RACKS.get(x.lower(), x.lower()) for x in _RACK.findall(text)} for text in (before, after))
+    if was != now and was and now:
+        out.append(f"another place in the oven: {', '.join(sorted(now))}")
+    if re.search(r"\buncovered\b", after, re.I) and not re.search(r"\b(?:uncover|un-?covered|not cover|(?:remove|take|without|lift)\w*\s+(?:\w+\s+){0,3}(?:lid|cover|foil))", before, re.I):
+        out.append("\"uncovered\" is not in the recipe")
+    out += [f"\"{x}\" lost" for x, pattern in _SPOONED.items() if re.search(pattern, before, re.I) and not re.search(pattern, after, re.I)]
     return out
 
 
