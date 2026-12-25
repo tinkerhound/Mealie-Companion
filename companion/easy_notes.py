@@ -24,6 +24,8 @@ log = get_logger("easy")
 TIMES, BREAKS = "times", "breaks"
 BETWEEN = " · "  # two of them above one step
 _TOTAL = re.compile(r"^Whole recipe: about ")
+_RANGE = re.compile(r"\d\s*(?:-|–|—|\bto\b|\bor\b)\s*\d", re.I)
+_DAYS = re.compile(r"\b(?:days?|weeks?|months?)\b", re.I)
 _ONLY_TIME = re.compile(r"[\s,.~]|\b(?:about|around|approximately|approx|and|total)\b", re.I)
 
 
@@ -80,9 +82,9 @@ def own_write(data_dir: Path, before: dict, after: dict) -> None:
 
 
 def _own_total(recipe: dict) -> float:
-    """The total time the recipe gives itself, in minutes. 0: none, or it says more than a plain time ("plus chilling")."""
+    """The total time the recipe gives itself, in minutes. 0: none, or it is not one plain time ("plus chilling", "1 to 2 hours")."""
     said = str(recipe.get("totalTime") or "")
-    return 0 if _ONLY_TIME.sub("", timing._DURATION.sub(" ", said)) else sum(timing.durations(said))
+    return 0 if _RANGE.search(said) or _ONLY_TIME.sub("", timing._DURATION.sub(" ", said)) else sum(timing.durations(said))
 
 
 def _about(minutes: float) -> str:
@@ -95,9 +97,12 @@ def whole_recipe(recipe: dict, times: timing.Times | None) -> str:
     longest = work = 0.0
     untimed = night = False
     for step in recipe.get("recipeInstructions") or []:
+        longest = max(longest, (step_times.stated(step.get("text") or "") or 0) / 60)  # it also reads "one and a half hours"
         for s in re.split(r"(?<=[.!?;])\s+|\n", step.get("text") or ""):
             if not s or timing._KEEPING.search(s):
                 continue
+            if _DAYS.search(s) and not timing._DAY_BEFORE.search(s):
+                return ""  # "ferment for 3 days": no total here counts in days
             found, waiting = timing.durations(s), timing._WAITING.search(timing._TO_BOIL.sub("", s))
             longest = max([longest, *found])
             night = night or bool(timing._OVERNIGHT.search(s) or timing._DAY_BEFORE.search(s))
@@ -105,12 +110,9 @@ def whole_recipe(recipe: dict, times: timing.Times | None) -> str:
             if timing._WORKING.search(s) and not waiting and not timing._PARALLEL.search(s):
                 work += sum(timing._step_times(s))
     total = _own_total(recipe)
-    if total:
-        if total < max(longest, timing.OVERNIGHT_MINUTES if night else 0):
-            return ""
-    elif times and not (untimed or night or times.overnight):
+    if not total and times and not (untimed or night or times.overnight):
         total = times.total
-    if not total:
+    if not total or total < max(longest, timing.OVERNIGHT_MINUTES if night else 0):
         return ""
     hands_on = max(times.hands_on, work) if times else 0
     return f"Whole recipe: {_about(total)}" + (f", hands-on {_about(hands_on)}" if 0 < hands_on <= total else "")
@@ -119,14 +121,15 @@ def whole_recipe(recipe: dict, times: timing.Times | None) -> str:
 # --- where you can sit down or stop -----------------------------------------------------------------------
 
 SIT_SECONDS = 600  # a shorter wait is no break
+STOP_SECONDS = 4 * 3600  # nobody sits down for so long: with nothing hot, that is where you can stop
 SIT, STOP = "You can sit down for about ", "You can stop here and go on later"
 _WAITS = re.compile(r"\b(?:bake|roast|chill|refrigerate|freeze|cool|rise|proof|prove|rest|marinate|soak|stand|sit|set aside|leave)\b(?!\s+(?:soda|powder|of)\b)", re.I)
 # Something has to be done during the wait. Read from the time on, so "stir in the milk" before it is none.
 _DURING = re.compile(r"\b(?:stir\w*|watch\w*|turn\w*|flip\w*|bast(?:e|es|ing)|rotat\w*|toss\w*|shak\w*|check\w*|swap\w*|brush\w*|uncover\w*|keep(?:ing)? an eye|"
                      r"occasional\w*|frequent\w*|constant\w*|regular\w*|from time to time|every|once|twice|half-?\s?way|meanwhile|in the meantime|at the same time|while|"
-                     r"during|last|first|final|remov\w+ the (?:foil|lid|cover)|(?:after|another)\s+(?:about\s+)?\d+)\b", re.I)
+                     r"during|last|first|final|skim\w*|spritz\w*|mist(?:s|ed|ing)?|spray\w*|batch\w*|remov\w+ the (?:foil|lid|cover)|(?:after|another)\s+(?:about\s+)?\d+)\b", re.I)
 # The cook is at the stove, or the step has more to do than wait.
-_AT_WORK = re.compile(r"\b(?:simmer\w*|boil\w*|broil\w*|poach\w*|steam\w*|heat|preheat\w*|add\w*|knead\w*|press\w*|air[- ]?fr\w*)\b", re.I)
+_AT_WORK = re.compile(r"\b(?:hot oil|simmer\w*|boil\w*|broil\w*|poach\w*|steam\w*|heat|preheat\w*|add\w*|knead\w*|press\w*|air[- ]?fr\w*)\b", re.I)
 _MEANWHILE = re.compile(r"\b(?:meanwhile|in the meantime|at the same time|(?:while|as)\s+(?:the|it|they|this|that|those|these|your?))\b", re.I)
 # A later step that goes back into the wait: "while the cake bakes", "10 minutes before the end"
 _BACK = re.compile(r"\bwhile\b[^.;]*\b(?:bak|roast|chill|cool|ris|proof|prov|rest|marinat|soak|stand|sit)\w*|\bminutes?\s+(?:before|left|remain\w*)\b", re.I)
@@ -152,7 +155,7 @@ def _wait_seconds(text: str) -> int:
     seconds, first = step_times.stated(text) or 0, next(iter(_sentences(text)), "")
     times = list(step_times._TIME.finditer(first))
     if (seconds < SIT_SECONDS or len(times) != 1 or step_times.stated(first) != seconds or len(list(step_times._TIME.finditer(text))) != 1
-            or not _WAITS.search(first) or _NOT.search(first) or timing._WORKING.search(re.sub(r"\buntil\b[^.;]*", "", text)) or _AT_WORK.search(text) or _DURING.search(text)):
+            or _OVERNIGHT.search(text) or not _WAITS.search(first) or _NOT.search(first) or timing._WORKING.search(re.sub(r"\buntil\b[^.;]*", "", text)) or _AT_WORK.search(text) or _DURING.search(text)):
         return 0
     after = re.split(r"\buntil\b", first[times[0].end():], flags=re.I)[0]
     return 0 if re.search(r"\b(?:and|then)\b", after, re.I) else seconds
@@ -180,6 +183,8 @@ def break_at(items: list[dict], n: int, steps: list[str]) -> str:
     seconds = _wait_seconds(text)
     if not seconds or n + 1 < len(items) and _MEANWHILE.search(items[n + 1]["text"]) or not _free(seconds, number, steps):
         return ""
+    if seconds >= STOP_SECONDS and not _HOT.search(text) and not re.search(r"\broast", text, re.I):
+        return STOP
     return SIT + step_times.words(seconds)
 
 

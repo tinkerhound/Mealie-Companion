@@ -36,6 +36,8 @@ STOP = (
     "Cover and chill for 4 hours or overnight.",
     "This can be prepared up to 2 days in advance.",
     "Soak the beans overnight.",
+    "Chill for 24 hours.",
+    "Marinate the beef for at least 4 hours.",
 )
 NOTHING = (
     "Bake for 9 minutes.",
@@ -70,6 +72,10 @@ NOTHING = (
     "Leave the pan on low heat for 20 minutes.",
     "Bake with 1 tsp baking soda.",
     "Let the oil cool while you chop for 10 minutes.",
+    "Let the hot oil sit for 15 minutes.",
+    "Bake 25 minutes in batches.",
+    "Let sit for 15 minutes, skimming the foam.",
+    "Refrigerate overnight then bake for 30 minutes.",
 )
 
 
@@ -90,6 +96,12 @@ class WholeRecipeTest(unittest.TestCase):
         for total in ("30 minutes", "1 day 2 hours", "1 hour plus chilling", "90", "PT1H30M"):
             self.assertEqual(self.line(CAKE, None, total), "", total)
         self.assertEqual(self.line([*CAKE, "Chill overnight."], KNOWN, "2 hours"), "")  # can't be true
+        for total in ("1 to 2 hours", "45-60 minutes", "1 hour or 2 hours"):
+            self.assertEqual(self.line(CAKE, None, total), "", total)
+        for longer in ("Ferment for 3 days.", "Bake for one and a half hours.", "Chill for 2 hours."):
+            self.assertEqual(self.line([*CAKE, longer], KNOWN), "", longer)
+            self.assertEqual(self.line([*CAKE, longer], None, "1 hour"), "", longer)
+        self.assertTrue(self.line([*CAKE, "It keeps for 3 days."]))
 
     def test_the_work_in_the_steps_counts_and_is_never_more_than_the_total(self):
         self.assertIn("hands-on about 30 minutes", self.line(["Knead the dough for 30 minutes.", CAKE[1]], Times(10, 80, 80, False)))
@@ -119,6 +131,7 @@ class BreakTest(unittest.TestCase):
             self.assertEqual(self.line(text), "You can stop here and go on later", text)
         for text in NOTHING:
             self.assertEqual(self.line(text), "", text)
+        self.assertEqual(self.line("Roast the pork for 5 hours."), "You can sit down for about 5 hours")  # the oven is on
         self.assertEqual(self.line("Bake for 25 to 30 minutes, until golden brown."), "You can sit down for about 25 minutes")
 
     def test_nothing_when_something_happens_meanwhile(self):
