@@ -61,6 +61,7 @@ WAY_WORDS = {TO_COPY: "the copy", TO_ORIGINAL: "the original"}
 BY_HAND = "Please make this change by hand in Mealie."
 SIMILAR = 0.35  # of the words, for two steps to be the same step
 CLEAR = 0.6  # below this it may be another step: auto asks
+OWN_LOST = "A step of the copy with your own words in it would be written anew, and your words would be lost."
 NEARLY = 0.12  # as good a fit as another one
 PART_OF = 0.6  # of a step's words are in another one: it was split off or joined to it
 _PREHEAT_KINDS = ("preheat", "oven")
@@ -355,6 +356,18 @@ def _holds(whole: dict, part: dict) -> bool:
     """``whole`` says all of ``part``: its words, and the same values about the same thing."""
     theirs, words = _rows([whole["text"]]), _said_words(part)
     return len(words & _said_words(whole)) >= PART_OF * len(words) and all(_says(theirs, row) for row in _rows([part["text"]]))
+
+
+def _tells(whole: dict, part: dict) -> bool:
+    """As ``_holds``, but each sentence within one sentence, not with its verb from here and its number from there."""
+    said = _parts([whole])
+    return _holds(whole, part) and all(any(_holds(x, s) for x in said) for s in _parts([part]))
+
+
+def _same_values(whole: dict, part: dict) -> bool:
+    """``whole`` still says every value of ``part`` (which has one), maybe in other words."""
+    rows, theirs = _rows([part["text"]]), _rows([whole["text"]])
+    return bool(rows) and all(_says(theirs, row) for row in rows)
 
 
 def _rows(texts: list[str]) -> list[tuple[str, str, str]]:
@@ -786,7 +799,7 @@ def _saved(base: dict, sides: dict, refs: dict) -> dict:
     home = {s["uid"]: s for s in here}
     for n, s in enumerate(theirs):  # a step of the original was cut in two: this one goes with the part that says it
         if s.get("from") in home and s.get("kind") not in _PREHEAT_KINDS and not _holds(home[s["from"]], s) \
-                and len(others := [x["uid"] for x in here if _holds(x, s)]) == 1:
+                and not _same_values(home[s["from"]], s) and len(others := [x["uid"] for x in here if _tells(x, s)]) == 1:
             theirs[n] = {**s, "from": others[0]}
     return {"v": VERSION, "reads": READS, "original": _stripped(sides["original"]), "copy": _stripped({**sides["copy"], "steps": theirs}),
             "refs": refs}
@@ -1155,6 +1168,141 @@ def _still_moved(was: list[dict], now: list[dict], after: list[str]) -> str:
     return next((text for y, (uid, _) in enumerate(left) for other, text in left[:y] if first[other] > first[uid] and here[other] < here[uid]), "")
 
 
+def _same_said(a: dict, b: dict) -> bool:
+    """The same step, maybe in other words: the same values about the same things. Without a value only the same words will do."""
+    if [w for w in _words(a["text"]) if w not in easy._ARTICLES] == [w for w in _words(b["text"]) if w not in easy._ARTICLES]:
+        return _same_facts(a, b)
+    rows = [_rows([s["text"]]) for s in (a, b)]
+    return bool(rows[0]) and len(rows[0]) == len(rows[1]) and _fit(a, b) > 0 and all(_says(those, x) for these, those in (rows, rows[::-1]) for x in these)
+
+
+def _parts(steps: list[dict]) -> list[dict]:
+    """The sentences of these steps, each with the facts it says and the ``uid`` of the original's step it belongs to."""
+    return [{**step_facts({"text": x}), "of": s["from"] if "from" in s else s.get("uid")} for s in steps if s.get("kind") not in _PREHEAT_KINDS
+            for x in easy_words.sentences(easy.plain_step(s["raw"])[0])]
+
+
+def _without_those(these: list[dict], those: list[dict]) -> list[dict]:
+    left = Counter(s["text"] for s in those)
+    out = []
+    for s in these:
+        left[s["text"]] -= 1
+        if left[s["text"]] < 0:
+            out.append(s)
+    return out
+
+
+def _only_here(base: dict, now: dict, way: str, card: list[dict], source: dict, after: list[str]) -> str:
+    """A sentence that would leave the two apart after a yes, or "": one with another food that this card's edit brought into the
+    recipe that is written to and the other one does not say, an old one that would stay beside what became of it, or one that would be there twice."""
+    side = TARGET[way]
+    said, made = _parts(source["steps"]), _parts([{"raw": text} for text in after])
+
+    def another(old: list[dict], new: list[dict]) -> list[tuple[dict | None, dict]]:
+        """(what it was, a sentence that names something else now)"""
+        came, went = _without_those(new, old), _without_those(old, new)
+        pairs = match_sentences(went, came)
+        out = [(went[pairs[n]] if n in pairs else None, s) for n, s in enumerate(came)]
+        return [(was, s) for was, s in out if {w for x in things(s["text"]) for w in x} - {w for x in things(was["text"] if was else "") for w in x}]
+
+    def says(some: list[dict], s: dict) -> bool:
+        return any(_same_said(x, s) for x in some)
+
+    names = {w for s in said for w in _food_words(s["text"])}
+    for e in card:
+        if e["side"] == side and e["what"] in (VALUE, STEP):
+            for was, s in another(_parts([base[side]["steps"][e["k"]]]), _parts([now[side]["steps"][e["n"]]])):
+                if says(made, s) and not says(said, s) and (was and says(said, was) or set(_food_words(s["text"])) - names):
+                    return s["text"]
+    for was, s in another(_parts(base[SOURCE[way]]["steps"]), said):
+        if was and says(made, was) and not says(said, was) and says(made, s):
+            return was["text"]
+    has = _parts(now[side]["steps"])
+    for s in made:  # said twice, by a step that stays and by a new one
+        if sum(_same_said(x, s) for x in made) > max(sum(_same_said(x, s) for x in some) for some in (has, said, [s])):
+            return s["text"]
+    return ""
+
+
+def _given_up(base: dict, now: dict, way: str, source: dict, after: list[str]) -> str:
+    """What someone changed in the recipe that is written to, and that a yes would take away again although the other recipe
+    (``source``: as this card has it) did not change the same thing, or "". Seen on the result, however it was made."""
+    mine, other = TARGET[way], SOURCE[way]
+    was, has, theirs, said = (_parts(s) for s in (base[mine]["steps"], now[mine]["steps"], base[other]["steps"], source["steps"]))
+    made = _parts([{"raw": text} for text in after])
+    if [s["text"] for s in was] == [s["text"] for s in has]:
+        return ""
+    came, went, new_there = _without_those(has, was), _without_those(was, has), _without_those(said, theirs)
+    rows = {name: _rows([s["text"] for s in some]) for name, some in (("has", has), ("made", made))}
+    words = {w for s in made for w in _food_words(s["text"])}
+    pairs = match_sentences(went, came)
+
+    def still(old: dict) -> bool:
+        """The other recipe says this sentence as it was."""
+        fits = [s for s in theirs if s["of"] == old["of"]] or theirs
+        there = max(fits, key=lambda s: _alike(s, old), default=None)
+        return bool(there) and any(s["text"] == there["text"] for s in said)
+
+    for n, s in enumerate(came):
+        old = went[pairs[n]] if n in pairs else None
+        before = _rows([old["text"]]) if old else []
+        for row in _rows([s["text"]]):
+            if _says(before, row) or _count(rows["made"], row) >= _count(rows["has"], row):
+                continue
+            instead = [x for x in before if x[0] == row[0] and not any(x[:2] == y[:2] for y in _rows([s["text"]]))]
+            if not instead or still(old) or any(x[:2] == y[:2] for x in instead for y in _rows([z["text"] for z in new_there])):
+                return s["text"]
+        foods = {w for x in things(s["text"]) for w in x} - ({w for x in things(old["text"]) for w in x} if old else set())
+        if {_one(w) for w in foods} & set(_food_words(s["text"])) - words and (not old or still(old)):
+            return s["text"]
+    for s in went:  # it would come back
+        if still(s) and any(_same_said(x, s) for x in _without_those(made, has)):
+            return s["text"]
+    return ""
+
+
+def _count(rows: list[tuple], row: tuple) -> int:
+    return sum(x[:2] == row[:2] and not other_thing(x[2], row[2]) for x in rows)
+
+
+def match_sentences(old: list[dict], new: list[dict]) -> dict[int, int]:
+    """new -> old: the most alike of the same step first."""
+    out: dict[int, int] = {}
+    for like, n, k in sorted(((_alike(a, b) + (a["of"] == b["of"]), n, k) for n, b in enumerate(new) for k, a in enumerate(old)), reverse=True):
+        if like % 1 >= 0.3 or like in (1, 2):
+            if n not in out and k not in out.values():
+                out[n] = k
+    return out
+
+
+def _moved_back(base: dict, now: dict, way: str, source: dict, after: list[str]) -> str:
+    """A step someone moved in the recipe that is written to, and that a yes would put back although the other recipe did not
+    move it, or "". Also when it can't be told where that step would be."""
+    mine, other = TARGET[way], SOURCE[way]
+    was, has = ([s for s in some[mine]["steps"] if s.get("kind") not in _PREHEAT_KINDS] for some in (base, now))
+    first, home = {s["uid"]: n for n, s in enumerate(was)}, {s["uid"]: s.get("from") if mine == "copy" else s["uid"] for s in was}
+    there, then = ({(s["uid"] if other == "original" else s.get("from")): n for n, s in enumerate(steps)} for steps in (base[other]["steps"], source["steps"]))
+    made = _parts([{"raw": text} for text in after])
+
+    def place(step: dict) -> int | None:
+        for s in _parts([step]):
+            if found := [n for n, x in enumerate(made) if x["text"] == s["text"]] or [n for n, x in enumerate(made) if _same_said(x, s)]:
+                return found[0]
+        return None
+
+    at = {s["uid"]: place(s) for s in has}
+    for n, b in enumerate(has):
+        for a in has[:n]:
+            if a["uid"] not in first or b["uid"] not in first or first[a["uid"]] < first[b["uid"]]:
+                continue
+            x, z = home[a["uid"]], home[b["uid"]]
+            if x != z and all(k in some for k in (x, z) for some in (there, then)) and (there[x] < there[z]) != (then[x] < then[z]):
+                continue  # moved in the other one too
+            if None in (at[a["uid"]], at[b["uid"]]) or at[a["uid"]] > at[b["uid"]]:
+                return a["text"]
+    return ""
+
+
 def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, target: dict, style: str,
                  answers: Answers | None = None) -> dict:
     """``now``: the pair's facts for both recipes as they are (``carried``); the original's may leave out changes that
@@ -1225,7 +1373,8 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
             continue
         was, step = old[found[n - 1]], new[n - 1]
         if moved:
-            if in_place(n, kind, step):
+            here = _flat(theirs, step["uid"], kind)
+            if in_place(n, kind, step) or in_order(step[kind], [x[0].row for x in here]) and not astray(placed([step["raw"]], kind), here):
                 continue  # it says so already
             there = in_place(n, kind, was)
             if there and theirs[there[i][0]]["kind"] in _PREHEAT_KINDS and i == 0 and other_oven and oven_step == n:
@@ -1292,7 +1441,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     there = {s["uid"] for s in theirs}
     if any(s.get("from") == old[found[n - 1]]["uid"] and s["uid"] not in there for n in remade if n - 1 in found
            for s in base["copy"]["steps"]):
-        unsure = unsure or "A step for this was removed from the copy, and would be put back."
+        unsure = "A step for this was removed from the copy, and would be put back."
     if remade or order:  # a step that stays as it is, with nothing in the copy: making others again could lose what it says
         for n, step in enumerate(steps, 1):
             text = easy.plain_step(step.get("text") or "")[0].strip()
@@ -1307,8 +1456,20 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
             if wrong:
                 unsure = unsure or f"The new steps say the values of step {n} in another order."
 
+    # a sentence that someone edited in the copy, and that the original still says as it was: the edit stays, as its own change
+    theirs_now: dict[int, dict] = {}  # id of what the AI made -> the step of the copy
+    for m, s in enumerate(theirs):
+        was = before.get(s["uid"])
+        if was and (was["raw"] != s["raw"] or s.get("own")) and s["kind"] not in _PREHEAT_KINDS and (numbers[m] == -1 or numbers[m] in changed):
+            same_said = [i for n in remade for i in made[n] if _same_said(step_facts(i), was)]
+            also = [i for n in remade for i in made[n] if same_said and i is not same_said[0]
+                    and any(_same_said(a, b) for a in _parts([{"raw": i["text"]}]) for b in _parts([was]))]
+            if len(same_said) == 1 and not also and id(same_said[0]) not in theirs_now:
+                theirs_now[id(same_said[0])] = entries[m][0]
+
+    kept_own = {id(step) for step in theirs_now.values()}
     own_lost = any(theirs[m].get("own") and (numbers[m] == -1 or numbers[m] in changed
-                                             and theirs[m]["kind"] not in _PREHEAT_KINDS) for m in range(len(entries)))
+                                             and theirs[m]["kind"] not in _PREHEAT_KINDS) and id(entries[m][0]) not in kept_own for m in range(len(entries)))
     titles: dict[int, str] = {}  # of the groups that are made again
     head: list[tuple[dict, int | None, str]] = []
     rows: list[tuple[dict, int | None, str]] = []
@@ -1354,7 +1515,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     # (the same words with other numbers say something else, and so does a step that another one of the original stands behind)
     stay = [e for e in head + rows if e[2] != "remade" and not (0 < (e[1] or 0) <= len(new) and _holds(new[e[1] - 1], step_facts(e[0])))]
     there_already: dict[int, tuple] = {}  # id of what the AI made -> the step of the copy
-    for i in [i for n in remade for i in made[n] if _words(i["text"])]:
+    for i in [i for n in remade for i in made[n] if _words(i["text"]) and id(i) not in theirs_now]:
         facts = step_facts(i)
         e = next((e for e in stay if _words(e[0]["text"]) == _words(i["text"]) and _same_facts(step_facts(e[0]), facts)), None)
         if e:
@@ -1373,7 +1534,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     groups: dict[int, list] = {}
     for item, step in zip(fresh, easy.build_steps(linked, fresh, mirrored)):
         step["text"] = step["text"].strip()
-        groups.setdefault(item["from"], []).append((step, item["from"], ""))
+        groups.setdefault(item["from"], []).append((theirs_now.get(id(item), step), item["from"], ""))
     for n in remade:
         title = (steps[n - 1].get("title") or "").strip() or titles.get(n, "")
         if title and groups.get(n):
@@ -1821,7 +1982,7 @@ def _doubt_steps(old: dict, new: dict) -> str:
     found = _found(old["steps"], new["steps"])
     if old["steps"] and not new["steps"]:
         return "All the steps are gone."
-    if reshaped(old["steps"], new["steps"], found):
+    if any(n in found or sum(_in(s, new["steps"][n]) for s in old["steps"]) > 1 for n in reshaped(old["steps"], new["steps"], found)):
         return "A step was split, or two were joined."
     if len(found) < len(new["steps"]) and len(found) < len(old["steps"]):
         return "A step was rewritten, so Companion is not sure which step is which."
@@ -1834,6 +1995,9 @@ def _doubt_steps(old: dict, new: dict) -> str:
 def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: dict, whole: dict | None = None) -> str:
     """Why Companion is not sure what goes over, for auto to ask. "" when it is certain. ``now`` may leave out changes
     that are items of their own; ``whole`` is the edited side with all of them."""
+    lost = [x for x in (plan.get("unsure"), OWN_LOST if plan.get("ownLost") else "") if x and x.endswith(("would be lost.", "would be put back."))]
+    if way == TO_COPY and lost:
+        return " ".join(lost)  # first of all: it is what a yes would take away
     side = SOURCE[way]
     old, new = base[side], now[side]
     whole = whole or new
@@ -1881,9 +2045,9 @@ def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: d
         return "A step names something else now, so it may not be the same step."  # "the pie" -> "the pie crust"
     if way != TO_COPY:
         return ""
-    if plan.get("ownLost") or (now["copy"].get("lost") and "recipeInstructions" in (plan.get("changes") or {})
-                               and any(where is None for where in plan["touched"]["steps"].values())):
-        return "A step of the copy with your own words in it would be written anew, and your words would be lost."
+    if now["copy"].get("lost") and "recipeInstructions" in (plan.get("changes") or {}) \
+            and any(where is None for where in plan["touched"]["steps"].values()):
+        return OWN_LOST
     theirs = {x["ref"]: x for x in base["copy"]["lines"]}
     ours = {x["ref"]: x for x in base["original"]["lines"]}
     for was, line in pairs + removed:
@@ -2064,9 +2228,12 @@ def _only_a_part(base: dict, now: dict, plan: dict, mine: list[dict]) -> bool:
     return False
 
 
-def _still_apart(base: dict, now: dict, way: str, mine: list[dict], source: list[dict], after: list[dict]) -> str:
+def _still_apart(base: dict, now: dict, way: str, mine: list[dict], source: list[dict], after: list[dict], others: list[dict] = ()) -> str:
     """A value this card is about that only one of the two recipes would say after a yes (``source``: the steps as they were
-    changed, ``after``: those of the other one as they would be), or "". Then the card would be gone, and the difference not."""
+    changed, ``after``: those of the other one as they would be), or "". Then the card would be gone, and the difference not.
+    ``others``: edits of the recipe that is written to with a card of their own; what they changed stays different."""
+    open_still = [row for e in others if e["what"] in (VALUE, STEP) for steps, n in ((base[e["side"]]["steps"], e["k"]), (now[e["side"]]["steps"], e["n"]))
+                  for row in _rows([steps[n]["text"]])]
     ours, theirs = (_rows([easy.plain_step(s.get("text") or "")[0] for s in steps]) for steps in (source, after))
     for e in mine:
         old, new = base[e["side"]]["steps"], now[e["side"]]["steps"]
@@ -2081,7 +2248,7 @@ def _still_apart(base: dict, now: dict, way: str, mine: list[dict], source: list
         steps = [new[e["n"]], old[e["k"]]] if e["what"] in (VALUE, STEP) else \
             [new[n] for n in e["loose"]] + [old[k] for k in e["gone"]] if e["what"] == ORDER else []
         for row in _rows([s["text"] for s in steps]):
-            if _misses(ours, row, theirs) or _misses(theirs, row, ours):
+            if (_misses(ours, row, theirs) or _misses(theirs, row, ours)) and not _says(open_still, row):
                 return row[2].strip(" .")
     return ""
 
@@ -2122,12 +2289,19 @@ def _plans(base: dict, now: dict, recipes: dict, every: dict, keys: frozenset, a
             plan = {"manual": f"{wrong}. {BY_HAND}"}
         says = [s for s, facts in zip(source["recipeInstructions"], alone["steps"]) if way == TO_COPY or facts.get("kind") not in _PREHEAT_KINDS]
         if ("changes" in plan or "nothing" in plan) and (wrong := _still_apart(
-                base, now, way, mine, says, plan.get("changes", {}).get("recipeInstructions", target.get("recipeInstructions") or []))):
+                base, now, way, mine, says, plan.get("changes", {}).get("recipeInstructions", target.get("recipeInstructions") or []),
+                [e for e in every[TARGET[way]] if e["key"] not in keys])):
             plan = {"manual": f"The two would still say different things about “{wrong}”. {BY_HAND}"}
         if way == TO_COPY and "recipeInstructions" in plan.get("changes", {}) and any(e["what"] == ORDER and e["side"] == "copy" for e in mine) and (
                 wrong := _still_moved(base["copy"]["steps"], now["copy"]["steps"],
                                       [easy.plain_step(s.get("text") or "")[0] for s in plan["changes"]["recipeInstructions"]])):
             plan = {"manual": f"“{wrong}” was moved in the copy, and would stay in another place than in the original. {BY_HAND}"}
+        if "recipeInstructions" in plan.get("changes", {}):
+            after = [easy.plain_step(s.get("text") or "")[0] for s in plan["changes"]["recipeInstructions"]]
+            if wrong := _given_up(base, now, way, alone, after) or _moved_back(base, now, way, alone, after):
+                plan = {"manual": f"“{wrong}” was changed in the {TARGET[way].removeprefix('to-')}, and a yes would undo that. {BY_HAND}"}
+            elif _only_here(base, now, way, mine, alone, after):
+                plan = {"manual": f"Both recipes were changed here, each in another way. {BY_HAND}"}
         if "changes" in plan and _only_a_part(base, now, plan, [e for e in mine if e["side"] == TARGET[way]]):
             plan = {"manual": f"Both recipes were changed here, each in another way. {BY_HAND}"}
         if "changes" in plan:

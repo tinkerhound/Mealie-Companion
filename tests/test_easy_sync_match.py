@@ -249,6 +249,147 @@ class MatchTest(PlacesTest):
         self.assertEqual(sum("kale" in t for t in self.texts(self.copied())), 1)
         self.assertTrue(self.queue.waiting())
 
+    # --- a yes never takes away what the other side changed itself ---------------------------------
+
+    SEAR, STOCK, SIMMER = "Sear 1 pound shrimp for 4 minutes.", "Add 2 cups stock.", "Simmer for 30 minutes."
+    SCALLOPS = "Sear 1 pound scallops for 3 minutes."
+
+    def yes_to_all(self, comp):
+        self.look(comp)
+        while ready := [x for x in self.queue.waiting() if easy_sync.ready_ways(x)]:
+            self.yes(comp, ready[0], way=easy_sync.ready_ways(ready[0])[0])
+            self.look(comp)
+
+    def test_a_yes_keeps_the_edit_of_another_sentence_in_the_copy(self):
+        for auto, (food, stock) in self.each((self.SCALLOPS, "Add 4 cups stock."), (self.SCALLOPS, "Add 1 cup stock."),
+                                             (self.SEAR.replace("shrimp", "scallops"), "Add 4 cups stock.")):
+            comp = self.pair_from([f"{self.SEAR} {self.STOCK}", self.SIMMER], auto)
+            self.set_step(self.original(), 0, f"{food} {self.STOCK}")
+            self.set_step(self.copied(), 1, stock)
+            self.yes_to_all(comp)
+            self.assertEqual(self.texts(self.copied()), [food, stock, self.SIMMER])
+            self.assertEqual(self.texts(self.original()), [f"{food} {stock}", self.SIMMER])
+            self.assertEqual(self.queue.waiting(), [])
+
+    def test_the_same_the_other_way_round(self):
+        for auto, stock in self.each("Add 4 cups stock.", "Add 2 cups broth."):
+            comp = self.pair_from([f"{self.SEAR} {self.STOCK}", self.SIMMER], auto)
+            self.set_step(self.copied(), 0, self.SCALLOPS)
+            self.set_step(self.original(), 0, f"{self.SEAR} {stock}")
+            self.yes_to_all(comp)
+            self.assertIn(self.SCALLOPS, self.texts(self.copied()))
+            self.assertIn(stock, self.texts(self.original())[0])
+            self.assertTrue(self.queue.waiting())  # the scallops, by hand
+
+    def test_a_yes_never_brings_back_a_food_that_was_replaced_in_the_copy(self):
+        mash, butter = "Mash 3 ripe bananas in a bowl.", "Stir in 1/3 cup melted butter."
+        for auto, theirs in self.each(butter.replace("butter", "margarine"), None):
+            comp = self.pair_from([f"{mash} {butter}", self.SIMMER], auto)
+            self.set_step(self.original(), 0, f"{mash.replace('bananas', 'plantains')} {butter}")
+            left = [x for x in (mash, theirs, self.SIMMER) if x]
+            if theirs:
+                self.set_step(self.copied(), 1, theirs)
+            else:
+                self.copied()["recipeInstructions"].pop(1)
+                self.saved(self.copied())
+            self.yes_to_all(comp)
+            self.assertEqual(self.texts(self.copied()), left)
+            self.assertTrue(self.queue.waiting())
+
+    def test_an_edit_is_kept_or_by_hand_when_the_ai_says_it_otherwise(self):
+        def other(*args):
+            out, tools, model = made(*args)
+            return {n: [{**i, "text": i["text"].replace("Add 2 cups stock", "Pour in the vegetable stock (2 cups)")} for i in items] for n, items in out.items()}, tools, model
+
+        for auto, _ in self.each(0):
+            with mock.patch.object(easy_sync, "_new_items", other):
+                comp = self.pair_from([f"{self.SEAR} {self.STOCK}", self.SIMMER], auto)
+                self.set_step(self.original(), 0, f"{self.SCALLOPS} {self.STOCK}")
+                self.set_step(self.copied(), 1, "Add 4 cups stock.")
+                self.yes_to_all(comp)
+            self.assertIn("Add 4 cups stock.", self.texts(self.copied()))
+            self.assertNotIn("2 cups", " ".join(self.texts(self.copied())))
+
+    def test_the_persons_own_words_stay_too(self):
+        comp = self.pair_from([f"{self.SEAR} {self.STOCK}", self.SIMMER], False)
+        self.set_step(self.copied(), 1, "Pour in 2 cups stock.")
+        self.look(comp)
+        self.set_step(self.original(), 0, f"{self.SCALLOPS} {self.STOCK}")
+        self.yes_to_all(comp)
+        self.assertEqual(self.texts(self.copied()), [self.SCALLOPS, "Pour in 2 cups stock.", self.SIMMER])
+
+    def test_a_yes_does_not_undo_a_move(self):
+        steps = ["Add 1 egg and 2 cups flour.", "Roll it into ropes.", "Boil for 2 minutes.", "Fry in 3 tablespoons butter for 4 minutes."]
+        moved = [steps[n] for n in (0, 3, 1, 2)]
+        for auto, new in self.each([*steps[:3], "Rest for 7 minutes.", steps[3]], [*steps, "Rest for 7 minutes."],
+                                   [steps[0], steps[1], steps[2], steps[3].replace("butter", "oil")]):
+            comp = self.pair_from(steps, auto)
+            self.put(self.copied(), moved)
+            self.put(self.original(), new)
+            self.yes_to_all(comp)
+            texts = self.texts(self.copied())
+            self.assertLess(next(n for n, x in enumerate(texts) if x.startswith("Fry")), texts.index(steps[1]))
+            self.assertTrue(self.queue.waiting())
+
+    def test_the_old_sentence_does_not_stay_beside_the_new_one(self):
+        """Each recipe has another food in another sentence of a step: a yes would say the potatoes and the turnips."""
+        bake, rice = "Bake 2 pounds potatoes for 50 minutes.", "Rice the potatoes while hot."
+        for auto, _ in self.each(0):
+            comp = self.pair_from([f"{bake} {rice}", TURN], auto, [(f"{bake} {rice}", 1), (TURN, 2)])
+            self.set_step(self.original(), 0, f"{bake} {rice.replace('potatoes', 'turnips')}")
+            self.set_step(self.copied(), 0, f"{bake.replace('potatoes', 'turnips')} {rice}")
+            self.yes_to_all(comp)
+            self.assertEqual(sum("while hot" in x for x in self.texts(self.copied())), 1)
+            self.assertTrue(self.queue.waiting())
+
+    def test_the_same_edit_in_both_and_then_one_goes_back(self):
+        """400°F stands in the step more than once: both edits are settled together, or the way back would be no change."""
+        text = "Glaze the carrots at 450°F for 10 minutes, then at 400°F for 2 minutes. Reduce the sauce at 400°F for 5 minutes, then at 425°F for 30 minutes."
+        old = text.replace("425", "400")
+        for auto, side in self.each("original", "copy"):
+            comp = self.pair_from([old], auto, [(old, 1)])
+            for recipe in (self.original(), self.copied()):
+                self.set_step(recipe, 0, text)
+            self.look(comp)
+            self.assertEqual(self.queue.waiting(), [])
+            self.set_step(self.original() if side == "original" else self.copied(), 0, old)
+            self.look(comp)
+            self.assertTrue(self.queue.waiting() or self.texts(self.original()) == self.texts(self.copied()))
+
+    def test_a_sentence_is_not_there_twice_after_a_yes(self):
+        """A step of the copy with two sentences, edited there, and then a new sentence in between them in the original."""
+        text = "Bake %s pounds potatoes at 425°F for 50 minutes. %sRice the potatoes while hot."
+        for auto, _ in self.each(""):
+            comp = self.pair_from([text % (2, "")], auto, [(text % (2, ""), 1)])
+            self.set_step(self.copied(), 0, text % (4, ""))
+            self.look(comp)
+            self.yes_to_all(comp)
+            self.set_step(self.original(), 0, text % (4, "Set aside 1/4 cup for later. "))
+            self.look(comp)
+            self.yes_to_all(comp)
+            said = " ".join(self.texts(self.copied()))
+            self.assertEqual(said.count("while hot"), 1, said)
+            self.assertIn("4 pounds", said)
+
+    def test_a_step_that_goes_later_is_not_missed(self):
+        """Another verb in one step, two others joined, and then the first one removed: the copy's step still belongs to it."""
+        cook, stir, grill = "Cook for 2 minutes.", "Cook for 5 minutes, stirring often.", "Grill at 375°F for 2 minutes."
+        for auto, first in self.each("Fry for 2 minutes.", "Fry for 3 minutes."):
+            comp = self.pair_from([cook, stir, grill], auto, [(cook, 1), (stir, 2), (grill, 3)])
+            self.put(self.original(), [first, f"{stir} {grill}"])
+            self.look(comp)
+            self.put(self.original(), [f"{stir} {grill}"])
+            self.look(comp)
+            self.assertTrue(self.queue.waiting() or self.texts(self.copied()) == [stir, grill], self.texts(self.copied()))
+
+    def test_split_is_only_said_when_a_step_was_split(self):
+        for auto, (new, split) in self.each(([f"{self.SCALLOPS} {self.STOCK}"], False), ([self.SEAR, "Add 3 cups stock."], True)):
+            comp = self.pair_from([f"{self.SEAR} {self.STOCK}", self.SIMMER], auto)
+            self.put(self.original(), [*new, self.SIMMER])
+            self.look(comp)
+            [item] = self.queue.waiting()
+            self.assertEqual("split" in item["ways"]["to-copy"]["unsure"], split)
+
     def test_a_card_never_shows_the_same_twice(self):
         """Both say "15 minutes, 30 minutes": then the words beside them are on the card."""
         ours, theirs = "Roast the leek for 15 minutes, then boil the rice for 30 minutes.", "Boil the rice for 15 minutes, then roast the leek for 30 minutes."
