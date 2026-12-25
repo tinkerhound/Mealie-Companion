@@ -1,6 +1,6 @@
 """Is this the name of a food, or a piece of an ingredient line that the parser took for one? Only for foods that Companion would make.
 
-Plain rules. A wrong "no" costs a look at the line, a wrong "yes" leaves junk in Mealie's food list. Words that say how something is
+Plain rules. After a wrong "no" the name only stays in the note, a wrong "yes" leaves junk in Mealie's food list. Words that say how something is
 prepared are only fine in names of products: "crushed tomatoes" and "hot sauce", but not "crushed cookies".
 """
 
@@ -15,11 +15,11 @@ _SIGNS = re.compile(r"[(),;/:*?!=+_<>\[\]{}|]")
 _NUMBER = re.compile(r"[\d" + FRACTIONS + "]")
 _NUMBER_IN_NAME = re.compile(r"^(?:0{1,2}(?= flour)|1[ -]to[ -]1\b|7[ -]?up\b|v8\b|\d{1,3}(?:\.\d)?%(?= ))", re.I)  # "2% milk"
 _COUNTS = frozenset("a an one two three four five six seven eight nine ten eleven twelve half quarter dozen couple few several".split())
-_AFTER_COUNT = frozenset("and n half spice spices cheese cheeses grain grains bean beans seed seeds pepper".split())  # "half and half", "five spice"
+_AFTER_COUNT = frozenset("and n half percent spice spices cheese cheeses grain grains bean beans seed seeds pepper".split())  # "half and half", "five spice"
 # Never in the name of a food, in any place.
 _SENTENCE = frozenset("""
     you your if then until for into about approximately enough preferably depending following such optional divided needed taste garnish
-    serving plus more very room temperature removed discarded reserved torn patted tightly loosely lightly roughly coarsely thinly thickly finely freshly
+    serving plus more very room temperature removed discarded reserved torn patted tightly loosely roughly coarsely thinly thickly finely freshly
     level heaping sifted softened melted beaten whisked drained rinsed thawed trimmed halved quartered julienned
 """.split())
 _UNITS = frozenset("""
@@ -62,7 +62,7 @@ def _unit(word: str) -> bool:
 def why_not(name: str) -> str:
     """Why no food gets this name; "" if it looks like one."""
     words = normalize(name).split()
-    if not any(len(w) > 1 for w in words):
+    if len("".join(words)) < 2:
         return "it is not a word"
     if _SIGNS.search(name):
         return "it has brackets or other signs in it"

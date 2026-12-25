@@ -23,7 +23,7 @@ from .loop import container_tz, run_self_test
 from .mealie import MealieClient
 from .measure_feature import MeasureSettings, plan as plan_measures, steps_wait, write as write_measures, wrote
 from .parse_feature import ALREADY_DONE, NOTHING_TO_DO, ParseSettings, process_recipe, rules_of
-from .report import all_decisions, describe_line, legend, outcome_lines
+from .report import all_decisions, describe, legend, outcome_lines
 from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes, service_running, stop_writes,
                     cutoff_time, write_lock, writes_stopped)
 from .store import SnapshotStore, utc_now, write_json
@@ -519,7 +519,7 @@ def eval_parse(config: Config, file: Path | None, out: TextIO, *, report_path: P
             counts[d.status] += 1
             if d.status in (REJECTED, UNCHANGED, SKIPPED):
                 reasons[f"{d.status}: {d.reason}"] += 1
-            result = describe_line(d.line, d.create_food) if d.status == ACCEPTED else d.reason
+            result = describe(d)
             rows.append(f"| {d.status} | {_md(d.text)} | {_md(result)} |")
         sections.append(f"## {recipe['name']} (`{recipe['slug']}`)\n\n" + "\n".join(rows) + "\n")
         if each:

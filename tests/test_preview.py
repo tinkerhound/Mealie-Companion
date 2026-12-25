@@ -191,7 +191,7 @@ class DryRunPageTests(WebTest):
         self.loop.cycle()
         which = self.button(b.get("/dry-run").text)
         self.assertIn("different now from what you saw", self.press(b, do="real", id=which["id"], seen="x"))
-        with mock.patch("companion.preview.describe_line", return_value="3 | cup | flour"):
+        with mock.patch("companion.preview.describe", return_value="3 | cup | flour"):
             self.assertIn("result would be different now", self.press(b, do="real", **which))
         self.loop.cycle()
         which = self.button(b.get("/dry-run").text)

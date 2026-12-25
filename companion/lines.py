@@ -145,6 +145,7 @@ class Decision:
     fallback_line: dict | None = None  # line to use if creating the food fails
     parsed: dict | None = field(default=None, repr=False)
     review: bool = False  # accepted, but the recipe still gets the review tag (an amount was chosen)
+    no_food: str = ""  # accepted, and why its food was not added to Mealie. Nothing is wrong with the line, so no review tag
 
 
 # --- choosing lines ------------------------------------------------------------------
@@ -397,6 +398,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
     pending_name = None
     note_food = None  # food name kept as text in the note
     pending_note = ""  # the note once that food is created
+    no_food = ""
     parsed_food = ing.get("food")
     if parsed_food:
         food_id = parsed_food.get("id")
@@ -420,10 +422,10 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
                 if (rules.create_foods and problem is None
                         and isinstance(food_conf, (int, float)) and food_conf >= rules.min_confidence):
                     if junk := food_names.why_not(plain or name):
-                        d.reason = f"{plain or name!r} does not look like the name of a food, so it was not added to Mealie: {junk}"
-                        return d
-                    pending_name = plain or name
-                    pending_note = _join_note(taken, note)
+                        no_food = f"{plain or name!r} does not look like the name of a food, so it was not added to Mealie: {junk}"
+                    else:
+                        pending_name = plain or name
+                        pending_note = _join_note(taken, note)
                 note_food = name
 
     base = copy.deepcopy(old)
@@ -476,6 +478,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
     d.reason = "food name kept in the note" if note_food else "ok"
     if in_range:
         d.reason = f"range {in_range[2]}: used {amount(qty, unit)} ({rules.ranges}); recipe gets the review tag"
+    d.no_food = no_food
     return d
 
 

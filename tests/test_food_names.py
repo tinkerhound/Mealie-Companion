@@ -3,9 +3,9 @@
 import unittest
 from datetime import timedelta
 
-from companion.catalog import Catalog
+from companion.catalog import Catalog, normalize
 from companion.food_names import why_not
-from companion.lines import ACCEPTED, REJECTED, Pick, Rules, decide_line
+from companion.lines import ACCEPTED, REJECTED, UNCHANGED, Pick, Rules, decide_line
 from companion.mealie import MealieClient
 from companion.new_foods import NewFoods
 from companion.parse_feature import ParseSettings, process_recipe
@@ -89,6 +89,10 @@ half and half
 half-and-half
 half & half
 2% milk
+two percent milk
+M&M's
+lightly salted peanuts
+hot fudge sauce
 1% low-fat milk
 whole milk
 buttermilk
@@ -349,15 +353,19 @@ class NameTests(unittest.TestCase):
         refused = {name for name in REAL if not decide(name).create_food}
         self.assertEqual(refused, {"half and half", "half & half"})  # line_check takes these for two amounts, also without CREATE_FOODS
 
-    def test_junk_stays_as_it_is_and_says_why(self):
+    def test_junk_keeps_its_amount_and_says_why(self):
         for name in JUNK:
             with self.subTest(name=name):
                 self.assertTrue(why_not(name))
         for name in ("onion chopped", "crushed cookies", "flour for dusting", "14 oz tomatoes", "butter (melted)"):
             with self.subTest(name=name):
                 d = decide(name)
-                self.assertEqual((d.status, d.line, d.create_food), (REJECTED, None, None))
-                self.assertIn("does not look like the name of a food", d.reason)
+                self.assertEqual((d.status, d.create_food, d.fallback_line, d.review), (ACCEPTED, None, None, False))
+                self.assertEqual((d.line["quantity"], d.line["unit"]["name"], d.line["food"]), (1, "cup", None))
+                self.assertIn(normalize(name), normalize(d.line["note"]))
+                self.assertIn("does not look like the name of a food", d.no_food)
+        d = decide_line(Pick(0, "crushed cookies"), text_line("crushed cookies"), result(0, None, {"name": "crushed cookies"}, food_conf=0.95), Catalog([], [CUP]), Rules(create_foods=True))
+        self.assertEqual((d.status, d.review), (UNCHANGED, False))  # nothing to gain, as without CREATE_FOODS
 
     def test_only_when_it_would_make_a_food(self):
         for rules, conf in ((Rules(), 0.95), (Rules(create_foods=True), 0.5)):
@@ -399,6 +407,16 @@ class LimitTests(WebTest):
         saved = self.fake.recipes["stew"]
         self.assertEqual(saved["recipeIngredient"][4], recipe["recipeIngredient"][4])
         self.assertEqual([t["name"] for t in saved["tags"]], ["Needs review"])
+
+    def test_junk_in_a_recipe(self):
+        recipe = self.recipe("Pie", ["2 cups crushed cookies", "1 cup kale"])
+        dry = self.parse(recipe, dry=True)
+        self.assertIn("“crushed” says how it is prepared", entry_of(recipe, dry, self.time)["lines"][0]["result"])
+        out = self.parse(recipe)
+        self.assertEqual((out.created_foods, out.review), (["kale"], False))
+        line = self.fake.recipes["pie"]["recipeIngredient"][0]
+        self.assertEqual((line["quantity"], line["unit"]["name"], line["food"], line["note"], line["originalText"]), (2, "cup", None, "crushed cookies", "2 cups crushed cookies"))
+        self.assertEqual(self.fake.recipes["pie"]["tags"], [])  # nothing is wrong with the line
 
     def test_no_limit(self):
         self.assertEqual(len(self.parse(self.recipe("Stew"), foods_per_recipe=0, foods_per_day=0).created_foods), 3)

@@ -216,7 +216,7 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 
 With `CREATE_FOODS` on, Companion does not add a food whose name looks like a piece of a line: with an amount or brackets in it, only a unit, a
 part of a sentence, very long, or with a word about preparing it ("crushed cookies"). Names of products such as "crushed tomatoes" and "hot sauce"
-are fine. Such a line stays as it is, with the reason, and the recipe gets the review tag. The page [New foods](#new-foods) shows what was added.
+are fine. Such a line keeps its amount and unit, and the name stays in the note, as with `CREATE_FOODS` off. The dry run says why. The page [New foods](#new-foods) shows what was added.
 
 ### Leave a recipe alone
 Set `LEAVE_ALONE_TAG` (Settings, General) to the name of a tag, for example `Hands off`, and put that tag on a recipe
