@@ -25,6 +25,17 @@ from tests.fake_mealie import TOKEN, FakeMealie
 NOW = datetime(2026, 12, 15, 18, 0, tzinfo=timezone.utc)
 
 
+class Requests(list):
+    """What the fake was asked. ``at``: run ``do`` when request ``n`` arrives, before it is answered."""
+    n, do = 0, None
+
+    def append(self, r):
+        super().append(r)
+        if self.do and len(self) == self.n:
+            do, self.do = self.do, None
+            do()
+
+
 class MergeCase(unittest.TestCase):
     def setUp(self):
         self.fake = FakeMealie().start()
@@ -86,6 +97,11 @@ class MergeCase(unittest.TestCase):
 
     def asked(self, kind="food"):
         return self.fake.count("PUT", f"/api/{kind}s/merge")
+
+    def at(self, n, do):
+        """Do this at the n-th request from now, counted from 1."""
+        self.fake.requests = Requests(self.fake.requests)
+        self.fake.requests.n, self.fake.requests.do = len(self.fake.requests) + n, do
 
     def content(self):
         """All recipes, without what a merge may change."""
@@ -206,10 +222,31 @@ class LookTests(MergeCase):
         for change in ({"pairs": 3}, {"uses": {"x": [1]}}, {"items": {}}, {"pairs": [{"kind": "food", "a": "x", "b": "y", "why": ""}]}, {"at": None}, {"taken": []}):
             write_json(self.data / merge.LOOK_FILE, {**good, **change})
             self.assertIsNone(merge.load(self.data))
-        (self.data / merge.HIDDEN_FILE).write_text("{")
-        self.assertEqual(merge.hidden(self.data), [])
         write_json(self.data / merge.LOOK_FILE, {**good, "rule": 0})
         self.assertIsNone(merge.load(self.data))
+
+    def test_a_damaged_list_of_hidden_pairs_stops_everything(self):
+        """Else a pair that someone took off is offered again, and even merged, without a word."""
+        self.eggs()
+        seen, path = self.ask()["seen"], self.data / merge.HIDDEN_FILE
+        merge.hide(self.data, FOOD, self.old["id"], self.egg["id"])
+        good = path.read_text()
+        for bad in ("{", "[]", "{}", '{"pairs": 3}', '{"pairs": [{"kind": "food"}]}', '{"pairs": [{"kind": "food", "a": "x", "b": "y", "names": ["z"]}]}'):
+            path.write_text(bad)
+            self.assertTrue(merge.hidden_damaged(self.data), bad)
+            self.refused("not-the-same.json", seen=seen)
+            for do in (lambda: merge.hide(self.data, FOOD, self.old["id"], self.egg["id"]), lambda: merge.show_again(self.data, self.old["id"], self.egg["id"])):
+                with self.assertRaisesRegex(merge.MergeRefused, "not-the-same.json"):
+                    do()
+            self.assertEqual(path.read_text(), bad)  # it stays for a person to look at
+        path.write_text(good)  # someone put a good copy back
+        self.assertIn("nothing to look at", merge.start_hidden_over(self.data))
+        self.assertEqual(len(merge.hidden(self.data)), 1)
+        path.write_text("{")
+        self.assertIn("starts empty", merge.start_hidden_over(self.data))
+        self.assertEqual(((self.data / f"{merge.HIDDEN_FILE}.damaged").read_text(), merge.hidden(self.data)), ("{", []))
+        self.assertIn("could not be read", self.events()[0]["title"])
+        self.assertFalse(self.merge(seen=seen)["bad"])
 
     def test_its_files_belong_to_one_mealie(self):
         for name in (merge.LOOK_FILE, merge.HIDDEN_FILE, merge.FOLDER):
@@ -451,6 +488,18 @@ class UnitTests(MergeCase):
         self.assertFalse(self.merge(self.a, self.b, UNIT)["bad"])
         self.assertEqual(self.b["aliases"], [])
 
+    def test_a_lost_abbreviation_of_one_letter_is_said(self):
+        self.units(a=("tsp", None, "t"), b=("teaspoon", None, "tsp"))
+        ask = self.ask(self.a, self.b, UNIT)
+        self.assertEqual((ask["add"], [n for n in ask["notes"] if "“t” of “tsp” goes away" in n and "not added as an alias" in n]), (["tsp"], ask["notes"][:1]))
+        self.assertFalse(any("goes away" in n for n in self.ask(self.b, self.a, UNIT)["notes"]))  # that one has no short one of a single letter
+        self.b["abbreviation"] = "t"
+        self.look()
+        self.assertFalse(any("goes away" in n for n in self.ask(self.a, self.b, UNIT)["notes"]))
+        self.b["abbreviation"] = "T"
+        self.look()
+        self.assertTrue(any("“t” of “tsp” goes away" in n for n in self.ask(self.a, self.b, UNIT)["notes"]))
+
     def test_a_food_and_a_unit_do_not_mix(self):
         self.units()
         clove = self.fake.add_food("tbsp")
@@ -625,7 +674,7 @@ class RefusedTests(MergeCase):
                 self.refused("other names could not be added")
         self.assertIsNone(merge.open_record(self.data))
         self.fake.fail_next("PUT", f"/api/foods/{self.egg['id']}", "lost")
-        self.refused("They are there now all the same")
+        self.refused("gave no clear answer when the other names were added to “egg” (network). “egg” has these other names now: eggs.")
         self.assertEqual([a["name"] for a in self.egg["aliases"]], ["eggs"])
         self.assertEqual(self.ask()["add"], [])  # and the page knows
         self.assertFalse(self.merge()["bad"])
@@ -705,6 +754,12 @@ class WrongTests(MergeCase):
             ("another recipe", lambda: self.bread["recipeIngredient"][0].update(quantity=1), "Bread, which did not use"),
             ("one with the kept food", lambda: self.fake.recipes["omelet"]["recipeIngredient"][0].update(quantity=1), "Omelet, which did not use"),
             ("another food gone", lambda: self.fake.foods.remove(self.flour), "1 other food disappeared"),
+            ("another food renamed", lambda: self.flour.update(name="rice flour"), "The food “flour” is called “rice flour” now."),
+            ("aliases of another food", lambda: self.flour.update(aliases=[{"name": "x"}]), "The food “flour” is not as it was."),
+            ("a unit gone", lambda: self.fake.units.remove(self.cup), "1 other unit disappeared: cup."),
+            ("a unit renamed", lambda: self.cup.update(name="mug"), "The unit “cup” is called “mug” now."),
+            ("rating", lambda: self.cake.update(rating=1), "Cake: rating differs"), ("photo", lambda: self.cake.update(image="zz"), "Cake: image differs"),
+            ("rating of another recipe", lambda: self.bread.update(rating=1), "Bread, which did not use “eggs”: rating differs"),
             ("the kept one gone", lambda: self.fake.foods.remove(self.egg), "“egg” is not in Mealie any more"),
             ("the kept one renamed", lambda: self.egg.update(name="x"), "“egg” is not as it was"),
             ("aliases lost", lambda: self.egg.update(aliases=[]), "“egg” is not as it was"),
@@ -813,7 +868,7 @@ class WrongTests(MergeCase):
         self.refused_again()
         note = merge.settle(self.config, self.client, lambda: self.now)
         self.assertIn("is merged into", note["text"])
-        self.assertTrue(any("could not compare the recipes that did not use" in x for x in note["lines"]), note)
+        self.assertFalse(note["bad"])  # everything could still be compared
         self.assertEqual(self.asked(), 1)
 
     def refused_again(self):
@@ -942,6 +997,351 @@ class WrongTests(MergeCase):
         event = self.events()[0]
         self.assertLessEqual(len(event["lines"]), 40)
         self.assertIn("301 recipes changed", event["lines"][0])
+
+
+class Power(BaseException):
+    """The process is killed."""
+
+
+class StoppedAfterTheNamesTests(MergeCase):
+    """The kept one has the other names already, and then it stops: that is told, on the page and in the history."""
+
+    def world(self):
+        self.fake.foods.clear(), self.fake.units.clear(), self.fake.recipes.clear(), self.fake.faults.clear()
+        self.now += timedelta(minutes=1)
+        self.eggs()
+        self.old["aliases"] = [{"name": "hen egg"}]
+        self.look()
+
+    def stopped(self, change, *words, **kw):
+        self.world()
+        events = len(self.events())
+        self.fake.put_does = lambda item: self.at(1, change)  # right after that answer
+        text = self.refused_with_names(**kw)
+        self.fake.put_does = None
+        self.fake.faults.clear()
+        self.assertEqual(len(self.events()), events + 1)
+        event = self.events()[0]
+        self.assertEqual(event["title"], "Did not merge “eggs” into “egg”")
+        for w in words:
+            self.assertIn(w, text)
+            self.assertIn(w, " ".join(event["lines"]))
+        self.assertIsNone(merge.open_record(self.data))
+
+    def refused_with_names(self, **kw):
+        asked = self.asked()
+        with self.assertRaises(merge.MergeRefused) as caught:
+            self.merge(**kw)
+        self.assertEqual(self.asked(), asked)
+        self.assertIn("Nothing was merged", str(caught.exception))
+        return str(caught.exception)
+
+    def test_told(self):
+        has = "“egg” has these other names now: eggs, hen egg."
+        for what, change, words in (
+            ("recipe edited", lambda: self.cake.update(updatedAt=self.fake.now()), (has, "edited")),
+            ("recipe added", lambda: self.recipe("New", self.line(self.old)), (has,)),
+            ("recipe deleted", lambda: self.fake.recipes.pop("cake"), (has, "deleted")),
+            ("the first renamed", lambda: self.old.update(name="Ei"), (has,)), ("the first gone", lambda: self.fake.foods.remove(self.old), (has,)),
+            ("the kept one renamed", lambda: self.egg.update(name="egg (hen)"), ("“egg (hen)” has these other names now: eggs, hen egg. It was called “egg” before.",)),
+            ("the kept one gone", lambda: self.fake.foods.remove(self.egg), ("“egg” is not in Mealie any more. It had just got these other names: eggs, hen egg.",)),
+            ("one of them taken off", lambda: self.egg.update(aliases=[{"name": "eggs"}]), ("“egg” has these other names now: eggs.",)),
+            *((f"error {fault}", lambda fault=fault: self.fake.fail_next("GET", "/api/recipes", fault, times=2), (has, "could not be read"))
+              for fault in (401, 404, 409, 422, 500, "drop", ("body", b"nonsense<"))),
+            ("Mealie away", lambda: self.fake.fail_next("GET", "/api/", 500, times=9), ("“egg” got these other names before that: eggs, hen egg. Mealie gives no answer now",)),
+        ):
+            with self.subTest(what):
+                self.stopped(change, *words)
+
+    def test_told_when_the_dry_run_is_switched_on(self):
+        answers = iter(["", "Nothing was merged: the dry run is on."])
+        self.stopped(lambda: None, "“egg” has these other names now: eggs, hen egg.", "dry run", stop=lambda: next(answers))
+
+    def test_told_when_the_save_had_no_clear_answer(self):
+        for fault, there, words in (("lost", True, "“egg” has these other names now: eggs, hen egg."), ("drop", False, "“egg” may still get these other names: eggs, hen egg.")):
+            with self.subTest(fault):
+                self.world()
+                self.fake.fail_next("PUT", f"/api/foods/{self.egg['id']}", fault)
+                self.assertIn(words, self.refused_with_names())
+                self.assertIn(words, " ".join(self.events()[0]["lines"]))
+                self.assertEqual(bool(self.egg["aliases"]), there)
+        self.world()
+        self.fake.fail_next("PUT", f"/api/foods/{self.egg['id']}", "lost")
+        real = self.client.update_item
+
+        def update(*a):
+            try:
+                return real(*a)
+            finally:
+                self.fake.fail_next("GET", "/api/foods", 500, times=9)
+        with mock.patch.object(self.client, "update_item", update):
+            self.assertIn("“egg” may have got these other names before that: eggs, hen egg.", self.refused_with_names())
+        self.assertIn("may have got these other names", " ".join(self.events()[0]["lines"]))
+
+    def test_nothing_is_told_when_nothing_was_added(self):
+        self.world()
+        self.fake.fail_next("PUT", f"/api/foods/{self.egg['id']}", 422)
+        self.assertNotIn("other names now", self.refused_with_names())
+        self.assertEqual(self.events(), [])
+
+    def test_told_when_mealie_saved_it_wrong(self):
+        self.world()
+        self.fake.put_does = lambda item: item.update(description="odd")
+        self.assertIn("“egg” has these other names now: eggs, hen egg.", self.refused_with_names())
+        self.assertIn("“egg” has these other names now: eggs, hen egg.", self.events()[0]["lines"])
+
+    def test_told_when_the_merge_went_wrong_or_was_refused(self):
+        for status, does in ((409, None), (None, lambda a, b: None)):
+            with self.subTest(status):
+                self.world()
+                self.fake.merge_does = does
+                if status:
+                    self.fake.fail_next("PUT", "/api/foods/merge", status)
+                note = self.merge()
+                self.assertIn("“egg” has these other names now: eggs, hen egg.", note["lines"])
+                self.assertIn("“egg” has these other names now: eggs, hen egg.", self.events()[0]["lines"])
+                self.fake.merge_does = None
+                merge.looked(self.data)
+
+    def test_a_cut_off_before_the_merge_says_that_mealie_was_not_asked(self):
+        for saved in (False, True):
+            with self.subTest(saved=saved):
+                self.world()
+                real = self.client.update_item
+
+                def update(*a):
+                    if saved:
+                        real(*a)
+                    raise Power()
+                with mock.patch.object(self.client, "update_item", update), self.assertRaises(Power):
+                    self.merge()
+                note = merge.settle(self.config, self.client, lambda: self.now)
+                self.assertIn("Companion was stopped before it asked Mealie", note["text"])
+                self.assertNotIn("Mealie did not do it", json.dumps([note, self.events()[0]], ensure_ascii=False))
+                self.assertEqual("“egg” has these other names now: eggs, hen egg." in note["lines"], saved)
+
+    def test_very_many_names_are_all_told(self):
+        self.world()
+        self.old["aliases"] = [{"name": f"another name for it number {n}"} for n in range(40)]
+        self.look()
+        self.fake.put_does = lambda item: self.cake.update(updatedAt=self.fake.now())
+        self.refused_with_names()
+        said = " ".join(self.events()[0]["lines"])
+        self.assertTrue(all(f"another name for it number {n}" in said for n in range(40)))
+
+
+class LastMomentTests(MergeCase):
+    """What a person does in Mealie while Companion is at it."""
+
+    def path(self):
+        """The requests of a normal merge."""
+        self.eggs()
+        start = len(self.fake.requests)
+        self.merge()
+        return [(r["method"], r["path"]) for r in self.fake.requests[start:]]
+
+    def again(self):
+        self.fake.foods.clear(), self.fake.units.clear(), self.fake.recipes.clear()
+        self.now += timedelta(minutes=1)
+        self.eggs()
+
+    def test_the_recipes_are_the_last_thing_it_looks_at(self):
+        path = self.path()
+        last = path.index(("PUT", "/api/foods/merge")) - 1
+        self.assertEqual(path[last], ("GET", "/api/recipes"))
+        for n in range(1, last + 2):  # a recipe with the first one is added or edited at any request before that
+            for what, do in (("added", lambda: self.recipe("Latecomer", self.line(self.old))),
+                             ("edited", lambda: self.bread.update(recipeIngredient=[self.line(self.old)], updatedAt=self.fake.now())),
+                             ("edited, it used it already", lambda: self.cake.update(description="x", updatedAt=self.fake.now()))):
+                with self.subTest(n=n, what=what):
+                    self.again()
+                    asked = self.asked()
+                    self.at(n, do)
+                    with self.assertRaises(merge.MergeRefused):
+                        self.merge()
+                    self.assertEqual(self.asked(), asked)
+
+    def test_a_recipe_edited_while_it_reads_an_edited_one(self):
+        """Each look finds something, so it looks again: the last one must find nothing."""
+        self.eggs()
+        self.fake.put_does = lambda item: self.bread.update(description="new", updatedAt=self.fake.now())
+        real = self.client.get_recipe
+
+        def get_recipe(rid):
+            out = real(rid)
+            if out["description"] == "new" and rid == self.bread["id"] and "latecomer" not in self.fake.recipes:
+                self.recipe("Latecomer", self.line(self.old))
+            return out
+        with mock.patch.object(self.client, "get_recipe", get_recipe), self.assertRaisesRegex(merge.MergeRefused, "edited in Mealie at the same moment"):
+            self.merge()
+        self.assertEqual(self.asked(), 0)
+
+    def test_recipes_that_are_edited_all_the_time(self):
+        self.eggs()
+        real = self.client.iter_recipes
+
+        def iter_recipes(**kw):
+            self.bread["updatedAt"] = self.fake.now()
+            return real(**kw)
+        with mock.patch.object(self.client, "iter_recipes", iter_recipes), self.assertRaisesRegex(merge.MergeRefused, "edited in Mealie all the time"):
+            self.merge()
+        self.assertEqual(self.asked(), 0)
+
+    def test_a_recipe_in_the_very_last_moment_is_named(self):
+        last = self.merge_at()
+        for names in (("Latecomer",), ("Latecomer", "Second one")):
+            self.again()
+            self.at(last, lambda names=names: [self.recipe(n, self.line(self.old)) for n in names])
+            note = self.merge()
+            self.assertTrue(note["bad"])
+            self.assertIn("“eggs” is merged into “egg”. 1 recipe changed", note["text"])
+            said = f"{len(names)} recipe{'s' if len(names) > 1 else ''} more"
+            for text in (note["lines"][0], " ".join(self.events()[0]["lines"])):
+                self.assertIn(said, text)
+                self.assertIn(", ".join(names), text)
+                self.assertIn("There is no copy of how", text)
+            self.assertIsNone(merge.open_record(self.data))
+
+    def merge_at(self):
+        return self.path().index(("PUT", "/api/foods/merge")) + 1
+
+    def test_a_recipe_that_gets_the_first_one_in_the_very_last_moment(self):
+        last = self.merge_at()
+        self.again()
+        self.at(last, lambda: self.bread["recipeIngredient"].append(self.line(self.old)))
+        note = self.merge()
+        self.assertIn("did not go as it should", note["text"])
+        said = " ".join(note["lines"])
+        self.assertIn("Bread, which did not use “eggs”: ingredient count 2, sent 1.", said)
+        self.assertIn("1 recipe more has “egg” now", said)
+
+    def test_a_new_recipe_without_it_is_nothing_to_tell(self):
+        last = self.merge_at()
+        self.again()
+        self.at(last, lambda: self.recipe("New", self.line(self.flour)))
+        self.assertFalse(self.merge()["bad"])
+
+    def test_the_kept_one_is_read_again_right_before_its_names_are_saved(self):
+        path = self.path()
+        put = next(n for n, (method, p) in enumerate(path) if method == "PUT" and p != "/api/foods/merge")
+        self.assertEqual(path[put - 1], ("GET", "/api/foods"))
+        self.assertEqual(path[put - 2], ("GET", "/api/foods"))
+        real = merge.write_json
+        for what, do, name in (("renamed", lambda: self.egg.update(name="egg (hen)"), "egg (hen)"), ("described", lambda: self.egg.update(description="From hens"), "egg"),
+                               ("an alias", lambda: self.egg.update(aliases=[{"name": "ei"}]), "egg"), ("the other one renamed", lambda: self.old.update(name="Ei"), "egg")):
+            with self.subTest(what):
+                self.again()
+                puts, was = self.fake.count("PUT"), []
+
+                def write(path, data, do=do):  # while the copies are written
+                    if path.name == "before.json":
+                        do()
+                        was.append(copy.deepcopy(self.egg))
+                    real(path, data)
+                with mock.patch.object(merge, "write_json", write), self.assertRaisesRegex(merge.MergeRefused, "different now"):
+                    self.merge()
+                self.assertEqual((self.fake.count("PUT"), self.egg, self.egg["name"]), (puts, was[0], name))
+                self.assertIsNone(merge.open_record(self.data))
+
+
+class AfterARestartTests(MergeCase):
+    """Mealie merged, and Companion was killed before it could compare."""
+
+    def killed(self, change=lambda: None, asked=True):
+        self.fake.foods.clear(), self.fake.units.clear(), self.fake.recipes.clear()
+        self.now += timedelta(minutes=1)
+        self.eggs(backup=False)
+        self.milk, self.pinch = self.fake.add_food("milk", aliases=["cow juice"]), self.fake.add_unit("pinch")
+        self.backup()
+        self.look()
+        real = self.client.merge_items
+
+        def ask(*a):
+            if asked:
+                real(*a)
+            change()
+            raise Power()
+        with mock.patch.object(self.client, "merge_items", ask), self.assertRaises(Power):
+            self.merge()
+
+    def settle(self, minutes=11):
+        return merge.settle(self.config, self.client, lambda: self.now + timedelta(minutes=minutes))
+
+    def test_all_well(self):
+        self.killed()
+        note = self.settle()
+        self.assertFalse(note["bad"], note)
+        self.assertIn("only the food is different", note["text"])
+        record = read_json(merge._records(self.data)[0])
+        self.assertEqual((record["status"], "compare" in record), (merge.DONE, False))  # it is read at every save, so it stays small
+
+    def test_what_else_changed_is_seen(self):
+        for what, change, words in (
+            ("another recipe", lambda: self.bread["recipeIngredient"][0].update(quantity=30), "Bread, which did not use “eggs”: something in it differs."),
+            ("its rating", lambda: self.bread.update(rating=1), "Bread, which did not use “eggs”"), ("its photo", lambda: self.bread.update(image="zz"), "Bread, which did not use “eggs”"),
+            ("a step", lambda: self.bread["recipeInstructions"][1].update(text="Bake"), "Bread, which did not use “eggs”"),
+            ("another recipe gone", lambda: self.fake.recipes.pop("bread"), "Bread: the recipe is not in Mealie any more"),
+            ("food gone", lambda: self.fake.foods.remove(self.flour), "1 other food disappeared: flour."), ("food renamed", lambda: self.flour.update(name="rice flour"), "The food “flour” is called “rice flour” now."),
+            ("aliases of a food", lambda: self.milk.update(aliases=[]), "The food “milk” is not as it was."), ("unit gone", lambda: self.fake.units.remove(self.pinch), "1 other unit disappeared: pinch."),
+        ):
+            with self.subTest(what):
+                self.killed(change)
+                note = self.settle()
+                self.assertTrue(note["bad"])
+                self.assertIn("did not go as it should", note["text"])
+                self.assertIn(words, " ".join(note["lines"]))
+                self.assertEqual(merge.open_record(self.data)[1]["status"], merge.PROBLEM)
+                merge.looked(self.data)
+
+    def test_what_a_person_edited_since_is_named_and_not_called_fine(self):
+        self.killed(lambda: self.bread.update(description="new", updatedAt=self.fake.now()))
+        note = self.settle()
+        self.assertTrue(note["bad"])
+        self.assertIn("not everything could be checked", note["text"])
+        self.assertIn("1 recipe that did not use “eggs” was edited since, so Companion can't compare it: Bread.", note["lines"])
+        self.assertIn("1 recipe that did not use “eggs” was edited since, so Companion can't compare it: Bread.", self.events()[0]["lines"])
+        self.assertIsNone(merge.open_record(self.data))
+
+    def test_a_recipe_that_came_since_is_named(self):
+        self.killed(lambda: self.recipe("Latecomer", self.line(self.egg)))
+        note = self.settle()
+        self.assertTrue(note["bad"])
+        self.assertIn("Latecomer", note["lines"][0])
+
+    def test_without_what_is_needed_to_compare_it_says_so(self):
+        for bad in (None, 3, {}, {"items": {"food": {}, "unit": {}}}, {"items": {"food": {"x": [1]}, "unit": {}}, "recipes": {}}, {"items": {"food": {}, "unit": {}}, "recipes": {"x": ["a"]}}):
+            with self.subTest(bad=bad):
+                self.killed()
+                path, record = merge.open_record(self.data)
+                write_json(path, {**record, "compare": bad})
+                note = self.settle()
+                self.assertTrue(note["bad"])
+                self.assertIn("not everything could be checked", note["text"])
+                self.assertIn("could not compare the other recipes, foods and units", " ".join(note["lines"]))
+                self.assertIn("could not compare the other recipes, foods and units", " ".join(self.events()[0]["lines"]))
+
+    def test_not_merged_but_something_else_changed(self):
+        self.killed(lambda: self.flour.update(name="x"), asked=False)
+        self.assertIn("The food “flour” is called “x” now.", self.settle()["lines"])
+
+    def test_the_sum_stands_for_everything_that_is_compared(self):
+        """Else a change that is seen right after a merge would be missed after a restart."""
+        self.eggs(backup=False)
+        was = self.client.get_recipe("cake")
+        self.assertEqual(merge._recipe_sum(was), merge._recipe_sum(copy.deepcopy(was)))
+        for key in ("quantity", "unit", "food", "note", "title", "originalText", "referenceId", "referencedRecipe", "substitutions"):
+            now = copy.deepcopy(was)
+            now["recipeIngredient"][0][key] = {"quantity": 9, "unit": None, "food": None, "referencedRecipe": {"id": "r"}, "substitutions": [{"substituteFoodId": "s"}]}.get(key, "other")
+            self.assertTrue(merge.differences(was, now), key)
+            self.assertNotEqual(merge._recipe_sum(was), merge._recipe_sum(now), key)
+        for key, value in (("text", "x"), ("title", "x"), ("summary", "x"), ("durationSeconds", 5), ("ingredientReferences", []), ("noteReferences", [{"referenceId": "n"}])):
+            now = copy.deepcopy(was)
+            now["recipeInstructions"][0][key] = value
+            self.assertTrue(merge.differences(was, now), key)
+            self.assertNotEqual(merge._recipe_sum(was), merge._recipe_sum(now), key)
+        for key in merge._WHOLE:
+            self.assertNotEqual(merge._recipe_sum(was), merge._recipe_sum({**was, key: "other"}), key)
+            self.assertTrue(merge.differences(was, {**was, key: "other"}), key)
 
 
 if __name__ == "__main__":

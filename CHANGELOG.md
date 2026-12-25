@@ -45,7 +45,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - **Foods that may be the same:** a new page, linked on What's missing, that lists foods and units Mealie has twice under almost the same name,
   with the reason and how many recipes use each. "Not the same" takes a pair off the list. An admin can merge one pair at a time. That can't be
   undone, so it asks first with the names of all recipes that change, needs a backup from the last 24 hours that opens, and compares every recipe
-  before and after. The one that is kept gets the other names as aliases. Tested with a made-up Mealie only, not with a real one yet.
+  before and after, and all other foods and units. The one that is kept gets the other names as aliases. Tested with a made-up Mealie only, not with a real one yet.
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,
   and deletes its copy. The Backup page and History say what was found. A damaged one gives a warning, is made again, and never costs you an
   older one. The Backup page has "Check" for each backup Companion made. `MEALIE_BACKUP_CHECK` (on) switches the check of new ones off.

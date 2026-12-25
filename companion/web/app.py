@@ -453,6 +453,9 @@ def create_app(site: Site) -> Flask:
                 elif do == "looked":
                     need(g.person.admin)
                     said(merge.looked(site.data_dir))
+                elif do == "start-over":
+                    need(g.person.admin)
+                    said(merge.start_hidden_over(site.data_dir))
                 elif do == "hide":
                     said(merge.hide(site.data_dir, kind, from_id, to_id))
                 elif do == "show":

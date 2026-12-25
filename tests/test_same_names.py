@@ -16,12 +16,16 @@ tomato|tomato paste; tomato paste|tomato sauce; sun-dried tomato|dried tomato; c
 soy sauce|soy milk; fish|fish sauce; oats|oat milk; oat flour|oats; almond|almond milk; almond butter|butter; cheese|cream cheese; cream cheese|cream; cottage cheese|cheese
 sweet bread|sweetbread; corn flour|cornflour; ground nuts|groundnuts; ground nut|groundnut; mince meat|mincemeat; white fish|whitefish; rose|rosé; pâtes|pâté; café|caffè
 2% milk|1% milk; 2% milk|milk; 7-up|up; coffee|coffee grounds; coffee ground|coffee grounds; bitter|bitters; sweet|sweets; spirit|spirits; shell|shells; Ei|Eis; bass|bas; rice|ice
-wheat|buckwheat; berry|berries mix; blackberry|black cherry; raspberry|strawberry; prawn|shrimp; cilantro|coriander; scallion|green onion; zucchini|courgette; whisky|whiskey
+wheat|buckwheat; berry|berries mix; blackberry|black cherry; raspberry|strawberry; prawn|shrimp; cilantro|coriander; scallion|green onion; zucchini|courgette; whisky|whisk
 boiling water|water; cold butter|butter; egg|egg noodles; noodle|egg noodles; leek|leak; bean|beans sprouts; bean sprouts|beans; pea|pear; pears|peas; plum|plump; date|dates syrup
 half and half|half; tofu|silken tofu; 🥚|🍳; 7|8; -|egg; ...|egg; Öl|Ei; яйцо|яйца; <b>egg</b>|egg; ham|hamburger; ham|graham; thyme|time; turkey|turkey bacon; bacon|bacon bits
 chili powder|chilli powder; chilli powders|chili powder; ladyfingers|lady finger; ladyfinger|lady fingers; corn starch|corn; corn starch|corn flour; cornflour|cornstarch; plain flour|all-purpose flour
 caster sugar|superfine sugar; bicarbonate of soda|baking soda; double cream|heavy cream; aubergine|eggplant; rocket|arugula; mince|ground beef; single cream|light cream; icing sugar|powdered sugar
-salt|kosher salt; salt|sea salt; salt|garlic salt; garlic|garlic powder; onion powder|onion; chili|chili powder; chili|chile; chili powder|curry powder; curry|curry paste"""
+salt|kosher salt; salt|sea salt; salt|garlic salt; garlic|garlic powder; onion powder|onion; chili|chili powder; chili|chile; chili powder|curry powder; curry|curry paste
+cayenne pepper|cayenne peppers; Cayenne Pepper|cayenne-peppers; white pepper|white peppers; black pepper|black peppers; lemon pepper|lemon peppers; hot pepper|hot peppers; red pepper|red peppers
+ground pepper|ground peppers; orange bitter|orange bitters; peppermint|peppermints; spearmint|spearmints; after-dinner mint|after-dinner mints; mustard green|mustard greens; apple crisp|apple crisps
+chips|chip; Chips|chip; crisps|crisp; grits|grit; corn grit|corn grits; Smarties|smarty; smartie|smarty; mixed spice|mixed spices; 5-spice powder|spice powder; 5 spice|7 spice
+scotch whisky|irish whiskey; whisky|whisky sauce; bell pepper|pepper; bell peppers|peppers; chili pepper|chili; chili pepper|bell peppers"""
 
 SAME = """egg|eggs; tomato|tomatoes; Butter|butter; crème fraîche|creme fraiche; olive  oil|olive oil; yogurt|yoghurt; all-purpose flour|all purpose flour; EGG|egg
 potato|Potatoes; berry|berries; cherry|cherries; cookie|cookies; pie|pies; peach|peaches; radish|radishes; box|boxes; olive|olives; chive|chives; endive|endives; bay leaf|bay leaves
@@ -30,13 +34,16 @@ bell pepper|bell peppers; red onion|Red Onions; green bean|green beans; egg whit
 salt & pepper|salt and pepper; confectioners' sugar|confectioner's sugar; confectioners sugar|confectioners’ sugar; purée|puree; jalapeño|jalapeno; jalapeño|jalapeños; jalapeños|jalapeno
 pâté|pate; Gruyère|gruyere; piñata|pinata; smørrebrød|smorrebrod; extra-virgin olive oil|Extra Virgin Olive Oil; non-fat milk|nonfat milk; sun-dried tomatoes|sun dried tomato
 vegetable stock|vegetables stock; doughnut|donut; omelette|omelet; ketchup|catsup; cinammon|cinnamon; brocolli|broccoli; Baker's yeast|bakers yeast; butter milk|buttermilk
-oat meal|oatmeal; cous cous|couscous; Яйцо|яйцо; 🥚|🥚️; 2% milk|2% Milk; ﬁg|fig; egg |egg; egg,|egg; tofu|Tofu; soy-sauce|soy sauce; mayonaise|mayonnaise; yogourt|yoghurts"""
+oat meal|oatmeal; cous cous|couscous; Яйцо|яйцо; 🥚|🥚️; 2% milk|2% Milk; ﬁg|fig; egg |egg; egg,|egg; tofu|Tofu; soy-sauce|soy sauce; mayonaise|mayonnaise; yogourt|yoghurts
+bell pepper|Bell-Peppers; red bell pepper|red bell peppers; chili pepper|chili peppers; chilli peppers|chili pepper; jalapeño pepper|jalapeno peppers; sweet pepper|sweet peppers; taco shell|taco shells
+chocolate chip|chocolate chips; tortilla chips|tortilla chip; potato crisps|potato crisp; cookie|cooky; cookies|cooky; brownie|brownies; peppercorn|peppercorns
+whisky|whiskey; whiskies|whiskeys; Irish whiskey|irish whisky; 5-spice powder|five spice powder; Chinese 5 spice|chinese five-spice; five-spice|5spice"""
 
 UNITS_NEVER = """tsp|tbsp; T|t; teaspoon|tablespoon; oz|fl oz; ounce|fluid ounce; g|kg; gram|kilogram; g|G; mg|g; ml|l; milliliter|liter; cl|dl; cup|metric cup; pint|imperial pint
 quart|pint; lb|oz; can|cup; can|c; package|packet; pinch|dash; bunch|branch; slice|clove; piece|slice; t|tablespoon; T|teaspoon; Tb|t; M|m; dash|dish; bag|box; gallon|gram; pt|pinch"""
 UNITS_SAME = """tbsp|tablespoon; T|tablespoon; Tbsp.|tablespoons; TBSP|tbsp; t|teaspoon; tsp.|teaspoon; tsps|tsp; T|Tb; cup|cups; c|cup; C|cups; fl oz|fluid ounce; fl. oz.|fluid ounces
 floz|fl oz; oz|ounces; lbs|pound; lb|lbs; g|gram; grams|gramme; kg|kilogram; Kg|kg; ml|milliliter; mL|millilitre; l|L; litre|liters; clove|cloves; bunch|bunches; Slice|slices; dash|dashes
-leaf|leaves; pkg|package; pc|pieces; qt|quart; gal|gallons; pt|pints; doz|dozen; pinch|Pinch; table spoon|tablespoon"""
+leaf|leaves; pkg|package; pc|pieces; qt|quart; gal|gallons; pt|pints; doz|dozen; pinch|Pinch; table spoon|tablespoon; hand full|handful; handfull|handful; hand fulls|handfuls; C|c"""
 
 # All of these are something else. None may be offered with any other.
 APART = """almond;almond butter;almond extract;almond flour;almond milk;apple;apple cider;apple cider vinegar;apple juice;applesauce;apricot;arborio rice;artichoke;arugula;asparagus;avocado;avocado oil
@@ -117,6 +124,8 @@ class NameTests(unittest.TestCase):
         self.assertEqual(why_pair(FOOD, scallion, onion), why_pair(FOOD, onion, scallion))
         self.assertIn("plural that Mealie has", why_pair(FOOD, food("oxen"), food("ox", pluralName="oxen")))
         self.assertEqual(why_pair(FOOD, food("peppers"), food("pepper", pluralName="peppers")), "")  # the spice and the vegetable, whatever Mealie says
+        self.assertEqual(why_pair(FOOD, food("Cayenne-Peppers"), food("cayenne pepper", pluralName="cayenne peppers")), "")
+        self.assertIn("plural", why_pair(FOOD, food("bell peppers"), food("bell pepper", pluralName="bell peppers")))
         both = [food(n, aliases=[{"name": "green"}]) for n in ("kale", "chard")]
         self.assertEqual(why_pair(FOOD, *both), "")  # only an alias in common says nothing
         self.assertEqual(len(pairs(FOOD, [scallion, onion, food("ox", pluralName="oxen"), food("oxen")])), 2)

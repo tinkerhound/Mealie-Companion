@@ -81,7 +81,7 @@ class MergePageTests(WebTest):
         self.assertIn("Merge “eggs” into “egg”…", page)
         self.assertNotIn("merge all", page.lower())
         ask = self.text(b, self.at())
-        for words in ("Merge “eggs” into “egg”?", "Can't be undone", "1 recipe will change", ">Cake</a>", "gets this name as an alias", "Keep “eggs” instead", "Yes, merge for good", "shopping lists"):
+        for words in ("Merge “eggs” into “egg”?", "Can't be undone", "1 recipe will change", ">Cake</a>", "gets this name as an alias", "Keep “eggs” instead", "Yes, merge for good", "shopping lists, cookbooks and meal plan rules"):
             self.assertIn(words, ask)
         self.assertIn("2 recipes will change", self.text(b, self.at(self.egg, self.eggs)))
         self.assertEqual(self.asked(), 0)
@@ -141,7 +141,7 @@ class MergePageTests(WebTest):
         ask = self.text(b, self.at())
         self.assertIn("Only a household admin can merge", ask)
         self.assertNotIn("Yes, merge for good", ask)
-        for data in (form, {"do": "settle"}, {"do": "looked"}, {**form, "backup": "now"}):
+        for data in (form, {"do": "settle"}, {"do": "looked"}, {"do": "start-over"}, {**form, "backup": "now"}):
             self.assertEqual(self.send(b, data).status_code, 403)
         self.assertEqual(self.asked(), 0)
         self.assertEqual(self.send(b, {**form, "do": "hide"}).status_code, 303)  # nothing changes in Mealie
@@ -188,6 +188,40 @@ class MergePageTests(WebTest):
         self.assertNotIn("Merge “eggs”", self.look(b))
         self.send(b, {"do": "show", "from": self.eggs["id"], "to": self.egg["id"]})
         self.assertIn("Merge “eggs”", self.text(b))
+
+    def test_the_list_of_hidden_pairs_is_damaged(self):
+        b = self.start()
+        self.look(b)
+        form, path = self.form(self.text(b, self.at())), self.data / merge.HIDDEN_FILE
+        self.send(b, {**form, "do": "hide"})
+        path.write_text("{")
+        page = self.text(b)
+        self.assertIn("Your list of pairs that are not the same is damaged", page)
+        self.assertNotIn("Merge “eggs”", page)
+        self.assertNotIn("No names look the same", page)
+        self.assertNotIn("Yes, merge", self.text(b, self.at()))
+        self.assertIn("not-the-same.json", self.text(b, self.at()))
+        for data in (form, {**form, "do": "hide"}):
+            self.send(b, data)
+            self.assertIn("Nothing was merged or changed", self.text(b))
+        self.assertEqual((self.asked(), path.read_text()), (0, "{"))
+        self.send(b, {"do": "start-over"})
+        page = self.text(b)
+        self.assertIn("The list starts empty", page)
+        self.assertNotIn("is damaged", page)
+        self.assertIn("Merge “eggs” into “egg”…", page)
+        self.assertIn("could not be read, so it started empty again", self.text(b, "/history"))
+
+    def test_it_stops_after_the_other_names_were_added(self):
+        b = self.start()
+        self.look(b)
+        self.fake.put_does = lambda item: self.fake.recipes["cake"].update(updatedAt=self.fake.now())
+        self.send(b, self.form(self.text(b, self.at())))
+        for path in (PAGE, "/history"):
+            page = self.text(b, path)
+            self.assertIn("edited in Mealie at the same moment", page)
+            self.assertIn("“egg” has these other names now: eggs.", page)
+        self.assertEqual(self.fake.merges, [])
 
     def test_names_are_only_text(self):
         b = self.start()

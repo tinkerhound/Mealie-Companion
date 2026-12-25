@@ -4,7 +4,12 @@ recipe that uses the first, and deletes the first.
 So Companion only does it for a person who said yes to a question about one pair, and never by itself:
 
     look (reads every recipe)  ->  question  ->  read everything again, still what the page showed?  ->  copies of the recipes on disk
-        ->  the kept one gets the other names as aliases  ->  Mealie merges  ->  read everything again and compare
+        ->  the kept one gets the other names as aliases  ->  once more: did anything change?  ->  Mealie merges  ->  read everything again and compare
+
+Mealie has no "only if nobody changed it", so some moments stay open. Someone who changes the kept one between the last look at it and the save
+of its names loses that change (``_add_aliases``). A recipe that starts to use the first one between the last look at the recipes and the merge
+is merged too, without a copy: it is counted and named afterwards (``_others_wrong``). And the first one may be renamed while the list of
+recipes is read for the last time: it is merged under its new name, and nobody can see that afterwards.
 
 An answer that was lost, or a restart in between, is never a reason to ask Mealie again: Companion looks at what is there. As long as
 one merge is not cleared up, or came out other than it should, there are no others (``open_record``), until a person has looked.
@@ -12,7 +17,9 @@ one merge is not cleared up, or came out other than it should, there are no othe
 Files in the data folder:
     same-foods.json     the last look: {"rule", "at", "count", "unread", "items": {kind: [...]}, "uses": {id: [recipes]}, "elsewhere", "taken", "pairs"}
     not-the-same.json   {"pairs": [{"kind", "a", "b", "names"}]}, what a person said is not the same
-    merges/<time>-<kind>/merge.json    what was asked and what came of it ("status")
+                        Damaged: it stays where it is, and nothing is merged until a person has looked (``start_hidden_over``)
+    merges/<time>-<kind>/merge.json    what was asked and what came of it ("status"). While that is not known also "compare": how all other
+                                       recipes, foods and units were (``_compare``), so that they can be compared after a restart too
     merges/<time>-<kind>/before.json   every recipe that used the first one, whole, as it was
 """
 
@@ -44,7 +51,7 @@ log = get_logger("merge")
 wait = time.sleep  # tests replace this
 
 LOOK_FILE, HIDDEN_FILE, FOLDER = "same-foods.json", "not-the-same.json", "merges"
-RULE = 1  # one more when the rules for names change: then the last look does not count any more
+RULE = 2  # one more when the rules for names change: then the last look does not count any more
 LOCK_WAIT = 30
 GIVE_UP = 5
 LOOK_AGAIN = (2, 5, 10, 20)  # seconds, after an answer that did not come: Mealie may still be at it
@@ -54,6 +61,9 @@ OPEN = (SAVING, ASKED, PROBLEM)
 WORD = {FOOD: "food", UNIT: "unit"}
 CHANGED = "Nothing was merged: something is different now from what you saw. Please look again."
 NO_BACKUP = "Nothing was merged: there is no backup of Mealie from the last 24 hours that Companion saw open. Make one first."
+HIDDEN_DAMAGED = ("Nothing was merged or changed: Companion can't read its list of pairs that are not the same (not-the-same.json), so it does not know which ones "
+                  "you took off. Someone has to look at that first, on the page Foods that may be the same.")
+LAST_LOOKS = 5
 _ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 
 
@@ -171,8 +181,45 @@ def look(config: Config, client: MealieClient, job: Any, now: Callable[[], datet
 
 
 def hidden(data_dir: Path) -> list[dict]:
-    data = read_checked(Path(data_dir) / HIDDEN_FILE, lambda d: (check_rows(d["pairs"]), [(p["kind"], p["a"], p["b"], *p["names"]) for p in d["pairs"]]))
+    """Raises MergeRefused when the file can't be read: a pair that someone took off may not come back without a word."""
+    path = Path(data_dir) / HIDDEN_FILE
+    try:
+        data = read_checked(path, _check_hidden, aside=False, strict=True)
+    except OSError:
+        raise MergeRefused(HIDDEN_DAMAGED) from None
+    if data is None and path.exists():
+        raise MergeRefused(HIDDEN_DAMAGED)
     return data["pairs"] if data else []
+
+
+def _check_hidden(data: dict) -> None:
+    check_rows(data["pairs"])
+    if not all(isinstance(x, str) for p in data["pairs"] for x in (p["kind"], p["a"], p["b"], *p["names"])) or not all(len(p["names"]) == 2 for p in data["pairs"]):
+        raise ValueError("pairs")
+
+
+def hidden_damaged(data_dir: Path) -> bool:
+    try:
+        hidden(data_dir)
+    except MergeRefused:
+        return True
+    return False
+
+
+def start_hidden_over(data_dir: Path) -> str:
+    """A person knows that the list is damaged: it starts empty, and the damaged file is put aside."""
+    path = Path(data_dir) / HIDDEN_FILE
+    with file_lock(path):
+        if not hidden_damaged(data_dir):
+            return "There is nothing to look at any more."
+        target, n = path.with_name(f"{path.name}.damaged"), 1
+        while target.exists():
+            n += 1
+            target = path.with_name(f"{path.name}.{n}.damaged")
+        path.replace(target)
+        write_json(path, {"pairs": []})
+    _history(data_dir, "The list of pairs that are not the same could not be read, so it started empty again", [f"The old file is {target.name} in Companion's data folder."])
+    return "The list starts empty. Pairs that you took off before can be shown again, so look well before you merge one."
 
 
 def _is(pair: dict, a: str, b: str) -> bool:
@@ -278,9 +325,18 @@ def _in_words(value: tuple[float, str]) -> str:
     return f"{value[0]:g} {value[1]}"
 
 
-def _notes(kind: str, gone: dict, kept: dict, both: int, uses: list[dict]) -> list[str]:
+def _short_lost(gone: dict, kept: dict, add: list[str]) -> list[str]:
+    """Abbreviations of one letter are never made an alias: T and t are two units, and Mealie does not look at capitals."""
+    there = {tidy(x) for x in (kept.get("name"), kept.get("pluralName"), kept.get("abbreviation"), kept.get("pluralAbbreviation"), *aliases(kept), *add)}
+    return list(dict.fromkeys(x for x in map(tidy, (gone.get("abbreviation"), gone.get("pluralAbbreviation"))) if len(x) == 1 and x not in there))
+
+
+def _notes(kind: str, gone: dict, kept: dict, both: int, uses: list[dict], add: list[str]) -> list[str]:
     """What a person should know before they say yes."""
     out = []
+    if kind == UNIT and (short := _short_lost(gone, kept, add)):
+        out.append(f"The abbreviation {' and '.join(f'“{x}”' for x in short)} of {quoted(gone)} goes away with it. It is not added as an alias, because one letter can mean "
+                   "two things (T and t). Mealie may not know it any more in new recipes.")
     if kind == UNIT and size(gone) and not size(kept):
         out.append(f"{quoted(gone)} has a standard size in Mealie ({_in_words(size(gone))}) and {quoted(kept)} has none. That size is lost. "
                    "Keep the other one, or fill in the size in Mealie first.")
@@ -321,7 +377,7 @@ def question(data_dir: Path, kind: str, from_id: str, to_id: str) -> dict:
     add, left = new_aliases(kind, gone, kept, data["taken"][kind])
     both = len({r["id"] for r in uses} & {r["id"] for r in kept_uses})
     return {"kind": kind, "word": WORD[kind], "from": from_id, "to": to_id, "gone": tidy(gone["name"]), "kept": tidy(kept["name"]), "recipes": uses, "add": add,
-            "not_added": left, "notes": _notes(kind, gone, kept, both, uses), "why": next(p["why"] for p in data["pairs"] if _is(p, from_id, to_id)),
+            "not_added": left, "notes": _notes(kind, gone, kept, both, uses, add), "why": next(p["why"] for p in data["pairs"] if _is(p, from_id, to_id)),
             "refused": _why_not(kind, gone, kept, uses, data["elsewhere"].get(from_id, [])), "seen": _mark(kind, gone, kept, uses, kept_uses, add)}
 
 
@@ -390,6 +446,12 @@ def _names(names: list[str], width: int = 260) -> list[str]:
     return out
 
 
+def _listed(first: str, names: list[str], then: str = "") -> list[str]:
+    """One line if it fits in the history, else more: no name may fall off."""
+    line = f"{first}: {', '.join(names)}." + (f" {then}" if then else "")
+    return [line] if len(line) <= 290 else [f"{first}:", *_names(names), *([then] if then else [])]
+
+
 # --- comparing ---------------------------------------------------------------------------------------------------
 
 
@@ -412,14 +474,55 @@ def differences(before: dict, after: dict, change: tuple[str, str, str] | None =
     out += [f"ingredient {n}: substitutions differ" for n, (a, b) in enumerate(zip(lines, after.get("recipeIngredient") or []), 1)
             if _instead(a) != _instead(b)]
     out += _compare_steps(before.get("recipeInstructions") or [], after.get("recipeInstructions") or [])
-    return out + [f"{k} differs" for k in STABLE_FIELDS if k not in ("recipeIngredient", "recipeInstructions") and before.get(k) != after.get(k)]
+    return out + [f"{k} differs" for k in _WHOLE if before.get(k) != after.get(k)]
 
 
-def _judge(client: MealieClient, record: dict, before: dict[str, dict], items: set[str]) -> tuple[str, list[str], dict[str, dict], dict | None]:
+_WHOLE = (*(k for k in STABLE_FIELDS if k not in ("recipeIngredient", "recipeInstructions")), "rating", "image")
+
+
+def _sum(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:24]
+
+
+def _recipe_sum(recipe: dict) -> str:
+    """Stands for everything that ``differences`` compares."""
+    of, refs = lambda line, k: (line.get(k) or {}).get("id"), lambda step, k: sorted(str(x.get("referenceId")) for x in step.get(k) or [])  # noqa: E731
+    return _sum([
+        [[line.get("referenceId"), line.get("title") or "", line.get("note") or "", round(float(line.get("quantity") or 0), 3), of(line, "unit"), of(line, "food"),
+          line.get("originalText") or "", of(line, "referencedRecipe"), _instead(line)] for line in recipe.get("recipeIngredient") or []],
+        [[*(step.get(k) or None for k in ("text", "title", "summary", "durationSeconds")), refs(step, "ingredientReferences"), refs(step, "noteReferences")]
+         for step in recipe.get("recipeInstructions") or []],
+        [recipe.get(k) for k in _WHOLE]])
+
+
+def _compare(there: dict[str, dict[str, dict]], others: dict[str, dict], kept: str) -> dict:
+    """What has to be the same after the merge: {"items": {kind: {id: [name, sum]}}, "recipes": {id: [name, time it was edited, sum, does
+    it use the kept one?]}}, the last without the recipes that use the first one (before.json has those whole)."""
+    return {"items": {kind: {i: [tidy(x["name"]), _sum(_stable(x))] for i, x in there[kind].items()} for kind in KINDS},
+            "recipes": {rid: _compare_recipe(r, kept) for rid, r in others.items()}}
+
+
+def _compare_recipe(recipe: dict, kept: str) -> list:
+    return [recipe.get("name") or recipe["slug"], recipe["updatedAt"], _recipe_sum(recipe), kept in _uses(recipe)]
+
+
+def _saved_compare(record: dict) -> dict | None:
+    """``_compare`` as it was written down before Mealie was asked; None when it is not there or damaged."""
+    try:
+        data = record["compare"]
+        rows = [(*row, 2) for kind in KINDS for row in data["items"][kind].values()] + [(*row, 4) for row in data["recipes"].values()]
+        fits = all(len(row) == row[-1] + 1 and all(isinstance(x, str) for x in row[:min(row[-1], 3)]) for row in rows)
+        return data if fits else None
+    except (KeyError, TypeError, AttributeError):
+        return None
+
+
+def _judge(client: MealieClient, record: dict, before: dict[str, dict], compare: dict | None) -> tuple[str, list[str], dict[str, dict], dict | None]:
     """Look at what is in Mealie now: (DONE, NOTHING or PROBLEM, what is wrong, the recipes, the kept one). Raises HttpError when it
-    can't be read. ``items``: all foods or units that were there."""
+    can't be read."""
     kind, gone, kept = record["kind"], record["gone"], record["kept"]
-    now_there = {i["id"]: i for i in (client.list_foods() if kind == FOOD else client.list_units())}
+    now_all = {k: _lists(client, k) for k in KINDS}
+    now_there = now_all[kind]
     still, target, wrong = gone["id"] in now_there, now_there.get(kept["id"]), []
     change = (kind, gone["id"], kept["id"])
     if target is None:
@@ -427,8 +530,8 @@ def _judge(client: MealieClient, record: dict, before: dict[str, dict], items: s
     elif _stable({**target, "aliases": None}) != _stable({**kept, "aliases": None}) or not _all_known(
             target, [*aliases(kept), *(record["add"] if record["status"] != SAVING else ())]):  # cut off while saving: they may not be there
         wrong.append(f"{quoted(kept)} is not as it was.")
-    if missing := items - now_there.keys() - {gone["id"], kept["id"]}:
-        wrong.append(f"{len(missing)} other {WORD[kind]}{'' if len(missing) == 1 else 's'} disappeared.")
+    if compare:
+        wrong += _items_wrong(compare["items"], now_all, {gone["id"], kept["id"]})
     after: dict[str, dict] = {}
 
     changes = []
@@ -438,6 +541,23 @@ def _judge(client: MealieClient, record: dict, before: dict[str, dict], items: s
             changes.append((was, differences(was, recipe, None if still else change)))
     wrong += [f"{was.get('name') or was['slug']}: {', '.join(found[:5])}." for was, found in changes if found]
     return PROBLEM if wrong else NOTHING if still else DONE, wrong, after, target
+
+
+def _items_wrong(items: dict[str, dict[str, list]], now_all: dict[str, dict[str, dict]], but: set[str]) -> list[str]:
+    """All other foods and units must be there, exactly as they were."""
+    out = []
+    for kind in KINDS:
+        rows = {i: row for i, row in items[kind].items() if i not in but}
+        if missing := [name for i, (name, _) in rows.items() if i not in now_all[kind]]:
+            out.append(f"{len(missing)} other {WORD[kind]}{'' if len(missing) == 1 else 's'} disappeared: {_some(missing)}.")
+        for name, item in ((row[0], now_all[kind][i]) for i, row in rows.items() if i in now_all[kind] and _sum(_stable(now_all[kind][i])) != row[1]):
+            renamed = tidy(item["name"]) != name
+            out.append(f"The {WORD[kind]} “{name}” {f'is called {quoted(item)} now' if renamed else 'is not as it was'}.")
+    return out
+
+
+def _some(names: list[str], most: int = 10) -> str:
+    return ", ".join(n if len(n) <= 100 else n[:99] + "…" for n in names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
 
 def _read_again(client: MealieClient, rid: str, was: dict, wrong: list[str]) -> dict | None:
@@ -450,20 +570,49 @@ def _read_again(client: MealieClient, rid: str, was: dict, wrong: list[str]) -> 
         return None
 
 
-def _others_wrong(client: MealieClient, record: dict, others: dict[str, dict], step: Callable[[], None]) -> list[str]:
-    """The recipes that did not use the first one must be exactly as they were."""
-    wrong: list[str] = []
-    for rid, was in others.items():
-        recipe = _read_again(client, rid, was, wrong)
-        if recipe is not None and (found := differences(was, recipe)):
-            wrong.append(f"{was.get('name') or was['slug']}, which did not use {quoted(record['gone'])}: {', '.join(found[:5])}.")
+def _others_wrong(client: MealieClient, record: dict, status: str, before: dict[str, dict], compare: dict, others: dict[str, dict] | None,
+                  step: Callable[[], None]) -> tuple[list[str], list[str]]:
+    """(what is wrong, what a person should know). The recipes that did not use the first one must be exactly as they were. ``others``: those
+    recipes whole, None after a restart: then only the sums are left, and a recipe that was edited since can't be compared any more."""
+    wrong, late, edited, kept = [], [], [], record["kept"]["id"]
+    for rid, (name, stamp, was, had) in compare["recipes"].items():
+        recipe = _read_again(client, rid, {"name": name}, wrong)
         step()
-    return wrong
+        if recipe is None:
+            continue
+        found = differences(others[rid], recipe) if others is not None else ["something in it differs"] if _recipe_sum(recipe) != was else []
+        if found and others is None and recipe["updatedAt"] != stamp:
+            edited.append(name)
+        elif found:
+            wrong.append(f"{name}, which did not use {quoted(record['gone'])}: {', '.join(found[:5])}.")
+        if kept in _uses(recipe) and not had:
+            late.append(name)
+    if status != NOTHING:
+        for r in client.iter_recipes():  # made after Companion looked for the last time
+            if r["id"] not in compare["recipes"] and r["id"] not in before and (recipe := _read_again(client, r["id"], r, [])) and kept in _uses(recipe):
+                late.append(r["name"] or r["slug"])
+    told = []
+    if late:
+        one = len(late) == 1
+        told += _listed(f"{_recipes(len(late))} more {'has' if one else 'have'} {quoted(record['kept'])} now, and did not have it when Companion looked right before the merge", late,
+                        f"If {'it' if one else 'they'} had {quoted(record['gone'])}, Mealie changed {'it' if one else 'them'} too. There is no copy of how {'it was' if one else 'they were'}.")
+    if edited:
+        told += _listed(f"{_recipes(len(edited))} that did not use {quoted(record['gone'])} {'was' if len(edited) == 1 else 'were'} edited since, so Companion can't compare "
+                        f"{'it' if len(edited) == 1 else 'them'}", edited)
+    return wrong, told
 
 
 def _all_known(item: dict, names: Iterable[str]) -> bool:
     known = {_bare_name(x) for x in (item.get("name"), item.get("pluralName"), *aliases(item)) if x}
     return all(_bare_name(n) in known for n in names)
+
+
+def _got(now: dict | None, kept: dict, add: list[str], saved: bool) -> list[str]:
+    """In words: which of the names in ``add`` the kept one has now. ``now``: None if it is not in Mealie any more; ``saved``: it had them."""
+    if now is None:
+        return _listed(f"{quoted(kept)} is not in Mealie any more. It had just got these other names", add) if saved and add else []
+    there = [n for n in add if _all_known(now, [n])]
+    return _listed(f"{quoted(now)} has these other names now", there, "" if tidy(now["name"]) == tidy(kept["name"]) else f"It was called {quoted(kept)} before.") if there else []
 
 
 # --- doing it --------------------------------------------------------------------------------------------------------
@@ -551,34 +700,52 @@ def _merge(config: Config, client: MealieClient, job: Any, kind: str, from_id: s
     write_json(path, record)
 
     def give_up(text: str) -> MergeRefused:
-        """Before Mealie was asked to merge."""
-        write_json(path, {**record, "status": NOTHING, "problems": [text]})
-        return MergeRefused(text)
+        """Before Mealie was asked to merge. The kept one may have its new names already: that is told, here and in the history."""
+        told = []
+        if "named" in record:  # the save was sent: see _add_aliases
+            try:
+                told = _got(_lists(client, kind).get(to_id), kept, add, record["named"])
+                if not told and record.get("unsure"):
+                    told = _listed(f"Mealie gave no clear answer, so {quoted(kept)} may still get these other names", add, "Look at it in Mealie in a few minutes.")
+            except HttpError:
+                told = _listed(f"{quoted(kept)} {'got' if record['named'] else 'may have got'} these other names before that", add, "Mealie gives no answer now, so look at it there.")
+        write_json(path, {**record, "status": NOTHING, "problems": [text, *told]})
+        if told:
+            _history(data_dir, f"Did not merge {quoted(gone)} into {quoted(kept)}", [text, *told])
+        return MergeRefused(" ".join([text, *told]))
 
     if add:
         _add_aliases(data_dir, client, kind, kept, add, give_up, path, record)
-    # That took a while: is everything still as it was read?
+    # That took a while: is everything still as it was read? The recipes come last, right before Mealie is asked.
     try:
-        stamps = {r["id"]: r["updatedAt"] for r in client.iter_recipes()}
-        there_now = _lists(client, kind)
-        edited = [rid for rid, stamp in stamps.items() if rid not in recipes or recipes[rid]["updatedAt"] != stamp]
-        for rid in edited:
-            fresh = client.get_recipe(rid)
-            if rid in before or from_id in _uses(fresh) | _elsewhere(fresh):
-                raise give_up("Nothing was merged: a recipe that uses it was edited in Mealie at the same moment. Please look again.")
-            recipes[rid] = fresh
+        all_now = {k: _lists(client, k) for k in sorted(KINDS, key=lambda k: k == kind)}
+        there_now = all_now[kind]
+        aside = lambda item: _stable({**item, "aliases": None})  # noqa: E731
+        if (there.keys() - there_now.keys() or _stable(there_now[from_id]) != _stable(gone) or aside(there_now[to_id]) != aside(kept)
+                or not _all_known(there_now[to_id], [*aliases(kept), *add])):
+            raise give_up(CHANGED)
+        compare = _compare(all_now, {rid: r for rid, r in recipes.items() if rid not in before}, to_id)
+        for _ in range(LAST_LOOKS):
+            stamps = {r["id"]: r["updatedAt"] for r in client.iter_recipes()}
+            if before.keys() - stamps.keys():
+                raise give_up("Nothing was merged: a recipe that uses it was deleted in Mealie at the same moment. Please look again.")
+            edited = [rid for rid, stamp in stamps.items() if rid not in recipes or recipes[rid]["updatedAt"] != stamp]
+            for rid in edited:
+                recipes[rid] = fresh = client.get_recipe(rid)
+                if rid in before or from_id in _uses(fresh) | _elsewhere(fresh):
+                    raise give_up("Nothing was merged: a recipe that uses it was edited in Mealie at the same moment. Please look again.")
+                compare["recipes"][rid] = _compare_recipe(fresh, to_id)
+            if not edited:
+                break
+        else:
+            raise give_up("Nothing was merged: recipes are being edited in Mealie all the time now. Try again later.")
     except HttpError as exc:
         raise give_up(f"Nothing was merged: Mealie could not be read any more ({exc.kind.replace('_', ' ')}). Try again later.") from None
-    if before.keys() - stamps.keys():
-        raise give_up("Nothing was merged: a recipe that uses it was deleted in Mealie at the same moment. Please look again.")
-    aside = lambda item: _stable({**item, "aliases": None})  # noqa: E731
-    if (there.keys() - there_now.keys() or _stable(there_now[from_id]) != _stable(gone) or aside(there_now[to_id]) != aside(kept)
-            or not _all_known(there_now[to_id], [*aliases(kept), *add])):
-        raise give_up(CHANGED)
-    others = {rid: r for rid, r in recipes.items() if rid in stamps and rid not in before}
+    compare["recipes"] = {rid: row for rid, row in compare["recipes"].items() if rid in stamps}
+    others = {rid: recipes[rid] for rid in compare["recipes"]}
     if why := stop():
         raise give_up(why)
-    record["status"] = ASKED
+    record.update(status=ASKED, compare=compare)
     write_json(path, record)  # from here on nobody merges anything until it is clear what came of this
     log.info("Asking Mealie to merge the %s %r into %r (%s)", kind, gone["name"], kept["name"], _recipes(len(before)))
     answer: HttpError | None = None
@@ -587,53 +754,70 @@ def _merge(config: Config, client: MealieClient, job: Any, kind: str, from_id: s
     except HttpError as exc:
         answer = exc
         log.warning("No clear yes from Mealie to the merge: %s", exc)
-    return _after(data_dir, client, path, record, before, others, there.keys(), answer, step)
+    return _after(data_dir, client, path, record, before, compare, others, answer, step)
 
 
 def _add_aliases(data_dir: Path, client: MealieClient, kind: str, kept: dict, add: list[str], give_up: Callable[[str], MergeRefused], path: Path,
                  record: dict) -> None:
-    """The kept one gets the names first: without them, Mealie would not know the old name any more. Raises MergeRefused if that failed."""
-    wanted = {**kept, "aliases": [{"name": a} for a in (*aliases(kept), *add)]}
+    """The kept one gets the names first: without them, Mealie would not know the old name any more. Raises MergeRefused if that failed.
+
+    Mealie replaces all of it by what it is sent, so it is read once more right before. What stays open: someone who changes it between that
+    answer and the save loses the change, and nobody can see that afterwards."""
     failed, saved = "", None
     try:
-        saved = client.update_item(kind, wanted)
+        there = _lists(client, kind)
     except HttpError as exc:
-        failed = exc.kind.replace("_", " ")
+        raise give_up(f"Nothing was merged: Mealie could not be read any more ({exc.kind.replace('_', ' ')}). Try again later.") from None
+    fresh = there.get(kept["id"])
+    if fresh is None or record["gone"]["id"] not in there:
+        raise give_up("Nothing was merged: one of the two is not in Mealie any more. Please look again.")
+    if _stable(fresh) != _stable(kept) or _stable(there[record["gone"]["id"]]) != _stable(record["gone"]):
+        raise give_up(CHANGED)
+    record["named"] = False
+    try:
+        saved = client.update_item(kind, {**fresh, "aliases": [{"name": a} for a in (*aliases(fresh), *add)]})
+    except HttpError as exc:
+        failed, record["unsure"] = exc.kind.replace("_", " "), _unclear(exc)
         try:
             saved = _lists(client, kind).get(kept["id"])
         except HttpError:
-            raise give_up(f"Nothing was merged: the other names could not be added to {quoted(kept)} ({failed}), and Mealie gives no answer now. "
-                          "They may have been added all the same.") from None
+            raise give_up(f"Nothing was merged: the other names could not be added to {quoted(kept)} ({failed}).") from None
     if saved is None:
         raise give_up(f"Nothing was merged: {quoted(kept)} is not in Mealie any more.")
     if _stable({**saved, "aliases": None}) != _stable({**kept, "aliases": None}) or not _all_known(saved, aliases(kept)):
         text = f"Mealie did not save {quoted(kept)} as it was sent. Look at it in Mealie."
-        write_json(path, {**record, "status": PROBLEM, "problems": [text]})
-        _history(data_dir, f"Did not merge {quoted(record['gone'])} into {quoted(kept)}", [f"Nothing was merged. {text}"])
-        raise MergeRefused(f"Nothing was merged. {text}")
-    arrived = _all_known(saved, add)
-    if arrived:
+        told = _got(saved, kept, add, True)
+        write_json(path, {**record, "status": PROBLEM, "problems": [text, *told]})
+        _history(data_dir, f"Did not merge {quoted(record['gone'])} into {quoted(kept)}", [f"Nothing was merged. {text}", *told])
+        raise MergeRefused(" ".join([f"Nothing was merged. {text}", *told]))
+    record["named"] = _all_known(saved, add)
+    if record["named"]:
         _refresh_item(data_dir, kind, saved)
-    if failed or not arrived:
-        raise give_up(f"Nothing was merged: the other names could not be added to {quoted(kept)}" + (f" ({failed})" if failed else "") + "."
-                      + (" They are there now all the same." if arrived else ""))
+        if failed:
+            raise give_up(f"Nothing was merged: Mealie gave no clear answer when the other names were added to {quoted(kept)} ({failed}).")
+    else:
+        raise give_up(f"Nothing was merged: the other names could not be added to {quoted(kept)}" + (f" ({failed})" if failed else "") + ".")
 
 
-def _after(data_dir: Path, client: MealieClient, path: Path, record: dict, before: dict[str, dict], others: dict[str, dict] | None,
-           items: Iterable[str], answer: HttpError | None, step: Callable[[], None], *, late: bool = False, old: bool = False) -> dict:
+def _after(data_dir: Path, client: MealieClient, path: Path, record: dict, before: dict[str, dict], compare: dict | None,
+           others: dict[str, dict] | None, answer: HttpError | None, step: Callable[[], None], *, late: bool = False, old: bool = False) -> dict:
     """Mealie was asked (or it was cut off around then): what is there now? Never raises for something that Mealie did."""
     unclear = late or answer is not None and _unclear(answer)
     try:
         for pause in (0, *(LOOK_AGAIN if unclear else ())):
             if pause:
                 wait(pause)
-            status, wrong, after, kept = _judge(client, record, before, set(items))
+            status, wrong, after, kept = _judge(client, record, before, compare)
             if status == DONE or status == NOTHING and late:  # a problem may only be that Mealie did it while Companion was reading
                 break
         if status == NOTHING and unclear and record["status"] == ASKED and not old:
             return _still_open(data_dir, record, late)
-        if found := _others_wrong(client, record, others or {}, step):
-            status, wrong = PROBLEM, wrong + found
+        told = [] if compare or status == NOTHING else [
+            "Companion could not compare the other recipes, foods and units, because its note of how they were is not there. Look at them in Mealie."]
+        if compare:
+            found, told = _others_wrong(client, record, status, before, compare, others, step)
+            if found:
+                status, wrong = PROBLEM, wrong + found
     except HttpError as exc:
         log.warning("Companion can't look at what came of the merge: %s", exc)
         return _still_open(data_dir, record, late)
@@ -643,7 +827,7 @@ def _after(data_dir: Path, client: MealieClient, path: Path, record: dict, befor
         status, wrong = PROBLEM, ["Mealie said it was done, but nothing changed."]
     if status == DONE and answer is not None and answer.status is not None and 400 <= answer.status < 500 and not unclear and not before:
         status, wrong = PROBLEM, [f"Mealie refused to merge them, but {quoted(record['gone'])} is gone. Someone may have deleted it."]
-    return _finish(data_dir, path, record, status, wrong, before, after, kept, all_seen=others is not None)
+    return _finish(data_dir, path, record, status, wrong, before, after, kept, told)
 
 
 def _still_open(data_dir: Path, record: dict, late: bool) -> dict:
@@ -654,26 +838,30 @@ def _still_open(data_dir: Path, record: dict, late: bool) -> dict:
     return {"text": text, "lines": [], "bad": True}
 
 
-def _finish(data_dir: Path, path: Path, record: dict, status: str, wrong: list[str], before: dict[str, dict], after: dict[str, dict], kept: dict | None, *,
-            all_seen: bool = True) -> dict:
-    write_json(path, {**record, "status": status, "problems": wrong})
+def _finish(data_dir: Path, path: Path, record: dict, status: str, wrong: list[str], before: dict[str, dict], after: dict[str, dict], kept: dict | None,
+            told: list[str]) -> dict:
+    """``told``: what a person should know, although nothing is known to be wrong."""
+    write_json(path, {**{k: v for k, v in record.items() if k != "compare"}, "status": status, "problems": [*wrong, *told] if status == PROBLEM else wrong})
     gone, into, kind = record["gone"], record["kept"], record["kind"]
     names, where = [r["name"] for r in record["recipes"]], f"{FOLDER}/{path.parent.name} in Companion's data folder"
     log.log(20 if status != PROBLEM else 40, "Merging the %s %r into %r: %s%s", kind, gone["name"], into["name"], status, f" ({'; '.join(wrong)})" if wrong else "")
     copies = [f"How {'that recipe was' if len(names) == 1 else 'those recipes were'} before is in {where}."] if names else []
-    added = [f"{quoted(into)} got these other names: {', '.join(record['add'])}."] if record["add"] and kept and _all_known(kept, record["add"]) else []
-    if status == DONE and not all_seen:
-        added.append(f"Companion could not compare the recipes that did not use {quoted(gone)}, because it was cut off or got no answer.")
+    added = _got(kept, into, record["add"], bool(record.get("named")))
     if status == NOTHING:
-        _history(data_dir, f"Did not merge {quoted(gone)} into {quoted(into)}", ["Mealie did not do it. Both are still there, and no recipe changed.", *added])
-        return {"text": f"Nothing was merged: Mealie did not do it. {quoted(gone)} is still there, and no recipe changed.", "lines": added, "bad": True}
+        why = "Mealie did not do it" if record["status"] == ASKED else "Companion was stopped before it asked Mealie"
+        _history(data_dir, f"Did not merge {quoted(gone)} into {quoted(into)}", [f"{why}. Both are still there, and no recipe that uses {quoted(gone)} changed.", *added, *told])
+        return {"text": f"Nothing was merged: {why}. {quoted(gone)} is still there, and no recipe that uses it changed.", "lines": [*added, *told], "bad": True}
     if status == PROBLEM:
-        lines = [*wrong, *copies]
-        _history(data_dir, f"Merging {quoted(gone)} into {quoted(into)} did not go as it should", [*lines, "This can't be undone: Mealie can't take a merge apart."])
+        def lines(most: int) -> list[str]:
+            return [*wrong[:most], *([f"And {len(wrong) - most} more: merge.json in {FOLDER}/{path.parent.name} has them all."] if len(wrong) > most else []), *told, *added, *copies]
+        _history(data_dir, f"Merging {quoted(gone)} into {quoted(into)} did not go as it should", [*lines(20), "This can't be undone: Mealie can't take a merge apart."])
         return {"text": f"Merging {quoted(gone)} into {quoted(into)} did not go as it should. Look at this in Mealie; nothing else is merged until then.",
-                "lines": lines[:20] + ([f"And {len(lines) - 20} more, in History."] if len(lines) > 20 else []), "bad": True}
+                "lines": lines(12), "bad": True}
+    shown = _names(names)
+    if len(shown) > 25:
+        shown[25:] = ["And more: merge.json in that folder has them all."]
     _history(data_dir, f"Merged the {WORD[kind]} {quoted(gone)} into {quoted(into)}",
-             [*([f"{_recipes(len(names))} changed:", *_names(names)] if names else ["No recipe used it."]), *added, *copies, "This can't be undone: Mealie can't take a merge apart."])
+             [*([f"{_recipes(len(names))} changed:", *shown] if names else ["No recipe used it."]), *told, *added, *copies, "This can't be undone: Mealie can't take a merge apart."])
     store = SnapshotStore(data_dir)
     for rid, was in before.items():
         _follow_own_write(store, was, after[rid], "merge")
@@ -682,8 +870,9 @@ def _finish(data_dir: Path, path: Path, record: dict, status: str, wrong: list[s
     except Exception:  # the merge itself is done and written down
         log.exception("Could not bring the list up to date after a merge")
         (data_dir / LOOK_FILE).unlink(missing_ok=True)
-    return {"text": f"{quoted(gone)} is merged into {quoted(into)}. {_recipes(len(names))} changed, and Companion checked {'it' if len(names) == 1 else 'them'}: only the {WORD[kind]} is "
-                    "different." if names else f"{quoted(gone)} is merged into {quoted(into)}. No recipe used it.", "lines": added, "bad": False}
+    text = f"{quoted(gone)} is merged into {quoted(into)}. " + (
+        f"{_recipes(len(names))} changed, and Companion checked {'it' if len(names) == 1 else 'them'}: only the {WORD[kind]} is different." if names else "No recipe used it.")
+    return {"text": text + (" But not everything could be checked:" if told else ""), "lines": [*told, *added], "bad": bool(told)}
 
 
 def _refresh_item(data_dir: Path, kind: str, item: dict) -> None:
@@ -741,7 +930,7 @@ def settle(config: Config, client: MealieClient, now: Callable[[], datetime]) ->
                 return {"text": "Companion can't read how the recipes were before, so it can't compare them. Look at them in Mealie.", "lines": [], "bad": True}
             asked = when(record["at"])
             old = asked is None or not timedelta(0) <= now() - asked < STILL_AT_IT
-            return _after(data_dir, client, path, record, before, None, (), None, lambda: None, late=True, old=old)
+            return _after(data_dir, client, path, record, before, _saved_compare(record), None, None, lambda: None, late=True, old=old)
     except Busy:
         raise MergeRefused("Companion is busy with a recipe. Try again in a minute.") from None
 

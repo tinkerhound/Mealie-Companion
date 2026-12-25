@@ -22,9 +22,11 @@ def _item(data: dict, item: dict) -> dict[str, Any]:
 
 
 def build(data_dir: Path, *, shown: int, at: Callable[[str], str]) -> dict[str, Any]:
-    """The last look (``at`` "" if there is none), the pairs that are hidden, and the merge that has to be looked at."""
-    data, off, waiting = merge.load(data_dir), merge.hidden(data_dir), merge.open_record(data_dir)
-    view: dict[str, Any] = {"at": "", "groups": [], "left": 0, "count": 0, "unread": 0, "total": 0, "open": None,
+    """The last look (``at`` "" if there is none), the pairs that are hidden, and the merge that has to be looked at. ``damaged``: nobody knows
+    which pairs are hidden, so none is shown."""
+    damaged = merge.hidden_damaged(data_dir)
+    data, off, waiting = merge.load(data_dir), [] if damaged else merge.hidden(data_dir), merge.open_record(data_dir)
+    view: dict[str, Any] = {"at": "", "groups": [], "left": 0, "count": 0, "unread": 0, "total": 0, "open": None, "damaged": damaged,
                             "hidden": [{"a": p["a"], "b": p["b"], "names": " and ".join(f"“{tidy(n)}”" for n in p["names"])} for p in off]}
     if waiting:
         record = waiting[1]
@@ -32,7 +34,7 @@ def build(data_dir: Path, *, shown: int, at: Callable[[str], str]) -> dict[str, 
                         "problems": record["problems"][:20]}
     if data is None:
         return view
-    found = merge.groups(data_dir, data)
+    found = [] if damaged else merge.groups(data_dir, data)
     when, unread = at(data["at"]), data["unread"]
     out = []
     for g in found[:shown]:

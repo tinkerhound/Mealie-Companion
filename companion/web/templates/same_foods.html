@@ -22,7 +22,7 @@
 {% if ask.add %}<p>“{{ ask.kept }}” also gets {{ 'this name as an alias' if ask.add | length == 1 else 'these names as aliases' }}, so Mealie still knows {{ 'it' if ask.add | length == 1 else 'them' }}: {{ ask.add | join(', ') }}.</p>{% endif %}
 {% if ask.not_added %}<p>Not added as an alias, because another {{ ask.word }} is written like that too: {{ ask.not_added | join(', ') }}.</p>{% endif %}
 {% for text in ask.notes %}<p><span class="pill">Note</span> {{ text }}</p>{% endfor %}
-<p class="soft sm">Companion does not look at shopping lists: check there if “{{ ask.gone }}” is on one.</p>
+<p class="soft sm">Companion does not look at shopping lists, cookbooks and meal plan rules. Check there yourself if one of them uses “{{ ask.gone }}”.</p>
 {% if ask.refused or block %}<p class="error" role="alert">{{ ask.refused or block }}</p>
 {% elif not person.admin %}<p>Only a household admin can merge.</p>
 {% elif not offer.fresh %}
@@ -51,8 +51,13 @@
 <div class="row end"><button class="b" name="do" value="looked"{% if not person.admin %} disabled{% endif %}>I looked at it</button></div>{% endif %}
 </form>
 {% endif %}
+{% if view.damaged %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+<h2>Your list of pairs that are not the same is damaged</h2><p>Companion can't read it (not-the-same.json in its data folder), so it does not know which pairs you took off with “Not the same”. No pairs are shown and nothing can be merged until someone puts back a good copy of that file, or starts the list again. Then pairs you took off can be shown again.</p>
+<div class="row end"><button class="b" name="do" value="start-over"{% if busy or not person.admin %} disabled{% endif %}>Start with an empty list</button></div></form>
+{% endif %}
 <form class="card row" method="post" action="{{ here }}">{{ parts.token() }}
-<div class="grow">{% if view.at %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if view.total %}{{ view.total }} group{{ 's' if view.total != 1 }} of names that may be the same.{% else %}No names look the same.{% endif %}</div>
+<div class="grow">{% if view.at %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if view.total %}{{ view.total }} group{{ 's' if view.total != 1 }} of names that may be the same.{% elif not view.damaged %}No names look the same.{% endif %}</div>
 {% else %}<div class="strong">Nobody looked yet</div><div class="soft sm">Companion compares the names, and reads your recipes one by one to see which use them. It changes nothing.</div>{% endif %}</div>
 <button class="b{{ ' p' if not view.at }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view.at else 'Look now' }}</button></form>
 {% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}

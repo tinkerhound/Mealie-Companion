@@ -14,14 +14,19 @@ What Companion takes for granted. It was read in Mealie's code or guessed, and N
     So a clear error (4xx, 500) means that nothing was merged; Companion looks all the same.
  3. When that call answers, all of it is done. The first is gone from the list and the second is there, with its aliases as they were.
  4. Each recipe line that used the first has the second, also when both are in one recipe or the first is in it twice. The order of the lines, amounts,
-    units, notes, titles, original texts, the lines' referenceIds and the links in the steps are the same, and so is a recipe with only the second.
+    units, notes, titles, original texts, the lines' referenceIds and the links in the steps are the same, and so is a recipe with only the second. Its rating and its photo key too.
  5. It also works for a locked recipe.
+ 9. A save of the kept one, and a merge, leave every other food and unit exactly as it was: name, plural, aliases, label, description, extras, sizes, "on
+    hand". When foods are merged the units too, and the other way round. Any difference stops all merges until a person has looked.
+10. A recipe that is made or edited is in the list of recipes at once, with a new updatedAt. That is how Companion sees, right before the merge, that
+    someone else was at work.
+11. A recipe that nobody touches is given the same way every time, so that a sum of it from before a restart can be compared.
 
 Not taken for granted, only told, because Companion works either way: whether a recipe's updatedAt changes (6), what happens to a shopping list
 that has the first one (7; if Mealie refuses to merge because of it, step 3 fails), and whether a save with the id that is gone makes the food again (8;
 writer.py refuses such a save).
 
-Not checked here: a food that is a substitute in a line (Companion refuses to merge that one), a food with a label, several households, a merge that
+Not checked here: a recipe with a photo, cookbooks and meal plan rules that name the food, a food that is a substitute in a line (Companion refuses to merge that one), a food with a label, several households, a merge that
 takes longer than the time limit, and Postgres when this Mealie runs on SQLite.
 """
 
@@ -48,6 +53,11 @@ def _recipe(client: MealieClient, name: str, lines: list[tuple[float, dict | Non
                              for (q, unit, food, note), ref in zip(lines, refs)],
         "recipeInstructions": [{"title": "", "summary": "", "text": "Mix all.", "ingredientReferences": [{"referenceId": r} for r in refs]}]})
     return client.get_recipe(slug)
+
+
+def _all_but(client: MealieClient, *but: dict) -> dict[str, dict]:
+    """Every food and unit, but these."""
+    return {i["id"]: merge._stable(i) for i in (*client.list_foods(), *client.list_units()) if i["id"] not in {b["id"] for b in but}}
 
 
 def _shopping_list(client: MealieClient, food: dict) -> str | None:
@@ -79,6 +89,23 @@ def check(client: MealieClient) -> list[str]:
         both = client.get_recipe(both["id"])
         assert both["settings"]["locked"], both["settings"]
         shopping = _shopping_list(client, gone) if kind == "food" else None
+        try:
+            client.patch_recipe(without["slug"], {"rating": 4})
+        except HttpError:
+            pass
+        seen.append(f"{kind}: a rating is {'set, and compared' if client.get_recipe(without['id']).get('rating') == 4 else 'NOT set by this check, so it was not compared'}")
+
+        # 10. A new or edited recipe is in the list at once, with another time.
+        stamps = {r["id"]: r["updatedAt"] for r in client.iter_recipes()}
+        assert {both["id"], without["id"]} <= stamps.keys(), stamps
+        client.patch_recipe(without["slug"], {"description": "edited"})
+        now = {r["id"]: r["updatedAt"] for r in client.iter_recipes()}
+        assert now[without["id"]] != stamps[without["id"]] and now[both["id"]] == stamps[both["id"]], (stamps, now)
+        without = client.get_recipe(without["id"])
+        assert without["updatedAt"] == now[without["id"]], (without["updatedAt"], now)
+        # 11. The same recipe, read twice.
+        assert merge._recipe_sum(without) == merge._recipe_sum(client.get_recipe(without["id"]))
+        rest = _all_but(client, gone, kept)
 
         # 1. A PUT with all fields and one more alias changes nothing but the aliases.
         before = next(i for i in listed() if i["id"] == kept["id"])
@@ -91,6 +118,7 @@ def check(client: MealieClient) -> list[str]:
         after = next(i for i in listed() if i["id"] == kept["id"])
         assert merge._stable({**before, "aliases": None}) == merge._stable({**after, "aliases": None}), (before, after)
         assert aliases(after) == [gone["name"]], after
+        assert _all_but(client, gone, kept) == rest  # 9, after a save
 
         # 2. A merge with a food that is not there is an error, and changes nothing.
         try:
@@ -108,6 +136,8 @@ def check(client: MealieClient) -> list[str]:
         found = merge.differences(both, merged, (kind, gone["id"], kept["id"]))
         assert not found, found
         assert not merge.differences(without, client.get_recipe(without["id"]))
+        assert merge._recipe_sum(without) == merge._recipe_sum(client.get_recipe(without["id"]))
+        assert _all_but(client, gone, kept) == rest  # 9, after a merge
         assert aliases(next(i for i in listed() if i["id"] == kept["id"])) == [gone["name"]]
         # 6 and 7. Only told.
         seen.append(f"{kind}: a merge {'leaves' if merged['updatedAt'] == both['updatedAt'] else 'changes'} the time a recipe was edited")

@@ -147,21 +147,28 @@ needs the right to change settings) lists such pairs, for foods and for units, w
 looks when you press **Look now**, and changes nothing by that.
 
 - **Plain rules, no AI.** Two names count as the same when only the spelling differs: capitals, spaces, accents, hyphens, a plural, or two known
-  spellings of a word (yogurt, yoghurt). Also when Mealie has the one as the plural or an alias of the other. "Brown sugar" and "sugar" are never
-  on the list, and neither are units with a different standard size. Typing mistakes and other words for the same thing are not found.
-- **Not the same** takes a pair off the list for good; "Show again" at the bottom brings it back. Nothing changes in Mealie by that.
+  spellings of a word (yogurt, yoghurt). Also when Mealie has the one as the plural or an alias of the other. A plural that is something else is
+  left out (cayenne pepper, cayenne peppers). "Brown sugar" and "sugar" are never on the list, and neither are units with a different standard
+  size. Typing mistakes and other words for the same thing are not found.
+- **Not the same** takes a pair off the list for good; "Show again" at the bottom brings it back. Nothing changes in Mealie by that. If Companion
+  can't read its list of those pairs any more, it shows none and merges nothing until an admin has looked at that on the page.
 - **Merging can't be undone**, not by Companion and not by Mealie. So Companion never does it by itself: only a household admin can, one pair at a
   time, after a question that names both and every recipe that changes. You choose which one is kept.
 - It needs a backup of Mealie from the last 24 hours that Companion saw open; the question has a button to make one. It does not work in a dry run,
   while writing is stopped, when anything changed since you saw the question, or when a recipe with your `LEAVE_ALONE_TAG` uses the food.
 - The one that is kept first gets the other names as aliases, so that Mealie still knows them. A name that a third food or unit has too is left
-  out, and the question says so. If saving the aliases fails, nothing is merged.
+  out, and so is an abbreviation of one letter; the question says so. If saving the aliases fails, nothing is merged. When it stops after that, the
+  page and History say which names the kept one has now.
 - Companion keeps a copy of each recipe that will change, in the folder `merges` in its data folder, and reads all recipes before and after.
   Anything but the food or unit that is different is shown on the page and in History, and there are no other merges until someone has looked.
-  If Mealie gives no answer, Companion looks at what is there and never asks for the same merge again by itself.
+  The other foods and units are compared too. If Mealie gives no answer, Companion looks at what is there and never asks for the same merge again
+  by itself. That also works after a restart; what it can't compare any more, it says.
+- Right before the merge it looks once more whether a recipe changed. A recipe that starts to use the food in the very last moment is merged too,
+  without a copy of how it was: Companion names it afterwards. And if someone changes the kept one in Mealie in the same second as Companion
+  saves its aliases, that change is lost without a word. So don't edit in Mealie while a merge runs.
 - An older Undo of the ingredients of those recipes does not work any more after a merge, because the old food is gone. Companion refuses
   every save that would use a food it merged away: Mealie would make it again.
-- Companion does not look at shopping lists.
+- Companion does not look at shopping lists, cookbooks and meal plan rules.
 
 ### Source links (web pages that are gone)
 Web sites disappear. The page **Source links** (linked on Home and on What's missing; it needs the right to change settings) lists the recipes

@@ -16,8 +16,12 @@ from .writer import _LETTERS
 FOOD, UNIT = "food", "unit"
 KINDS = (FOOD, UNIT)
 
-# Without the s it is something else, when it is the whole name: pepper is a spice, peppers are a vegetable.
-_OTHER_ALONE = {"greens", "peppers", "bitters", "sweets", "mints", "shells", "spirits"}
+# Without the s it is something else: pepper is a spice, peppers are a vegetable. Also as the last word of a longer name (cayenne peppers) ...
+_OTHER_ALONE = {"greens", "peppers", "bitters", "sweets", "mints", "peppermints", "spearmints", "shells", "spirits", "crisps", "grits"}
+# ... but not in these, where one and more are the same thing. Short on purpose: a pair that is not offered harms nobody.
+_SAME_AFTER_ALL = {"bell pepper", "sweet pepper", "chili pepper", "chile pepper", "jalapeno pepper", "serrano pepper", "poblano pepper", "habanero pepper",
+                   "taco shell", "tart shell", "pie shell", "potato crisp"}
+_OTHER_WHOLE = {"chips", "smarties", "smartie", "mixed spices"}  # only as the whole name: chocolate chips are more than one chocolate chip
 _NO_PLURAL = {"grounds", "haggis", "cassis", "anis", "pois", "oasis", "molasses", "swiss"}
 _IRREGULAR = {"leaves": "leaf", "loaves": "loaf", "halves": "half", "calves": "calf", "hooves": "hoof", "geese": "goose"}
 # As one word it is something else than as two.
@@ -28,7 +32,7 @@ _SPELLINGS = {"yoghurt": "yogurt", "yogourt": "yogurt", "chilli": "chili", "chil
               "omelette": "omelet", "catsup": "ketchup", "fibre": "fiber", "savoury": "savory", "houmous": "hummus", "hommus": "hummus",
               "tumeric": "turmeric", "brocolli": "broccoli", "broccolli": "broccoli", "zuchinni": "zucchini", "zuccini": "zucchini",
               "zucchinni": "zucchini", "parmesean": "parmesan", "cinammon": "cinnamon", "cinnammon": "cinnamon", "avacado": "avocado",
-              "mayonaise": "mayonnaise", "lasagne": "lasagna", "barbeque": "barbecue"}
+              "mayonaise": "mayonnaise", "lasagne": "lasagna", "barbeque": "barbecue", "whiskey": "whisky", "handfull": "handful"}
 _UNITS = {  # up to two letters: exactly like this, because T is a tablespoon and t a teaspoon
     "tablespoon": "T Tb tb TB Tbs tbs tbsp tbl tbls tblsp", "teaspoon": "t ts tsp", "cup": "c C", "ounce": "oz Oz OZ",
     "fluid ounce": "floz|fl oz|fluid oz", "pound": "lb Lb LB lbs", "gram": "g gm gramme", "kilogram": "kg Kg KG kgs kilo kilogramme",
@@ -78,11 +82,23 @@ def _one(word: str) -> str:
     return word[:-1] if word.endswith("s") and not word.endswith(("ss", "us")) else word
 
 
+def _other_without_s(text: str) -> bool:
+    """Is this the name of something else than the same name without its s? ``text`` as ``_words`` leaves it."""
+    words = text.split()
+    if text in _OTHER_WHOLE or not words or words[-1] not in _OTHER_ALONE:
+        return text in _OTHER_WHOLE
+    return _spelled(" ".join(map(_one, words[-2:]))) not in _SAME_AFTER_ALL
+
+
 def _single(text: str) -> str:
-    return text if text in _OTHER_ALONE else " ".join(map(_one, text.split()))
+    if not _other_without_s(text):
+        return " ".join(map(_one, text.split()))
+    *first, last = text.split()
+    return " ".join([*map(_one, first), last])
 
 
 def _spelled(text: str) -> str:
+    text = re.sub(r"\b5 ?spice\b", "five spice", re.sub(r"\bhand full\b", "handful", text))
     return " ".join(_SPELLINGS.get(w, w) for w in text.split())
 
 
@@ -171,7 +187,7 @@ def why_pair(kind: str, a: dict, b: dict) -> str:
     if why := same(*names):
         return why
     for x, y in ((a, b), (b, a)):
-        if tidy(y.get("pluralName")) and tidy(x["name"]).casefold() not in _OTHER_ALONE and same(x["name"], y["pluralName"]):
+        if tidy(y.get("pluralName")) and not _other_without_s(_words(_bare(tidy(x["name"]).casefold()))) and same(x["name"], y["pluralName"]):
             return f"“{tidy(x['name'])}” is the plural that Mealie has for “{tidy(y['name'])}”."
         if any(same(x["name"], other) for other in aliases(y)):
             return f"“{tidy(x['name'])}” is already an alias of “{tidy(y['name'])}”."
