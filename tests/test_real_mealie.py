@@ -14,14 +14,16 @@ import yaml
 
 from tests import mealie_release as release
 from tests import real_mealie as real
-from tests.fake_mealie import FakeMealie, backup_zip
+from tests.fake_mealie import FakeMealie, backup_zip, new_id
 
 WORKFLOW = Path(__file__).parent.parent / ".github" / "workflows" / "mealie-release.yml"
 GITHUB = {"GITHUB_REPOSITORY": "someone/Companion", "GITHUB_SERVER_URL": "https://github.com", "GITHUB_RUN_ID": "7"}
 
 
 class NewMealie(FakeMealie):
-    """As its container starts: only the default admin. A backup holds as many recipes as there are."""
+    """As its container starts: only the default admin. A backup holds as many recipes as there are.
+
+    What only this test uses, from memory and not seen on a real one: tools, comments, the list of users."""
 
     def __init__(self, change=None):
         super().__init__()
@@ -33,8 +35,23 @@ class NewMealie(FakeMealie):
         self.backup_file = backup_zip(len(self.recipes))
         return super().add_backup(*args, **kwargs)
 
+    def _parse(self, text):
+        rest, comma, note = text.partition(", ")
+        found = super()._parse(rest)
+        if comma:
+            found["input"], found["ingredient"]["note"] = text, note
+        return found
+
     def route(self, method, path, query, auth, body):
-        status, answer = super().route(method, path, query, auth, body)
+        if (method, path) == ("GET", "/api/admin/users"):
+            status, answer = 200, self._page([p["user"] for p in self.people], {k: v[0] for k, v in query.items()})
+        elif (method, path) == ("POST", "/api/organizers/tools"):
+            status, answer = 201, {"id": new_id(), "name": body["name"], "slug": "tool"}
+        elif (method, path) == ("POST", "/api/comments"):
+            self._find_recipe(body["recipeId"])["comments"].append({"id": new_id(), "text": body["text"]})
+            status, answer = 201, {}
+        else:
+            status, answer = super().route(method, path, query, auth, body)
         return self.change(method, path, status, answer) if self.change else (status, answer)
 
 
@@ -63,6 +80,7 @@ class Works(Base):
         result = json.loads((out / "r.json").read_text())
         self.assertEqual([c["name"] for c in result["checks"]][1:], [name for name, _ in real.CHECKS])
         self.assertEqual({c["result"] for c in result["checks"]}, {"ok"})
+        self.assertEqual([n[:40] for n in result["notes"]], ["Mealie did not fill in its own units (PO"])  # the fake has no list of its own
         self.assertIn("Mealie v3.33.0 works with Companion", (out / "s.md").read_text())
         self.assertNotIn("Bearer never-used", {r["auth"] for r in fake.requests})
         self.assertEqual(fake.backups, [])
@@ -150,11 +168,63 @@ class Broken(Base):
             return status, answer
         self.assertIn("Companion is not healthy", self.caught("The service: a new recipe from start to undo", change))
 
+    KEEPS = "Nothing else in a recipe is lost"
+
+    def test_a_save_that_loses_something_else(self):
+        for field, lost in (("orgURL", None), ("recipeYield", ""), ("tools", []), ("settings", {"locked": False})):
+            with self.subTest(field):
+                fake = self.mealie()
+                fake.patch_mutator = lambda recipe, field=field, lost=lost: recipe.update({field: lost})
+                if field != "tools":  # there it is lost at once
+                    self.assertIn(field, self.caught(self.KEEPS, fake=fake))
+                    continue
+                fake.patch_mutator = lambda recipe: recipe["extras"].get("mealieCompanionParse") and recipe.update(tools=[])
+                self.assertIn("tools changed although", self.caught(self.KEEPS, fake=fake))
+        for where, key, lost, words in (("recipeInstructions", "summary", "", "summary"), ("recipeInstructions", "durationSeconds", None, "durationSeconds"),
+                                        ("recipeIngredient", "title", None, "title"), ("recipeIngredient", "substitutions", [], "substitutions")):
+            with self.subTest(key):
+                fake = self.mealie()
+                fake.patch_mutator = lambda recipe, where=where, key=key, lost=lost: [x.update({key: lost}) for x in recipe[where]]
+                self.assertIn(words, self.caught(self.KEEPS, fake=fake))
+
+    def test_what_companion_does_not_need_is_only_said(self):
+        fake = self.mealie()
+        fake.patch_mutator = lambda recipe: recipe["extras"].get("mealieCompanionParse") and recipe.update(rating=None, comments=[])
+        result = self.go(fake, only=(self.KEEPS,))
+        self.assertEqual((result["outcome"], len([n for n in result["notes"] if "changed the" in n])), ("passed", 2), result)
+        fake = self.mealie()
+        for path in ("/api/comments", "/api/organizers/tools"):
+            fake.fail_next("POST", path, 404)
+        result = self.go(fake, only=(self.KEEPS,))
+        self.assertEqual((result["outcome"], len([n for n in result["notes"] if "could not fill in" in n])), ("passed", 2), result)
+        fake = self.mealie()
+        duplicate = fake._duplicate
+        fake._duplicate = lambda recipe, body: duplicate({**recipe, "extras": {}, "tags": [], "notes": []}, body)
+        result = self.go(fake, only=("Copy and delete a recipe",))
+        self.assertEqual(result["outcome"], "passed")
+        self.assertIn("extra fields, tags, notes", result["notes"][-1])
+
+    def test_a_parser_that_loses_a_note(self):
+        def change(method, path, status, answer):
+            if path == "/api/parser/ingredients":
+                for x in answer:
+                    x["ingredient"]["note"] = ""
+            return status, answer
+        self.assertIn("sifted", self.caught("Ingredient parser", change))
+
+    def test_a_tag_that_was_there_is_not_deleted(self):
+        fake = self.mealie()
+        with mock.patch.object(real, "find_or_create_tag", lambda client, name: fake.tags[0]):
+            fake.add_tag("Mine")
+            with mock.patch.object(real, "NOTHING_IN", ()):
+                self.assertIn("was there already", self.caught("Tags and categories", fake=fake))
+        self.assertEqual(fake.count("DELETE", "/api/organizers"), 0)
+
     def test_another_version_than_was_started(self):
         self.assertIn("v3.99.0", self.caught("Version and signed-in user", expected="v3.99.0"))
 
     def test_without_recipes_the_rest_is_said_to_be_not_checked(self):
-        fake = self.mealie(lambda m, p, s, a: (500, {"detail": "no"}) if (m, p) == ("GET", "/api/foods") else (s, a))
+        fake = self.mealie(lambda m, p, s, a: (500, {"detail": "no"}) if (m, p) == ("POST", "/api/foods") else (s, a))
         with mock.patch("companion.httpclient.pause"):
             result = self.go(fake, only=("Version and signed-in user", "Tags and categories"))
         self.assertEqual([c["result"] for c in result["checks"]], ["failed", "ok", "not checked"])
@@ -185,11 +255,42 @@ class MayWe(Base):
         fake = self.mealie()
         fake.people[0]["password"] = "changed"
         self.refused(fake, "can't sign in")
+        for add, words in ((lambda f: f.add_tag("Mine"), "tags"), (lambda f: f.add_category("Mine"), "categories"), (lambda f: f.add_food("leek"), "foods"),
+                           (lambda f: f.cookbooks.append({"id": "1", "name": "Mine"}), "cookbooks"), (lambda f: f.add_person("alex", "demo"), "2 users")):
+            for expected in ("", "v3.33.0"):
+                with self.subTest(words, expected=expected):
+                    fake = self.mealie()
+                    add(fake)
+                    self.refused(fake, words, expected=expected)
         self.refused(self.mealie(lambda m, p, s, a: (403, {}) if p == "/api/admin/backups" else (s, a)), "could not see")
+        self.refused(self.mealie(lambda m, p, s, a: (404, {}) if p == "/api/admin/users" else (s, a)), "how many users", expected="v3.33.0")
+        for total, pages in ((50, 1), (0, 3)):
+            self.refused(self.mealie(lambda m, p, s, a, t=total, n=pages: (s, {"items": [], "total": t, "total_pages": n}) if p == "/api/recipes" else (s, a)), "has recipes")
+        self.refused(self.mealie(lambda m, p, s, a: (s, {"items": [], "total_pages": "x"}) if p == "/api/recipes" else (s, a)), "not a number")
+
+    def test_one_that_we_started_and_does_not_fit_has_failed(self):
+        for path, status, answer in (("/api/auth/token", 401, {}), ("/api/auth/token", 200, {"token": "x"}), ("/api/auth/token", 500, {}), ("/api/app/about", 404, {}),
+                                     ("/api/app/about", 200, {"build": 1}), ("/api/recipes", 500, {}), ("/api/recipes", 200, {"recipes": []}),
+                                     ("/api/recipes", 200, {"items": [], "total_pages": "x"}), ("/api/admin/backups", 404, {}), ("/api/admin/backups", 200, {})):
+            with self.subTest(path, status=status), mock.patch("companion.httpclient.pause"):
+                fake = self.mealie(lambda m, p, s, a, path=path, status=status, answer=answer: (status, answer) if p == path else (s, a))
+                result = self.go(fake, expected="v3.33.0")
+                self.assertEqual((result["outcome"], [c["name"] for c in result["checks"]], writes(fake)), ("failed", [real.START], []))
+                self.assertNotEqual(self.go(fake)["outcome"], "failed")
+                self.assertEqual(writes(fake), [])
+
+    def test_a_proxy_that_says_nobody_is_there(self):
+        for code in (502, 503, 504):
+            fake = self.mealie(lambda m, p, s, a, code=code: (code, {}))
+            with mock.patch("companion.httpclient.pause"):
+                self.assertEqual(self.go(fake, expected="v3.33.0")["outcome"], "not_run")
+                self.assertFalse(real._still_there(real.MealieClient(fake.url, "")))
 
     def test_only_this_computer(self):
         for url in ("http://192.168.1.5:9925", "http://mealie.example.com", "http://127.0.0.1.example.com", "http://127.0.0.1@example.com", "https://127.0.0.1",
-                    "http://127.0.0.1/mealie", "http://0.0.0.0:9000", "http://[::", "http://127.0.0.1:x", "127.0.0.1:9925", ""):
+                    "http://127.0.0.1/mealie", "http://0.0.0.0:9000", "http://[::", "http://127.0.0.1:x", "127.0.0.1:9925", "",
+                    "http://[::1].evil.example:9", "http://[::1]evil.example", "http://evil.example[::1]", "http://127.0.0.1:9925\n", "http://127.0.0.999", "http://127.0.0.1:0",
+                    "http://127.0.0.1:99999", "http://127.0.0.1\\@evil.example", "http://127.0.0.1:9925?", "http://127.0.0.1:9925#x", "http://１27.0.0.1"):
             with self.subTest(url), mock.patch.object(real, "MealieClient", side_effect=AssertionError("asked")):
                 self.assertEqual(real.run(url, throwaway=True, say=lambda _: None)["outcome"], "refused")
         for url in ("http://127.0.0.1:9925/", "http://localhost:9925", "http://[::1]:9925"):
@@ -223,7 +324,7 @@ class Releases(unittest.TestCase):
     def test_versions(self):
         for good in ("v3.33.0", "v10.0.12"):
             self.assertTrue(release.is_version(good))
-        for bad in ("3.33.0", "v3.33", "v3.33.0-beta.1", "v3.33.0\n", "v3.33.0; ls", "v3.33.٣", "nightly", "", None):
+        for bad in ("3.33.0", "v3.33", "v3.33.0-beta.1", "v3.33.0\n", "v3.33.0; ls", "v3.33.٣", "v3.33." + "1" * 300, "nightly", "", None):
             self.assertFalse(release.is_version(bad), bad)
 
     def test_what_is_tested(self):
@@ -243,7 +344,7 @@ class Releases(unittest.TestCase):
 
     def result(self, outcome, version="v3.34.0", why="PATCH `x` @someone [link](http://example.com)"):
         bad = outcome == "failed"
-        return {"version": version, "outcome": outcome, "why": "", "notes": [], "checks": [{"name": "Ingredient parser", "result": "failed" if bad else "ok", "why": why if bad else ""}]}
+        return {"version": version, "outcome": outcome, "why": "", "notes": [], "twice": True, "checks": [{"name": "Ingredient parser", "result": "failed" if bad else "ok", "why": why if bad else ""}]}
 
     def test_a_new_issue(self):
         made = release.report(self.result("passed"), [], "https://run", self.TESTED)
@@ -256,15 +357,25 @@ class Releases(unittest.TestCase):
 
     def test_nothing_is_said_twice(self):
         for outcome in ("passed", "failed"):
+            said = release.report(self.result(outcome), [], "https://run/1", self.TESTED)["fields"]["body"]
             for state in ("open", "closed"):
-                self.assertIsNone(release.report(self.result(outcome), [issue(release.titles("v3.34.0")[outcome], state=state)], "", self.TESTED))
+                self.assertIsNone(release.report(self.result(outcome, why="in other words"), [issue(release.titles("v3.34.0")[outcome], state=state, body=said)], "https://run/2", self.TESTED))
+
+    def test_other_checks_that_fail_change_the_text(self):
+        old = issue(release.titles("v3.34.0")["failed"], 9, state="closed", body=release.body(self.result("failed"), ""))
+        result = self.result("failed")
+        result["checks"][0]["name"] = "Backup: make, open and delete"
+        made = release.report(result, [old], "", self.TESTED)
+        self.assertEqual((made["number"], "state" in made["fields"]), (9, False))
+        self.assertIn("❌ Backup", made["fields"]["body"])
+        self.assertIsNotNone(release.report(result, [issue(old["title"], body=None)], "", self.TESTED))
 
     def test_another_result_changes_the_same_issue(self):
         made = release.report(self.result("passed"), [issue(release.titles("v3.34.0")["failed"], 9)], "", self.TESTED)
         self.assertEqual((made["number"], made["fields"]["state"], made["fields"]["labels"]), (9, "open", ["enhancement", "later"]))
 
     def test_no_issue(self):
-        for result in (self.result("not_run"), self.result("refused"), self.result("passed", "v3.33.0"), self.result("failed", "nightly"), {}):
+        for result in (self.result("not_run"), self.result("refused"), self.result("passed", "v3.33.0"), self.result("failed", "nightly"), {}, {**self.result("failed"), "twice": False}):
             self.assertIsNone(release.report(result, [], "", self.TESTED))
 
     def test_the_commands(self):
@@ -282,8 +393,81 @@ class Releases(unittest.TestCase):
             (folder / "result-v99.0.0").mkdir()
             (folder / "result-v99.0.0" / "result-v99.0.0.json").write_text(json.dumps(self.result("failed", "v99.0.0")))
             self.assertEqual(release.main(["report", str(folder)], env), 0)
+            self.assertEqual(len(posts := [a for a in asked if "POST" in a[0]]), 1)
+            for name, text in (("a", "{"), ("b", "[]"), ("c", '{"version": "v99.0.0", "outcome": "failed", "twice": true}')):
+                (folder / f"{name}.json").write_text(text)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                self.assertEqual(release.main(["report", str(folder)], env), 1)
+            self.assertEqual((said.getvalue().count("not a result that can be read"), len([a for a in asked if "POST" in a[0]]), len(posts)), (3, 2, 1))
         self.assertEqual(asked[-1][0], ("-X", "POST", "repos/someone/Companion/issues"))
         self.assertIn("https://github.com/someone/Companion/actions/runs/7", asked[-1][1]["body"])
+
+
+class Twice(unittest.TestCase):
+    def tries(self, *results, started=True):
+        """test_version with these results of real.run; also what docker was asked."""
+        asked = []
+
+        def docker(*args):
+            asked.append(args)
+            return started or args[0] != "run"
+        with mock.patch.object(release, "docker", docker), mock.patch.object(real, "run", side_effect=results) as run, contextlib.redirect_stdout(io.StringIO()):
+            result = release.test_version("v3.34.0")
+        self.assertEqual(asked[-1], ("rm", "-f", "-v", release.CONTAINER))
+        self.assertTrue(all(c.kwargs["expected"] == "v3.34.0" for c in run.call_args_list))
+        return result, [a[0] for a in asked].count("run")
+
+    def result(self, outcome, *failed, why=""):
+        return {"version": "v3.34.0", "outcome": outcome, "why": why, "notes": [],
+                "checks": [{"name": n, "result": "failed" if n in failed else "ok", "why": f"{n} broke" if n in failed else ""} for n in ("A", "B", "C")]}
+
+    def test_only_what_fails_two_times_counts(self):
+        result, starts = self.tries(self.result("failed", "A", "B"), self.result("failed", "B", "C"))
+        self.assertEqual((result["outcome"], starts, release.failed_checks(result)), ("failed", 2, ["B"]))
+        self.assertEqual([c["result"] for c in result["checks"]], ["not checked", "failed", "not checked"])
+        self.assertIn("one time of two: A broke", result["checks"][0]["why"])
+        self.assertIsNotNone(release.report(result, [], ""))
+
+    def test_not_the_same_twice_is_no_result(self):
+        for second in (self.result("passed"), self.result("failed", "B"), self.result("not_run", why="Mealie stopped")):
+            result, starts = self.tries(self.result("failed", "A"), second)
+            self.assertEqual((result["outcome"], starts), ("not_run", 2))
+            self.assertIn(second["why"] or "not the same twice", result["why"])
+            self.assertIsNone(release.report(result, [], ""))
+
+    def test_no_second_time_when_nothing_failed(self):
+        for outcome in ("passed", "not_run", "refused"):
+            result, starts = self.tries(self.result(outcome))
+            self.assertEqual((result["outcome"], starts), (outcome, 1))
+        self.assertEqual(self.tries(started=False)[0]["outcome"], "not_run")
+
+    def test_one_lost_request_makes_no_issue(self):
+        def once(url, **more):
+            fake = NewMealie().start()
+            try:
+                fakes.append(fake)
+                if len(fakes) == 1:
+                    fake.fail_next("POST", "/api/organizers/tags", "drop")
+                return run(fake.url, throwaway=True, expected="v3.33.0", say=lambda _: None, only=("Tags and categories",))
+            finally:
+                fake.stop()
+        fakes, run = [], real.run
+        with mock.patch.object(release, "docker", return_value=True), mock.patch.object(real, "run", once), contextlib.redirect_stdout(io.StringIO()):
+            result = release.test_version("v3.33.0")
+        self.assertEqual((result["outcome"], len(fakes)), ("not_run", 2))
+
+    def test_the_command(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = {"VERSION": "v3.34.0", "GITHUB_STEP_SUMMARY": str(folder / "s.md")}
+        with contextlib.redirect_stdout(io.StringIO()):
+            for outcome, code in (("passed", 0), ("failed", 1), ("not_run", 1)):
+                with mock.patch.object(release, "test_version", return_value=self.result(outcome)):
+                    self.assertEqual(release.main(["test", str(folder / "r.json")], env), code)
+                self.assertEqual(json.loads((folder / "r.json").read_text())["outcome"], outcome)
+            with mock.patch.object(release, "docker", side_effect=AssertionError):
+                self.assertEqual(release.main(["test", str(folder / "r.json")], {"VERSION": "v1.0.0;ls"}), 1)
+        self.assertIn("v3.34.0 works with Companion", (folder / "s.md").read_text())
 
 
 class Workflow(unittest.TestCase):
@@ -291,6 +475,7 @@ class Workflow(unittest.TestCase):
         jobs = yaml.safe_load(WORKFLOW.read_text())
         self.assertEqual(jobs["permissions"], {"contents": "read"})
         self.assertEqual([n for n, j in jobs["jobs"].items() if (j.get("permissions") or {}).get("issues") == "write"], ["report"])
+        self.assertIn("github.event_name == 'push'", jobs["concurrency"]["group"])
         for job in jobs["jobs"].values():
             for part in job["steps"]:
                 self.assertNotIn("${{", part.get("run", ""))

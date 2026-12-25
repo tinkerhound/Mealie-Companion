@@ -1106,7 +1106,7 @@ docker run -d --name mealie-test -p 127.0.0.1:9925:9000 ghcr.io/mealie-recipes/m
 python -m tests.real_mealie http://127.0.0.1:9925 --throwaway --wait 240
 docker rm -f -v mealie-test
 ```
-It refuses an address that is not your own computer, and a Mealie with recipes or backups in it.
+It refuses an address that is not your own computer, and a Mealie that is in use: with recipes, foods, tags, categories, cookbooks, backups or a second user.
 
 ## License
 [AGPL-3.0](LICENSE)

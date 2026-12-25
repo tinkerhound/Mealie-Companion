@@ -25,9 +25,9 @@ on:
 permissions:
   contents: read
 
-# One at a time, so that two runs never make the same issue
+# One at a time, so that two runs never make the same issue. A push makes none, and must not push out one that waits
 concurrency:
-  group: mealie-release
+  group: mealie-release-${{ github.event_name == 'push' && 'push' || 'result' }}
 
 jobs:
   plan:
@@ -72,15 +72,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - name: Start Mealie
-        run: docker run -d --name mealie -p 127.0.0.1:9925:9000 "ghcr.io/mealie-recipes/mealie:$VERSION"
-      - name: Test Companion with it
-        run: |
-          python -m tests.real_mealie http://127.0.0.1:9925 --throwaway --wait 240 --expect "$VERSION" \
-            --summary "$GITHUB_STEP_SUMMARY" --result "result-$VERSION.json"
-      - name: Mealie's log
-        if: failure()
-        run: docker logs --tail 300 mealie
+      - run: python -m tests.mealie_release test "result-$VERSION.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

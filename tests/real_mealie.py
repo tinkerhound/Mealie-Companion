@@ -3,7 +3,11 @@
     python -m tests.real_mealie --throwaway http://127.0.0.1:9925 [--expect v3.33.0] [--wait 180] [--summary out.md] [--result out.json]
 
 It writes, changes and deletes. So it only starts with ``--throwaway``, for an address on this computer, on a Mealie where the
-default admin still signs in and that has no recipes and no backups. It never reads Companion's own settings or token.
+default admin still signs in, with no other user, recipe, food, tag, category, cookbook or backup. It never reads Companion's own
+settings or token.
+
+``--expect`` also says: I started this one myself, just now. Then an answer that Companion can't use before the first check, like a
+sign-in that fails, is "failed" and not "refused".
 
 Everything goes through Companion's own code: the client, the writer, and the real ``python -m companion`` process. Only what Companion
 itself never does (make a recipe or a unit) is asked for here. ``.github/workflows/mealie-release.yml`` runs it for each new release.
@@ -27,11 +31,10 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlsplit
 
 from companion import backup_check, mealie_backup
 from companion.easy import ensure_cookbook
-from companion.httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
+from companion.httpclient import AUTH, BAD_RESPONSE, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from companion.loop import run_self_test
 from companion.mealie import MealieClient, renew_sign_in, sign_in
 from companion.preview import PREVIEW_FILE
@@ -45,9 +48,13 @@ PROJECT = Path(__file__).resolve().parent.parent
 ADMIN, PASSWORD = "changeme@example.com", "MyPassword"  # what every new Mealie starts with, as its documentation says
 PASSED, FAILED, NOT_RUN, REFUSED = "passed", "failed", "not_run", "refused"
 OK, WRONG, SKIPPED = "ok", "failed", "not checked"
+START = "A new Mealie lets Companion in"
+ADDRESS = re.compile(r"http://(localhost|127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|\[::1\])(:[0-9]{1,5})?/?")
+NOTHING_IN = (("/api/recipes", "recipes"), ("/api/organizers/tags", "tags"), ("/api/organizers/categories", "categories"),
+              ("/api/households/cookbooks", "cookbooks"), ("/api/foods", "foods"))
 NOT_COVERED = ("reading a recipe's web page and fetching a photo (Mealie needs the internet for those)",
                "a user of Mealie who is not an admin, and recipes that are locked",
-               "whether a restore of the backup works")
+               "whether a photo stays when a recipe is saved", "whether a restore of the backup works")
 UNITS = (("cup", "cups", 1, "cup"), ("pound", "pounds", 1, "pound"), ("teaspoon", "teaspoons", 1, "teaspoon"))
 
 
@@ -57,6 +64,10 @@ class Refused(Exception):
 
 class NotRun(Exception):
     """Mealie could not be tested."""
+
+
+class Unfit(Exception):
+    """A new Mealie that we started does not even let Companion in."""
 
 
 class Wrong(Exception):
@@ -72,24 +83,26 @@ def expect(ok: Any, message: str) -> None:
 
 
 def loopback_address(url: str) -> str:
-    """The address without a slash at the end, if it is this computer; else Refused."""
+    """The address without a slash at the end, if it is this computer; else Refused. Only a few plain ways to write it are taken,
+    because what reads an address later may read an odd one differently."""
+    found = ADDRESS.fullmatch(url)
     try:
-        parts = urlsplit(url)
-        host, _ = parts.hostname or "", parts.port
+        if not found or not 0 < int((found[2] or ":80")[1:]) < 65536:
+            raise ValueError
+        if found[1] != "localhost":
+            ipaddress.ip_address(found[1].strip("[]"))
     except ValueError:
-        raise Refused("that is not a web address") from None
-    if parts.scheme != "http" or parts.username is not None or parts.password is not None or parts.path not in ("", "/") or parts.query or parts.fragment:
-        raise Refused("give the plain address, like http://127.0.0.1:9925")
-    try:
-        here = host == "localhost" or ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        here = False
-    if not here:
-        raise Refused("this test writes and deletes, so it only works on a Mealie on this computer (127.0.0.1)")
+        raise Refused("this test writes and deletes, so it only works on a Mealie on this computer: give a plain address like "
+                      "http://127.0.0.1:9925") from None
     return url.rstrip("/")
 
 
-def wait_for_mealie(url: str, seconds: float) -> str:
+def away(exc: HttpError) -> bool:
+    """Nobody is there, or only a proxy that says so."""
+    return exc.kind in (NETWORK, TIMEOUT) or exc.status in (502, 503, 504)
+
+
+def wait_for_mealie(url: str, seconds: float, ours: bool = False) -> str:
     """Its version, once it answers."""
     client, end = MealieClient(url, "", timeout=5, retries=0), time.monotonic() + seconds
     while True:
@@ -97,27 +110,53 @@ def wait_for_mealie(url: str, seconds: float) -> str:
             return str(client.about()["version"])
         except HttpError as exc:
             if time.monotonic() >= end:
+                if ours and not away(exc):
+                    raise Unfit(f"its version can't be read ({exc})") from None
                 raise NotRun(f"Mealie did not answer within {seconds:.0f} seconds ({exc})") from None
         time.sleep(1)
 
 
-def open_new_mealie(url: str) -> tuple[MealieClient, str]:
+def how_many(client: MealieClient, path: str) -> int:
+    """At least this many. A list that says it has more than it shows is not empty."""
+    data = client.http.request("GET", path, params={"page": 1, "perPage": 2})
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise HttpError(BAD_RESPONSE, f"{path}: not a list with items")
+    total, pages = data.get("total") or 0, data.get("total_pages")
+    if not isinstance(total, int) or not isinstance(pages, int):
+        raise HttpError(BAD_RESPONSE, f"{path}: the number of items or pages is not a number")
+    return max(len(data["items"]), total, 2 if pages > 1 else 0)
+
+
+def open_new_mealie(url: str, ours: bool = False) -> tuple[MealieClient, str]:
     """A client for the default admin, and the session token. Refused if this Mealie is in use. Changes nothing."""
     try:
         token, _ = sign_in(url, ADMIN, PASSWORD)
     except HttpError as exc:
+        if away(exc):
+            raise NotRun(f"signing in did not work ({exc})") from None
+        if ours:
+            raise Unfit(f"the default admin can't sign in ({exc})") from None
         if exc.status is not None and 400 <= exc.status < 500:
             raise Refused("the default admin of a new Mealie can't sign in, so this one is in use (or a new Mealie no longer starts with "
                           "that admin)") from None
         raise NotRun(f"signing in did not work ({exc})") from None
     client = MealieClient(url, token, backoff=0.5)
     try:
-        if next(client.iter_recipes(), None) is not None:
-            raise Refused("this Mealie has recipes, so it is not a new one")
+        for path, what in NOTHING_IN:
+            if how_many(client, path):
+                raise Refused(f"this Mealie has {what}, so it is not a new one")
         if client.list_backups():
             raise Refused("this Mealie has backups, so it is not a new one")
     except HttpError as exc:
-        raise Refused(f"could not see that this Mealie is empty ({exc})") from None
+        if ours and not away(exc):
+            raise Unfit(f"its lists can't be read ({exc})") from None
+        raise (NotRun if ours else Refused)(f"could not see that this Mealie is empty ({exc})") from None
+    try:  # Companion itself never asks for this: when it can't be told, that is no finding, but nothing is written either
+        users = how_many(client, "/api/admin/users")
+    except HttpError as exc:
+        raise Refused(f"could not see how many users this Mealie has ({exc})") from None
+    if users != 1:
+        raise Refused(f"this Mealie has {users} users, so it is not a new one")
     return client, token
 
 
@@ -190,6 +229,8 @@ class Test:
             if name not in have:
                 http.request("POST", "/api/units", body={"name": name, "pluralName": plural, "standardQuantity": size, "standardUnit": standard})
         self.units = {u["name"].lower(): u for u in self.client.list_units()}
+        if not all(self.units[name].get("standardQuantity") and self.units[name].get("standardUnit") for name, *_ in UNITS):
+            self.note("Units have no standard size any more, so Mealie would not convert them by itself (standardQuantity, standardUnit).")
         have = {f["name"].lower() for f in self.client.list_foods()}
         for name in ("flour", "sugar", "butter", "beef"):
             if name not in have:
@@ -214,6 +255,13 @@ class Test:
         problems = verify_answer(changes, base, now)
         expect(not problems, f"read again, the recipe is not what was written: {'; '.join(problems)}")
         return now
+
+    def new(self, there: Callable[[], list[dict]], make: Callable[[], dict]) -> dict:
+        """What was made just now, and was not there before: only that may be deleted again."""
+        before = {x["id"] for x in there()}
+        made = make()
+        expect(made["id"] not in before, "something that was there already was given as new")
+        return made
 
     # --- the real process
 
@@ -298,6 +346,9 @@ def _parser(t: Test) -> None:
     expect(known["ingredient"]["unit"].get("id") == t.units["cup"]["id"], "a unit that Mealie has comes without its id")
     expect(isinstance(known["confidence"].get("average"), (int, float)), "there is no average confidence")
     expect(not (unknown["ingredient"]["food"] or {}).get("id"), "a food that Mealie does not have comes with an id")
+    noted = t.client.parse_ingredients(["2 cups flour, sifted"], "nlp")[0]["ingredient"]
+    expect((noted["food"] or {}).get("id") == t.foods["flour"]["id"] and "sifted" in str(noted["note"]),
+           f"“2 cups flour, sifted” gives the food {(noted['food'] or {}).get('name')!r} and the note {noted['note']!r}")
     expect((len(t.client.list_foods()), len(t.client.list_units())) == before, "parsing a line made a new food or unit")
 
 
@@ -337,6 +388,45 @@ def _patch(t: Test) -> None:
     expect(now["extras"].get("someone-else") == "keeps this", "extra fields of others were lost")
     again = t.client.patch_recipe(base["slug"], {"extras": {"number": 5}})
     expect(again["extras"] == {"number": "5"}, f"extra fields are not replaced as a whole and kept as text: {again['extras']!r}")
+
+
+@check("Nothing else in a recipe is lost")
+def _keeps(t: Test) -> None:
+    base = t.recipe("Full Curry", ("2 cups flour", "1 cup sugar"))
+    first, second = base["recipeIngredient"]
+    other = [{"substituteFoodId": t.foods["butter"]["id"], "note": "or this"}]
+    full = {"orgURL": "https://example.com/curry", "recipeYield": "bowls", "recipeYieldQuantity": 3,
+            "settings": {**base["settings"], "showNutrition": not base["settings"].get("showNutrition")},
+            "recipeIngredient": [{**first, "title": "For the base"}, {**second, "food": t.foods["sugar"], "substitutions": other}],
+            "recipeInstructions": [{**s, "title": "Part", "summary": "In short", "durationSeconds": 600} for s in base["recipeInstructions"]]}
+    t.client.patch_recipe(base["slug"], full)
+    problems = verify_answer(full, base, t.client.get_recipe(base["id"]))
+    expect(not problems, f"Mealie does not take all of a full recipe: {'; '.join(problems)}")
+
+    # How these are filled in is not something Companion does, so not being able to is no finding.
+    def tool() -> None:
+        made = t.client.http.request("POST", "/api/organizers/tools", body={"name": "Test Wok"})
+        t.client.patch_recipe(base["slug"], {"tools": [made]})
+    for key, fill in (("tools", tool), ("rating", lambda: t.client.patch_recipe(base["slug"], {"rating": 4})),
+                      ("comments", lambda: t.client.http.request("POST", "/api/comments", body={"recipeId": base["id"], "text": "Good"}))):
+        why = "it was not kept"
+        try:
+            fill()
+        except HttpError as exc:
+            why = str(exc)
+        if not t.client.get_recipe(base["id"]).get(key):
+            t.note(f"The test could not fill in {key} ({why}), so it was not checked that a save keeps it.")
+
+    before = t.client.get_recipe(base["id"])
+    now = t.write(before, {"extras": with_marker(before["extras"], "parse", marker_value("test"))}, "parse")
+    now = t.write(now, {"recipeIngredient": now["recipeIngredient"], "recipeInstructions": now["recipeInstructions"], "notes": [{"title": "", "text": "New"}]}, "measure")
+    swaps = lambda r: [[(x.get("substituteFoodId") or (x.get("substituteFood") or {}).get("id"), x.get("note")) for x in line.get("substitutions") or []]  # noqa: E731
+                       for line in r["recipeIngredient"]]
+    expect(swaps(now) == swaps(before) and any(swaps(now)), "a save changed what an ingredient can be replaced with")
+    said = lambda r: [c.get("text") for c in r.get("comments") or []]  # noqa: E731
+    for what, same in (("rating", now.get("rating") == before.get("rating")), ("comments", said(now) == said(before))):
+        if not same:
+            t.note(f"A save of something else changed the {what} of a recipe. Look at this one: Companion does not check it.")
 
 
 @check("Everything Companion writes, and undo")
@@ -379,9 +469,9 @@ def _rename(t: Test) -> None:
 @check("Tags and categories")
 def _organizers(t: Test) -> None:
     base = t.recipe("Tagged Salad")
-    tag = find_or_create_tag(t.client, "Test Label")
+    tag = t.new(t.client.list_tags, lambda: find_or_create_tag(t.client, "Test Label"))
     expect(find_or_create_tag(t.client, "test label")["id"] == tag["id"], "a tag that is there was not found again")
-    keep, category = t.client.create_tag("Test Keep"), t.client.create_category("Test Course")
+    keep, category = t.client.create_tag("Test Keep"), t.new(t.client.list_categories, lambda: t.client.create_category("Test Course"))
     t.write(base, {"tags": with_tag(with_tag([], tag), keep), "recipeCategory": [category]}, "tags")
     count = next(x for x in t.client.list_tags() if x["id"] == tag["id"]).get("recipeCount")
     expect(count in (None, 1), f"Mealie counts {count!r} recipes with a tag that one has")
@@ -397,13 +487,17 @@ def _organizers(t: Test) -> None:
 
 @check("Copy and delete a recipe")
 def _copy(t: Test) -> None:
-    base = t.recipe("Copied Bread", extras={"kept": "yes"})
+    base = t.recipe("Copied Bread", extras={"kept": "yes"}, notes=[{"title": "Tip", "text": "Slowly."}], tags=[t.client.create_tag("Test Copied")])
     made = t.client.duplicate_recipe(base["slug"], "Copied Bread (copy)")
     copy = t.client.get_recipe(made["id"])
     expect(copy["id"] != base["id"] and copy["slug"] != base["slug"] and copy["name"] == "Copied Bread (copy)", "the copy is not a recipe of its own with the name asked for")
     expect([x["note"] for x in copy["recipeIngredient"]] == [x["note"] for x in base["recipeIngredient"]] and step_texts(copy) == step_texts(base), "the copy has other ingredients or steps")
     refs = [x["referenceId"] for x in copy["recipeIngredient"]]
     expect(links(copy)[0] == refs[:1], "the links from steps to ingredients do not follow into the copy")
+    lost = [key for key, get in (("extra fields", lambda r: r["extras"]), ("tags", lambda r: [x["id"] for x in r["tags"]]),
+                                 ("notes", lambda r: [x.get("text") for x in r.get("notes") or []])) if get(copy) != get(base)]
+    if lost:
+        t.note(f"A copy no longer has the same {', '.join(lost)}. Companion's own copies would miss them too.")
     if refs == [x["referenceId"] for x in base["recipeIngredient"]]:
         t.note("The ingredients of a copy keep their ids; the simulated Mealie gives new ones.")
     t.client.delete_recipe(copy["slug"])
@@ -510,7 +604,7 @@ def _still_there(client: MealieClient) -> bool:
     try:
         client.about()
     except HttpError as exc:
-        return exc.kind not in (NETWORK, TIMEOUT)
+        return not away(exc)
     return True
 
 
@@ -522,15 +616,21 @@ def run(url: str, *, throwaway: bool, expected: str = "", wait: float = 0, only:
         if not throwaway:
             raise Refused("this test writes and deletes: say --throwaway if that Mealie may be thrown away")
         url = loopback_address(url)
-        version = wait_for_mealie(url, wait)
+        version = wait_for_mealie(url, wait, bool(expected))
         result["version"] = expected or version
-        client, session = open_new_mealie(url)
+        client, session = open_new_mealie(url, bool(expected))
         with tempfile.TemporaryDirectory(prefix="companion-real-mealie-") as folder:
             _run_checks(Test(url, client, session, Path(folder), version, expected), result, only, say)
     except Refused as exc:
         result.update(outcome=REFUSED, why=str(exc))
     except NotRun as exc:
         result.update(outcome=NOT_RUN, why=str(exc))
+    except Unfit as exc:
+        if _still_there(MealieClient(url, "", timeout=5, backoff=0.5)):
+            result.update(outcome=FAILED, checks=[{"name": START, "result": WRONG, "why": str(exc)}])
+            say(f"FAILED  {START}: {exc}")
+        else:
+            result.update(outcome=NOT_RUN, why=str(exc))
     finally:
         os.environ.pop("no_proxy") if old_proxy is None else os.environ.update(no_proxy=old_proxy)
     say(headline(result))
@@ -600,7 +700,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m tests.real_mealie", description="Test Companion against a new, empty Mealie that is thrown away afterwards.")
     p.add_argument("url", help="its address on this computer, like http://127.0.0.1:9925")
     p.add_argument("--throwaway", action="store_true", help="yes, this Mealie may be written to and thrown away")
-    p.add_argument("--expect", default="", help="the version that was started, like v3.33.0")
+    p.add_argument("--expect", default="", help="the version that you started for this, like v3.33.0")
     p.add_argument("--wait", type=float, default=0, help="seconds to wait until Mealie answers")
     p.add_argument("--summary", type=Path, help="add the result to this file, as Markdown")
     p.add_argument("--result", type=Path, help="write the result to this file, as JSON")
