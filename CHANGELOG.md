@@ -16,6 +16,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - **Easy copies: values that change places:** when two temperatures, times or amounts of a step were swapped in Mealie, nobody was asked, and the next
   edit could go to the wrong one of the two. Now each value has its own place. When it is not certain which value belongs where, nothing is written and a
   card says to do it by hand. Copies that went out of step this way before are noticed too, and get such a card once.
+- **Easy copies: which step is which:** a new step like an older one, or one about another food, could be taken for it: its number went to the wrong food, or it
+  never arrived. Now that is a removed and a new step, unclear cases are by hand, and a card is only done when both recipes say the same.
 - Easy copies: "1 t" and "1 T" are a teaspoon and a tablespoon, "2 and 1/2 cups" and "1 and a half hours" are one number on the cards, and "overnight"
   changed to "for 2 hours" leaves a right sentence.
 - **`set-cutoff --at` takes only a real date or time that has passed,** such as 2026-12-01. Anything else was taken before, and could make every old recipe
