@@ -28,7 +28,7 @@ from .history import ADMIN, PEOPLE_CHANGED, RESTORED, TAG_LIST_CHANGED, note_cha
 from .my_notify import MySettings
 from .options import BY_KEY, OPTIONS, as_text
 from .people import MAX_GROUPS, MAX_NAME, TAGS as CHANGE_TAGS, People, PeopleDamaged, describe_changes
-from .store import utc_now, write_text
+from .store import utc_now, whole, write_text
 from .tagsettings import TagSettings, TagSettingsError
 
 KIND, FORMAT = "mealie-companion-backup", 1
@@ -86,6 +86,8 @@ def read(raw: bytes) -> dict[str, Any]:
         data = json.loads(raw.decode("utf-8-sig"))
     except (ValueError, RecursionError):
         raise BadBackup("This is not a Companion backup, or the file is damaged.") from None
+    if not whole(data):
+        raise BadBackup("This file has text in it that can't be read, so it can't be used.")
     if not isinstance(data, dict) or data.get("kind") != KIND:
         raise BadBackup("This is not a Companion backup.")
     if data.get("format") != FORMAT:
@@ -168,6 +170,7 @@ def _plan_tags(p: Plan, data_dir: Path, saved: Mapping[str, Any]) -> None:
     now = tagsettings.load(data_dir, create=False)
     try:
         new = tagsettings.parse(dict(saved), Path(data_dir) / tagsettings.TAGS_FILE)
+        tagsettings.checked_text(new)
     except TagSettingsError as exc:
         p.problems[TAG_LIST] = list(exc.problems)
         return

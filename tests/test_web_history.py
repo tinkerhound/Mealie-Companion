@@ -226,6 +226,25 @@ class HistoryTests(WebTest):
         self.assertIn("undone already", self.after(b, self.undo(b, newest)))  # pressed twice
         self.assertEqual(self.texts(r), ["Mix well."])
 
+    def test_an_edit_after_a_lost_answer_is_asked_about(self):
+        """Mealie saved it, Companion never heard so ("result unknown"), and then a person edited the same steps."""
+        b = self.start()
+        r = self.recipe()
+        self.new_steps(r, "Mix well.")
+        store = SnapshotStore(self.data)
+        path, snap = store.history(r["id"])[-1]
+        marker = "2026-12-24 done"
+        store.update(path, status=PENDING, updatedAtAfter=None, markerValue=marker)
+        now = self.client.get_recipe(r["slug"])
+        self.client.patch_recipe(r["slug"], {"extras": {**now["extras"], MARKERS[snap["feature"]]: marker},
+                                             "recipeInstructions": [{**now["recipeInstructions"][0], "text": "Mix well, with cream."}]})
+        change = self.buttons(b.get("/history").text)[0]
+        again = self.undo(b, change)
+        self.assertEqual((again.status_code, self.texts(r)), (409, ["Mix well, with cream."]))
+        self.assertIn("Undo anyway", again.text)
+        self.assertIn("Undone for", self.after(b, self.undo(b, change, force="yes")))
+        self.assertNotEqual(self.texts(r), ["Mix well, with cream."])
+
     def test_edited_since_asks_once_more(self):
         b = self.start()
         r = self.recipe()

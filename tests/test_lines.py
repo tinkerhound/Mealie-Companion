@@ -386,6 +386,28 @@ class DecideTests(unittest.TestCase):
             decide_lines([Pick(0, "a")], [], [text_line("a")], CATALOG, Rules())
 
 
+class WrongTypesTests(unittest.TestCase):
+    """An answer of the parser that is no answer: the line stays, with a reason, and nothing breaks."""
+
+    def test_a_line_with_the_wrong_kind_of_answer_is_rejected(self):
+        good = result(2, CUP, FLOUR)
+        self.assertEqual(decide("2 cups flour", good).status, ACCEPTED)
+        for part, key, wrong in [("ingredient", k, w) for k, bad in {
+                "quantity": ("2", [2], True, float("inf"), float("nan")), "unit": (2, "cup", ["cup"], True, {"id": ["a"], "name": "cup"}, {"name": 5}),
+                "food": (1.5, "flour", [FLOUR], {"id": 5, "name": "flour"}), "note": (5, ["x"], {"a": 1}, True),
+                "substitutions": (5, "x", [None], [5], [{"note": 5}], [{"substituteFood": "x"}])}.items() for w in bad] + [
+                ("confidence", k, w) for k in ("average", "food") for w in ("high", [1], float("nan"), True)]:
+            with self.subTest(key, wrong=wrong):
+                answer = copy.deepcopy(good)
+                answer[part][key] = wrong
+                d = decide("2 cups flour", answer)
+                self.assertEqual(d.status, REJECTED)
+                self.assertTrue(d.reason)
+        for answer in (None, "text", 5, [], {"ingredient": "x"}, {"ingredient": [1]}, {**good, "confidence": 0.9}):
+            d = decide("2 cups flour", answer)
+            self.assertEqual((d.status, bool(d.reason)), (REJECTED, True), answer)
+
+
 class BuildTests(unittest.TestCase):
     def setUp(self):
         self.old = [text_line("", title="Dough"), text_line("2 cups flour"), text_line("2-3 cups sugar"),

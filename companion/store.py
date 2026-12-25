@@ -154,6 +154,27 @@ def damaged_copies(path: Path) -> list[Path]:
     return sorted(path.parent.glob(f"{path.name}*.damaged"))
 
 
+_HALF = re.compile("[\ud800-\udfff]")  # half a character: no file and no page can hold it
+MAX_DEPTH = 40
+
+
+def whole(data: Any) -> bool:
+    """False for what came from outside and can't be kept or shown: text with half a character in it, or lists
+    in lists in lists."""
+    todo, seen = [(data, 0)], set()
+    while todo:
+        x, depth = todo.pop()
+        if isinstance(x, str):
+            if _HALF.search(x):
+                return False
+        elif isinstance(x, (dict, list)) and id(x) not in seen:
+            if depth >= MAX_DEPTH:
+                return False
+            seen.add(id(x))  # YAML can point back at a list
+            todo += [(y, depth + 1) for y in ((*x, *x.values()) if isinstance(x, dict) else x)]
+    return True
+
+
 def check_rows(value: object) -> None:
     """For ``read_checked``: a list of objects."""
     if not isinstance(value, list) or not all(isinstance(x, dict) for x in value):

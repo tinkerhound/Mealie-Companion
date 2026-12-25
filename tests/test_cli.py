@@ -11,7 +11,7 @@ from unittest import mock
 
 from companion import commands
 from companion.__main__ import drop_privileges, main
-from companion.state import CUTOFF_REQUEST_FILE, STOP_FILE, State, acquire_lock, stop_writes, write_lock
+from companion.state import CUTOFF_REQUEST_FILE, STOP_FILE, State, acquire_lock, cutoff_time, stop_writes, write_lock
 from companion.store import utc_now
 from companion.writer import MARKERS
 from tests.fake_mealie import TOKEN, FakeMealie
@@ -217,6 +217,42 @@ class CliTest(unittest.TestCase):
         self.assertIn("Requested", out)
         self.assertEqual(State.load(self.data).cutoff, "2026-01-01T00:00:00", "the service owns state.json")
         self.assertEqual(json.loads((self.data / CUTOFF_REQUEST_FILE).read_text()), {"cutoff": "2026-12-01T00:00:00"})
+
+    def test_a_time_with_more_decimals_than_python_reads(self):
+        self.assertEqual(cutoff_time("2026-12-01T10:00:00.123456789Z"), "2026-12-01T10:00:00.123456Z")
+        self.assertEqual(cutoff_time("2026-12-01T10:00:00.12"), "2026-12-01T10:00:00.12")
+
+    def test_set_cutoff_takes_only_a_real_time_that_has_passed(self):
+        state = State.load(self.data)
+        state.set_cutoff("2026-01-01T00:00:00", reason="test")
+        state.save()
+        for at in ("1.12.2026", "12/30/2026", "yesterday", "", "2026-13-45", "2026-02-30", "20261201", "2026-12-01T25:00", "2999-01-01",
+                   "2999-01-01T00:00:00+02:00", "\u0662\u0660\u0662\u0666-12-01"):
+            with self.subTest(at):
+                code, out = self.cli("set-cutoff", "--at", at)
+                self.assertEqual(code, 1, out)
+                self.assertIn("Nothing was changed", out)
+                self.assertIn("for example 2026-12-01", out)
+                self.assertEqual(State.load(self.data).cutoff, "2026-01-01T00:00:00")
+        for at, want in (("2026-12-01", "2026-12-01"), (" 2026-12-01 18:30 ", "2026-12-01T18:30"), ("2026-12-01T18:30:00z", "2026-12-01T18:30:00Z"),
+                         ("2026-12-01T18:30:00+02:00", "2026-12-01T16:30:00")):
+            self.assertEqual(self.cli("set-cutoff", "--at", at)[0], 0, at)
+            self.assertEqual(State.load(self.data).cutoff, want)
+
+    def test_a_cutoff_that_is_no_time_stops_the_state_and_only_that_is_set_again(self):
+        state = State.load(self.data)
+        state.set_cutoff("2026-01-01T00:00:00", reason="test")
+        state.save()
+        path = self.data / "state.json"
+        for bad in ("1.12.2026", "2999-01-01", 5, ""):
+            data = json.loads(path.read_text())
+            path.write_text(json.dumps({**data, "cutoff": bad, "seen": {"r1": "x"}}))
+            state = State.load(self.data)
+            self.assertFalse(state.usable, bad)
+            self.assertIn("set-cutoff", state.problem)
+            self.assertEqual(self.cli("set-cutoff", "--at", "2026-12-01")[0], 0)
+            state = State.load(self.data)
+            self.assertEqual((state.usable, state.cutoff, state.data["seen"]), (True, "2026-12-01", {"r1": "x"}))
 
     # --- eval -------------------------------------------------------------------------
 
