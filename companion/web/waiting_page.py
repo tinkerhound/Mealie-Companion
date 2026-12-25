@@ -366,8 +366,7 @@ def reject(config: Config, item_id: str, seen: str) -> dict:
             step_names.reject(NameSuggestionStore(data_dir), {"id": key, "name": name})
             text = f"Rejected. {name} keeps its step names, and the AI is not asked again until the steps change."
         elif kind == EASY_SYNC:
-            easy_sync.leave(easy.EasyStore(data_dir), easy_sync.SyncStore(data_dir), key)
-            text = f"Left different. Companion does not ask about this change of {name} again."
+            text = easy_sync.left_text(easy_sync.leave(easy.EasyStore(data_dir), easy_sync.SyncStore(data_dir), key))
         elif kind == EASY:
             store = easy.EasyStore(data_dir)
             easy.reject(store, {"id": key, "name": name})
@@ -494,8 +493,8 @@ def _sync_again(config: Config, ai: AiClient, client: MealieClient, key: str) ->
         recipes = [client.get_recipe(key), client.get_recipe((pair or {}).get("copyId") or key)]
     except HttpError as exc:
         if exc.kind == NOT_FOUND:
-            raise CantDo("One of the two is not in Mealie any more. Press “Leave them different” to take this off the "
-                         "list.") from None
+            button = "Keep these lines" if (queue.get(shown) or {}).get("keys") == [easy_sync.OWN_LINES] else "Leave them different"
+            raise CantDo(f"One of the two is not in Mealie any more. Press “{button}” to take this off the list.") from None
         raise
     name = recipes[0]["name"]
     if pair:

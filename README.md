@@ -697,13 +697,17 @@ A second copy of a recipe where every step is one thing to do, for reading while
   total, there is no line. A wait in words ("a couple of hours", "until tomorrow") counts as a wait without a time.
 - `EASY_BREAKS=true` shows where you can take a break. "You can sit down for about 45 minutes" stands above a step that only waits (bake,
   roast, chill, cool, rise, rest, marinate, soak) for a stated time of 10 minutes or more. Companion must understand every word of
-  the step: one it does not know means no line, and so does a later step that goes back into the wait ("halfway through, turn it"). "You
-  can stop here and go on later" is only there when the recipe itself says that it can be made ahead (in a step with no cooking in it),
-  or lets something wait overnight or 4 hours or more in the fridge or freezer, in a soak or marinade, or as rising dough. How long it
-  keeps is what the step says, Companion adds nothing. Plain rules, no AI, and they can miss something: the recipe goes first.
+  the step: one it does not know means no line. The same for what comes after it, until the wait is clearly over (out of the oven, cooled,
+  served, shaped): "make the icing" is fine, "turn the cake at 25 minutes" means no line. There is none either while something from an
+  earlier step may still be on the stove, under the grill or in hot oil. An oven or slow cooker that runs by itself does not count.
+  A wait of more than 2 hours outside the oven and the fridge gets no such line, unless it is dough or beans that soak. "You can stop
+  here and go on later" is only there when the recipe itself says that it can be made ahead (in a step with no cooking in it), or lets
+  something wait overnight or 4 hours or more in the fridge or freezer. Without the fridge it is only for dough and for dry beans,
+  grains, nuts or fruit that soak, and never when a step up to there names meat, fish, eggs or dairy. How long it keeps is what the step says,
+  Companion adds nothing. Plain rules, no AI, and they can miss something: the recipe goes first.
 - When a step or the total time is changed later, by you or by syncing, these lines are looked at again. One that no longer fits is
-  taken off or gets the new time, on the card of that change or on a card of its own, with the same **Approve** (or `auto`) as any change
-  to the copy. Until then the old line stays, and with `EASY_SYNC=off` nobody looks. A line you wrote or changed yourself is never
+  taken off or gets the new time, on the card of that change or on a card of its own ("Lines that do not fit any more"), with the same
+  **Approve** (or `auto`) as any change to the copy. **Keep these lines** leaves them, and Companion asks again when that step changes. Until then the old line stays, and with `EASY_SYNC=off` nobody looks. A line you wrote or changed yourself is never
   touched, and one you took off stays off.
 - `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.
 - Where a step happens at the same time as another thing, it says what with: "At the same time (while the rice cooks):

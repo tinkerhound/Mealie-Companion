@@ -1,17 +1,19 @@
 """Companion's own lines in an easy copy (easy_notes.py) when one of the two is edited: a wrong one goes, with the same yes as every other change."""
 
 import copy
+import html
+import io
 import json
 from unittest import mock
 import unittest
 
-from companion import easy, easy_notes, easy_sync, mealie_backup
+from companion import commands, easy, easy_notes, easy_sync, mealie_backup
 from companion.ai import AiClient
 from companion.cleanup_feature import Outdated
 from companion.store import SnapshotStore
 from companion.writer import undo
 from tests.test_easy import EasyTest, answer
-from tests.test_easy_sync import SyncTest
+from tests.test_easy_sync import SyncPageTest, SyncTest
 
 STEPS = ["Mix the flour and butter.", "Bake at 350°F for 45 minutes.", "Chill for 30 minutes."]
 TOTAL = "Whole recipe: about 2 hours"
@@ -143,6 +145,60 @@ class LinesTest(SyncTest):
         self.quiet(comp)
         self.assertEqual(self.line("Chill"), CHILL)
 
+    def test_a_no_is_only_about_the_step_as_it_was(self):
+        for undone in (False, True):
+            with self.subTest(undone=undone):
+                comp = self.pair_up(notes=("breaks",))
+                self.set_step(self.copied(), self.at("Bake"), "Bake at 350°F for 45 minutes, turning once.")
+                self.look(comp)
+                if undone:
+                    self.yes(comp, self.own())
+                    undo(comp.client, SnapshotStore(self.data), self.copied()["id"], force=True)
+                    self.later(comp, 2)
+                else:
+                    easy_sync.leave(self.store, self.queue, self.own()["key"])
+                self.assertEqual(self.line("Bake"), BAKE)
+                self.quiet(comp, rounds=3)  # the same state: not again
+                self.set_step(self.copied(), self.at("Chill"), "Chill for 30 minutes, stirring often.")
+                self.look(comp)
+                self.assertEqual([x.split("“")[1][:len(CHILL)] for x in self.own()["changes"]["copy"]], [CHILL])  # the other line is still left
+                self.yes(comp, self.own())
+                self.assertEqual((self.line("Bake"), self.line("Chill")), (BAKE, ""))
+                self.set_step(self.copied(), self.at("Bake"), "Bake at 350°F for 5 minutes.")
+                self.look(comp)
+                self.yes(comp, self.own())
+                self.assertEqual(self.line("Bake"), "")
+                for r in list(self.fake.recipes):
+                    del self.fake.recipes[r]
+                self.setUp()
+
+    def test_what_an_earlier_version_saved_about_a_no(self):
+        comp = self.pair_up(notes=("breaks",))
+        self.set_step(self.copied(), self.at("Bake"), "Bake at 350°F for 45 minutes, turning once.")
+        self.look(comp)
+        said = self.own()["changes"]["copy"]
+        easy_sync.leave(self.store, self.queue, self.own()["key"])
+        pair = self.store.pair(self.id)
+        lines = {k: v for k, v in pair["sync"]["lines"].items() if k != "kept"}
+        self.store.set_pair(self.id, {**pair, "sync": {**pair["sync"], "lines": {**lines, "left": said}}})
+        self.saved(self.copied())
+        self.quiet(comp)
+        self.set_step(self.copied(), self.at("Bake"), "Bake at 350°F for 5 minutes.")
+        self.look(comp)
+        self.assertEqual(self.own()["changes"]["copy"], said)
+
+    def test_the_words_of_this_card(self):
+        comp = self.pair_up(notify_level="review")
+        self.set_step(self.copied(), self.at("Chill"), "Chill for 30 minutes, stirring often.")
+        self.look(comp)
+        self.assertIn("The easy copy of Plain Cake has lines that do not fit any more: Step 4: ", "\n".join(m for _, m, _ in self.notes.sent))
+        out = io.StringIO()
+        commands.easy_sync_cmd(comp.config, None, out, comp.client)
+        self.assertIn("Lines that do not fit any more:\n  - Step 4: ", out.getvalue())
+        self.assertNotIn("Changed in", out.getvalue())
+        self.assertEqual(commands.easy_sync_leave_cmd(comp.config, self.slug, out), commands.OK)
+        self.assertIn("The lines stay.", out.getvalue())
+
     def test_a_line_with_a_persons_words_is_theirs(self):
         comp = self.pair_up()
         mine = {"Preheat": f"{TOTAL} in my kitchen", "Bake": f"{BAKE} (no, watch my oven)"}
@@ -200,13 +256,36 @@ class LinesTest(SyncTest):
         self.assertEqual(self.line("Bake"), BAKE)
 
 
+class LinesPageTest(SyncPageTest):
+    def recipe(self, name="Plain Cake"):
+        return self.fake.add_recipe(name, ["1 cup butter"], steps=STEPS[:2])
+
+    def test_the_card_on_the_page(self):
+        with mock.patch("tests.test_easy_sync.GOOD_EASY", {n: [s] for n, s in enumerate(STEPS[:2], 1)}):
+            self.pair_up(EASY_BREAKS="true")
+        copied = self.copied()
+        [step] = [s for s in copied["recipeInstructions"] if s["summary"]]
+        step["text"] = step["text"].rstrip(".") + ", turning once."
+        copied["updatedAt"] = self.fake.now()
+        self.look()
+        page = html.unescape(self.b.get("/waiting").text)
+        for words in ("Lines that do not fit any more:", "Keep these lines"):
+            self.assertIn(words, page)
+        for words in ("Changed in", "Leave them different"):
+            self.assertNotIn(words, page)
+        self.assertIn("The lines stay.", self.click(self.b, "reject"))
+        self.look()
+        self.assertNotIn("Keep these lines", self.b.get("/waiting").text)
+
+
 def frozen_steps(recipe):
     return json.dumps(recipe["recipeInstructions"], sort_keys=True)
 
 
-for name in [n for n in dir(SyncTest) if n.startswith("test")]:
-    setattr(LinesTest, name, None)  # they run in their own files
-del EasyTest, SyncTest
+for there, here in ((SyncTest, LinesTest), (SyncPageTest, LinesPageTest)):
+    for name in [n for n in dir(there) if n.startswith("test")]:
+        setattr(here, name, None)  # they run in their own files
+del EasyTest, SyncTest, SyncPageTest, there, here
 
 if __name__ == "__main__":
     unittest.main()

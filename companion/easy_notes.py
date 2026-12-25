@@ -146,6 +146,7 @@ def whole_recipe(recipe: dict, times: timing.Times | None) -> str:
 
 SIT_SECONDS = 600  # a shorter wait is no break
 STOP_SECONDS = 4 * 3600  # nobody sits down for so long: with nothing hot, that is where you can stop
+WARM_SECONDS = 2 * 3600  # and no longer where the recipe does not say that it is in the fridge or the oven
 SIT, STOP = "You can sit down for about ", "You can stop here and go on later"
 
 
@@ -156,32 +157,38 @@ def break_at(items: list[dict], n: int, steps: list[str], *, exact: bool = True)
     if not 0 < number <= len(steps) or items[n].get("kind") not in ("action", "", None):
         return ""
     copied, original = [easy_waits.sentences(i["text"]) for i in items], [easy_waits.sentences(s) for s in steps]
-    if easy_waits.busy(copied[:n]) or easy_waits.busy(original[:number - 1]):
+    if not copied[n] or easy_waits.busy(copied[:n], copied[n][0]):
         return ""
+    raw = any(easy_waits.RAW.search(x) for x in [*steps[:number], *(i["text"] for i in items[:n + 1])])
     if easy_waits.ahead(text):
-        return STOP if easy_waits.ahead(steps[number - 1]) else ""
-    line, wait, tail = _line_for(copied[n])
+        fine = easy_waits.ahead(steps[number - 1]) and not easy_waits.busy(original[:number - 1]) and (easy_waits.says_fridge(steps[number - 1]) or not raw and easy_waits.may_stay_out(steps[number - 1]))
+        return STOP if fine else ""
+    line, wait, tail = _line_for(copied[n], raw)
     if not line:
         return ""
     own = original[number - 1]
-    found = easy_waits.wait_in(own, lambda x: (x.seconds, x.night) == (wait.seconds, wait.night) and (x.cold or line != STOP)) or (
-        None if exact else easy_waits.wait_in(own, lambda x: True))
-    if not found or not easy_waits.free(found[1], original[number:]) or not easy_waits.free(tail, copied[n + 1:], known=False):
+
+    def cold_too(x: easy_waits.Wait) -> bool:  # as cold as the copy says, in the recipe's own words
+        return line != STOP and (wait.seconds <= WARM_SECONDS or x.oven) or x.fridge or x.keeps and not raw
+    found = easy_waits.wait_in(own, lambda x: (x.seconds, x.night) == (wait.seconds, wait.night) and cold_too(x), original[:number - 1]) or (
+        None if exact else easy_waits.wait_in(own, lambda x: True, original[:number - 1]))
+    if not found or not easy_waits.free(found[1], original[number:], found[0]) or not easy_waits.free(tail, copied[n + 1:], wait):
         return ""
     return line
 
 
-def _line_for(own: list[str]) -> tuple[str, easy_waits.Wait | None, list[str]]:
-    """(the line for a step of the copy by its own words, its wait, the sentences after that)"""
+def _line_for(own: list[str], raw: bool) -> tuple[str, easy_waits.Wait | None, list[str]]:
+    """(the line for a step of the copy by its own words, its wait, the sentences after that). ``raw``: meat, eggs, milk and the like are in the recipe."""
     wait = easy_waits.wait_at(own[0]) if own else None
     if not wait or wait.most or easy_waits.times_in(own) > 1 + bool(wait.night):
         return "", None, []
     tail = ([wait.tail] if wait.tail else []) + own[1:]
-    if not easy_waits.free(tail, []):
+    if not easy_waits.free(tail, [], wait):
         return "", None, []
-    if wait.cold and (wait.seconds >= STOP_SECONDS or wait.night and not wait.seconds) and not any(easy_waits.hot(s) for s in tail):
+    safe = wait.fridge or wait.keeps and not raw
+    if safe and (wait.seconds >= STOP_SECONDS or wait.night and not wait.seconds) and not any(easy_waits.hot(s) for s in tail):
         return STOP, wait, tail
-    if wait.night or wait.seconds < SIT_SECONDS or wait.seconds >= STOP_SECONDS and not wait.oven:
+    if wait.night or wait.seconds < SIT_SECONDS or wait.seconds > (STOP_SECONDS - 1 if safe else WARM_SECONDS) and not wait.oven:
         return "", None, []
     return SIT + step_times.words(wait.seconds), wait, tail
 
@@ -250,7 +257,7 @@ def follow(old: list[dict], new: list[dict], came: list[int | None], numbers: li
 
 
 def _has_a_line(text: str) -> bool:
-    return easy_waits.ahead(text) or bool(_line_for(easy_waits.sentences(text))[0])
+    return easy_waits.ahead(text) or bool(_line_for(easy_waits.sentences(text), False)[0])
 
 
 def _plain(text: str) -> str:

@@ -1117,7 +1117,7 @@ def easy_sync_leave_cmd(config: Config, slug: str, out: TextIO, *, number: int |
     except (Busy, ValueError):
         print(f"Refused: nothing is waiting about {slug!r}, or Companion is busy.", file=out)
         return REFUSED
-    print(f"Left different. Companion does not ask about this change of {item['name']!r} again.", file=out)
+    print(easy_sync.left_text(item), file=out)
     return OK
 
 

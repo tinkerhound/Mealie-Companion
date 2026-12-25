@@ -222,7 +222,7 @@ OPTIONS: tuple[Option, ...] = (
            "tags. Both are \"about\". When the time is not known well enough there is no line."),
     Option("EASY_BREAKS", EASY, "bool", False, "Show where you can take a break",
            "A line above a step of a new copy: \"You can sit down for about 45 minutes\" where the step only waits for 10 minutes or more, and "
-           "\"You can stop here and go on later\" where the recipe itself says so (overnight, made ahead, or a wait of 4 hours or more with nothing hot). When it is not certain there is no line."),
+           "\"You can stop here and go on later\" where the recipe itself says so (overnight, made ahead, or 4 hours or more in the fridge). When it is not certain there is no line."),
     Option("EASY_SYNC", EASY, "choice", "ask", "When one of the two is edited",
            "When the ingredients, the order of the steps, a time or a temperature change in the original or in its copy: "
            "ask = the same change for the other one waits for your OK, each change on its own; off = do nothing; auto = do it without asking. "

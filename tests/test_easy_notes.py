@@ -45,7 +45,7 @@ STOP = (
     "This can be prepared up to 2 days in advance.",
     "Soak the beans overnight.",
     "Chill for 24 hours.",
-    "Marinate the beef for at least 4 hours.",
+    "Marinate the beef in the fridge for at least 4 hours.",
 )
 NOTHING = (
     "Bake for 9 minutes.",
