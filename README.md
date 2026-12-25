@@ -698,8 +698,9 @@ A second copy of a recipe where every step is one thing to do, for reading while
 - `EASY_BREAKS=true` shows where you can take a break. "You can sit down for about 45 minutes" stands above a step that only waits (bake,
   roast, chill, cool, rise, rest, marinate, soak) for a stated time of 10 minutes or more. Companion must understand every word of
   the step: one it does not know means no line. The same for what comes after it, until the wait is clearly over (out of the oven, cooled,
-  served, shaped): "make the icing" is fine, "turn the cake at 25 minutes" means no line. There is none either while something from an
-  earlier step may still be on the stove, under the grill or in hot oil. An oven or slow cooker that runs by itself does not count.
+  served, shaped): "make the icing" is fine, "turn the cake at 25 minutes" means no line. There is none either when an
+  earlier step may have put anything on the stove, under the grill or in hot oil, also when it was taken off again. The oven by itself is
+  fine. So these lines are rare: in 121 short test recipes only 3 steps got one.
   A wait of more than 2 hours outside the oven and the fridge gets no such line, unless it is dough or beans that soak. "You can stop
   here and go on later" is only there when the recipe itself says that it can be made ahead (in a step with no cooking in it), or lets
   something wait overnight or 4 hours or more in the fridge or freezer. Without the fridge it is only for dough and for dry beans,

@@ -116,11 +116,16 @@ class LaterStepTest(unittest.TestCase):
             self.assertEqual(easy_notes.break_at([{"text": dough, "from": len(before) + 1}], 0, [*before, dough]), "", before)  # only the original
         self.assertEqual(line(["Leave the sauce to simmer for an hour. Chill the dough for 30 minutes."]), "")
 
-    def test_what_was_hot_and_is_done(self):
-        for before in (["Boil the eggs for 7 minutes, then drain and peel."], ["Fry the onions until soft and set aside."], ["Warm the cream, take off the heat and stir in the gelatine."], ["Heat the oven to 350°F."],
-                       ["Brown the meat.", "Add the stock.", "Pour into a dish."], ["Cook the quinoa for 15 minutes and drain it.", "Chop the peppers."], ["Stir the melted butter into the crumbs."], ["Pour the batter into the pan."]):
+    def test_what_was_hot_counts_also_when_it_is_done(self):
+        for before in (["Boil the eggs for 7 minutes, then drain and peel."], ["Fry the onions until soft and set aside."], ["Warm the cream, take off the heat and stir in the gelatine."], ["Take the pan off the heat."],
+                       ["Brown the meat.", "Add the stock.", "Pour into a dish."], ["Cook the quinoa for 15 minutes and drain it.", "Chop the peppers."], ["Simmer the plums for 20 minutes."], ["Grill the peppers.", "Peel them.", "Slice the bread.", "Set the table."]):
+            for wait in ("Bake the tart for 40 minutes.", "Let cool for 30 minutes.", "Chill in the fridge overnight.", "Mix the topping. It can be prepared the day before."):
+                self.assertEqual(line([*before, wait], len(before)), "", before)
+
+    def test_the_oven_and_cold_work_are_fine(self):
+        for before in (["Heat the oven to 350°F."], ["Stir the melted butter into the crumbs."], ["Pour the batter into the pan."], ["Bake the crust for 15 minutes.", "Spread the filling over the crust."],
+                       ["Melt the butter in the microwave."], ["Slide the tray into the hot oven."]):
             self.assertEqual(line([*before, "Bake the tart for 40 minutes."], len(before)), SIT + "40 minutes", before)
-        self.assertEqual(line(["Simmer the plums for 20 minutes.", "Let cool for 30 minutes."], 1), SIT + "30 minutes")
 
     def test_a_later_step_that_goes_back_into_the_wait(self):
         for steps in (["Roast for 1 hour.", "Baste every 20 minutes."], ["Roast for 1 hour.", "Halfway through, turn the chicken."],

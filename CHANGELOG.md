@@ -44,7 +44,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 ### Added
 - **Where you can take a break:** `EASY_BREAKS` (off) marks the steps of a new easy copy where you can sit down for 10 minutes or more, and
   those where the recipe itself says that you can stop and go on later. Plain rules, and no line when it is not certain: not when a later
-  step may go back into the wait, not while something may still be on the stove, and not for raw food outside the fridge. When a
+  step may go back into the wait, not when an earlier step may have used the stove, and not for raw food outside the fridge. When a
   step is edited later, a line that no longer fits is offered to be taken off or corrected, and "Keep these lines" is only about the
   step as it is then.
 - **How long an easy copy takes:** `EASY_TIMES` (off) puts a line above the first step of a new easy copy with the total and the hands-on

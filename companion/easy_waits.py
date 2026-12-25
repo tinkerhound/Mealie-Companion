@@ -3,8 +3,8 @@
 A wrong "you can sit down" ruins food or leaves something hot alone, a missing one costs nothing. So there is no list of what must not be
 in a step, which would never end. It is the other way round: every word of the sentence has to be understood, as what waits, where, how
 long, until when or under what cover. One word left over, and it is no wait. The same for what comes after it: until a sentence says that the
-wait is over (out of the oven, cooled, served, shaped), each one has to be understood as work on something else. And nothing that an earlier
-step put on the heat may still be there.
+wait is over (out of the oven, cooled, served, shaped), each one has to be understood as work on something else. And no earlier step may
+have put anything on the stove, under the grill or in hot oil. The oven by itself is fine.
 """
 
 from __future__ import annotations
@@ -449,49 +449,22 @@ _NOT_ON = re.compile(r"\breduce\s+(?:(?:the\s+)?(?:oven|heat|temperature)\s+)?to
                      r"\b(?:the|a|with|of)\s+(?:\w+\s+)?(?:stew|toast)\b|\bgrill\s+pan\s+lid\b|\b(?:barbecue|bbq|hot|pan)\s+(?:sauce|juices|drippings)\b|\bwarm\s+(?:water|milk|place|spot)\b|"
                      r"\b(?:cake|loaf|baking|roasting|muffin|springform|bundt|tart|pie|sheet|square|round|prepared|greased|lined|buttered|oiled)\s+(?:sheet\s+)?pans?\b|"
                      r"\b(?:pour|spread|press|scrape|spoon|divide|pat|turn)\b[^,;]*\b(?:in|into|over|onto|between)\s+(?:(?:the|a|your)\s+)?pans?\b|^[^,;]*\bmicrowave\b.*", re.I)
-_VESSELS = frozenset(map(_one, "heat mixture pan pot saucepan skillet casserole dish sauce wok".split()))
-_KEEPS_ON = set("add stir whisk season return cover uncover turn lower raise bring reduce mix".split())
-_COOLS = re.compile(r"\b(?:cool|aside)\b", re.I)
 
 
-def _still_on(some: list[str], own: str) -> bool:
-    """Something that was put on heat, and that no sentence takes off it clearly. ``own``: the sentence of the wait, which may be what it is taken off for."""
-    on: list[tuple[frozenset[str], bool]] = []  # its names (none when it is more than one thing), and whether it is only for a while: "until it is thick"
-    near = stays = False  # what is in hand is the last of them
-    lead = _clauses(own)[:-1]  # "Pour into the tin and bake for 40 minutes."
-    for clauses in [*map(_clauses, some), lead]:
-        for c in clauses:
-            hit = next((k for k in range(len(on) - 1, -1, -1) if c.what and _one(c.what[-1]) in on[k][0]), None)
-            if hit is None and near and on and c.about(_VESSELS):
-                hit = len(on) - 1
-            if hit is None and len(on) == 1 and re.match(r"\w+\s+the\s+hot\b", c.text, re.I):  # "Pour the hot brine over the cucumbers"
-                hit = 0
-            off = re.search(r"\b(?:off|from)\s+(?:the\s+)?(?:heat|hob|stove|burner|flame|grill|broiler|barbecue|wok|pan)\b", c.text, re.I) or re.search(r"\b(?:turn|switch)\b.*\boff\b", c.text, re.I)
-            hot = bool(_ON.search(_NOT_ON.sub(" ", c.text)) or not off and not _cold(c) or c.verb in ("keep", "hold") and re.search(r"\b(?:hot|warm|at)\b", c.text, re.I))
-            hot = hot and not (c.verb in _MOVING and re.search(r"\b(?:in|into|to)\s+(?:the|a|your)\s+(?:hot\s+|preheated\s+)?oven\b", c.rest)) and not re.match(r"\w+\s+the\s+hot\s+\w+\s+(?:over|into)\b", c.text, re.I)
-            if hit is not None and (off or not hot and (c.verb in ("drain", "strain", "serve") or _COOLS.search(c.text) or c.verb in _MOVING and re.search(r"\b(?:in|into|onto|on|to|over|between|out)\b", c.rest))):
-                on.pop(hit)
-                near = False
-            elif hot and not off:
-                if not (near and hit is not None or near and c.verb == "add"):
-                    on.append((frozenset() if "&" in c.text or len(c.what) > 3 else frozenset(map(_one, c.what[-1:])) - _VESSELS, False))
-                stays = stays and near or c.verb in ("keep", "leave", "let", "put", "set", "start", "get", "have")
-                on[-1] = (on[-1][0], not stays and bool(re.search(r"\buntil\b", c.text, re.I)))
-                near = True
-            else:
-                near = near and (c.verb == "add" or not c.what or hit is not None)
-                if near and on and c.verb in _KEEPS_ON:  # "Melt the butter. Whisk in the flour."
-                    on[-1] = (on[-1][0], not stays)
-    # "Heat until it is thick. Chill for 2 hours." What is in hand can't be on the stove then.
-    if on and near and (c := (_clauses(own) or [None])[-1]) and not c.what and (on[-1][1] or not stays and re.search(r"\bcool\b", c.text, re.I)):
-        on.pop()
-    return bool(on)
+def _was_on(some: list[str], own: str) -> bool:
+    """Something was put on heat, whether or not a sentence takes it off again: whether it is off was too often read wrong. ``own``: the sentence of the wait."""
+    for c in [*(c for s in some for c in _clauses(s)), *_clauses(own)[:-1]]:  # "Pour into the tin and bake for 40 minutes."
+        if c.verb in _MOVING and re.search(r"\b(?:in|into|to)\s+(?:the|a|your)\s+(?:hot\s+|preheated\s+)?oven\b", c.rest):
+            continue
+        if _ON.search(_NOT_ON.sub(" ", c.text)) or not _cold(c) or c.verb in ("keep", "hold") and re.search(r"\b(?:hot|warm|at)\b", c.text, re.I):
+            return True
+    return False
 
 
 def busy(before: list[list[str]], own: str = "") -> bool:
-    """Something of the steps before (the nearest one last) goes on during this one."""
+    """Something of the steps before (the nearest one last) may go on during this one."""
     return any(_MEANWHILE.search(s) for step in before[-2:] for s in step) or any(
-        re.search(rf"\bevery\b[^.,;]*{_LENGTH}", s, re.I) and not _COOKS.match(s) for step in before[-1:] for s in step) or _still_on([s for step in before for s in step], own)
+        re.search(rf"\bevery\b[^.,;]*{_LENGTH}", s, re.I) and not _COOKS.match(s) for step in before[-1:] for s in step) or _was_on([s for step in before for s in step], own)
 
 
 def wait_in(own: list[str], fits, before: list[list[str]]) -> tuple[Wait, list[str]] | None:
