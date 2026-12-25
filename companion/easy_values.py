@@ -10,10 +10,12 @@ import re
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import NamedTuple
 
 from . import cleanup_checks as checks
 from . import easy, measures
+from .easy_words import _ALSO_NOUNS, _VERBS, sentences
 from .mixed_numbers import spoken
 
 UNIT_WORDS = {
@@ -430,6 +432,92 @@ def beside(text: str, value: Value, kind: str) -> set[str]:
 def subject(text: str) -> set[str]:
     """What a whole step is about, without its amounts, times and temperatures."""
     return _about(text)
+
+
+# What a step does, with what and how. The other words say what it is about: foods and parts, "crust", "filling".
+_DOING = {*_VERBS, *_ALSO_NOUNS, *"""sauté fry sear brown wilt glaze proof soften halve knead sweat scramble sieve bubble thicken reheat cover are is be been has have
+    was were will can should may must do does not need turn get go goes start begin end ends make sure rise relax absorb evaporate""".split()} - {"butter", "flour", "oil", "salt", "cream", "crisp", "top"}
+_HOW = set("""melted softened soft warm hot cold cool large medium small big fresh deep wide shallow whole high low gentle gently more less another other same
+    next new well just also very lightly often once twice occasionally frequently aside apart together open enough evenly slightly nicely
+    golden brown tender crisp crispy thick thin smooth stiff fluffy foamy light dark rich done all both any few little some lot bit half quarter double extra
+    side sides per middle center centre way time times peak piece edge inside outside again still back off around under above between through about
+    pan pot bowl saucepan frypan skillet casserole dish tin tray sheet jug mixer blender processor oven grill stove hob wok griddle rack baking cooking mixing wire paper
+    parchment foil lid plastic wrap towel cloth board counter surface fridge refrigerator freezer heat boil simmer temperature room setting speed hand hands fork spoon knife
+    whisk spatula thermometer timer place plate container jar microwave they its it you when while if than what which who there here now once
+    pfanne topf schüssel ofen backofen blech form hitze rost kühlschrank gefrierschrank raumtemperatur seite seiten deckel herd stufe brett folie tuch mal mitte sie es alles
+    dann danach nun jetzt zuerst anschließend""".split())
+_WHICH = {"first", "second", "third", "last", "top", "bottom", "upper", "lower"}  # only with a word behind it: "the first batch"
+_ALSO_THINGS = {"layer", "roll", "roast", "toast", "mix", "core", "zest", "stew", "mash", "chop", "spread", "glaze"}  # "the glaze", not "glaze"
+_ING = {"filling", "topping", "frosting", "icing", "dressing", "stuffing", "pudding", "dumpling", "seasoning", "dripping", "shortening", "coating", "pickling"}
+_STATE = re.compile(r"\b(?:until|till|before|after|so that|(?<!\d\s)bis)\b[^.,;:!?\n]*", re.I)
+# Here a word that is not known says what to do: "Caramelize the onions", ", ripple in the cream", not "salt, pepper and oil".
+_FIRST = re.compile(r"(?:(?:^|[.!?;\n]|\bthen\b)\s*(?:\w+ly\s+)?$)", re.I), re.compile(r"\s+(?:\d|[^\W\d_])")
+_NEXT_ONE = re.compile(r"[:,]\s*(?:\w+ly\s+)?$", re.I), re.compile(r"\s+(?:\d|(?:the|a|an|it|them|in|for|at|with|over|your)\b)", re.I)
+_LASTS = re.compile(r"(?:sec(?:ond)?s?|min(?:ute)?s?|h(?:ou)?rs?|days?|degrees?|fahrenheit|celsius|sekunden?|minuten?|stunden?|tage?n?|grad|overnight|gas|mark)", re.I)
+_GERMAN = re.compile(r"\b(?:der|den|dem|und|bei|mit|für|minuten|stunden?|grad|eine[nmr]?|im|auf|lassen)\b", re.I)
+
+
+@lru_cache(4096)
+def things(text: str) -> list[tuple[str, ...]]:
+    """What a text is about, each with the words before it: "bake the apple pie crust in a deep pan" -> [(apple, pie, crust)].
+    What to do, with which tool, for how long and until when say nothing about that."""
+    parts = sentences(text)
+    if len(parts) > 1:
+        return list(dict.fromkeys(x for part in parts for x in things(part)))
+    german = bool(_GERMAN.search(text))
+    text = _STATE.sub(lambda m: " , " if m.start() else m[0], text)
+    out: list[tuple[str, ...]] = []
+    run: list[str] = []
+    end = 0
+    for m in [*re.finditer(r"[^\W\d_]+(?:['’][^\W\d_]+)?", text), None]:
+        word = m[0].casefold() if m else ""
+        one = word[:-3] + "y" if word.endswith("ies") and len(word) > 4 else word[:-2] if word.endswith(("oes", "shes", "ches")) else word.rstrip("s") or word
+        named = one in _ALSO_THINGS and re.search(r"\b(?:the|a|first|second|third|last|top|bottom)\s+$", text[:m.start()], re.I)
+        plain = bool(m) and len(word) > 2 and (named or not {word, one} & _DOING) and not {word, one} & (_HOW | easy._STOP | easy._ARTICLES | _NOTHING | set(_STEP_UNITS)) \
+            and (not _LASTS.fullmatch(word) or word == "second" and not re.search(r"\d[\s-]*$", text[:m.start()])) and not (word.endswith("ing") and one not in _ING) and not (word.endswith("ly") and word != "jelly") \
+            and not (word.endswith("ed") and len(word) > 4 and not word.endswith("eed")) \
+            and (m[0][0].isupper() if german else not any(
+                a.search(text, 0, m.start()) and b.match(text, m.end()) for a, b in (_FIRST, _NEXT_ONE)))
+        if run and (not plain or text[end:m.start()].strip(" -")):
+            out += [tuple(run)] if run[-1] not in _WHICH else []
+            run = []
+        if plain:
+            run.append(one)
+            end = m.end()
+    return list(dict.fromkeys(out))
+
+
+def _one_thing(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    """"onion" and "red onion", "chicken" and "chicken breast"; not "pie crust" and "pie filling", "beef stock" and "fish stock"."""
+    return (a[-1] in b or b[-1] in a) and (set(a) <= set(b) or set(b) <= set(a))
+
+
+def other_thing(one: str, two: str, nothing_shared: bool = False) -> bool:
+    """The words say that two texts are about something else: each names what the other one does not, and that is as much as
+    they share (``nothing_shared``: they share nothing). "Roast the carrots" and "Roast the potatoes", "2 cups water over the corn" and "3 cups water over the peas"."""
+    a, b = things(one), things(two)
+    only = [sum(not any(_one_thing(x, y) for y in those) for x in these) for these, those in ((a, b), (b, a))]
+    return min(only) > 0 and min(len(a) - only[0], len(b) - only[1]) <= (0 if nothing_shared else min(only))
+
+
+_GOES_ON = re.compile(r"\s*(?:(?:and|then|or)\s+)*(?:at|for|to|in|on|over|with|about|another|\d|$)", re.I)
+
+
+def clause(text: str, value: Value) -> str:
+    """The words a value belongs to: "whisk the eggs, then bake for 20 minutes" -> "bake for 20 minutes". One that only goes on
+    with the words before it has those too: "bake the pie at 400°F for 10 minutes, then at 350°F"."""
+    ends = [m.span() for m in _NEXT.finditer(text) if not value.start <= m.start() < (value.second or value).end]
+    last = min([a for a, _ in ends if a >= value.end], default=len(text))
+    starts = sorted({0, *(b for _, b in ends if b <= value.start)}, reverse=True)
+    for start in starts:
+        words = text[start:last]
+        if things(words) or not _GOES_ON.match(words) or _GERMAN.search(words) or re.search(r"[.!?;\n]\s*$", text[:start]):
+            break
+    return words
+
+
+def same_thing(one: str, two: str) -> bool:
+    return not other_thing(one, two) and any(_one_thing(x, y) for x in things(one) for y in things(two))
 
 
 def _shared(a: tuple, b: tuple) -> int:
