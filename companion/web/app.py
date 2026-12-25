@@ -904,7 +904,9 @@ def create_app(site: Site) -> Flask:
                     sent = request.files.get("file")
                     if not sent or not sent.filename:
                         raise backup.BadBackup("Choose a file first.")
-                    me.backup = backup.read(sent.read(backup.MAX_BYTES + 1))
+                    sent = backup.read(sent.read(backup.MAX_BYTES + 1))
+                    site.plan_restore(config, sent, lambda address: host_allowed(request.host, address))
+                    me.backup = sent  # only now: the page plans again each time, and must never fail on a file that is kept
                 elif do == "cancel":
                     me.backup = None
                 elif do == "mealie-now":

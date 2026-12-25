@@ -30,9 +30,11 @@ The AI's numbers are checked against the recipe's own text:
 
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass
 
+from .mixed_numbers import joined
 from .tagsettings import TagSettings, name_key
 
 QUICK, QUICK_PREP, OVERNIGHT, EASY, WEEKNIGHT = "Quick", "Quick Prep", "Overnight", "Easy", "Weeknight"
@@ -56,7 +58,7 @@ TIME_SCHEMA = {
 }
 
 _FRACTIONS = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 1 / 3, "⅔": 2 / 3}
-_NUM = r"(?:\bhalf an?\b|\d+\s+\d/\d|\d/\d|\d+(?:\.\d+)?\s?[½¼¾⅓⅔]?|[½¼¾⅓⅔]|\ban?\b|\bone\b|\btwo\b|\bthree\b)"
+_NUM = r"(?:\bhalf an?\b|\d+\s+\d/\d|\d/\d|\d+(?:\.\d+)?\s*[½¼¾⅓⅔]|\d+(?:\.\d+)?|[½¼¾⅓⅔]|\ban?\b|\bone\b|\btwo\b|\bthree\b)"
 _DURATION = re.compile(rf"({_NUM})(?:\s*(?:-|–|—|to|or)\s*{_NUM})?[\s-]*(minutes?|mins?|hours?|hrs?|h)\b", re.I)
 _KEEPING = re.compile(r"\b(keeps?|stor(?:e|es|ed|age|ing)|leftovers?|lasts?|up to)\b", re.I)
 _SLOW_COOKER = re.compile(r"\b(slow[ -]?cooker|crock[ -]?pot)\b", re.I)
@@ -104,13 +106,14 @@ def _minutes(number: str, unit: str) -> float:
 
 def durations(text: str) -> list[float]:
     """Minutes for each time in the text; the low end of a range ("12 to 18 hours" -> 720)."""
-    return [_minutes(n, unit) for n, unit in _DURATION.findall(text or "")]
+    return [_minutes(n, unit) for n, unit in _DURATION.findall(joined(html.unescape(text or "")))]
 
 
 def _step_times(sentence: str) -> list[float]:
     """The times in a sentence that follow the other steps: not a head start ("30 minutes before
     baking, heat the pot") and not "every 5 minutes" or "after 20 minutes"."""
     found = []
+    sentence = joined(html.unescape(sentence))
     for m in _DURATION.finditer(sentence):
         before, after = sentence[:m.start()], sentence[m.end():]
         if _LEAD_BEFORE.fullmatch(before) and re.match(r"\s*before\b", after, re.I):

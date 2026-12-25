@@ -34,7 +34,7 @@ from ..log import get_logger
 from ..mealie import MealieClient
 from ..options import CLEANUP_LEVELS, OPTIONS, PARSERS, as_text
 from ..state import STATUS_FILE
-from ..store import Busy
+from ..store import Busy, whole
 from ..waiting import DELETE_TAG, EASY, EASY_SYNC, NAMES, NEW_TAG, STEPS, TAGS, TITLES, list_waiting
 from . import home, waiting_page
 from .history_page import what
@@ -356,7 +356,12 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
 
     def body(**known: bool) -> dict[str, Any]:
         """The JSON that was sent, with only these names in it (True: must be there)."""
-        data = request.get_json(force=True, silent=True)
+        try:
+            data = request.get_json(force=True, silent=True)
+        except RecursionError:
+            raise ApiError(400, "bad_request", "That JSON has too many lists in lists.") from None
+        if not whole(data):
+            raise ApiError(400, "bad_request", "That JSON has too many lists in lists, or text that can't be read.")
         if not isinstance(data, dict):
             raise ApiError(400, "bad_request", f"Send a JSON object with: {', '.join(known)}.")
         if set(data) - set(known):
@@ -376,7 +381,10 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
     def slug(value: Any) -> str:
         text = value.strip() if isinstance(value, str) else ""
         if "://" in text:  # the address of the recipe in Mealie works too
-            text = urlsplit(text).path.rstrip("/").rpartition("/")[2]
+            try:
+                text = urlsplit(text).path.rstrip("/").rpartition("/")[2]
+            except ValueError:
+                text = ""
         if not _SLUG.fullmatch(text):
             raise ApiError(400, "bad_request", "A recipe is the last part of its address in Mealie, for example tomato-soup.")
         return text

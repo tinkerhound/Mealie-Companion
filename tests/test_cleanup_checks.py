@@ -6,7 +6,7 @@ from fractions import Fraction
 from companion.ai import check_schema
 from companion.cleanup_feature import TASKS
 from companion.options import CLEANUP_LEVELS
-from companion.cleanup_checks import (ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, check_suggestion, numbers, temperatures, times)
+from companion.cleanup_checks import (ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, check_suggestion, numbers, quantities, temperatures, times)
 
 
 def step(text, title="", refs=(), duration=None, summary=""):
@@ -407,6 +407,262 @@ class SameMeaningTests(unittest.TestCase):
         lines = [{"note": n} for n in ("1 tsp salt", "2 cups water", "1 cup sugar", "2 eggs, beaten")]
         reply = {"steps": [{"text": new, "from": [1]}], "additions": []}
         self.assertTrue(check_suggestion([step(old)], lines, reply).warnings)  # not parsed yet
+
+
+class ReadingTests(unittest.TestCase):
+    """Amounts and times written in other ways, and what belongs to them."""
+
+    def problems(self, old, new, ingredients=(), **more):
+        olds = old if isinstance(old, list) else [step(old)]
+        news = new if isinstance(new, list) else [{"text": new, "from": [1]}]
+        return check_suggestion(olds, list(ingredients), {"steps": news, "additions": []}, amounts_stay=True, **more).problems
+
+    def same(self, old, *others, ingredients=()):
+        for new in others:
+            with self.subTest(old=old, new=new):
+                self.assertEqual(self.problems(old, new, ingredients), [])
+
+    def refused(self, old, *others, ingredients=()):
+        for new in others:
+            with self.subTest(old=old, new=new):
+                self.assertTrue(self.problems(old, new, ingredients))
+
+    def test_two_and_a_half_is_not_a_half(self):
+        milk = [ing("milk", 0.5, "cup")]  # half a cup is in the list too: still not what the step says
+        for old in ("Add 2 and 1/2 cups milk.", "Add 2 & 1/2 cups milk.", "Add 2 and ½ cups milk.", "Add 2 1\u20442 cups milk.", "Add 2 1\u22152 cups milk.",
+                    "Add 2-1/2 cups milk.", "Add 2 and a half cups milk.", "Add two and one-half cups milk.", "Add 2½ cups milk."):
+            self.refused(old, "Add 1/2 cup of the milk.", "Add half a cup of milk.", "Add 2 cups milk.", ingredients=milk)
+            self.same(old, "Add 2 1/2 cups milk.", "Add 2½ cups of the milk.", ingredients=milk)
+        self.refused("Add 1-1/2 to 2 cups milk.", "Add 1/2 to 2 cups milk.", "Add 1 to 2 cups milk.", ingredients=milk)
+        self.same("Add 1-1/2 to 2 cups milk.", "Add 1½ to 2 cups milk.", ingredients=milk)
+        self.refused("Add 2 cups and half of the milk.", "Add 2 cups of the milk.", ingredients=[ing("milk", 4, "cup")])
+
+    def test_an_egg_and_half_a_cup(self):
+        foods = [ing("egg", 1), ing("milk", 0.5, "cup")]
+        self.same("Beat 1 egg and 1/2 cup milk.", "Beat 1 egg and ½ cup of milk.", ingredients=foods)
+        self.refused("Beat 1 egg and 1/2 cup milk.", "Beat the egg and 1 1/2 cups milk.", ingredients=foods)
+        self.assertEqual(quantities("1 cup and 1/2 teaspoon"), {(Fraction(1), "cup", ""), (Fraction(1, 2), "tsp", "")})
+
+    def test_an_hour_and_a_half(self):
+        for old in ("Simmer for 1 hour and a half.", "Simmer for an hour and a half.", "Simmer for one and a half hours.", "Simmer for 1 1/2 hours.", "Simmer for 1-1/2 hours."):
+            self.refused(old, "Simmer for 1 hour.", "Simmer for an hour.", "Simmer for half an hour.", "Simmer for 1/2 hour.")
+            self.same(old, "Simmer for 1½ hours.", "Simmer for an hour and a half.")
+        self.refused("Simmer for half an hour.", "Simmer for an hour.", "Simmer.")
+        self.same("Simmer for half an hour.", "Simmer for 1/2 hour.")
+        self.refused("Simmer for 1h 30m.", "Simmer for 1h.", "Simmer for 1 hour.")
+        self.same("Simmer for 1h 30m.", "Simmer for 1 hour and 30 minutes.", "Simmer for 1h30.")
+
+    def test_a_hyphen_before_the_unit(self):
+        for old, new in (("Roll rounds about 1-inch in diameter.", "Roll rounds about 1 inch in diameter."), ("Use an 8-inch pan.", "Use a pan of 8 inches."),
+                         ("Cut 1/2-inch cubes.", "Cut cubes of ½ inch."), ("Cut 1½-inch cubes.", "Cut 1 1/2 inch cubes."),
+                         ("Slice it 2-inch-thick.", "Slice it 2 inches thick."), ("Use an 8x8-inch pan.", "Use an 8 x 8 inch pan."), ("Rest it: a 30-minute rest.", "Rest it for 30 minutes.")):
+            self.same(old, new)
+            self.same(new, old)
+        self.refused("Use an 8-inch pan. Bake for 9 minutes.", "Use a 9-inch pan. Bake for 9 minutes.", "Use a 9 inch pan. Bake for 9 minutes.")
+
+    def test_a_summary_stays_with_its_step(self):
+        hot = step("Bake until golden.", summary="Oven at 350F, about 10 minutes, do not open")
+        self.assertEqual(self.problems([hot], "Bake it until it is golden."), [])
+        r = check_suggestion([hot], [], {"steps": [{"text": "Bake it until it is golden.", "from": [1]}], "additions": []})
+        self.assertEqual(r.steps[0]["summary"], hot["summary"])
+        # what the text said must be in the new text, also when the summary says it too
+        both = step("Bake at 350F for 10 minutes.", summary="350F, 10 minutes")
+        self.assertIn("temperature lost or changed: 350 f", self.problems([both], "Bake it."))
+        self.assertTrue(self.problems([hot], "Bake it at 400F until it is golden."))
+        # of two joined steps only the first summary is kept
+        found = self.problems([step("Mix it.", summary="In a bowl"), hot], [{"text": "Mix it and bake until golden.", "from": [1, 2]}])
+        self.assertIn("temperature lost or changed: 350 f", found)
+
+    def test_per_waffle_stays(self):
+        old = "Cook 1/3 cup of batter per waffle for 5 minutes."
+        self.refused(old, "Pour 1/3 cup of batter onto the waffle iron and cook for 5 minutes.",
+                     "Pour 1/3 cup of batter onto the iron. Cook for 5 minutes on each side.")
+        self.same(old, "For each waffle, pour 1/3 cup of batter onto the iron and cook for 5 minutes.", "For every waffle, pour in 1/3 cup of batter. Cook it for 5 minutes.",
+                  "Pour 1/3 cup of batter onto the iron and cook for 5 minutes per waffle.")
+        self.refused("Use 2 eggs per person.", "Use 2 eggs.")
+        self.refused("Add 1/4 cup sugar per batch.", "Add 1/4 cup sugar.")
+        self.refused("Fry for 5 minutes per side.", "Fry for 5 minutes.")
+        self.same("Fry for 5 minutes per side.", "Fry for 5 minutes on each side.", "Fry for 5 minutes on both sides.", "Fry for 5 minutes, turn, and fry for 5 minutes more.")
+        self.refused("Stir every 5 minutes.", "Stir for 5 minutes.")
+        self.same("Bake for 1 hour, turning every 10 minutes.", "Bake for 1 hour. Turn it every 10 minutes.")
+        self.same("Dip each piece in the eggs.", "Dip the pieces in the eggs.")
+        self.same("Cook 10 minutes, as per the package.", "Cook 10 minutes, like the package says.")
+
+
+class BesideAnAmountTests(unittest.TestCase):
+    """What an amount means is also in the words beside it, and in what it is an amount of."""
+    WRONG = [
+        ("Stir in chopped carrots (3 tablespoons). Then stir in 1/2 cup of grated cheese.", "Pour in grated cheese (3 tablespoons). Add 1/2 cup of chopped carrots."),
+        ("Add 1 and a 1/2 cups milk.", "Add 1/2 cup milk."),
+        ("Add 1 **and 1/2 cups** milk.", "Add 1/2 cup milk."),
+        ("Add 1and 1/2 cups milk.", "Add 1/2 cup milk."),
+        ("Add 1 and a scant 1/2 cups milk.", "Add 1/2 cup milk."),
+        ("Freeze at -18°C.", "Freeze at 18°C."),
+        ("Bake at 180°C.", "Bake at -180°C."),
+        ("Freeze at minus 18°C.", "Freeze at 18°C."),
+        ("Freeze at −18°C.", "Freeze at 18°C."),
+        ("Add 1 cup cheese, saving 1/2 cup for the top.", "Add 1/2 cup cheese, saving 1 cup for the top."),
+        ("Mix 2 cups flour and 1 cup sugar.", "Mix 1 cup flour and 2 cups sugar."),
+        ("Mix 2 cups chopped onions and 1 cup chopped carrots.", "Mix 1 cup chopped onions and 2 cups chopped carrots."),
+        ("Add 2 eggs and 3 onions.", "Add 3 eggs and 2 onions."),
+        ("Chill at least 2 hours.", "Chill at most 2 hours."),
+        ("Chill at least 2 hours.", "Chill 2 hours."),
+        ("Rest at least 5 minutes.", "Rest up to 5 minutes."),
+        ("Chill up to 2 hours.", "Chill 2 hours."),
+        ("Chill no more than 2 hours.", "Chill 2 hours."),
+        ("Use 2 cups minus 2 tablespoons flour.", "Use 2 cups plus 2 tablespoons flour."),
+        ("Use 2 cups plus 2 tablespoons flour.", "Use 2 cups minus 2 tablespoons flour."),
+        ("Use 2 cups plus 2 tablespoons flour.", "Use 2 cups flour."),
+        ("Use 2 cups minus 2 tablespoons flour.", "Use 2 cups flour."),
+        ("Add half of the 2 cups stock.", "Add the 2 cups stock."),
+        ("Add 1/2 cup to 1 cup milk.", "Add 1 cup milk."),
+        ("Add 1/2 to 1 cup milk.", "Add 1 cup milk."),
+        ("Add 3 up to 4 cups milk.", "Add 4 cups milk."),
+        ("Fry 3 minutes a side.", "Fry 3 minutes."),
+        ("Roast 20 minutes a pound.", "Roast 20 minutes."),
+        ("Mix 2 cups flour. Then add 1 cup sugar.", "Mix 1 cup flour. Then add 2 cups sugar."),
+    ]
+    RIGHT = [
+        ("Stir in chopped carrots (3 tablespoons) and 1/2 cup (120 ml) of grated cheese.", "Pour in 1/2 cup (120 ml) grated cheese. Add 3 tablespoons of chopped carrots."),
+        ("Add 1 and a 1/2 cups milk.", "Pour in 1 1/2 cups milk."),
+        ("Mix 2 cups flour and 1 cup sugar.", "Whisk 1 cup sugar and 2 cups flour together."),
+        ("Mix 2 cups flour and 1 cup sugar.", "Whisk flour (2 cups) and sugar (1 cup)."),
+        ("Mix 2 cups flour and 1 cup sugar.", "Put 2 cups of the flour in a bowl. Stir in 1 cup of sugar."),
+        ("Add 1 cup cheese, saving 1/2 cup for the top.", "Add 1 cup cheese. Save 1/2 cup cheese for the top."),
+        ("Add 1 cup cheese, saving 1/2 cup for the top.", "Set aside 1/2 cup for the top and add 1 cup cheese."),
+        ("Chill at least 2 hours.", "Chill for 2 hours or longer."),
+        ("Chill at least 2 hours.", "Chill for a minimum of 2 hours."),
+        ("Chill at least 2 hours.", "Chill no less than 2 hours."),
+        ("Chill for 2 hours or more.", "Chill for at least 2 hours."),
+        ("Chill up to 2 hours.", "Chill for no more than 2 hours."),
+        ("Chill up to 2 hours.", "Chill for 2 hours at most."),
+        ("Rest for a maximum of 5 minutes.", "Rest at most 5 minutes."),
+        ("Use 2 cups minus 2 tablespoons flour.", "Measure 2 cups minus 2 tablespoons of flour."),
+        ("Use 2 cups plus 2 tablespoons flour.", "Measure 2 cups and 2 tablespoons of flour."),
+        ("Use 2 cups less 2 tablespoons flour.", "Use 2 cups minus 2 tablespoons flour."),
+        ("Add half of the 2 cups stock.", "Pour in half of the 2 cups of stock."),
+        ("Add half of the 2 cups stock.", "Pour in half of the stock."),
+        ("Add 1/2 cup to 1 cup milk.", "Add 1/2 to 1 cup milk."),
+        ("Add 1/2-1 cup milk.", "Pour in 1/2 cup to 1 cup of milk."),
+        ("Add 3 up to 4 cups milk.", "Add 3 to 4 cups milk."),
+        ("Cook 1 hour to 2 hours.", "Cook for 1 to 2 hours."),
+        ("Fry 3 minutes a side.", "Fry for 3 minutes per side."),
+        ("Fry 3 minutes a side.", "Fry for 3 minutes on each side."),
+        ("Fry 3 minutes per side.", "Fry 3 minutes a side."),
+        ("Roast 20 minutes a pound.", "Roast for 20 minutes per pound."),
+        ("Roast 20 minutes a pound.", "Roast for 20 minutes for each pound."),
+        ("Freeze at -18°C.", "Freeze it at -18°C or colder."),
+        ("Freeze at −18°C.", "Put in the freezer at -18°C."),
+        ("Freeze at -18°C.", "Freeze at minus 18°C."),
+        ("Preheat oven to 350°F-375°F.", "Heat the oven to 350-375°F."),
+        ("Mix 2 cups flour. Then add 1 cup sugar.", "Mix 2 cups flour. Then add 1 cup sugar and stir."),
+        ("Beat 2 eggs with 3 tablespoons milk, then fold in 1 cup flour.", "Whisk 3 tablespoons milk and 2 eggs. Fold in 1 cup flour."),
+        ("Add 1 cup (240 ml) milk and 2 tablespoons (30 g) butter.", "Add 2 tablespoons (30 g) butter and 1 cup (240 ml) milk."),
+        ("Bake at 180°C for 25 minutes, up to 30 minutes for a dark crust.", "Bake at 180°C for 25 minutes. For a dark crust, bake up to 30 minutes."),
+        ("Combine 2 cups sifted flour, 1 cup white sugar and 1/2 cup brown sugar.", "Combine 1/2 cup brown sugar, 1 cup white sugar and 2 cups flour, sifted."),
+        ("Add **2 cups** milk.", "Pour in 2 cups milk."),
+        ("Cut the dough into 8 pieces, about 2 inches wide.", "Divide the dough into 8 pieces of about 2 inches wide."),
+        ("Stir 1 cup sugar into 2 cups milk.", "To 2 cups milk, add 1 cup sugar and stir."),
+        ("Spread 1/4 cup sauce per pizza and top with 1 cup cheese.", "For each pizza, spread 1/4 cup sauce and add 1 cup cheese."),
+        ("Knead 5 minutes, rest at least 1 hour, bake 30 minutes.", "Knead 5 minutes. Rest for 1 hour or more. Bake 30 minutes."),
+        ("Add the rest of the 3 cups flour.", "Mix in the rest of the 3 cups of flour."),
+        ("Heat 1 tablespoon oil; fry 2 onions and 3 carrots.", "Heat 1 tablespoon oil. Fry 3 carrots and 2 onions."),
+        ("Do not cook more than 5 minutes.", "Do not cook it for more than 5 minutes."),
+        ("Bake 20 minutes, not over 25 minutes.", "Bake 20 minutes and no longer than 25 minutes."),
+    ]
+
+    def test_changed_and_only_said_in_another_way(self):
+        for rows, right in ((self.WRONG, False), (self.RIGHT, True)):
+            for was, now in rows:
+                for foods in ((), ("flour", "sugar", "milk", "butter")):  # also when the foods are not in the ingredient list
+                    for stay in (False, True):
+                        with self.subTest(was=was, now=now, foods=foods, stay=stay):
+                            out = check_suggestion([{"text": was}], [{"food": {"name": x}} for x in foods], {"steps": [{"text": now, "from": [1], "uses": []}], "additions": []}, amounts_stay=stay)
+                            self.assertEqual(out.problems == [], right, out.problems)
+
+
+class NoNumberTests(unittest.TestCase):
+    """What changes the cooking without a number that is another one."""
+
+    def answer(self, old, new):
+        new = new if isinstance(new, list) else [new]
+        foods = [{"food": {"name": n}} for n in ("sugar", "cream", "flour", "milk", "butter")]
+        return check_suggestion([{"text": old}], foods, {"steps": [{"text": t, "from": [1]} for t in new], "additions": []})
+
+    def test_refused(self):
+        for old, new in (
+                ("Add half the sugar.", "Add the sugar."), ("Add the sugar.", "Add half the sugar."), ("Fold in the remaining cream.", "Fold in the cream."), ("Add some of the flour.", "Add the flour."),
+                ("Cook over low heat.", "Cook over high heat."), ("Cook over medium-low heat.", "Cook over medium-high heat."), ("Bake in a moderate oven.", "Bake in a hot oven."), ("Cook over low heat.", "Cook."),
+                ("Add 1 cup milk.", "Add more than 1 cup milk."), ("Bake for 30 minutes.", "Bake for another 30 minutes."), ("Bake for 30 minutes.", "Bake for at least 30 minutes."), ("Add 1 cup milk.", "Add up to 1 cup milk."),
+                ("Fry on high heat, then simmer on low heat.", "Fry on low heat, then simmer on high heat."), ("Beat on medium speed.", "Beat on high speed."), ("Turn the heat down to low.", "Turn the heat up to high."), ("Cook on low for 8 hours.", "Cook on high for 8 hours."),
+                ("Simmer covered.", "Simmer uncovered."), ("Bake on the lower rack.", "Bake on the upper rack."), ("Add a scant cup of milk.", "Add a cup of milk."), ("Add 1 heaping teaspoon butter.", "Add 1 teaspoon butter.")):
+            with self.subTest(old, new=new):
+                self.assertFalse(self.answer(old, new).ok)
+
+    def test_refused_too(self):
+        for old, new in (
+                ("Cook, covered, for 25 minutes.", "Cook 25 minutes."),
+                ("Place on the top shelf.", "Place on the bottom shelf."),
+                ("Broil on high for 2 minutes.", "Broil on low for 2 minutes."),
+                ("Turn the burner down to low.", "Turn the burner up to high."),
+                ("Add two thirds of the milk.", "Add the milk."),
+                ("Add two thirds of the milk.", "Add one third of the milk."),
+                ("Beat on low speed, then on high speed.", "Beat on high speed, then on low speed."),
+                ("Bake in a slow oven.", "Bake in a hot oven."),
+                ("Simmer without a lid.", "Simmer with the lid on."),
+                ("Add most of the cream.", "Add the cream."),
+                ("Fry for 3 minutes.", "Fry for 3 minutes on each side."),
+                ("Simmer on low.", "Simmer."),
+                ("Bake, uncovered, for 15 minutes.", "Cover and bake for 15 minutes."),
+                ("Grill over indirect heat.", "Grill over direct heat."),
+                ("Cook 5 minutes on medium-low.", "Cook 5 minutes on medium-high."),
+        ):
+            with self.subTest(old, new=new):
+                self.assertFalse(self.answer(old, new).ok)
+
+    def test_everyday_rewordings_pass(self):
+        for old, new in (
+                ("Place the lid on the pot and cook on low for 6 hours.", "Put the lid on. Cook on low for 6 hours."),
+                ("Lower the heat to medium-low and cook, covered, for 25 minutes.", "Turn heat to medium-low. Cover. Cook 25 minutes."),
+                ("Remove the foil and bake for 10 minutes.", "Take off the foil. Bake 10 minutes."),
+                ("Bake for 30 minutes covered with foil, then remove the foil and bake 10 minutes.", "Cover with foil. Bake 30 minutes. Uncover. Bake 10 minutes."),
+                ("Cover with plastic wrap and chill for 1 hour.", "Wrap in plastic. Chill 1 hour."),
+                ("Cover the dough with a towel and let it rise for 1 hour.", "Put a towel over the dough. Let it rise 1 hour."),
+                ("Pour the sauce over the noodles to cover.", "Pour sauce over noodles."),
+                ("Add enough water to cover the potatoes.", "Add water until the potatoes are covered."),
+                ("Stir in most of the cream.", "Add most of the cream."),
+                ("Add half of an onion.", "Add half an onion."),
+                ("Set aside one third of the flour.", "Keep 1/3 of the flour for later."),
+                ("Bring to a boil over high heat, then turn down to medium.", "Boil on high. Then turn to medium."),
+                ("Preheat a grill to medium-high.", "Heat grill to medium-high."),
+                ("Grill for 4 minutes per side.", "Grill 4 minutes. Flip. Grill 4 minutes."),
+                ("Fry 3 minutes, flip and fry 3 minutes.", "Fry 3 minutes on each side."),
+                ("Beat on low speed until mixed, then on high speed for 2 minutes.", "Mix on low speed. Then beat on high speed for 2 minutes."),
+                ("Fold in the rest of the flour.", "Add the remaining flour."),
+                ("Spread the remaining butter on top.", "Top with the rest of the butter."),
+                ("Bake on the center rack for 20 minutes.", "Bake 20 minutes on the middle rack."),
+                ("Whip the cream to medium peaks.", "Whip cream to medium peaks."),
+                ("Cook over a medium flame.", "Cook over medium heat."),
+                ("Serve half of the cake warm.", "Serve half the cake warm."),
+                ("Cook, stirring, over moderate heat.", "Stir over medium heat."),
+                ("Heat the pan over medium-high heat.", "Heat pan on medium-high."),
+                ("Reduce the heat to low.", "Turn down to low."),
+                ("Add half of the cheese.", "Add half of cheese."),
+                ("Heat the remaining 2 tablespoons oil.", "Heat the other 2 tablespoons oil."),
+                ("Cook on low for 8 hours or on high for 4 hours.", "Cook 8 hours on low, or 4 hours on high."),
+        ):
+            with self.subTest(old, new=new):
+                self.assertEqual(self.answer(old, new).problems, [])
+
+    def test_the_same_in_other_words(self):
+        for old, new in (
+                ("Cook over medium heat.", "Heat the pan over medium heat."), ("Reduce the heat to low and simmer.", "Turn the heat down to low. Simmer."), ("Cook over medium-high heat.", "Use medium high heat."), ("Cook over medium to high heat.", "Cook over medium-high heat."),
+                ("Cook another 5 minutes.", "Cook for 5 minutes more."), ("Add half of the sugar.", "Add half the sugar."), ("Add 1/2 of the sugar.", "Add half the sugar."), ("Add the rest of the cream.", "Add the remaining cream."),
+                ("Bake 1 hour or more.", "Bake at least 1 hour."), ("Bake in a moderate oven at 350°F.", "Bake in a moderate oven at 350°F."), ("Cook on low heat until soft, then keep on low heat.", "Cook on low heat until soft. Keep on low heat."),
+                ("Cut the butter in half.", "Cut the butter in half."), ("Whip the cream to high peaks.", "Whip the cream until it has high peaks."), ("Heat oil in a pan over medium heat. Add flour.",["Heat oil in a pan over medium heat.", "Add flour."]), ("Cook on low heat. Stir. Add milk.",["Cook on low heat.", "Stir on low heat. Add milk."]),
+                ("Bake on the middle rack.", "Bake on the center rack."), ("Serve some of the cream with the butter.", "Serve cream with butter."), ("Remove the lid and simmer.", "Simmer uncovered."), ("Add a generous pinch of sugar.", "Add a generous pinch of sugar.")):
+            with self.subTest(old, new=new):
+                self.assertEqual(self.answer(old, new).problems, [])
 
 
 if __name__ == "__main__":

@@ -315,7 +315,7 @@ pages. On a phone, most of them are behind the **More** button.
 | Permission | What it opens |
 |---|---|
 | See Home and History | Those two pages. Comes with every other permission |
-| Approve or reject | Step suggestions, tag suggestions and new names under Waiting |
+| Approve or reject | Step suggestions, tag suggestions and new names under Waiting. Also making easy copies, for older recipes too |
 | Undo changes | The Undo buttons |
 | Change the tags | All Tags pages, so also whether the AI asks before it adds tags |
 | Delete unused tags | Those under Waiting, and the option "Tidy tags" (with Change the tags) |

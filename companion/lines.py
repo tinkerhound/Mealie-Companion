@@ -19,6 +19,7 @@ Safety rules (BRIEF "Per recipe"):
 from __future__ import annotations
 
 import copy
+import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -315,9 +316,40 @@ def _join_note(*parts: str | None) -> str:
     return ", ".join(p.strip() for p in parts if p and p.strip())
 
 
+def _wrong_type(result: object) -> str | None:
+    """What in the parser's answer is not the kind of thing it has to be."""
+    def is_number(x: object) -> bool:
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+    def is_record(x: object) -> bool:
+        return not x or isinstance(x, dict) and all(isinstance(x.get(k) or "", str) for k in ("id", "name"))
+
+    if not isinstance(result, dict) or not all(isinstance(result.get(k) or {}, dict) for k in ("ingredient", "confidence")):
+        return "the parser's answer is not a line"
+    ing, conf = result.get("ingredient") or {}, result.get("confidence") or {}
+    if ing.get("quantity") is not None and not is_number(ing["quantity"]):
+        return f"quantity is not a number ({ing['quantity']!r})"
+    for key in ("unit", "food"):
+        if not is_record(ing.get(key)):
+            return f"the parser's {key} is not a {key}"
+    if not isinstance(ing.get("note") or "", str):
+        return "the parser's note is not text"
+    if any(conf.get(k) is not None and not is_number(conf[k]) for k in ("average", "food")):
+        return "the parser's confidence is not a number"
+    subs = ing.get("substitutions") or []
+    if not isinstance(subs, list) or not all(
+            isinstance(s, dict) and is_record(s.get("substituteFood"))
+            and all(isinstance(s.get(k) or "", str) for k in ("substituteFoodId", "note")) for s in subs):
+        return "the parser's substitutions can't be read"
+    return None
+
+
 def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Rules) -> Decision:
     text = pick.sent
-    d = Decision(pick.index, REJECTED, "", text=pick.text, parsed=result)
+    d = Decision(pick.index, REJECTED, "", text=pick.text, parsed=result if isinstance(result, dict) else {})
+    if wrong := _wrong_type(result):
+        d.reason = wrong
+        return d
     ing = result.get("ingredient") or {}
     conf = result.get("confidence") or {}
 
