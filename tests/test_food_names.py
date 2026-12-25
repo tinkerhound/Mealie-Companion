@@ -91,6 +91,19 @@ half & half
 2% milk
 two percent milk
 M&M's
+gram flour
+half-fat crème fraîche
+half fat milk
+half-sour pickles
+quarter pounders
+pound cakes
+bottle gourd
+one-minute rice
+two-minute noodles
+hot red peppers
+skinless salmon
+organic milk
+boneless ham
 lightly salted peanuts
 hot fudge sauce
 1% low-fat milk
@@ -285,6 +298,24 @@ pain de mie
 """.strip().splitlines()
 
 JUNK = """
+dry ingredients
+dried weight
+frozen or canned
+frozen is fine
+dry well
+dried and
+crushed red
+hot green
+hot sauce to
+the
+to serve
+juice of
+onion and
+INGREDIENTS
+boneless
+two-inch piece ginger
+half onion
+of flour
 14 oz tomatoes
 flour (sifted)
 onion chopped
@@ -417,6 +448,10 @@ class LimitTests(WebTest):
         line = self.fake.recipes["pie"]["recipeIngredient"][0]
         self.assertEqual((line["quantity"], line["unit"]["name"], line["food"], line["note"], line["originalText"]), (2, "cup", None, "crushed cookies", "2 cups crushed cookies"))
         self.assertEqual(self.fake.recipes["pie"]["tags"], [])  # nothing is wrong with the line
+
+    def test_one_food_in_two_words_counts_once(self):
+        out = self.parse(self.recipe("Stew", ["1 cup shallot", "1 cup shallots", "2 cups Shallot"]), foods_per_recipe=1)
+        self.assertEqual(([d.status for d in out.decisions], out.created_foods, len(self.fake.foods)), ([ACCEPTED] * 3, ["shallot"], 2))
 
     def test_no_limit(self):
         self.assertEqual(len(self.parse(self.recipe("Stew"), foods_per_recipe=0, foods_per_day=0).created_foods), 3)

@@ -71,7 +71,11 @@ def put_away(config: Config, client: MealieClient, item_id: str, fine: bool) -> 
     item = next((x for x in [*client.list_foods(), *client.list_units()] if x["id"] == item_id), None)
     if item is None:
         raise CantDo("That one is not in Mealie any more.")
-    NewFoods(config.data_dir).set_fine(item_id, fine)
+    try:
+        NewFoods(config.data_dir).set_fine(item_id, fine)
+    except OSError as exc:
+        log.warning("Could not save what is put away (%s)", exc)
+        raise CantDo("Companion could not save this in its data folder. Nothing was changed.") from None
     return {"text": f"“{item['name']}” is {'put away. Nothing was changed in Mealie' if fine else 'on the list again'}.", "lines": [], "bad": False}
 
 
@@ -85,6 +89,10 @@ def build(config: Config, client: MealieClient, *, kind: str, since: date, shown
     for unit, item in [*((False, f) for f in client.list_foods()), *((True, u) for u in client.list_units())]:
         by = None if unit else _maker(item, made, before)
         came = when(item.get("createdAt")) or (when(by["at"]) if by else None)
+        try:
+            came = came and came.astimezone(tz)
+        except OverflowError:  # the year 1 or 9999
+            came = None
         if came is None:
             undated += 1
             continue

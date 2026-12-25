@@ -50,9 +50,9 @@ class NewFoods:
             log.warning("Could not write down that Companion made the food %r (%s)", food["name"], exc)
 
     def made_in_a_day(self, now: datetime) -> int:
-        """How many in the last 24 hours."""
+        """How many in the last 24 hours. Also those from "later": the clock was turned back."""
         times = (when(x["at"]) for x in self.load()["made"])
-        return sum(t is not None and now - DAY < t <= now for t in times)
+        return sum(t is not None and abs(now - t) < DAY for t in times)
 
     def set_fine(self, item_id: str, fine: bool) -> None:
         self._change(lambda data: data.update(fine=[x for x in data["fine"] if x != item_id] + [item_id] * fine))

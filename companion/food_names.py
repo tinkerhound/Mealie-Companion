@@ -15,10 +15,10 @@ _SIGNS = re.compile(r"[(),;/:*?!=+_<>\[\]{}|]")
 _NUMBER = re.compile(r"[\d" + FRACTIONS + "]")
 _NUMBER_IN_NAME = re.compile(r"^(?:0{1,2}(?= flour)|1[ -]to[ -]1\b|7[ -]?up\b|v8\b|\d{1,3}(?:\.\d)?%(?= ))", re.I)  # "2% milk"
 _COUNTS = frozenset("a an one two three four five six seven eight nine ten eleven twelve half quarter dozen couple few several".split())
-_AFTER_COUNT = frozenset("and n half percent spice spices cheese cheeses grain grains bean beans seed seeds pepper".split())  # "half and half", "five spice"
+_AFTER_COUNT = frozenset("and n half percent fat cream sour pounder pounders spice spices cheese cheeses grain grains bean beans seed seeds pepper".split())  # "half and half", "five spice"
 # Never in the name of a food, in any place.
 _SENTENCE = frozenset("""
-    you your if then until for into about approximately enough preferably depending following such optional divided needed taste garnish
+    or is weight well ingredients you your if then until for into about approximately enough preferably depending following such optional divided needed taste garnish
     serving plus more very room temperature removed discarded reserved torn patted tightly loosely roughly coarsely thinly thickly finely freshly
     level heaping sifted softened melted beaten whisked drained rinsed thawed trimmed halved quartered julienned
 """.split())
@@ -26,7 +26,11 @@ _UNITS = frozenset("""
     teaspoon tsp tablespoon tbsp tbs cup ounce oz pound lb gram kilogram kg milliliter millilitre ml liter litre pint quart gallon pinch dash handful
     package pkg packet can tin jar bunch slice splash drizzle knob glug box bag bottle container inch cm
 """.split())
-_UNIT_NAMES = frozenset({("pound", "cake"), ("cup", "noodle"), ("cup", "noodles"), ("cup", "cakes"), ("cup", "cake"), ("tin", "loaf"), ("box", "cake")})
+_UNIT_NAMES = frozenset({("pound", "cake"), ("cup", "noodle"), ("cup", "noodles"), ("cup", "cakes"), ("cup", "cake"), ("tin", "loaf"), ("box", "cake"),
+                         ("pound", "cakes"), ("gram", "flour"), ("bottle", "gourd")})
+_LOOSE = frozenset("and or to of in with for as".split())  # a name does not begin or end with one of these
+_NOT_ALONE = frozenset("the serve boneless skinless organic".split())
+_COLORS = frozenset("red green".split())  # "crushed red" is the start of "crushed red pepper"
 _WHOLE = frozenset("curd grain flake pressed brew brewed cut cuts".split())  # "small curd cottage cheese", "cold cuts"
 _MEATS = frozenset("meat beef pork lamb veal turkey chicken steak mutton".split())
 _CANNED = frozenset("tomato tomatoes".split())
@@ -70,13 +74,17 @@ def why_not(name: str) -> str:
         return "it has an amount in it"
     if all(_unit(w) or w in _COUNTS for w in words) and words != ["half", "half"]:
         return "it is only an amount or a unit"
-    if words[0] in _COUNTS and words[1] not in _AFTER_COUNT or _unit(words[0]) and tuple(words[:2]) not in _UNIT_NAMES or words[0] in ("clove", "cloves") and words[1:2] in (["garlic"], ["of"]):
+    if words[0] in _LOOSE or words[-1] in _LOOSE or len(words) == 1 and words[0] in _NOT_ALONE:
+        return "it is a piece of a line"
+    first = normalize(name.split()[0]).split()
+    in_name = len(first) > 1 and not _unit(first[1])  # "half-fat milk", "one-minute rice", but not "two-inch piece"
+    if words[0] in _COUNTS and words[1] not in _AFTER_COUNT and not in_name or _unit(words[0]) and tuple(words[:2]) not in _UNIT_NAMES or words[0] in ("clove", "cloves") and words[1:2] in (["garlic"], ["of"]):
         return "it has an amount in it"
     if len(name.split()) > MOST_WORDS or len(name) > MOST_LETTERS:
         return "it is too long"
     if odd := next((w for w in words if w in _SENTENCE), ""):
         return f"“{odd}” is not part of a name"
     for at, word in enumerate(words):
-        if word in _PRODUCTS and not (rest := words[at + 1:]) or word in _PRODUCTS and _PRODUCTS[word] is not None and not {rest[0], rest[-1]} & _PRODUCTS[word]:
+        if word in _PRODUCTS and not (rest := words[at + 1:]) or word in _PRODUCTS and _PRODUCTS[word] is not None and (not {rest[0], rest[-1]} & _PRODUCTS[word] or rest[-1] in _COLORS):
             return f"“{word}” says how it is prepared"
     return ""

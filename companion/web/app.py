@@ -436,7 +436,7 @@ def create_app(site: Site) -> Flask:
             if request.form.get("do") in ("fine", "again"):
                 try:
                     g.person.note = foods_page.put_away(config, client, request.form.get("id", ""), request.form["do"] == "fine")
-                except (waiting_page.CantDo, HttpError, OSError, Busy) as exc:
+                except (waiting_page.CantDo, HttpError, Busy) as exc:
                     g.person.note = refusal(exc)
             return redirect(url_for("new_foods", kind=kind or None, since=since, show=shown if shown > waiting_page.SHOWN else None), 303)
         note, g.person.note = g.person.note, None

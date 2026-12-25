@@ -3,7 +3,7 @@
 import html
 import json
 import re
-from datetime import timedelta
+from datetime import timedelta, timezone
 from unittest import mock
 
 from companion.catalog import Catalog
@@ -128,6 +128,18 @@ class NewFoodsTests(WebTest):
         self.assertIn('role="alert"', page)
         self.assertNotIn("Nothing here since", page)
 
+    def test_a_file_that_can_not_be_saved_and_an_odd_date(self):
+        b = self.start()
+        sugar, odd = self.food("sugar", 1), self.food("leek", 1)
+        odd["createdAt"] = "9999-12-31T23:59:59"
+        self.page.tz = timezone(timedelta(hours=9))
+        self.assertEqual(self.names(self.text(b)), ["sugar"])
+        with mock.patch("companion.new_foods.write_json", side_effect=PermissionError(13, "Permission denied", "/data/new-foods.json")):
+            b.post(PAGE, {"do": "fine", "id": sugar["id"]})
+        page = self.text(b)
+        self.assertIn("could not save this in its data folder", page)
+        self.assertNotIn("Errno", page)
+
     def test_a_dry_run_writes_nothing_down_and_a_full_disk_stops_nothing(self):
         self.start()
         self.parse("Dry", ["2 cups turnips"], dry_run=True)
@@ -139,6 +151,6 @@ class NewFoodsTests(WebTest):
 
     def test_the_last_24_hours(self):
         store, recipe = NewFoods(self.data), {"id": "r", "name": "R", "slug": "r"}
-        for hours in (30, 23, 1, -5):
+        for hours in (30, 23, 1, -5, -30):
             store.add({"id": str(hours), "name": "x"}, recipe, NOW - timedelta(hours=hours))
-        self.assertEqual(store.made_in_a_day(NOW), 2)
+        self.assertEqual(store.made_in_a_day(NOW), 3)  # one from "later": the clock was turned back

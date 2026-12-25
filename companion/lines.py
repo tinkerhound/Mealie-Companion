@@ -526,14 +526,16 @@ def limit_new_foods(decisions: list[Decision], catalog: Catalog, rules: Rules, m
     if not limits:
         return decisions
     room, limit, where = min(limits)
-    new: set[str] = set()
+    new = Catalog([], [])  # "shallot" and "shallots" become one food
+    count = 0
     out = []
     for d in decisions:
-        if d.status == ACCEPTED and d.create_food and d.create_food not in new and not catalog.find_food_by_name(d.create_food):
-            if len(new) >= room:
+        if d.status == ACCEPTED and d.create_food and not new.find_food_by_name(d.create_food) and not catalog.find_food_by_name(d.create_food):
+            if count >= room:
                 d = Decision(d.index, REJECTED, f"{d.create_food!r} was not added to Mealie: the limit is {limit} new food{'' if limit == 1 else 's'} in {where}", text=d.text, parsed=d.parsed)
             else:
-                new.add(d.create_food)
+                new.add_food({"id": d.create_food, "name": d.create_food})
+                count += 1
         out.append(d)
     return out
 
