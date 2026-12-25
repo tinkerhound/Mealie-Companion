@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from .ai_extra import clean as clean_extra
 from .lines import RANGE_MODES
 from .measures import DIRECTIONS
 from .store import whole
@@ -273,6 +274,10 @@ OPTIONS: tuple[Option, ...] = (
     Option("AI_API_KEY", AI, "text", "", "AI key", "Only if your AI server asks for one.", secret=True),
     Option("AI_TIMEOUT_SECONDS", AI, "int", 180, "Longest AI answer",
            "Seconds to wait for one answer, loading the model included.", minimum=10),
+    Option("AI_EXTRA", AI, "text", "", "Extra AI settings",
+           "For what only some AI services know: one JSON object that goes along with every question, for example "
+           '{"reasoning_effort": "none"} (no long thinking first). Not for the model, the question, or the form and length of '
+           "the answer: Companion sets those. Never put a key or password in it: this is shown on the page and in the history."),
     Option("AI_TAG", AI, "text", "AI enhanced", "AI tag",
            "Put on a recipe when an AI change is written to it. Empty = no tag.", empty_is_off=True),
     Option("AI_UNAVAILABLE", AI, "choice", "wait-then-continue", "When the AI does not answer",
@@ -432,6 +437,8 @@ def check(o: Option, raw: str | None) -> Any:
     if o.kind == "servers":
         hosts, types = notify_servers(raw, o.key)
         return ", ".join([*sorted(h if p is None else f"{h}:{p}" for h, p in hosts), *sorted(f"{t}://" for t in types)])
+    if o.key == "AI_EXTRA":
+        return clean_extra(raw, o.key)
     if o.key == "TITLE_REMOVE_WORDS":
         return ", ".join(phrases(raw, o.key))
     if o.key == "NOTIFY_URL" and "://" not in raw:

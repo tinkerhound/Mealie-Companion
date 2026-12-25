@@ -146,7 +146,7 @@ def _parse_settings(config: Config) -> ParseSettings:
 
 def _ai_settings(config: Config) -> tuple:
     return (config.uses_ai, config.ai_base_url, config.ai_model, config.ai_api_key,
-            config.ai_timeout_seconds)
+            config.ai_timeout_seconds, config.ai_extra)
 
 
 class _Abort(Exception):

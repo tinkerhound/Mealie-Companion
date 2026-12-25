@@ -10,7 +10,7 @@ from ..options import ConfigError
 from ..store import Busy
 from .settings_page import in_words
 
-NOT_YET = "not-chosen-yet"  # the address can't be checked without a model, and that is what is looked for
+NOT_YET = "not-chosen-yet"  # the address can't be checked without a model; what is typed there is no reason to give no list
 MOST = 1000
 
 
@@ -33,7 +33,7 @@ def models(config: Config, typed: Mapping[str, str], key: Mapping[str, str], mak
     if not address:
         return bad("Fill in the AI address first.")
     try:
-        new = save_changes(config.data_dir, {"AI_BASE_URL": address, "AI_MODEL": typed.get("AI_MODEL") or NOT_YET, **key}, only_check=True)
+        new = save_changes(config.data_dir, {"AI_BASE_URL": address, "AI_MODEL": NOT_YET, **key}, only_check=True)
     except ConfigError as exc:
         return bad(in_words("; ".join(exc.problems)) + ".")
     except Busy:
@@ -44,8 +44,7 @@ def models(config: Config, typed: Mapping[str, str], key: Mapping[str, str], mak
         if exc.status in (404, 405, 501):
             return bad(f"This address gives no list of models (HTTP {exc.status}). Check that it is right (it mostly ends in /v1), or type "
                        "the model's name yourself.")
-        said = exc.for_people.removesuffix(" Nothing was changed.")
-        return bad(said.replace(new.ai_api_key, "***") if new.ai_api_key else said)
+        return bad(exc.for_people.removesuffix(" Nothing was changed."))
     if names is None:
         return bad("This address answers, but not with a list of models. Check that it is right (it mostly ends in /v1), or type the "
                    "model's name yourself.")

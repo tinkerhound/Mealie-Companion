@@ -25,7 +25,7 @@ class FakeAI:
     def __init__(self, *, key: str | None = None, models: list[str] | None = None, delay: float = 0):
         self.key = key
         self.models = models if models is not None else ["fake-model"]
-        self.model_list: tuple | None = None  # (status, body) instead of the usual list of models
+        self.model_list: tuple | None = None  # (status, body[, headers]) instead of the usual list of models
         self.looks: list[str | None] = []  # the Authorization of each request for the list
         self.delay = delay
         self.replies: list = []
@@ -58,11 +58,13 @@ class FakeAI:
             def log_message(self, *args):
                 pass
 
-            def send(self, status: int, body) -> None:
+            def send(self, status: int, body, headers: dict | None = None) -> None:
                 raw = body if isinstance(body, bytes) else json.dumps(body).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(raw)
 

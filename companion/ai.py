@@ -25,6 +25,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
+from .ai_extra import bare
 from .httpclient import AUTH, BAD_RESPONSE, FORBIDDEN, NOT_FOUND, HttpError, JsonClient
 from .log import get_logger
 
@@ -39,6 +40,7 @@ WAYS = {
     JSON_ONLY: "as JSON, with the form in the instruction (this server or model refuses a JSON schema)",
     WORDS: "with the form only in the instruction (this server or model refuses JSON settings)",
 }
+_THINKING = {"reasoning", "reasoningeffort"}  # one setting, two ways to write it
 _known_ways: dict[tuple[str, str], str] = {}  # (address, model) -> what it accepted
 # An error about the setting itself, not about an answer that came out wrong.
 _FORMAT_REFUSED = re.compile(r"response[_ ]?format|json[_ ](?:schema|object|mode)|structured[_ ]?output", re.I)
@@ -109,10 +111,12 @@ class AiReply:
 
 class AiClient:
     def __init__(self, base_url: str, model: str, api_key: str = "", *, timeout: float = 180,
-                 http: JsonClient | None = None):
+                 http: JsonClient | None = None, extra: dict | None = None):
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self._key = api_key
         self.model = model
         self.timeout = timeout
+        self.extra = extra or {}  # the owner's own settings for each question (AI_EXTRA)
         self.http = http or JsonClient(base_url, headers, timeout=timeout, retries=0)
         self._roomy = False  # answers were cut off before, and more room without thinking helped
 
@@ -121,7 +125,8 @@ class AiClient:
         """The client, or None when the AI is off."""
         if not config.ai_on:
             return None
-        return cls(config.ai_base_url, config.ai_model, config.ai_api_key, timeout=config.ai_timeout_seconds)
+        return cls(config.ai_base_url, config.ai_model, config.ai_api_key, timeout=config.ai_timeout_seconds,
+                   extra=json.loads(config.ai_extra or "{}"))
 
     def __repr__(self) -> str:  # the http client holds the key
         return f"AiClient({self.http.base_url!r}, {self.model!r})"
@@ -137,14 +142,26 @@ class AiClient:
     def models(self) -> list[str] | None:
         """The names of the models this server offers; None when it answers, but not with a list."""
         try:
-            answer = self.http.request("GET", "/models", timeout=min(self.timeout, 15))
+            answer = self._request("GET", "/models", timeout=min(self.timeout, 15))
         except HttpError as exc:
             raise _unavailable(exc) from None
         found = answer.get("data", answer.get("models")) if isinstance(answer, dict) else answer  # some send only the list
         if not isinstance(found, list):
             return None
         names = [m.get("id") for m in found if isinstance(m, dict)]
-        return list(dict.fromkeys(n for n in names if isinstance(n, str) and n.strip() == n and 0 < len(n) <= 200 and n.isprintable()))
+        good = list(dict.fromkeys(n for n in names if isinstance(n, str) and n.strip() == n and 0 < len(n) <= 200 and n.isprintable()
+                                  and not (len(self._key) >= 8 and self._key in n)))
+        return good if good or not found else None  # things in it, but no names: another kind of list
+
+    def _request(self, method: str, path: str, **how: Any) -> Any:
+        """Some servers repeat the key in their error, and errors are shown on pages: taken out here."""
+        try:
+            return self.http.request(method, path, **how)
+        except HttpError as exc:
+            if len(self._key) >= 4:
+                exc.detail = exc.detail.replace(self._key, "***")
+                exc.args = (str(exc).replace(self._key, "***"),)
+            raise
 
     def ask(self, task: str, data: Any, schema: dict, *, schema_name: str = "reply",
             max_tokens: int = 4096, accept: dict | None = None) -> AiReply:
@@ -155,8 +172,9 @@ class AiClient:
         good enough, for parts that can be missing or wrong without spoiling the rest.
         """
         body = {
-            "model": self.model,
             "temperature": 0,
+            **self.extra,  # first, so that it can't replace anything below
+            "model": self.model,
             "max_tokens": max_tokens,
             "stream": False,
             "messages": [
@@ -165,7 +183,8 @@ class AiClient:
             ],
         }
         form = {"name": schema_name, "strict": True, "schema": schema}
-        roomy = {**body, "max_tokens": max_tokens * 2, "reasoning_effort": "none"}
+        # Without the owner's own choice for thinking: two at once is an error on some servers.
+        roomy = {**{k: v for k, v in body.items() if bare(k) not in _THINKING}, "max_tokens": max_tokens * 2, "reasoning_effort": "none"}
         if self._roomy:
             return self._read(self._post(roomy, form), accept or schema)
         try:
@@ -187,10 +206,10 @@ class AiClient:
         for way in ways[ways.index(_known_ways.get(where, SCHEMA)):]:
             try:
                 with _ONE_AT_A_TIME:
-                    answer = self.http.request("POST", "/chat/completions", body=_asked(body, form, way), retry=False)
+                    answer = self._request("POST", "/chat/completions", body=_asked(body, form, way), retry=False)
             except HttpError as exc:
                 if way == WORDS or not _refuses_format(exc):
-                    raise _unavailable(exc) from None
+                    raise _unavailable(exc, extra=bool(self.extra)) from None
                 log.info("The AI server refuses to be asked %s: %s", WAYS[way].partition(" (")[0], server_error(exc.detail))
                 continue
             if _known_ways.get(where) != way:
@@ -234,7 +253,7 @@ def _refuses_format(exc: HttpError) -> bool:
             and not _FORMAT_FAILED.search(exc.detail))
 
 
-def _unavailable(exc: HttpError) -> AiUnavailable:
+def _unavailable(exc: HttpError, *, extra: bool = False) -> AiUnavailable:
     said = server_error(exc.detail) if exc.status else _no_answer(str(exc))
     about = {"answered": exc.status is not None, "said": said, "status": exc.status}
     if exc.kind in (AUTH, FORBIDDEN):
@@ -245,6 +264,8 @@ def _unavailable(exc: HttpError) -> AiUnavailable:
                              "and AI_MODEL", hint="Check the AI address (it ends in /v1) and the model name "
                                                   "under Settings, AI.", **about)
     if exc.status is not None:
+        if extra and exc.status in (400, 422):
+            about["hint"] = "If this is about one of your “Extra AI settings” (Settings, AI, Advanced options), take that one out."
         return AiUnavailable(f"the AI server answered with an error ({exc}); will try again later", **about)
     if exc.kind == BAD_RESPONSE:
         return AiUnavailable(f"the AI server sent an answer that is not JSON ({exc}); check AI_BASE_URL",

@@ -70,6 +70,7 @@ class Config:
     ai_api_key: str = field(default="", repr=False)
     ai_key_source: str = ""
     ai_timeout_seconds: int = default("AI_TIMEOUT_SECONDS")
+    ai_extra: str = default("AI_EXTRA")
     ai_tag: str = default("AI_TAG")
     ai_unavailable: str = default("AI_UNAVAILABLE")
     ai_wait_hours: int = default("AI_WAIT_HOURS")
@@ -194,6 +195,7 @@ class Config:
             "AI": f"on ({self.ai_model} at {self.ai_base_url})" if self.ai_on else "off",
             "AI_API_KEY": f"set, from {self.ai_key_source}" if self.ai_api_key else "(none)",
             "AI_TIMEOUT_SECONDS": str(self.ai_timeout_seconds),
+            "AI_EXTRA": self.ai_extra or "(none)",
             "CLEANUP": str(self.cleanup).lower(),
             "CLEANUP_LEVEL": self.cleanup_level,
             "CLEANUP_LINKS": str(self.cleanup_links).lower(),
@@ -347,6 +349,9 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
             problems.append(f"The {what} from {sources[key]} contains spaces or line breaks; it should be one line")
     if v["STALE_SECONDS"] <= v["POLL_SECONDS"] and not bad & {"STALE_SECONDS", "POLL_SECONDS"}:
         problems.append(f"STALE_SECONDS ({v['STALE_SECONDS']}) must be longer than POLL_SECONDS ({v['POLL_SECONDS']})")
+
+    if len(ai_key) >= 8 and ai_key in v["AI_EXTRA"]:
+        problems.append("AI_EXTRA must not hold the AI key: it is shown on the page")
 
     # AI (optional). Both AI_BASE_URL and AI_MODEL, or neither.
     ai_url, ai_model = v["AI_BASE_URL"], v["AI_MODEL"]

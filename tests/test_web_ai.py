@@ -93,6 +93,15 @@ class ModelListTests(WebTest):
         self.assertIn("“AI address” must start with http", self.look(AI_BASE_URL="ai.test").text)
         self.assertIn("The AI does not answer", self.look(AI_BASE_URL="http://127.0.0.1:9/v1", AI_API_KEY="k").text)
 
+    def test_a_model_name_that_can_not_be_saved_is_no_reason_for_no_list(self):
+        self.assertIn("3 models found", self.look(AI_MODEL="a\u200bb\u0007").text)
+
+    def test_very_many(self):
+        self.ai.models = [f"m{i:04}" for i in range(3000)]
+        page = self.look().text
+        self.assertIn("3000 models found, the first 1000 are shown", page)
+        self.assertEqual(page.count("<option>"), 1000)
+
     def test_first_time_without_a_model(self):
         save_changes(self.data, {"AI_BASE_URL": "", "AI_MODEL": "", "AI_API_KEY": ""})
         r = self.look(AI_MODEL="", AI_API_KEY=KEY)
@@ -104,6 +113,17 @@ class ModelListTests(WebTest):
         self.ai.replies += [(400, {"error": "json_schema is not supported"}), "{}"]
         AiClient.from_config(load_saved(self.data)).ask("t", {}, {"type": "object"})
         self.assertIn("“small:1b” is asked for answers as JSON", self.b.get("/settings/ai").text)
+
+    def test_extra_settings(self):
+        page = self.b.get("/settings/ai").text
+        self.assertGreater(page.index('id="AI_EXTRA"'), page.index('<details class="adv"'))
+        r = self.look(do="", AI_EXTRA='{"model": "x"}')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("“Extra AI settings” can&#39;t have model in it", r.text)
+        self.assertIn('id="e-AI_EXTRA"', r.text)
+        self.assertEqual(self.look(do="", AI_EXTRA='{"think": false}').status_code, 303)
+        self.assertEqual(load_saved(self.data).ai_extra, '{"think": false}')
+        self.assertIn('value="{&#34;think&#34;: false}"', self.b.get("/settings/ai").text)
 
     def test_who_may(self):
         self.assertEqual(self.look(form_token="wrong").status_code, 400)

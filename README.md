@@ -529,6 +529,12 @@ On the web page (Settings, AI), "Show the models on this server" lists what the 
 Companion asks for answers in an exact form (a JSON schema). If a service refuses that, it asks for plain JSON, and else only in
 words. The answer is always checked in the same strict way; one that does not fit is not used. `companion status` says which way is used.
 
+`AI_EXTRA` (Settings, AI, Advanced options) is one JSON object that goes along with every question, for settings that only some services
+know. Example: `{"reasoning_effort": "none"}` for no long thinking first. It can't hold what Companion sets itself (such as `model`,
+`messages`, `response_format`, `max_tokens`, `stream`). **Never put a key or password in it**: it is shown on the page and in the history.
+If an answer was cut off, Companion still asks once more without thinking, whatever is in here. In `settings.yml` it needs quotes
+around it: `AI_EXTRA: '{"reasoning_effort": "none"}'`.
+
 **When the AI is asleep or unreachable**, parsing goes on and only the AI work waits. The
 container stays healthy. `AI_UNAVAILABLE` says what a new recipe does:
 

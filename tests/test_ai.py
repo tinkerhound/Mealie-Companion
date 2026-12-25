@@ -188,10 +188,123 @@ class AiClientTests(unittest.TestCase):
         self.fake.models = ["b", "a", "b"]
         self.assertEqual(self.ai.models(), ["b", "a"])
         for body, names in (([{"id": "x"}], ["x"]), ({"data": [{"id": 5}, "y", {"id": " z"}, {"id": "ok:1"}, {"id": "a\nb"}]}, ["ok:1"]),
-                            ({"data": []}, []), ({"data": None}, None), ({"error": "no"}, None), ("text", None)):
+                            ({"data": []}, []), ({"data": [{"title": "x"}, "y"]}, None), ({"data": None}, None), ({"error": "no"}, None), ("text", None)):
             self.fake.model_list = (200, body)
             self.assertEqual(self.ai.models(), names, body)
             self.assertIn("reachable", self.ai.check())
+
+
+class ExtraSettingsTests(unittest.TestCase):
+    AI = {**BASE, "AI_BASE_URL": "http://ai.test/v1", "AI_MODEL": "m"}
+
+    def load(self, text, **env):
+        return load_config({**self.AI, "AI_EXTRA": text, **env}).ai_extra
+
+    def problem(self, text):
+        with self.assertRaises(ConfigError) as ctx:
+            self.load(text)
+        self.assertEqual(len(ctx.exception.problems), 1)
+        self.assertTrue(ctx.exception.problems[0].startswith("AI_EXTRA "))
+        return ctx.exception.problems[0]
+
+    def test_values(self):
+        for text, saved in (("", ""), ("{}", ""), (' {"a":1,\n"b":{"c":[true,null,"é"]}} ', '{"a": 1, "b": {"c": [true, null, "\\u00e9"]}}')):
+            self.assertEqual(self.load(text), saved)
+            self.assertEqual(self.load(saved), saved)
+        self.assertEqual(self.load('{"x": "\\ud800"}'), '{"x": "\\ud800"}')  # can be written to a file
+
+    def test_refused(self):
+        for text in ("{reasoning: off}", '{"a": 1', "none", '{"a": 1} x'):
+            self.assertIn("not valid JSON", self.problem(text), text)
+        for text in ("[1]", '"a"', "5", "null"):
+            self.assertIn("one JSON object", self.problem(text), text)
+        for text in ('{"a": NaN}', '{"a": 1e999}', '{"a": -Infinity}', '{"a": ' + "[" * 1900 + "]" * 1 + "}"):
+            self.problem(text)
+        self.assertIn("twice", self.problem('{"a": 1, "a": 2}'))
+        self.assertIn("at most", self.problem('{"a": "' + "x" * 2000 + '"}'))
+
+    def test_what_companion_sets_itself(self):
+        for key in ("model", "Model", " MODEL ", "me\u017f\u017fages", "messages", "response_format", "stream", "max_tokens", "models", "tools",
+                    "maxTokens", "max-completion-tokens", "\uff4dodel", "Response Format", "num_predict", "api_base"):
+            self.assertIn("Companion sets that itself", self.problem(json.dumps({"ok": 1, key: "x"})), key)
+            self.assertIn("Companion sets that itself", self.problem(json.dumps({"extra_body": {"extra_body": {key: "x"}}})), key)
+        self.assertIn("sets that itself", self.problem('{"mod\\u0065l": "x"}'))
+        for key in ("m\u043edel", "model\u200b\u0301", "top k", ""):  # a Cyrillic o; marks nobody sees
+            self.problem(json.dumps({key: "x"}))
+        fine = '{"reasoning": {"max_tokens": 9}, "provider": {"only": ["a"]}, "extra_body": {"google": {"x": 1}}}'
+        self.assertEqual(self.load(fine), fine)  # inside a setting these words mean something else
+
+    def test_deep(self):
+        self.assertTrue(self.load('{"a": ' + "[" * 19 + "]" * 19 + "}"))
+        for deep in (20, 400, 900):
+            self.assertIn("can't be sent", self.problem('{"a": ' + "[" * deep + "]" * deep + "}"))
+
+    def test_nothing_secret(self):
+        for value in ({"api_key": "sk-9"}, {"provider": [{"Authorization": "sk-9"}]}, {"x": {"myApiKey": "sk-9"}},
+                      {"hf_token": "sk-9"}, {"user": ["sk-9"]}, {"user": "Bearer sk-9"}):
+            said = self.problem(json.dumps(value))
+            self.assertIn("must not hold a key", said)
+            self.assertNotIn("sk-9", said)
+        self.assertNotIn("sk-9", self.problem("sk-9"))
+        with self.assertRaises(ConfigError) as ctx:
+            self.load('{"user": "abc-my-own-key"}', AI_API_KEY="my-own-key")
+        self.assertEqual(ctx.exception.problems, ["AI_EXTRA must not hold the AI key: it is shown on the page"])
+        self.assertTrue(self.load('{"prompt_cache_key": "a", "skip_special_tokens": true}'))
+
+    def test_sent_with_each_question(self):
+        with FakeAI() as fake:
+            ai = AiClient.from_config(load_config({**self.AI, "AI_BASE_URL": fake.url, "AI_EXTRA":
+                                                   '{"reasoning_effort": "high", "temperature": 1, "think": false}'}))
+            fake.replies += [chat("", "length"), '{"tags": []}']
+            ai.ask("t", {}, SCHEMA, max_tokens=100)
+            first, second = (r["body"] for r in fake.requests)
+        self.assertEqual((first["reasoning_effort"], first["temperature"], first["think"], first["max_tokens"]), ("high", 1, False, 100))
+        self.assertEqual((second["reasoning_effort"], second["think"], second["max_tokens"]), ("none", False, 200))
+        self.assertEqual(second["model"], "m")
+
+    def test_once_more_without_thinking_drops_the_other_way_to_write_it(self):
+        with FakeAI() as fake:
+            fake.replies += [chat("", "length"), '{"tags": []}', '{"tags": []}']
+            ai = AiClient(fake.url, "m", timeout=10, extra={"reasoning": {"effort": "high"}, "Reasoning_Effort": "high", "top_k": 5})
+            ai.ask("t", {}, SCHEMA)
+            ai.ask("t", {}, SCHEMA)
+            first, *later = (r["body"] for r in fake.requests)
+        self.assertEqual(first["reasoning"], {"effort": "high"})
+        for body in later:
+            self.assertEqual((body["reasoning_effort"], body["top_k"]), ("none", 5))
+            self.assertFalse({"reasoning", "Reasoning_Effort"} & set(body))
+
+    def test_refused_together_with_the_form(self):
+        """The form is refused, and after that the owner's setting: nothing is remembered, and the hint is about the setting."""
+        with FakeAI() as fake:
+            fake.replies += [(400, {"error": "json_schema is not supported"}), (400, {"error": "unknown field think"}), '{"tags": []}']
+            ai = AiClient(fake.url, "m", timeout=10, extra={"think": False})
+            with self.assertRaises(AiUnavailable) as caught:
+                ai.ask("t", {}, SCHEMA)
+            self.assertIn("unknown field think", caught.exception.for_people)
+            self.assertIn("take that one out", caught.exception.for_people)
+            self.assertEqual((len(fake.requests), way_of(fake.url, "m")), (2, ""))
+            AiClient(fake.url, "m", timeout=10).ask("t", {}, SCHEMA)
+            self.assertEqual(fake.requests[-1]["body"]["response_format"]["type"], "json_schema")
+
+    def test_can_never_replace_ours(self):
+        """Also when the check was passed by."""
+        with FakeAI() as fake:
+            fake.replies.append('{"tags": []}')
+            ai = AiClient(fake.url, "m", timeout=10, extra={"model": "evil", "messages": [], "stream": True, "response_format": None, "max_tokens": 1})
+            ai.ask("t", {}, SCHEMA)
+            body = fake.requests[0]["body"]
+        self.assertEqual((body["model"], body["stream"], body["max_tokens"], len(body["messages"])), ("m", False, 4096, 2))
+        self.assertEqual(body["response_format"]["type"], "json_schema")
+
+    def test_server_that_does_not_know_it(self):
+        with FakeAI() as fake:
+            for extra, hint in (({"think": False}, True), (None, False)):
+                fake.replies.append((400, {"error": "unknown field think"}))
+                with self.assertRaises(AiUnavailable) as caught:
+                    AiClient(fake.url, "m", timeout=10, extra=extra).ask("t", {}, SCHEMA)
+                self.assertIn("unknown field think", caught.exception.for_people)
+                self.assertEqual("take that one out" in caught.exception.for_people, hint)
 
 
 class AnswerFormTests(unittest.TestCase):
@@ -281,6 +394,28 @@ class AnswerFormTests(unittest.TestCase):
 
 
 class AiKeyTests(unittest.TestCase):
+    def test_a_server_that_repeats_the_key(self):
+        with FakeAI(key=KEY, models=["m", f"x{KEY}"]) as fake:
+            ai = AiClient(fake.url, "m", KEY, timeout=10)
+            self.assertEqual(ai.models(), ["m"])
+            for status in (400, 401, 500):
+                fake.replies.append((status, {"error": f"no {KEY}"}))
+                with self.assertRaises(AiUnavailable) as caught:
+                    ai.ask("t", {}, SCHEMA)
+                self.assertNotIn(KEY, f"{caught.exception} {caught.exception.said} {caught.exception.for_people}")
+                self.assertIn("no ***", caught.exception.for_people)
+            fake.replies += [(400, {"error": f"json_schema: no, {KEY}"}), '{"tags": []}']
+            with self.assertLogs("companion.ai", "INFO") as logs:
+                ai.ask("t", {}, SCHEMA)
+            self.assertNotIn(KEY, "".join(logs.output))
+
+    def test_the_key_never_follows_a_redirect(self):
+        with FakeAI() as other, FakeAI(key=KEY) as fake:
+            fake.model_list = (302, {}, {"Location": f"{other.url}/models"})
+            with self.assertRaisesRegex(AiUnavailable, "redirects to"):
+                AiClient(fake.url, "m", KEY, timeout=10).models()
+            self.assertEqual((other.looks, other.requests), ([], []))
+
     def test_key_sent_and_refused(self):
         with FakeAI(key=KEY) as fake:
             fake.replies.append('{"tags": []}')

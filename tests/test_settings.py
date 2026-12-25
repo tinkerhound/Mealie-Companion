@@ -190,6 +190,13 @@ class FileTests(SettingsTest):
             self.assertIn(part, found)
         self.assertNotIn("oops-secret", found)
 
+    def test_ai_extra_by_hand(self):
+        self.edit('AI_EXTRA: ""', 'AI_EXTRA: {"top_k": 5}')
+        self.assertIn("AI_EXTRA in settings.yml must be one value, not a list. Put quotes around it", self.problems())
+        self.edit('AI_EXTRA: {"top_k": 5}', """AI_EXTRA: '{"top_k": 5}'""")
+        self.assertEqual(load_saved(self.data).ai_extra, '{"top_k": 5}')
+        self.assertEqual(save_changes(self.data, {"POLL_SECONDS": 60}).ai_extra, load_saved(self.data).ai_extra)
+
     def test_broken_or_missing_files(self):
         good = self.secrets.read_text()
         self.secrets.write_text(f'MEALIE_TOKEN: "{TOKEN}\nNOTIFY_URL')

@@ -131,7 +131,8 @@ def _parse(file: str, text: str, allowed: tuple[str, ...], problems: list[str]) 
         elif key in out:
             problems.append(f"{key} is in {file} twice")
         elif not isinstance(value_node, yaml.ScalarNode):
-            problems.append(f"{key} in {file} must be one value, not a list")
+            problems.append(f"{key} in {file} must be one value, not a list"
+                            + (". Put quotes around it: AI_EXTRA: '{...}'" if key == "AI_EXTRA" else ""))
         else:
             out[key] = value_node.value
     return out
