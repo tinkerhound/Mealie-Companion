@@ -204,6 +204,23 @@ class Broken(Base):
         self.assertEqual(result["outcome"], "passed")
         self.assertIn("extra fields, tags, notes", result["notes"][-1])
 
+    def test_the_links_of_an_easy_copy(self):
+        name = "Copy and delete a recipe"
+        with mock.patch.object(real, "build_steps", lambda base, items, copy: [{**s, "text": i["text"]} for s, i in zip(copy["recipeInstructions"], items)]):
+            self.assertIn("not linked to the ingredients of that copy", self.caught(name))  # those that Mealie copied lead nowhere
+        fake = self.mealie()
+        duplicate = fake._duplicate
+
+        def follow(recipe, body):
+            made = duplicate(recipe, body)
+            made["recipeInstructions"][0]["ingredientReferences"] = [{"referenceId": made["recipeIngredient"][0]["referenceId"]}]
+            fake.recipes[made["slug"]]["recipeInstructions"] = made["recipeInstructions"]
+            return made
+        fake._duplicate = follow
+        result = self.go(fake, only=(name,))
+        self.assertEqual(result["outcome"], "passed", result)
+        self.assertTrue(any("follow into a copy" in n for n in result["notes"]), result["notes"])
+
     def test_a_parser_that_loses_a_note(self):
         def change(method, path, status, answer):
             if path == "/api/parser/ingredients":

@@ -427,7 +427,8 @@ class FakeMealie:
         return 404, {"detail": f"fake has no route for {method} {path}"}
 
     def _duplicate(self, recipe, body):
-        """Like Mealie: new recipe, step and ingredient ids; links follow; the picture is copied, comments are not."""
+        """Like Mealie (v3.33.0): new recipe, step and ingredient ids; the links in the steps keep the old ids, so they lead nowhere;
+        the picture is copied, comments are not."""
         made = copy.deepcopy(recipe)
         name = body.get("name") or recipe["name"]
         base = slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
@@ -435,13 +436,10 @@ class FakeMealie:
         while slug in self.recipes:
             n += 1
             slug = f"{base}-{n}"
-        refs = {line["referenceId"]: new_id() for line in made["recipeIngredient"]}
         for line in made["recipeIngredient"]:
-            line["referenceId"] = refs[line["referenceId"]]
+            line["referenceId"] = new_id()
         for step in made["recipeInstructions"]:
             step["id"] = new_id()
-            step["ingredientReferences"] = [{"referenceId": refs.get(r["referenceId"], r["referenceId"])}
-                                            for r in step.get("ingredientReferences") or []]
         stamp = self.now()
         made.update(id=new_id(), slug=slug, name=name, userId=self.user["id"], comments=[], dateAdded=stamp[:10],
                     dateUpdated=stamp, createdAt=stamp, updatedAt=stamp)

@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from companion import backup_check, mealie_backup
-from companion.easy import ensure_cookbook
+from companion.easy import build_steps, ensure_cookbook
 from companion.httpclient import AUTH, BAD_RESPONSE, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from companion.loop import run_self_test
 from companion.mealie import MealieClient, renew_sign_in, sign_in
@@ -493,7 +493,11 @@ def _copy(t: Test) -> None:
     expect(copy["id"] != base["id"] and copy["slug"] != base["slug"] and copy["name"] == "Copied Bread (copy)", "the copy is not a recipe of its own with the name asked for")
     expect([x["note"] for x in copy["recipeIngredient"]] == [x["note"] for x in base["recipeIngredient"]] and step_texts(copy) == step_texts(base), "the copy has other ingredients or steps")
     refs = [x["referenceId"] for x in copy["recipeIngredient"]]
-    expect(links(copy)[0] == refs[:1], "the links from steps to ingredients do not follow into the copy")
+    if links(copy)[0] == refs[:1]:
+        t.note("The links from steps to ingredients follow into a copy. Companion sets them itself, but in the simulated Mealie they lead nowhere.")
+    easy_steps = build_steps(base, [{"title": "", "text": s, "from": n, "kind": "action"} for n, s in enumerate(step_texts(base), 1)], copy)
+    copy = t.write(copy, {"recipeInstructions": easy_steps}, "easy")
+    expect(links(copy) == [refs[:1], []], "the steps of an easy copy are not linked to the ingredients of that copy")
     lost = [key for key, get in (("extra fields", lambda r: r["extras"]), ("tags", lambda r: [x["id"] for x in r["tags"]]),
                                  ("notes", lambda r: [x.get("text") for x in r.get("notes") or []])) if get(copy) != get(base)]
     if lost:
