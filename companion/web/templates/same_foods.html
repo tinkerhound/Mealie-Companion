@@ -1,0 +1,78 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro n(count) %}{{ count }} recipe{{ 's' if count != 1 }}{% endmacro %}
+{% macro pair(kind, a, b) %}{{ parts.token() }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="from" value="{{ a }}"><input type="hidden" name="to" value="{{ b }}">{% endmacro %}
+{% macro row(r) %}<li>{% if r.link %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</li>{% endmacro %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ url_for('same_foods') if ask else url_for('whats_missing') }}">{{ 'Foods that may be the same' if ask else "What's missing" }}</a></p>{% endblock %}
+{% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% elif ask %}
+<div class="card tint">
+<h2>Merge “{{ ask.gone }}” into “{{ ask.kept }}”?</h2>
+<p><span class="pill bad">Can't be undone</span> Mealie deletes the {{ ask.word }} “{{ ask.gone }}” and puts “{{ ask.kept }}” in its place. Nothing can take that apart again: not Companion, and not Mealie.</p>
+<p>{{ ask.why }}</p>
+{% if ask.recipes %}<p class="strong">{{ n(ask.recipes | length) }} will change:</p>
+<ul>{% for r in ask.recipes[:10] %}{{ row(r) }}{% endfor %}</ul>
+{% if ask.recipes | length > 10 %}<details><summary>The other {{ ask.recipes | length - 10 }}</summary><ul>{% for r in ask.recipes[10:] %}{{ row(r) }}{% endfor %}</ul></details>{% endif %}
+<p>Only the {{ ask.word }} changes there. Amounts, notes and steps stay, and Companion compares every recipe afterwards. An older Undo of the ingredients of {{ 'this recipe' if ask.recipes | length == 1 else 'these recipes' }} does not work any more after this.</p>
+{% else %}<p class="strong">No recipe uses “{{ ask.gone }}”, so no recipe changes.</p>{% endif %}
+{% if ask.add %}<p>“{{ ask.kept }}” also gets {{ 'this name as an alias' if ask.add | length == 1 else 'these names as aliases' }}, so Mealie still knows {{ 'it' if ask.add | length == 1 else 'them' }}: {{ ask.add | join(', ') }}.</p>{% endif %}
+{% if ask.not_added %}<p>Not added as an alias, because another {{ ask.word }} is written like that too: {{ ask.not_added | join(', ') }}.</p>{% endif %}
+{% for text in ask.notes %}<p><span class="pill">Note</span> {{ text }}</p>{% endfor %}
+<p class="soft sm">Companion does not look at shopping lists: check there if “{{ ask.gone }}” is on one.</p>
+{% if ask.refused or block %}<p class="error" role="alert">{{ ask.refused or block }}</p>
+{% elif not person.admin %}<p>Only a household admin can merge.</p>
+{% elif not offer.fresh %}
+<form method="post" action="{{ here }}">{{ pair(ask.kind, ask.from, ask.to) }}
+<p><span class="strong">First a backup of Mealie.</span> This needs one from the last 24 hours that Companion saw open.{% if offer.last %} The last one: {{ offer.last }}.{% endif %}</p>
+{% if offer.running %}<p role="status">{{ 'Checking the backup now.' if offer.checking else 'A backup is being made now.' }} This can take a few minutes.</p><p><button class="b" name="backup" value="look">See if the backup is done</button></p>
+{% else %}{{ parts.problem(offer.problem) }}<p><button class="b p" name="backup" value="now">Back up Mealie now</button></p>{% endif %}
+</form>
+{% endif %}
+<div class="row end"><a class="b" href="{{ url_for('same_foods') }}">Cancel</a><a class="b" href="{{ url_for('same_foods', kind=ask.kind, **{'from': ask.to, 'to': ask.from}) }}">Keep “{{ ask.gone }}” instead</a>
+{% if ready %}<form method="post" action="{{ here }}">{{ pair(ask.kind, ask.from, ask.to) }}<input type="hidden" name="seen" value="{{ ask.seen }}"><button class="b p" name="do" value="merge">Yes, merge for good</button></form>{% endif %}</div>
+</div>
+{% else %}
+<p class="soft">Foods and units that Mealie has twice under almost the same name. You can merge two of them, one pair at a time. Companion never does that by itself.</p>
+{% if job and job.running %}
+{{ parts.progress(job, 'Merging, and comparing every recipe before and after' if job.about.what == 'merge' else 'Stopping after this recipe' if job.about.stop else 'Looking which recipes use them') }}
+{% if job.about.what == 'look' %}{{ parts.stop(job) }}{% endif %}
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result.text %}{{ parts.outcome(job.result) }}{% endif %}
+{% if view.open %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+{% if view.open.unclear %}<h2>Not clear yet: merging {{ view.open.names }}</h2><p>Mealie gave no clear answer, or Companion was stopped in between. Nothing else is merged until this is clear. Companion only looks, and does not ask Mealie to merge again.</p>
+<div class="row end"><button class="b p" name="do" value="settle"{% if busy or not person.admin %} disabled{% endif %}>Look what happened</button></div>
+{% else %}<h2>Please look: merging {{ view.open.names }}</h2><p>This did not go as it should. Nothing else is merged until someone has looked at it in Mealie. How the recipes were before is in the folder merges in Companion's data folder.</p>
+<ul>{% for p in view.open.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+<div class="row end"><button class="b" name="do" value="looked"{% if not person.admin %} disabled{% endif %}>I looked at it</button></div>{% endif %}
+</form>
+{% endif %}
+<form class="card row" method="post" action="{{ here }}">{{ parts.token() }}
+<div class="grow">{% if view.at %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if view.total %}{{ view.total }} group{{ 's' if view.total != 1 }} of names that may be the same.{% else %}No names look the same.{% endif %}</div>
+{% else %}<div class="strong">Nobody looked yet</div><div class="soft sm">Companion compares the names, and reads your recipes one by one to see which use them. It changes nothing.</div>{% endif %}</div>
+<button class="b{{ ' p' if not view.at }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view.at else 'Look now' }}</button></form>
+{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}
+{% if dry_run and view.total %}<p><span class="pill">Dry run</span> Merging is only possible with the dry run off. You can look, and say what is not the same.</p>{% endif %}
+{% if view.unread %}<p><span class="pill">Note</span> Companion could not read {{ n(view.unread) }}, so the numbers may be too low: {{ view.unread_names }}.</p>{% endif %}
+{% for g in view.groups %}
+{% if loop.changed(g.title) %}<h2>{{ g.title }}</h2>{% endif %}
+<div class="card list">
+{% for i in g['items'] %}<div><span class="strong">{{ i.name }}</span> <span class="sm">in {{ n(i.count) }}</span>{% if loop.first %} <span class="pill">Would stay</span>{% endif %}{% if i.facts %}<div class="soft sm">{{ i.facts }}</div>{% endif %}</div>
+{% endfor %}
+{% for r in g.rows %}<div><div class="sm">{{ r.why }}</div>
+<div class="row end"><form method="post" action="{{ here }}">{{ pair(g.kind, r['from'].id, r.to.id) }}<button class="b" name="do" value="hide" aria-label="{{ r['from'].name }} and {{ r.to.name }} are not the same">Not the same</button></form>
+<a class="b" href="{{ url_for('same_foods', kind=g.kind, **{'from': r['from'].id, 'to': r.to.id}) }}">Merge “{{ r['from'].name }}” into “{{ r.to.name }}”…</a></div></div>
+{% endfor %}
+</div>
+{% endfor %}
+{% if view.left %}<p class="mid"><a class="b" href="{{ url_for('same_foods', show=more) }}">Show more ({{ view.left }} left)</a></p>{% endif %}
+{% if view.hidden %}<details><summary>Not the same: {{ view.hidden | length }} pair{{ 's' if view.hidden | length != 1 }}</summary><div class="card list">
+{% for p in view.hidden %}<form class="row" method="post" action="{{ here }}">{{ pair('', p.a, p.b) }}<div class="grow">{{ p.names }}</div><button class="b" name="do" value="show" aria-label="Show {{ p.names }} again">Show again</button></form>
+{% endfor %}</div></details>{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

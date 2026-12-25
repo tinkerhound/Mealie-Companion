@@ -232,6 +232,12 @@ _LETTERS = str.maketrans({"ß": "ss", "æ": "ae", "Æ": "ae", "œ": "oe", "Œ": 
                           "Đ": "d", "ł": "l", "Ł": "l", "þ": "th", "Þ": "th"})
 
 
+def _bare_name(name: str) -> str:
+    """As Mealie compares the names of foods and units, near enough: small letters, no accents, single spaces."""
+    text = unicodedata.normalize("NFKD", " ".join(str(name).split()).lower().translate(_LETTERS))
+    return "".join(c for c in text if not (unicodedata.combining(c) and ord(c) < 0x370))
+
+
 def slugify(name: str) -> str:
     """The address Mealie makes from a name, near enough to look it up. "" when it can't be told (other scripts)."""
     text = re.sub(r"'+", "-", name or "").translate(_LETTERS)
@@ -299,6 +305,18 @@ def _follow_own_write(store: SnapshotStore, before: dict, after: dict, feature: 
     step_names.follow_own_write(store.root.parent, before, after)
 
 
+def _foods_and_units(recipe: dict) -> list:
+    return [(_ids([line.get("food")]), _ids([line.get("unit")])) for line in recipe.get("recipeIngredient") or []]
+
+
+def _refuse_merged_away(client: MealieClient, data_dir: Path, lines: list | None, name: str) -> None:
+    """Mealie makes a food or unit again when it gets an id that is gone. So nothing that was read or saved before Companion merged two
+    of them (a list of foods, a suggestion, an older version) may bring the old one back."""
+    from .merge import may_be_gone  # here: it imports this module
+    if lines and may_be_gone(data_dir, lines) and (missing := _missing_ids(client, {"recipeIngredient": lines})):
+        raise EditedMeanwhile(f"{name!r} was not saved: it would use {', '.join(dict.fromkeys(missing))}, which was merged into another one in the meantime")
+
+
 def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes: dict, *, feature: str,
                  note: dict | None = None, dry_run: bool = False,
                  now: Callable[[], datetime] = utc_now) -> WriteResult:
@@ -324,7 +342,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         """A failed save is only sent again if nobody touched the recipe in the meantime."""
         nonlocal landed
         current = client.get_recipe(base["id"])
-        if current["updatedAt"] == fresh["updatedAt"]:
+        if current["updatedAt"] == fresh["updatedAt"] and _foods_and_units(current) == _foods_and_units(fresh):
             _check_tag(client, current, feature, note)
             return None
         if not verify_answer(body, fresh, current):
@@ -335,8 +353,10 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
 
     try:
         fresh = client.get_recipe(base["id"])
-        if fresh["updatedAt"] != base["updatedAt"]:
+        # Merging two foods in Mealie may leave the time as it was. Sending the old food would make it again.
+        if fresh["updatedAt"] != base["updatedAt"] or _foods_and_units(fresh) != _foods_and_units(base):
             raise EditedMeanwhile(f"{base['name']!r} changed while it was being processed; will retry")
+        _refuse_merged_away(client, store.root.parent, body.get("recipeIngredient"), base["name"])
         _check_tag(client, fresh, feature, note)
         after = client.patch_recipe(fresh["slug"], body, before_retry=before_retry)
     except EditedMeanwhile:
@@ -704,8 +724,10 @@ def _bring_back(client: MealieClient, changes: dict, gone: dict[str, str]) -> No
 def _missing_ids(client: MealieClient, changes: dict, *, ignore: set[str] = frozenset()) -> list[str]:
     missing: list[str] = []
     lines = changes.get("recipeIngredient") or []
-    if any(l.get("food") for l in lines):
+    instead = [(x.get("substituteFoodId") or (x.get("substituteFood") or {}).get("id"), (x.get("substituteFood") or {}).get("name")) for l in lines for x in l.get("substitutions") or []]
+    if any(l.get("food") for l in lines) or any(i for i, _ in instead):
         foods = {f["id"] for f in client.list_foods()}
+        missing += [f"substitute {name!r}" for i, name in instead if i and i not in foods]
         missing += [f"food {l['food'].get('name')!r}" for l in lines if l.get("food") and l["food"].get("id") not in foods]
     if any(l.get("unit") for l in lines):
         units = {u["id"] for u in client.list_units()}

@@ -18,6 +18,7 @@ from .httpclient import BAD_RESPONSE, HttpError, JsonClient, path_part
 
 PAGE_SIZE = 100
 BACKUP_TIMEOUT = 600  # a full backup of a large server takes minutes
+MERGE_TIMEOUT = 120  # a food in very many recipes
 SCRAPE_TIMEOUT = 90  # Mealie tries a slow web site a few times before it gives up
 
 
@@ -270,6 +271,20 @@ class MealieClient:
             body["pluralName"] = plural_name
         data = self.http.request("POST", "/api/foods", body=body, retry=False)
         return _check(data, dict, ("id", "name"), "created food")
+
+    def update_item(self, kind: str, item: dict) -> dict:
+        """Save this food or unit ("food", "unit") as it is here. Mealie replaces all of it, so ``item`` is what Mealie gave, with the
+        change in it. Only for merge.py, which gives the one that is kept its aliases. Never retried."""
+        body = {k: v for k, v in item.items() if k not in ("label", "createdAt", "updatedAt")}
+        data = self.http.request("PUT", f"/api/{kind}s/{path_part(item['id'])}", body=body, retry=False)
+        return _check(data, dict, ("id", "name", "aliases"), f"saved {kind}")
+
+    def merge_items(self, kind: str, from_id: str, to_id: str) -> None:
+        """Mealie puts the second in all recipes that use the first, and deletes the first. **It can't be undone.** Only for
+        merge.py. Never retried. The answer says little: look at the list and the recipes again."""
+        big = kind.title()
+        self.http.request("PUT", f"/api/{kind}s/merge", body={f"from{big}": from_id, f"to{big}": to_id}, retry=False,
+                          timeout=max(self.http.timeout, MERGE_TIMEOUT))
 
     def create_category(self, name: str) -> dict:
         data = self.http.request("POST", "/api/organizers/categories", body={"name": name}, retry=False)

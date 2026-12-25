@@ -13,6 +13,10 @@ It copies the behaviours of Mealie v3.33.0 that matter to Companion (see BRIEF.m
   text when there is no recipe on it. It stores nothing.
 - A photo: POST .../image with an address "downloads" it and gives the recipe a new ``image`` key, also over a photo that is there; DELETE
   takes it away. Both count as a save, and the answer says nothing. ``bad_images``: addresses that are no picture (400).
+- Merging two foods (or units): every recipe line that used the first now has the second, the first is gone, nothing else changes.
+  This was read in Mealie's code and never tried. ``merge_touches``: the recipes get a new ``updatedAt`` too (not known);
+  ``merge_does``: something else happens instead (a function that gets the first and the second). A PUT of a food or unit replaces
+  all of it: what is not sent is empty after it. ``put_does``: a function that gets it after the save.
 - A wrong token gets 401 on everything except /api/app/about.
 - Signing in: 5 wrong passwords lock an account (423), and only a good sign-in sets the count
   back. Username or email, capitals don't matter. Accounts with single sign-on get 401.
@@ -101,6 +105,10 @@ class FakeMealie:
         self.parse_results: dict[str, dict] = {}  # line -> ParsedIngredient override
         self.pages: dict[str, object] = {}  # web address -> its schema.org recipe data, whatever the site made of it
         self.patch_mutator = None  # callable(recipe) run after a PATCH: simulates a wrong save
+        self.merge_touches = False
+        self.merge_does = None
+        self.put_does = None
+        self.merges: list[tuple[str, str, str]] = []  # (kind, name of the first, name of the second) that were really done
         self._clock = datetime(2026, 12, 13, 12, 0, 0)
         self._lock = threading.Lock()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -370,6 +378,8 @@ class FakeMealie:
             if q.get("search"):
                 items = [r for r in items if q["search"].casefold() in r["name"].casefold()]
             return 200, self._page([_summary(r) for r in items], q)
+        if method == "POST" and path == "/api/recipes":
+            return 201, self.add_recipe(body["name"])["slug"]
         if method == "POST" and path == "/api/recipes/test-scrape-url":
             if body.get("useOpenAI") is not False:
                 return 422, {"detail": "the fake only reads pages without AI"}
@@ -393,8 +403,14 @@ class FakeMealie:
                 return 200, self._page(copy.deepcopy(self.foods), q)
             if method == "POST":
                 return 201, copy.deepcopy(self.add_food(body["name"], body.get("pluralName")))
-        if method == "GET" and path == "/api/units":
-            return 200, self._page(copy.deepcopy(self.units), q)
+        if path == "/api/units":
+            if method == "GET":
+                return 200, self._page(copy.deepcopy(self.units), q)
+            if method == "POST":
+                return 201, copy.deepcopy(self.add_unit(body["name"], body.get("pluralName"), body.get("abbreviation") or ""))
+        m = re.fullmatch(r"/api/(food|unit)s/([^/]+)", path)
+        if m and method == "PUT":
+            return self._merge(m.group(1), body or {}) if m.group(2) == "merge" else self._put_item(m.group(1), m.group(2), body or {})
         if path == "/api/organizers/categories":
             if method == "GET":
                 return 200, self._page(copy.deepcopy(self.categories), q)
@@ -420,6 +436,52 @@ class FakeMealie:
                 r[key] = [x for x in r[key] if x["id"] != found["id"]]
             return 200, copy.deepcopy(found)
         return 404, {"detail": f"fake has no route for {method} {path}"}
+
+    def lines_with(self, item_id):
+        """(recipe, line, "food" or "unit") for each line that uses it."""
+        return [(r, line, k) for r in self.recipes.values() for line in r["recipeIngredient"] for k in ("food", "unit")
+                if (line.get(k) or {}).get("id") == item_id]
+
+    def _put_item(self, kind, item_id, body):
+        table = self.foods if kind == "food" else self.units
+        item = next((x for x in table if x["id"] == item_id), None)
+        if item is None:
+            return 404, {"detail": "not found"}
+        if not body.get("name"):
+            return 422, {"detail": "name is missing"}
+        if any(x["name"] == body["name"] and x is not item for x in table):
+            return 409, {"detail": "already exists"}
+        empty = {"name": "", "pluralName": None, "description": "", "extras": {}, "labelId": None, "aliases": [], "abbreviation": "", "pluralAbbreviation": "",
+                 "useAbbreviation": False, "fraction": True, "standardQuantity": None, "standardUnit": None, "householdsWithIngredientFood": []}
+        item.update({k: copy.deepcopy(body.get(k, v)) for k, v in empty.items() if k in item or k in body and kind == "food"})
+        if self.put_does:
+            self.put_does(item)
+        for _, line, k in self.lines_with(item_id):
+            line[k] = copy.deepcopy(item)
+        return 200, copy.deepcopy(item)
+
+    def _merge(self, kind, body):
+        big, table = kind.title(), self.foods if kind == "food" else self.units
+        if set(body) != {f"from{big}", f"to{big}"}:
+            return 422, {"detail": "wrong fields"}
+        first, second = (next((x for x in table if x["id"] == body[k]), None) for k in (f"from{big}", f"to{big}"))
+        if first is None or second is None:
+            return 500, {"detail": f"Failed to merge {kind}s"}
+        done = 200, {"message": f"Successfully merged {kind}s", "error": False}
+        if self.merge_does:
+            self.merge_does(first, second)
+            return done
+        self.really_merge(first, second)
+        return done
+
+    def really_merge(self, first, second):
+        kind, table = ("food", self.foods) if first in self.foods else ("unit", self.units)
+        for recipe, line, k in self.lines_with(first["id"]):
+            line[k] = copy.deepcopy(second)
+            if self.merge_touches:
+                recipe["updatedAt"] = recipe["dateUpdated"] = self.now()
+        table.remove(first)
+        self.merges.append((kind, first["name"], second["name"]))
 
     def _duplicate(self, recipe, body):
         """Like Mealie: new recipe, step and ingredient ids; links follow; the picture is copied, comments are not."""

@@ -148,6 +148,19 @@ def fresh_backup_there(data_dir: Path, client, now: datetime, max_age: timedelta
         return False
 
 
+def opened_backup_there(data_dir: Path, client, now: datetime, max_age: timedelta = timedelta(hours=24)) -> bool:
+    """``fresh_backup_there``, and Companion saw that this one opens. For what can't be undone. Any error: False."""
+    try:
+        if server.confirm(data_dir, client):
+            return False
+        state = load(data_dir)
+        good = {(m["name"], m["size"]) for m in state["made"] if (m.get("check") or {}).get("result") == backup_check.FINE
+                and m["name"] != state.get("checking") and (at := _time(m["at"])) and timedelta(0) <= now - at <= max_age}
+        return bool(good) and any((b["name"], b["size"]) in good for b in client.list_backups())
+    except Exception:
+        return False
+
+
 def running(data_dir: Path) -> bool:
     """Is someone asking for a backup right now?"""
     try:
