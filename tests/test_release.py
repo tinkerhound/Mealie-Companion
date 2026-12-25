@@ -94,6 +94,11 @@ class NotesTests(unittest.TestCase):
             ("v0.9.0", [("", ["Some words on two lines."])])])
         self.assertEqual(parse_notes(""), [])
 
+    def test_a_heading_that_is_there_twice_is_shown_once(self):
+        text = "## v1\n### Fixed (dev)\n- One.\n### Added\n- Two.\n### Fixed (dev)\n- Three.\n## v0\n### Added\n- Four."
+        self.assertEqual(parse_notes(text), [("v1", [("Fixed (dev)", ["One.", "Three."]), ("Added", ["Two."])]), ("v0", [("Added", ["Four."])])])
+        self.assertEqual(news("", text), [("Fixed (dev)", ["One.", "Three."]), ("Added", ["Two.", "Four."])])
+
     def test_news_is_only_what_this_build_does_not_have(self):
         self.assertEqual([h for h, _ in news(NOTES, NEW_NOTES)], ["Added"])
         self.assertEqual(news(NEW_NOTES, NOTES), [])
@@ -107,6 +112,7 @@ class NotesTests(unittest.TestCase):
 
     def test_our_own_changelog_can_be_shown(self):
         versions = parse_notes(release.own_notes())
+        self.assertTrue(all(len({h for h, _ in parts}) == len(parts) for _, parts in versions))
         self.assertTrue(versions and all(lines for _, parts in versions for _, lines in parts))
 
 

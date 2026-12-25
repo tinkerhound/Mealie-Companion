@@ -544,6 +544,7 @@ def describe(saved: dict) -> list[str]:
            f"based on the recipe as saved at {saved.get('basedOnUpdatedAt')}", "", "Now:"]
     for n, s in enumerate(saved.get("oldSteps") or [], 1):
         out.append(f"  {n}. " + (f"[{s['title']}] " if s.get("title") else "") + s.get("text", ""))
+        out += [f"     Summary: {s['summary']}"] if s.get("summary") else []
     out += ["", "Suggested:"]
     reply_steps = (saved.get("reply") or {}).get("steps") or []
     froms = [x.get("from") for x in reply_steps]
@@ -552,6 +553,7 @@ def describe(saved: dict) -> list[str]:
         src = froms[n - 1] if n - 1 < len(froms) else None
         where = f" (from {', '.join(map(str, src))})" if src else ""
         out.append(f"  {n}.{where} " + (f"[{s['title']}] " if s.get("title") else "") + s.get("text", ""))
+        out += [f"     Summary: {s['summary']}"] if s.get("summary") else []
         if n <= len(linked) and linked[n - 1]:
             out.append("     Linked ingredients: " + "; ".join(line["text"] for line in linked[n - 1]))
     if saved.get("textOnly"):

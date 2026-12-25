@@ -28,7 +28,7 @@ from .history import ADMIN, SETTINGS_CHANGED, ActivityLog, note_change
 from .plain_words import shown
 from .options import (ADMIN_GROUPS, ADMIN_KEYS, AI_UNAVAILABLE_MODES, BY_KEY, FILE_KEYS, LOG_LEVELS, NOTIFY_EVENTS, NOTIFY_GROUPINGS,  # noqa: F401
                       NOTIFY_LEVELS, NOTIFY_SWITCHES, OPTIONS, PARSERS, SECRET_KEYS, TAG_CLEANUP_MODES,
-                      ConfigError, Option, as_text, check, default)
+                      ConfigError, Option, as_text, check, default, unseen)
 from .people import SETTINGS
 
 
@@ -453,6 +453,7 @@ def save_changes(data_dir: Path, changes: Mapping[str, Any], *, expected: files.
             raise SettingsChanged("The settings were changed somewhere else in the meantime. Load them again first.")
         old = load_saved(data_dir)
         problems = [f"unknown setting {key!r}" for key in changes if key not in BY_KEY]
+        problems += [why for key, value in changes.items() if key in BY_KEY and (why := unseen(BY_KEY[key], value))]
         raw = {key: as_text(value) for key, value in old.values().items()}
         raw.update({key: as_text(value) for key, value in changes.items() if key in BY_KEY})
         for address, secret in _SECRET_FOR.items():
@@ -467,7 +468,9 @@ def save_changes(data_dir: Path, changes: Mapping[str, Any], *, expected: files.
         new = _build(raw, Path(data_dir), {key: files.SECRETS_FILE for key in SECRET_KEYS}, problems,
                      no_token="MEALIE_TOKEN is required (create an API token in Mealie)")
         check_notify_url(new)
-        if not only_check:
+        if only_check:
+            files.texts(new.values())
+        else:
             files.write(data_dir, new.values())
             note_settings(old, new)  # in the lock: the service must not take it for a change by hand
         return new

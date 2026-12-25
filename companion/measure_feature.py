@@ -20,6 +20,7 @@ The time a step says (``step_times.py``, STEP_TIMES) goes in the same write: it 
 from __future__ import annotations
 
 import copy
+import html
 import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -31,8 +32,9 @@ from .config import Config
 from .easy_values import mismatch
 from .log import get_logger
 from .mealie import MealieClient
-from .measures import (BOTH, KINDS, METRIC, US, What, add_other, in_own_bracket, is_amount, other_amount, own_pairs, pairs, put_in, renewed, rule_for,
-                       says_other, says_own, without)
+from .measures import (BOTH, KINDS, METRIC, US, What, add_other, in_own_bracket, is_amount, measured, other_amount, own_pairs, pairs, put_in, renewed, rule_for,
+                       says_other, says_own, unread_doubts, without)
+from .mixed_numbers import FRACTION, NUMBER_WORDS, V, joined, unmarked
 from .store import PENDING, WRITTEN, SnapshotStore, utc_now
 from .writer import MARKERS, WriteResult, apply_change, marker_value, with_marker
 
@@ -140,8 +142,8 @@ class Wrote:
 
 
 def _words(text: str) -> str:
-    """A step without its numbers, "2 pounds" the same as "1 pound"."""
-    return " ".join(re.sub(r"s\b", "", re.sub(r"[\d.,/¼-¾⅐-⅞]+", " ", text.lower())).split())
+    """A step without its numbers, "2 and 1/2 pounds" the same as "1 pound"."""
+    return " ".join(re.sub(r"s\b", "", re.sub(r"[\d.,/¼-¾⅐-⅞]+", " ", joined(text).lower())).split())
 
 
 def wrote(store: SnapshotStore, recipe: dict, *, undone: bool = False) -> Wrote:
@@ -186,18 +188,23 @@ def _corrected(text: str, ours: set[str], what: What) -> str:
     own = {b for rows in own_pairs(text) for _, b in rows} if ours else set()
     again = {x for x in ours if what.same or not what.other or " / " in x.lstrip("/ ") or x.strip("(/ )") in own}
     if again:
-        text = renewed(text, again, what, lambda pair: bool(mismatch("", pair)))
+        text = renewed(text, again, what, _wrong)
     for pair in reversed(pairs(text)):
         end = pair.at + len(pair.second)
         mine = f"({pair.second})" in ours and text[pair.at - 1:end + 1] == f"({pair.second})" \
             or f"/ {pair.second}" in ours and text[pair.at - 2:pair.at] == "/ "
-        if mine and pair.other and mismatch("", f"{pair.first} ({pair.second})"):
+        if mine and pair.other and _wrong(f"{pair.first} ({pair.second})"):
             text = text[:pair.at] + pair.other + text[end:]
     return text
 
 
+def _wrong(pair: str) -> bool:
+    """"2 pounds (400 g)", and "2 to 3 cups (480 ml)": that is only one end of it."""
+    return bool(mismatch("", pair)) or any(p.one_end for p in pairs(pair))
+
+
 def _doubts(text: str, what: What) -> list[str]:
-    wrong = [(p.first, p.second) for p in pairs(text) if mismatch("", f"{p.first} ({p.second})")] + (own_pairs(text)[1] if what.same else [])
+    wrong = [(p.first, p.second) for p in pairs(text) if _wrong(f"{p.first} ({p.second})")] + unread_doubts(text) + (own_pairs(text)[1] if what.same else [])
     return [f"“{first} ({second})”: {DOUBT}" for first, second in wrong]
 
 
@@ -319,6 +326,50 @@ def _for_line(line: dict, what: What) -> What:
     return what if not what.same or _own_already(line) is None else replace(what, smaller=False, bigger=False)
 
 
+# 2 without a unit, and the note "and 1/2 cups milk", "to 3 cups milk": the amount is in two places, so no bracket
+_GOES_ON = re.compile(rf"\s*(?:(?:and\b|&|\+|plus\b|to\b|or\b|[-–—])\s*(?:\d|{V})|{FRACTION})", re.I)
+# The same behind an amount with a unit, 2 pounds and "chopped, plus 4 ounces": ours would stand behind the 4 ounces.
+_PART = rf"(?:(?:\d+\s*)?{FRACTION}|(?:(?:an?|one)[\s-]+)?(?:half|third|quarter)\b)"
+_MORE = re.compile(rf"(?:(?<!\w)(?P<link>and|plus|minus|less|to|or)\s+|(?P<sign>[&+])\s*|^\s*(?P<dash>[-–—])\s*)"
+                   rf"(?:(?:up\s+to|about|another|an?\s+(?:additional|extra|scant))\s+)?(?:(?P<part>{_PART})|(?P<n>\d+(?:[.,]\d+)?|(?:{NUMBER_WORDS}|an?)\b))", re.I)
+_RANGE = re.compile(rf"\s*(?:-|–|—|\bto\b|\bor\b)\s*(?:(?:\d+\s*)?{FRACTION}|\d+(?:\.\d+)?)", re.I)
+_MEASURE = re.compile(r"[\s-]*(?:an?\s+|of\s+an?\s+)?(fl\.?\s*oz|fluid\s+ounces?|[^\W\d_]+)", re.I)
+_NO_MEASURE = re.compile(r"[\s-]*(?:(?i:inch(?:es)?\b|in\.|[cm]m\b|centimet|millimet|[\"”″°º˚x×]|degrees?\b)|[FC]\b)")
+_ENDS = re.compile(r"\s*(?:$|[.,;:)(\[\]](?!\d)|(?:more|extra|additional)\b)", re.I)
+_A_NUMBER_BEFORE = re.compile(rf"(?:\d|{V}|\b(?:{NUMBER_WORDS}))\s*$", re.I)
+
+
+def _more_of_it(text: str, food: bool) -> bool:
+    """The text goes on with the amount in front of it: "plus 4 ounces", "to 3", "and a half". Not "cut into 1 to 2 inch cubes", "cooled to 70°F",
+    "or 2 breasts": that is about something else. ``food``: the text starts with the food, "and 1/2 milk"."""
+    text = joined(unmarked(html.unescape(text)))
+    for m in _MORE.finditer(text):
+        link, part, end = (m["link"] or "").lower(), m["part"], m.end()
+        if more := _RANGE.match(text, end):  # "plus 2 to 3 tablespoons"
+            end = more.end()
+        unit = _MEASURE.match(text, end)
+        if (link in ("to", "or") or part) and _A_NUMBER_BEFORE.search(text[max(m.start() - 20, 0):m.start()]):
+            continue  # "in 2 to 3 ounce pieces", "from 2 and a half lemons": it goes on with that number
+        if _NO_MEASURE.match(text, end) or re.compile(r"\d|[./]\d").match(text, end):
+            continue
+        if unit and measured(unit[1]):
+            return True
+        if (m["n"] or part).lower() in ("a", "an", "half", "third", "quarter"):  # "or a leaf", "half and half"
+            continue
+        if _ENDS.match(text, end) or not text[:m.start()].strip() and (food or part or link == "to" or m["dash"]):
+            return True
+    return False
+
+
+# 1 and "1/2 cups milk", "1/2 to 2 cups"
+_STARTS_WITH_A_PART = re.compile(rf"\s*{FRACTION}(?:{_RANGE.pattern})?\s*(?:cups?|pounds?|lbs?|ounces?|oz)\b", re.I)
+
+
+def _in_two_places(line: dict) -> bool:
+    food, note = (line.get("food") or {}).get("name") or "", line.get("note") or ""
+    return bool(line.get("unit")) and (_more_of_it(food, True) or _more_of_it(note, not food) or any(_STARTS_WITH_A_PART.match(joined(unmarked(x))) for x in (food, note)))
+
+
 def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None = None, units: Mapping[str, dict] | None = None) -> dict:
     if not line.get("quantity"):
         return line
@@ -326,11 +377,15 @@ def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None
     old = bare.get("note") or ""
     if not settings.always and old == (line.get("note") or "") and converts(line, units):  # (one of ours is there: that stays right)
         return line
+    if _in_two_places(bare):  # one of ours from before that was known goes
+        return line if not known or old == (line.get("note") or "") else {**copy.deepcopy(line), "note": old, "display": ""}
     if _there_already(bare) is not None:
         return line
     what = _for_line(bare, settings.what)
     quantity, unit = line["quantity"], line.get("unit")
     text = rule_for(unit, what, quantity) if settings.lines == "rule" and is_amount(quantity) else other_amount(quantity, unit, what)
+    if not text and not unit and _GOES_ON.match(joined(old)):
+        return line
     if not text:
         note = add_other(old, what)  # 1 can, "14 oz": the size of the can stays the same with other servings
     elif (own := in_own_bracket(quantity, unit, old or (bare.get("food") or {}).get("name") or "", what)) is not None:
@@ -343,7 +398,7 @@ def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None
 def _notes(recipe: dict, lines: list[dict], notes: list[dict], what: What, ours: bool, known: Wrote | None = None) -> list[dict]:
     rows = []
     for line in (_bare(x, ours, known) for x in lines):
-        if _there_already(line) is not None:
+        if _there_already(line) is not None or line.get("quantity") and _in_two_places(line):
             continue
         mine = _for_line(line, what)
         other = other_amount(line.get("quantity"), line.get("unit"), mine)

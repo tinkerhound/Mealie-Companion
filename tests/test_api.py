@@ -594,5 +594,31 @@ class StartTests(ApiTest):
         self.assertEqual((self.done(r)["state"], r.json["level"]), ("done", "normal"))
 
 
+class OddBodyTests(ApiTest):
+    def test_every_odd_body_gets_a_plain_no(self):
+        self.start(SUGGEST, TEST, PAUSE, CHECK)
+        half = "\ud800"
+        suggest_, tests, ai = "/api/v1/suggest", "/api/v1/tests", "/api/v1/ai"
+        for path, body in ((suggest_, {"recipe": "http://[x", "what": "tags"}), (suggest_, {"recipe": "http://[::1", "what": "tags"}),
+                           (suggest_, {"recipe": ["cake"], "what": "tags"}), (suggest_, {"recipe": "cake", "what": ["tags"]}),
+                           (suggest_, {"recipe": "cake", "what": {"a": 1}}), (suggest_, {"recipe": half, "what": "tags"}), (suggest_, [1]),
+                           (tests, {"kind": "parse", "recipes": ["http://[x"]}), (tests, {"kind": "parse", "recipes": [["cake"]]}),
+                           (tests, {"kind": "parse", "recipes": {"cake": 1}}), (tests, {"kind": "parse", "recipes": ["cake"], "parser": []}),
+                           (ai, {"state": "paused", "note": half}), (ai, {"state": "paused", "note": ["x"]}), (ai, {"state": "paused", half: 1}),
+                           (ai, {"state": "paused", "reason": ["x"]}), (ai, {"state": "paused", "minutes": "5"}), (ai, {"state": ["back"]})):
+            with self.subTest(path=path, body=body):
+                r = self.ask(path, body)
+                self.assertEqual((r.status_code, r.json["error"]), (400, "bad_request"), r.text)
+                self.assertTrue(r.json["message"])
+        client = self.app.test_client()
+        for path in (suggest_, tests, ai):
+            for raw in (b"[" * 100_000, b'{"a":' * 30_000, b'{"recipe": ' + b"[" * 100 + b"]" * 100 + b"}", b"\xff\xfe", b"9" * 5000, b"", b"\x00"):
+                with self.subTest(path=path, raw=raw[:12]):
+                    r = client.post(path, data=raw, base_url="http://10.0.0.2:9926", headers={"Authorization": f"Bearer {self.text}"},
+                                    environ_base={"REMOTE_ADDR": "10.0.0.50"})
+                    self.assertEqual((r.status_code, r.json["error"]), (400, "bad_request"), r.text)
+        self.assertEqual(self.writes(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

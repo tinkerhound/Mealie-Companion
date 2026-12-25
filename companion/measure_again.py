@@ -23,7 +23,7 @@ from .log import get_logger
 from .mealie import MealieClient
 from .measure_feature import (FEATURE, TITLES, MeasureSettings, Wrote, _bare, _done_by_us, _line, _notes, _put_in, _with_comma, _words,
                               as_read, marker, still_fits, wrote)
-from .measures import behind, followed, holds, is_amount, says_other, taken_back, unmeasured, wording
+from .measures import behind, followed, holds, is_amount, taken_back, unmeasured, wording
 from .store import FAILED, PENDING, WRITTEN, SnapshotStore, trimmed, utc_now
 from .writer import WriteResult, apply_change, marker_value, with_marker
 
@@ -195,13 +195,11 @@ def _line_again(was: dict, now: dict, pieces: set[str], settings: MeasureSetting
     # "(8 oz) (240 ml)", from before ``measures.in_own_bracket``: made again it is not there, and it can be wrong now
     beside = any(x.startswith("(") and not any(x in y for y in then) for x in mine)
     same = is_amount(now.get("quantity")) and (now["quantity"], line_facts(now)["unit"]) == (was.get("quantity"), line_facts(was)["unit"])
-    if then == [made(now, how)[1] for how in ways] and (same or not beside):
+    if then == [made(now, how)[1] for how in ways] and (same or any(then) and not beside):
         return now, sorted(mine)
     if not is_amount(now.get("quantity")):  # the amount in front is gone: whose size is it now?
         return now, []
     new, put = next((x for x in (made(now, how) for how in ways) if x[1]), (made(now, ways[0])[0], set()))
-    if not put and not says_other(now["quantity"], now.get("unit"), *mine):
-        return now, []
     return ({**copy.deepcopy(now), "note": _text(new, "note"), "display": ""} if _text(new, "note") != _text(now, "note") else now), sorted(put)
 
 
