@@ -727,6 +727,15 @@ def behind(text: str, pieces: Iterable[str]) -> list[Behind]:
     return [Behind(piece, at, amounts.get(at) or amounts.get(at - 1)) for at, piece in sorted(were.items())]
 
 
+_NUMBER = re.compile(rf"\d+(?:[.,/]\d+)*|{_V}|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|half|third|quarter|couple|few|several)\b", re.I)
+
+
+def _other_number(was: str, now: str) -> bool:
+    """The amount at the end can't be read now, and has other numbers: "1 cup" -> "11/2 cups". Not "350" or "medium" for "350°F"."""
+    numbers = [_NUMBER.findall(x[-25:]) for x in (was, now)]
+    return bool(numbers[1]) and numbers[0] != numbers[1]
+
+
 def followed(was: str, now: str, ours: set[tuple], what: What | str) -> tuple[str, list[str]]:
     """``now`` with each piece of ours made again where a person changed only the amount in front of it, and all pieces of
     ours in it. ``was``: the same text as Companion left it. ``ours``: which piece it put behind which amount
@@ -741,11 +750,11 @@ def followed(was: str, now: str, ours: set[tuple], what: What | str) -> tuple[st
         then, there = ([x for x in rows if x.piece == put] for rows in (before, after))
         first = then[there.index(here)] if len(then) == len(there) else None
         if first and first.says and (first.says, put) in ours:
-            if here.says and here.says != first.says:
+            if here.says != first.says and (here.says or _other_number(_taken_out(was, pieces)[0][:first.at], text[:here.at])):
                 again = new.get(here.at) or usual.get(here.at)
-                # "3 tablespoons (240 ml)": a spoon gets no bracket, and this one is wrong
-                wrong = not here.amount.other and not any(x and _alike(here.amount, x, 0.15) for x in _all(put))
-                put = again.strip() if again else "" if wrong else put
+                # "3 tablespoons (240 ml)": a spoon gets no bracket, and this one is wrong. "16 tablespoons (240 ml)" is right
+                right = here.says and any(x and _alike(here.amount, x, 0.03) for x in _all(put))
+                put = again.strip() if again else put if right else ""
             mine += [put] if put else []
         text = text[:here.at] + (f" {put}" if put else "") + text[here.at:]
     return text, mine
