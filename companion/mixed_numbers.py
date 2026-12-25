@@ -17,7 +17,7 @@ FRACTION = rf"(?:(?:{'|'.join(rf'{top}[ ]?/[ ]?{bottom}' for bottom, tops in _PA
 NUMBER_WORDS = "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
 
 _SAME = str.maketrans({"⁄": "/", "∕": "/", "‐": "-", "‑": "-", "−": "-"})
-_MIXED = re.compile(rf"(?<![\w.,/°º˚×-])(?<!/ )(\d{{1,2}})(\s+and\s+|\s*&\s*|[-–—])(?={FRACTION})", re.I)
+_MIXED = re.compile(rf"(?<![\w.,/°º˚×-])(?<!/ )(\d{{1,2}})(\s+and\s+(?:an?\s+)?|\s*&\s*|[-–—])(?={FRACTION})", re.I)
 _BETWEEN = re.compile(rf"(\bbetween\s+(?:about\s+)?(?:\d+\s+{FRACTION}|\d+\s?{V}|{FRACTION}|\d+(?:\.\d+)?)\s*(?:°|degrees)?\s+)and(?=\s+(?:\d|{V}))", re.I)
 # The number is the name of something: "the dough from step 2 and 1/2 cup milk", "steps 1 and 2 and 1/2 cup milk"
 _NAMED = re.compile(r"(?:\b(?:steps?|parts?|no\.?|numbers?|days?|notes?|gas|mark|levels?|settings?|speed|stages?|layers?|tips?|sections?|pages?|recipes?)|#)"
@@ -27,10 +27,17 @@ _LOOSE = re.compile(r"\b(?:in|into|by|for|of|serves|feeds|makes|the|these|those|
 _LIST = re.compile(r"(?<!\w)(?<!between )\d+\s*(?:,|\band|&)\s+$", re.I)  # "1 and 2 and 1/2 cups"
 _MANY = re.compile(rf"(?:\s*(?:-|–|—|\bto\b|\bor\b)\s*(?:\d+\s+)?(?:{FRACTION}|\d+))?[\s-]*[^\W\d_]+s\b", re.I)
 _AROUND = 60  # characters before a number that are looked at
+# Bold, a link, an HTML tag, a character that can't be seen: they can stand between the two parts of one number.
+_MARK = re.compile(r"</?[a-z][^<>]*>|\[(?=[^\[\]]*\]\([^()\s]*[/.#:])|\](?=\()(?:\([^()\s]*[/.#:][^()\s]*(?:\s+\"[^\"()]*\")?\))|[*_`]+|~~|[\u200b-\u200f\u2060\ufeff\u00ad]", re.I)
+
+
+def unmarked(text: str) -> str:
+    """The text with spaces for its marks, every character still in its place."""
+    return _MARK.sub(lambda m: " " * len(m[0]), text)
 
 
 def before(text: str, at: int) -> str:
-    return text[max(at - _AROUND, 0):at]
+    return re.sub(r"[^\S\n]+", " ", text[max(at - 10 * _AROUND, 0):at])[-_AROUND:]
 
 
 def named(text: str, at: int) -> bool:
@@ -42,9 +49,11 @@ def joined(text: str) -> str:
     text = text.translate(_SAME)
 
     def one(m: re.Match) -> str:
-        if m[2].strip().lower() in ("and", "&"):
+        if m[2].strip().lower()[:3] in ("and", "&"):
             behind = re.compile(FRACTION).match(text, m.end()).end()
             front = before(text, m.start())
+            if re.search(r"and\s+an?\s+$", m[2], re.I) and not _MANY.match(text, behind):
+                return m[0]  # "beat 2 and a 1/2 cup of milk"
             if named(text, m.start()) or _LIST.search(front) or _LOOSE.search(front) and not _MANY.match(text, behind):
                 return m[0]
         return m[1] + " " * len(m[2])
@@ -73,19 +82,30 @@ def spoken(text: str) -> str:
     return _SPOKEN.sub(one, text)
 
 
-_ENDS = rf"(?P<n>\d+|{V}|\b(?:{NUMBER_WORDS}|half|quarter)\b)[*_]*"
-_AND = re.compile(rf"{_ENDS}\s*(?:\band\b|&|\+|\bplus\b|[-–—])\s*$", re.I)
-_PLUS = re.compile(rf"(?:{_ENDS}\s*(?:\+|\bplus\b)|(?:\d/\d+|{V})\s*(?:\band\b|&))\s*$", re.I)
-_BESIDE = re.compile(rf"(?:\d|{V})[*_]*\s*$")
+# Another number and only this in between, "one and | 1/2", "1 adn a scant | 1/2", "3 up to | 4": the two may be one amount.
+_LITTLE = r"(?:[and]{1,4}|plus|to|or|up|even|maybe|about|around|roughly|almost|nearly|just|another|scant|good|full|level|rounded|generous|heap(?:ed|ing))"
+_FIRST = re.compile(rf"(?P<n>\d+|{V}|(?<![^\W_])(?:{NUMBER_WORDS}|half|quarter)(?:(?![^\W_])|(?=and(?![^\W_]))))"
+                    rf"(?P<between>(?:and(?![^\W_]))?(?:[\s,&+–—-]|°|(?<![^\W\d_])(?:{_LITTLE}|degrees)(?![^\W_]))*)$", re.I)
+_RANGES = re.compile(r"[+–—-]|\b(?:to|or|up|plus)\b", re.I)
 _CODE = re.compile(r"&#?\w+;\s*$")  # "2 &amp; 1/2 cups", "1&nbsp;1/2 cups": left over from a web page
-_TO = re.compile(rf"{_ENDS}\s*(?:°|\bdegrees\b)?\s*(?:\bto\b|\bor\b|[-–—])\s*$", re.I)
+_LISTED = re.compile(r"(?:^|\n)\s*\d+\s*\.\s+$")  # "1. 2 cups flour"
 
 
 def left_open(text: str, at: int, fraction: bool) -> bool:
-    """The number at this place of a ``joined`` text may be only the end of one: "one and | 1/2 cups", "1,5 to | 2 cups"."""
+    """The number at this place of a ``joined`` text may be only the end of one: "one and | 1/2 cups", "1,5 to | 2 cups", "1. | 5 cups"."""
     front = before(text, at)
-    if _CODE.search(front):
+    if _CODE.search(front) or re.search(rf"(?:\d|{V})\s*/\s*$", front) or re.search(r"\bbetween\s+\S+\s+and\s+$", front, re.I):
         return True
-    if fraction and (_BESIDE.search(front) or (m := _AND.search(front)) and not (m["n"].isdigit() and named(front, m.start()))):
+    if (m := re.search(r"(?<![\w.,])\d{1,2}\s*[.,]\s+$", front)) and not named(front, m.start()):
+        return not _LISTED.search(front) or not fraction and bool(re.compile(r"(?:5|25|50|75)(?!\d|\s*[/-])").match(text, at))
+    if not (m := _FIRST.search(front)):
+        return False
+    between = m["between"]
+    if _RANGES.search(between):
         return True
-    return bool(_TO.search(front) or _PLUS.search(front) or re.search(rf"(?:\d|{V})\s*/\s*$", front) or re.search(r"\bbetween\s+\S+\s+and\s+$", front, re.I))
+    if re.search(rf"\d/\d+\s*$|{V}$", front[:m.end("n")]) and re.search(r"[a-z&]", between, re.I):  # "1/2 and | 2 cups"
+        return True
+    if not between.strip() and m["n"].isalpha():  # "one 1/2-inch piece", but "one 1/2 cups"
+        return fraction and not re.compile(rf"{FRACTION}\s*(?:-|inch|cm\b|[\"”″])", re.I).match(text, at)
+    return fraction and not (m["n"].isdigit() and named(front, m.start())) and (
+        bool(re.search(r"[a-z&]", between, re.I)) or "," not in between and not m["n"].isalpha())

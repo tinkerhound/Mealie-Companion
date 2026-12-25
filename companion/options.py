@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from .lines import RANGE_MODES
 from .measures import DIRECTIONS
+from .store import whole
 
 PARSERS = ("nlp", "brute", "openai")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
@@ -360,12 +361,34 @@ def default(key: str) -> Any:
     return BY_KEY[key].default
 
 
+# What YAML does not take as it is, or takes for the end of a line. (A JSON string leaves these in.)
+_ESCAPE = re.compile("[\x7f-\x9f\u2028\u2029\ud800-\udfff\ufeff\ufffe\uffff]")
+# Control characters: nobody types them, they come along with a paste. Tabs and line breaks are normal text.
+_UNSEEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufffe\uffff]")
+_NO_WIDTH = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")  # fine in a name (emoji), never in a key or an address
+
+
+def quoted(text: str) -> str:
+    """Text for a YAML file, in quotes: reads back as exactly the same text (a JSON string is almost valid YAML)."""
+    return _ESCAPE.sub(lambda m: f"\\u{ord(m[0]):04x}", json.dumps(text, ensure_ascii=False))
+
+
+def unseen(o: Option, value: Any) -> str:
+    """What is wrong with a new value that has a character in it nobody can see, or "". Never quotes the value."""
+    text = as_text(value).strip()
+    if _UNSEEN.search(text) or ((o.secret or o.kind == "url") and _NO_WIDTH.search(text)):
+        return f"{o.key} has a character in it that you can't see. Type it, or copy it again without what is around it"
+    return ""
+
+
 def check(o: Option, raw: str | None) -> Any:
     """The value for this text. None or empty text = the default. Raises ValueError with a
     message for the owner."""
     if raw is None:
         return o.default
     raw = raw.strip()
+    if not whole(raw):
+        raise ValueError(f"{o.key} has a character in it that can't be read")
     if not raw:
         return "" if o.empty_is_off else o.default
     if o.kind == "int":
@@ -495,6 +518,6 @@ def as_text(value: Any) -> str:
 
 
 def as_yaml(o: Option, value: Any) -> str:
-    """The same for a YAML line; text is quoted (a JSON string is valid YAML)."""
+    """The same for a YAML line; text is quoted."""
     text = as_text(value)
-    return json.dumps(text, ensure_ascii=False) if o.kind in ("text", "url", "time", "proxies", "servers") else text
+    return quoted(text) if o.kind in ("text", "url", "time", "proxies", "servers") else text

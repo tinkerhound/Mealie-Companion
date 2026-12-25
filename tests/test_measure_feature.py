@@ -104,8 +104,8 @@ class PlanTests(unittest.TestCase):
                   line(2, "pound", "beef", "1.8-2 lb / 0.9 kg")):
             self.assertTrue(plan(recipe([x]), everything).empty, x)
         # another amount, or a size: not the conversion
-        self.assertEqual(notes_of(recipe([line(8, "ounce", "cheese", "plus 50 g for the top"), line(2, "pound", "beef", "in 1-inch cubes")]), lines="amount"),
-                         ["plus 50 g for the top (225 g)", "in 1-inch cubes (905 g)"])
+        self.assertEqual(notes_of(recipe([line(8, "ounce", "cheese", "(50 g extra for the top)"), line(2, "pound", "beef", "in 1-inch cubes")]), lines="amount"),
+                         ["(50 g extra for the top) (225 g)", "in 1-inch cubes (905 g)"])
 
     def test_comma_before_the_words_about_the_food(self):
         r = recipe([line(0.5, "cup", "unsalted butter", "room temperature"), line(1, "cup", "lemon curd", "or store-bought"),
@@ -148,7 +148,9 @@ class PlanTests(unittest.TestCase):
                   line(2, "can", "beans", "14 oz (400 g)"), line(2, "pound", "beef", "(2 x 450 g)")):
             out = plan(recipe([x]), ALL)
             self.assertEqual((out.empty, out.doubts), (True, []), x)
-        for note in ("plus 50 g for the top", "or 500 g turkey", "(400 g can)", "in 1-inch (2.5 cm) cubes", "(50 g extra for the top)"):
+        for note in ("plus 50 g for the top", "or 500 g turkey"):  # ours would stand behind another amount
+            self.assertTrue(plan(recipe([line(8, "ounce", "tuna", note)]), MeasureSettings(lines="amount")).empty)
+        for note in ("(400 g can)", "in 1-inch (2.5 cm) cubes", "(50 g extra for the top)"):
             out = plan(recipe([line(8, "ounce", "tuna", note)]), MeasureSettings(lines="amount"))
             self.assertEqual((out.changes["recipeIngredient"][0]["note"], out.doubts), (f"{note} (225 g)", []))
         fits = ["2 pounds (900 g) beef", "2 lb/900 g beef", "1 cup (120 g) flour", "350°F (180°C)", "1-1/2 cups (360 ml)", "2-3 pounds (0.9-1.35 kg)",

@@ -29,7 +29,7 @@ class StatedTests(unittest.TestCase):
     def test_the_number_has_to_count_people(self):
         for text in ("Serves 2 dozen.", "Serves 3-4 dozen.", "Servings: 4 dozen", "Makes enough for 2 dozen people.", "Serving size: 1 bar.", "Serving size: 2",
                      "This serves 2 purposes.", "The dip serves 2 functions", "Serves 2 families of 4.", "Serves 1 1/2.", "Serves 1 and 1/2", "Serves 2 and a half",
-                     "Servings: 1 1/2 cups", "Serves 100+."):
+                     "Servings: 1 1/2 cups", "Serves 1 and a 1/2", "Serves 1 and a 1/2 people", "Serves 1 **and 1/2**", "This serves 3 purposes.", "Serves 100+."):
             self.assertIsNone(stated(recipe(text)), text)
         for text, want in (("Feeds 4 to 6 hungry adults.", 4), ("Serves 4 generously, 6 modestly.", 4), ("Serves: 4 (as a side, 8)", 4), ("Serves 4 - easy!", 4),
                            ("Serves 6, or 12 as a starter.", 6), ("Serves 2 for lunch", 2), ("Servings: 4", 4)):

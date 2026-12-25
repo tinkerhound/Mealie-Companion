@@ -6,7 +6,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 ### Fixed
 - **Wrong sizes and times for amounts in fractions:** "2 and 1/2 cups" was read as 1/2 cup, "1⁄2 cup" (with the slash many sites use) as 2 cups, and only one
   end of "1-1/2 to 2 cups" and "350°F-375°F" was seen. All of these are read right now, also for easy copies, step times and servings.
-  Where it is not certain what is meant ("1 - 8 oz package", "1.500 g", "11/2 cups", "1:30 hours") nothing is added. A bracket that an earlier version
+  Where it is not certain what is meant ("1 - 8 oz package", "1.500 g", "11/2 cups", "1:30 hours") nothing is added. The same goes for
+  an amount with bold or a link inside it, "3 up to 4 cups", and an ingredient with more of its amount in the note ("plus 4 ounces"). A size behind an
+  amount that isn't read gets no second one, and one that fits only a part of the amount is reported as not matching. New steps from the AI are
+  refused when amounts trade foods, or when a minus sign, "at least", "up to", "half of", "a side" or one end of a range is lost. A bracket that an earlier version
   wrote stays until the amount in front of it is edited or the measurements of that recipe are made again.
 - **Undo asks first in two more cases:** when Mealie's answer to a change was lost and someone edited the recipe after it, and when someone edited it
   between two changes by Companion. Before, such an edit was gone without a question.
@@ -19,6 +22,19 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   count as new, or none ever again. A state file with such a cutoff now stops Companion with a message until it is set again.
 - Servings are no longer offered for "Serves 2 dozen", "Serving size: 1 bar" or "This serves 2 purposes".
 - An answer of the ingredient parser that is no proper answer leaves the line as it is, with the reason.
+
+### Fixed (odd text)
+- A character you can't see, pasted along with an AI key, a notification address or another setting, no longer makes the settings
+  unreadable. Companion refuses it and says which box it is in. It also reads every settings file and tag list back before it replaces
+  the old one: when that does not give the same values, nothing is replaced.
+- A tag list without any tags, and names with line breaks or other odd text in `tags.yml`, are saved so that they read back the same.
+  A backup file with such a list no longer stops the Tags pages.
+- A backup file with text that can't be read is refused with a message. Before, the Backup page stayed broken until you signed out.
+- A line break in the name of a recipe can no longer start a line of its own in the log, where it could look like a failed sign-in.
+  Tracebacks are indented now.
+- `/api/v1/`: odd addresses, text that can't be read and lists in lists in lists get a 400 with the reason, not a 500. The same in
+  `settings.yml` and `tags.yml` gives the normal "is not valid" message.
+- README: "Approve or reject" also allows making easy copies. That was so already.
 
 ### Added
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,
@@ -189,7 +205,16 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - An undo names the new foods that stay in Mealie.
 - The image uses fixed versions of Python and its libraries.
 ### Fixed (safer first use)
-- "Why some tags were left out" says the limit in plain words, not the name of the setting.
+- Ingredients under the steps: a later step such as "Pour 1/3 cup (80 ml) of batter per waffle" no longer takes away the links of the step where
+  the ingredients go in. That is an amount of the batter, not of an ingredient.
+- The checks of clearer steps read "2 and 1/2 cups", "2-1/2", "an hour and a half" and "1h 30m" as one amount. Before, a new text could say
+  1/2 cup or 1 hour, and it passed. What can't be read for certain may not change.
+- The checks also refuse a new text that lost "per waffle", "on each side" or "every 10 minutes" next to an amount or a time.
+- A right suggestion is no longer refused for "1 inch" in the place of "1-inch", or for a temperature that is only in a step's summary: the
+  summary stays with its step. The test of clearer steps shows the summaries.
+- "Why some tags were left out" says the limit in plain words, not the name of the setting. Also on cards that were saved by an earlier version.
+- After "Check" on the Backup page it says at once that the backup is being checked, not that one is being made.
+- The Version page shows each heading of a version once.
 - Steps that were joined keep the links to all their notes (before: only the first one), and in an Easy to follow copy a
   step's note link goes to the copy's own note.
 - A fraction sign right after a number ("1½ cups") was read as 11/2 by the checks.

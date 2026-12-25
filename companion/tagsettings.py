@@ -21,8 +21,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from .options import quoted as _quote
 from .plain_words import shown as named
-from .store import file_lock, write_text
+from .store import file_lock, whole, write_text
 
 TAGS_FILE = "tags.yml"
 
@@ -164,10 +165,6 @@ HOLIDAY_GROUP = "holiday"
 CUISINE_GROUP = "cuisine"
 
 
-def _quote(name: str) -> str:
-    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
 def _flow(names, indent: int = 4, width: int = 96) -> str:
     """A YAML list in [brackets], wrapped onto more lines when long."""
     items = [_quote(n) for n in names]
@@ -196,6 +193,10 @@ def _pairs(key: str, pairs: dict) -> list[str]:
     return [f"{key}:"] + [f"  {_quote(k)}: {_quote(v)}" for k, v in pairs.items()]
 
 
+# A group name that YAML reads as the same word without quotes ("yes" would come back as True).
+_PLAIN_GROUP = re.compile(r"(?!(?:y|n|yes|no|on|off|true|false|null)$)[a-z]+(?: [a-z]+)*", re.IGNORECASE)
+
+
 def _value(o: Option, value: Any) -> str:
     return str(value).lower() if o.kind == "bool" else str(value)
 
@@ -218,7 +219,9 @@ def render(settings: "TagSettings") -> str:
               "# Add your own: put a name in any group, or start a new group (a new line, two spaces,",
               "# the group name, a colon, then the names in [brackets]).",
               "# Tags already in Mealie are added to 'keep' after the AI sorts them.", "tags:"]
-    lines += [f"  {_quote(group) if ':' in group else group}: {_flow(names, indent=4)}"
+    if not settings.tags:
+        lines[-1] += " {}"
+    lines += [f"  {group if _PLAIN_GROUP.fullmatch(group) else _quote(group)}: {_flow(names, indent=4)}"
               for group, names in settings.tags.items()]
     lines += ["", "# Short meanings the AI reads, for names it could get wrong. Add your own.",
               *_pairs("meanings", settings.meanings),
@@ -476,6 +479,8 @@ def parse(data: Any, path: Path = Path(TAGS_FILE)) -> TagSettings:
         data = {}
     if not isinstance(data, dict):
         raise TagSettingsError(path, ["the file must be a list of settings (key: value)"])
+    if not whole(data):
+        raise TagSettingsError(path, ["there is text in it that can't be read, or lists in lists in lists"])
     for key in data:
         if key not in _KNOWN_KEYS:
             problems.append(f"unknown setting {key!r}")
@@ -551,7 +556,7 @@ def parse(data: Any, path: Path = Path(TAGS_FILE)) -> TagSettings:
         values["version"] = 1  # made before the version key: add what came later (below)
 
     if "tags" in data:
-        groups = data["tags"]
+        groups = {} if data["tags"] is None else data["tags"]
         if not isinstance(groups, dict):
             problems.append("tags must be groups of names, like  effort: [\"Easy\", \"Quick\"]")
         else:
@@ -672,21 +677,39 @@ def load(data_dir: Path, *, create: bool = True) -> TagSettings:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise TagSettingsError(path, [f"cannot be read ({type(exc).__name__})"]) from exc
+    return _parse_text(text, path)
+
+
+def _parse_text(text: str, path: Path) -> TagSettings:
     yaml = _yaml()
     try:
         data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError, LookupError, AttributeError, RecursionError) as exc:  # a date like 2026-13-45 is a ValueError
         mark = getattr(exc, "problem_mark", None)
         where = f" near line {mark.line + 1}" if mark is not None else ""
         raise TagSettingsError(path, [f"is not valid YAML{where} (check quotes, colons and brackets)"]) from exc
     return parse(data, path)
 
 
+def checked_text(settings: TagSettings, path: Path = Path(TAGS_FILE)) -> str:
+    """What goes in the file. Raises TagSettingsError if it would not read back as the same settings: a file that
+    can't be read must never replace one that can."""
+    want, text = parse(settings.to_data(), path), render(settings)
+    try:
+        same = _parse_text(text, path) == want
+    except TagSettingsError:
+        same = False
+    if not same:
+        raise TagSettingsError(path, ["nothing was saved: there is a name in it that can't be saved the way it is"])
+    return text
+
+
 def save(data_dir: Path, settings: TagSettings) -> Path:
     """Write the settings (used by commands and the web page). The standard comments are
     written again; comments the owner added by hand are not kept."""
     path = Path(data_dir) / TAGS_FILE
+    text = checked_text(settings, path)
     with locked(data_dir):
-        write_text(path, render(settings))
+        write_text(path, text)
     return path
 

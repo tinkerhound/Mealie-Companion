@@ -30,7 +30,7 @@ SEE, APPROVE, UNDO, TAGS, DELETE_TAGS, SETTINGS = "see", "approve", "undo", "tag
 PERMISSIONS: dict[str, tuple[str, str]] = {
     SEE: ("See Home and History", "What Companion did, and whether all is well. Everything below needs this, so it comes "
           "with it."),
-    APPROVE: ("Approve or reject", "Clearer steps, tags and new tag names on the Waiting page."),
+    APPROVE: ("Approve or reject", "Clearer steps, tags and new tag names on the Waiting page. Also making easy copies."),
     UNDO: ("Undo changes", "Take back what Companion changed in a recipe."),
     TAGS: ("Change the tags", "All of the Tags pages. That includes whether the AI asks before it adds tags."),
     DELETE_TAGS: ("Delete unused tags", "Say yes or no to deleting them from Mealie. Also needed to change “Tidy tags”."),

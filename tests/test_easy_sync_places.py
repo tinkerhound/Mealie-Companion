@@ -377,9 +377,12 @@ class PlacesTest(SyncTest):
         def lines(*notes):
             return easy_sync.differences(*(easy_sync.snap({"recipeIngredient": [{"note": x, "referenceId": "a"}]}) for x in notes))
         self.assertEqual(lines("2 and 1/2 cups milk", "3 and 1/2 cups milk"), ["Milk: 2 1/2 cups -> 3 1/2 cups"])
-        self.assertEqual(lines("2 and 1/2 cups milk", "2 1/2 cups milk"), [])
+        for text in ("2 and 1/2 cups milk", "2 and a 1/2 cups milk", "2 and a half cups milk", "2 **and 1/2** cups milk"):
+            self.assertEqual(easy_sync.line_facts({"note": text})["amount"], [2.5], text)
+            self.assertEqual(lines(text, text.replace("2 ", "3 ", 1)), ["Milk: 2 1/2 cups -> 3 1/2 cups"])
+        self.assertEqual(lines("2 and a 1/2 cups milk", "2 1/2 cups milk"), [])
         for one, two in (("1 and a half hours", "2 and a half hours"), ("1 hour and a half", "1 hour"), ("one and a half hours", "2 hours"),
-                         ("2 and 1/2 hours", "3 and 1/2 hours")):
+                         ("2 and 1/2 hours", "3 and 1/2 hours"), ("1 and a 1/2 hours", "2 and a 1/2 hours")):
             self.assertEqual(said(f"Chill for {one}.", f"Chill for {two}."), [f"Step 1: {one} -> {two}"])
 
     def test_overnight_leaves_a_right_sentence_or_goes_by_hand(self):

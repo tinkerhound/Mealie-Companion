@@ -697,7 +697,8 @@ class Site:
             state = {"made": []} if server.question(self.data_dir) else mealie_backup.load(self.data_dir)
         except mealie_backup.Damaged:
             return {**card, "problem": mealie_backup.DAMAGED}
-        card["checking"] = state.get("checking", "") if card["running"] else ""  # which one
+        job = self.backup_jobs.of("mealie")  # it asks Mealie a few things before the file says so
+        card["checking"] = (job and job.running and job.about.get("checking") or state.get("checking", "")) if card["running"] else ""  # which one
         now = self.now()
         coming = mealie_backup.next_due(state, config.mealie_backup, config.mealie_backup_time, now, self.tz or container_tz())
         if state.get("lastError"):
@@ -737,7 +738,7 @@ class Site:
                 raise JobFailed(outcome.message)
             return outcome.message
 
-        return not mealie_backup.running(self.data_dir) and self.backup_jobs.start("mealie", work)
+        return not mealie_backup.running(self.data_dir) and self.backup_jobs.start("mealie", work, checking=name)
 
     def backup_offer(self, config: Config, at: Callable[[str], str]) -> dict[str, Any]:
         """For a question about many recipes at once: is there a backup of Mealie from the last 24 hours? Only an offer:

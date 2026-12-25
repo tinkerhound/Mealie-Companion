@@ -37,7 +37,7 @@ _SAYS = [re.compile(p, re.I) for p in (
 )]
 # The whole of Mealie's own field for it, "4 servings" or "4-6 people"
 _YIELD = re.compile(rf"^\s*{_N}{_TO}\s+{_PEOPLE}\s*$", re.I)
-_AND_A_PART = re.compile(rf"\s*(?:(?:-|–|—|to|or|and|&)\s*)?(?:\d+\s*)?{FRACTION}|\s+and\s+a\s+half\b", re.I)  # "Serves 1 1/2"
+_AND_A_PART = re.compile(rf"\s*(?:(?:-|–|—|to|or|and|&)\s*)?(?:an?\s+)?(?:\d+\s*)?{FRACTION}|\s+and\s+a\s+half\b", re.I)  # "Serves 1 1/2"
 _NOT = re.compile(r"\b(?:double|triple|halve|half|doubled|tripled|halved|scale|batch(?:es)?|if)\b|\bper serving\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
 

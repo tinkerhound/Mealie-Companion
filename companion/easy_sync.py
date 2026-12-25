@@ -44,7 +44,7 @@ from .easy_values import (UNIT_WORDS, UNITS, Value, amounts_said, astray, beside
                           unit_of, unplaced, values)
 from .log import get_logger
 from .mealie import MealieClient
-from .mixed_numbers import spoken
+from .mixed_numbers import spoken, unmarked
 from .store import _SAFE_ID, SnapshotStore, file_lock, read_checked, utc_now, write_json
 from .step_names import _words
 from .writer import apply_change, refuse_left_alone
@@ -111,7 +111,7 @@ def line_facts(ing: dict) -> dict:
         raw = " ".join(x for x in (said, food, note) if x)
     else:
         raw = note or " ".join(str(ing.get("originalText") or ing.get("display") or "").split())
-        clean = " ".join(checks._clean(spoken(raw)).split())
+        clean = " ".join(checks._clean(spoken(unmarked(raw))).split())
         sizes = _amounts(" ".join(a or b for a, b in re.findall(  # "2 pounds (905 g)", "2 lb/905 g"
             r"\(([^)]*)\)|[^\W\d_]\s*/\s*(?=\d)([^,(]*)", clean)))
         head = re.sub(r"\([^)]*\)", " ", clean).split(",")[0]

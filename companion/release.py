@@ -141,7 +141,16 @@ def parse_notes(text: str) -> Notes:
             fresh = False
             continue
         fresh = True
-    return [(version, [(h, lines) for h, lines in parts if lines]) for version, parts in out]
+    return [(version, _joined(parts)) for version, parts in out]
+
+
+def _joined(parts: list[tuple[str, list[str]]]) -> list[tuple[str, list[str]]]:
+    """A heading that is there twice as one, in its first place. Without the empty ones."""
+    out: dict[str, list[str]] = {}
+    for heading, lines in parts:
+        if lines:
+            out.setdefault(heading, []).extend(lines)
+    return list(out.items())
 
 
 def news(old: str, new: str) -> list[tuple[str, list[str]]]:
@@ -155,7 +164,7 @@ def news(old: str, new: str) -> list[tuple[str, list[str]]]:
             left -= len(fresh)
             if fresh:
                 out.append((heading, fresh))
-    return out
+    return _joined(out)
 
 
 def pieces(line: str) -> list[tuple[str, str]]:
