@@ -371,6 +371,41 @@ class MatchTest(PlacesTest):
             self.assertEqual(said.count("while hot"), 1, said)
             self.assertIn("4 pounds", said)
 
+    def test_a_joined_step_in_other_words_is_not_there_twice(self):
+        """The copy says three sentences in one step and in its own words; the original is split, the copy edited."""
+        milk, eggs, stir = "Whisk 2 cups milk in the jug.", "Add the eggs to the bowl.", "Stir the sauce gently."
+        for auto, _ in self.each(""):
+            own = "In the jug, whisk 2 cups milk. To the bowl, add the eggs. Gently %s the sauce."
+            comp = self.pair_from([f"{milk} {eggs} {stir}"], auto, [(own % "stir", 1)])
+            self.put(self.original(), [milk, f"{eggs} {stir}"])
+            self.set_step(self.copied(), 0, own % "fold")
+            self.look(comp)
+            for item in self.queue.waiting():
+                if easy_sync.ready_ways(item):
+                    self.assertIn("your words would be lost", item["ways"]["to-copy"]["unsure"])
+            self.yes_to_all(comp)
+            self.assertEqual(" ".join(self.texts(self.copied())).count("eggs"), 1)
+
+    def test_a_sentence_in_another_order_is_not_added_again(self):
+        """The copy starts its sentences the other way round; one food changes in the original."""
+        stock, milk, rest = "Cook 6 teaspoons stock in the saucepan.", "Cook 6 teaspoons %s in the pot.", "Keep the vinegar in the bowl uncovered."
+        for auto, _ in self.each(""):
+            theirs = [("In the saucepan, cook 6 teaspoons stock.", 1), ("In the pot, cook 6 teaspoons milk.", 1),
+                      ("In the bowl, keep the vinegar uncovered.", 1)]
+            comp = self.pair_from([f"{stock} {milk % 'milk'} {rest}"], auto, theirs)
+            self.set_step(self.original(), 0, f"{stock} {milk % 'parsley'} {rest}")
+            self.yes_to_all(comp)
+            self.assertEqual(" ".join(self.texts(self.copied())).count("vinegar"), 1)
+
+    def test_a_number_goes_over_beside_a_move_in_the_copy(self):
+        flour, boil, fry = "Add 2 cups flour.", "Boil for 2 minutes.", "Fry in 3 tablespoons butter."
+        for auto, _ in self.each(""):
+            comp = self.pair_from([flour, boil, fry], auto)
+            self.put(self.original(), [flour, "Boil for 6 minutes.", fry])
+            self.put(self.copied(), [fry, flour, boil])
+            self.yes_to_all(comp)
+            self.assertEqual(self.texts(self.copied()), [fry, flour, "Boil for 6 minutes."])
+
     def test_a_step_that_goes_later_is_not_missed(self):
         """Another verb in one step, two others joined, and then the first one removed: the copy's step still belongs to it."""
         cook, stir, grill = "Cook for 2 minutes.", "Cook for 5 minutes, stirring often.", "Grill at 375°F for 2 minutes."

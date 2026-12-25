@@ -1169,10 +1169,13 @@ def _still_moved(was: list[dict], now: list[dict], after: list[str]) -> str:
 
 
 def _same_said(a: dict, b: dict) -> bool:
-    """The same step, maybe in other words: the same values about the same things. Without a value only the same words will do."""
-    if [w for w in _words(a["text"]) if w not in easy._ARTICLES] == [w for w in _words(b["text"]) if w not in easy._ARTICLES]:
+    """The same step, maybe in other words: the same values about the same things. Without a value only the same words will do, in any order."""
+    words = [[w for w in _words(s["text"]) if w not in easy._ARTICLES] for s in (a, b)]
+    if words[0] == words[1]:
         return _same_facts(a, b)
     rows = [_rows([s["text"]]) for s in (a, b)]
+    if not any(rows):
+        return sorted(words[0]) == sorted(words[1])  # "To the bowl, add the eggs."
     return bool(rows[0]) and len(rows[0]) == len(rows[1]) and _fit(a, b) > 0 and all(_says(those, x) for these, those in (rows, rows[::-1]) for x in these)
 
 
@@ -1288,7 +1291,8 @@ def _moved_back(base: dict, now: dict, way: str, source: dict, after: list[str])
         for s in _parts([step]):
             if found := [n for n, x in enumerate(made) if x["text"] == s["text"]] or [n for n, x in enumerate(made) if _same_said(x, s)]:
                 return found[0]
-        return None
+        near = max(range(len(made)), key=lambda n: _alike(made[n], step), default=None)  # its number was changed
+        return near if near is not None and _alike(made[near], step) >= CLEAR and not other_thing(made[near]["text"], step["text"]) else None
 
     at = {s["uid"]: place(s) for s in has}
     for n, b in enumerate(has):
@@ -1458,17 +1462,21 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
 
     # a sentence that someone edited in the copy, and that the original still says as it was: the edit stays, as its own change
     theirs_now: dict[int, dict] = {}  # id of what the AI made -> the step of the copy
+    edit_lost = False
     for m, s in enumerate(theirs):
         was = before.get(s["uid"])
         if was and (was["raw"] != s["raw"] or s.get("own")) and s["kind"] not in _PREHEAT_KINDS and (numbers[m] == -1 or numbers[m] in changed):
             same_said = [i for n in remade for i in made[n] if _same_said(step_facts(i), was)]
             also = [i for n in remade for i in made[n] if same_said and i is not same_said[0]
-                    and any(_same_said(a, b) for a in _parts([{"raw": i["text"]}]) for b in _parts([was]))]
+                    and (any(_same_said(a, b) for a in _parts([{"raw": i["text"]}]) for b in _parts([was]))
+                         or any(not _rows([a["text"]]) and _in(a, was) for a in _parts([{"raw": i["text"]}])))]  # in other words
             if len(same_said) == 1 and not also and id(same_said[0]) not in theirs_now:
                 theirs_now[id(same_said[0])] = entries[m][0]
+            elif also:  # the step says more than one of them: it can't stay beside the others
+                edit_lost = True
 
     kept_own = {id(step) for step in theirs_now.values()}
-    own_lost = any(theirs[m].get("own") and (numbers[m] == -1 or numbers[m] in changed
+    own_lost = edit_lost or any(theirs[m].get("own") and (numbers[m] == -1 or numbers[m] in changed
                                              and theirs[m]["kind"] not in _PREHEAT_KINDS) and id(entries[m][0]) not in kept_own for m in range(len(entries)))
     titles: dict[int, str] = {}  # of the groups that are made again
     head: list[tuple[dict, int | None, str]] = []
