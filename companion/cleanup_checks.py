@@ -597,12 +597,17 @@ def _lost_beside(old: str, new: str) -> list[str]:
 _LEVEL = r"(?:very[\s-]+low|(?:medium|moderate|moderately)[\s-]+(?:to[\s-]+)?(?:low|high)|low[\s-]+(?:to[\s-]+)?medium|lowest|highest|low|medium|moderate|high)"
 _HEAT = re.compile(rf"\b({_LEVEL})[\s-]+(?:heat|flame|fire|temperature|temp|setting|speed|power|pressure|oven)\b"
                    rf"|\b(?:heat|flame|burner|speed|power|oven|cooker|crock-?pot|mixer|microwave)\s+(?:back\s+|down\s+|up\s+)?(?:to|on|at)\s+(?:a\s+)?({_LEVEL})\b(?!-)"
-                   rf"|\b(?:cook|beat|whip|whisk|mix|microwave|simmer|fry|cover)\w*\s+(?:it\s+)?(?:on|over|at)\s+({_LEVEL})\b(?![\s-]+(?:rack|shelf|side))"
-                   r"|\b(hot|warm|slow|cool)\s+oven\b", re.I)
-_A_SHARE = re.compile(r"(?<!\bserve )\b(half|(?:a|one|two)[\s-]+(?:third|quarter)s?|three[\s-]+quarters|\d/\d|most|some)\s+(?:of\s+)?(?:the|your)\s+(?!way\b|time\b|cooking\b|heat\b)[a-z0-9]", re.I)
+                   rf"|\b(?:on|over|at|to)\s+(?:a\s+)?({_LEVEL})\b(?=\s*(?:$|[.,;:)]|\d|(?:heat|for|until|till|and|or|then|about|while|with|in|so|before|after)\b))"
+                   r"|\b(hot|warm|slow|cool)\s+oven\b|\b(direct|indirect)\s+(?:heat|flame|grilling)\b", re.I)
+_A_SHARE = re.compile(r"(?<!\bserve )\b(half|(?:a|one|two)[\s-]+(?:third|quarter)s?|three[\s-]+quarters|\d/\d|most|some)\s+(?:of\s+(?:(?:the|your)\s+)?|(?:the|your)\s+)(?!an?\b|way\b|time\b|cooking\b|heat\b)[a-z0-9]", re.I)
 _THE_REST = re.compile(r"\b(?:remaining|leftover|left-over|remainder|the\s+rest|the\s+other\s+(?:half|third|quarter))\b", re.I)
 
 
+_REST_TOO = re.compile(rf"{_THE_REST.pattern}|\b(?:rest\s+of|the\s+(?:other|last)\s+(?!sides?\b|minutes?\b|hours?\b)|extra)", re.I)  # says the same
+_COVER = r"(?<!\bto )\bcover(?=\s*(?:$|[.,;]|(?:and|tightly|loosely|again|the\s+(?:pan|pot|dish|bowl|skillet))\b|with\s+(?:an?\s+|the\s+|its\s+)?(?:lid|foil|plastic|cling|towel|wrap)))"
+_COVERED = re.compile(rf"{_COVER}|(?<!un)(?<!not )\bcovered\s*(?=$|[.,;]|(?:for|on|over|in|at|until)\b)|\b(?:put|place)\s+(?:the\s+|a\s+)?lid\b|\bwith\s+(?:the\s+|a\s+)?lid\s+on\b|\blid\s+on\b", re.I)
+_UNCOVERED = re.compile(r"\b(?:uncover(?:ed)?|un-covered|not\s+cover(?:ed)?|(?:remove|take|without|lift|no)\w*\s+(?:\w+\s+){0,3}(?:lid|cover|foil)|lid\s+off)\b", re.I)
+_SIDES = re.compile(r"\b(?:sides?|turn\w*|flip\w*|each|per|both|every|apiece)\b", re.I)
 _RACK = re.compile(r"\b(upper|lower|middle|center|centre|top|bottom)(?:[\s-]+(?:third|part))?(?:\s+of\s+the)?(?:\s+oven)?\s+(?:rack|shelf|oven)\b", re.I)
 _RACKS = {"center": "middle", "centre": "middle", "top": "upper", "bottom": "lower"}
 _SPOONED = {"scant": r"\bscant\b", "heaped": r"\bheap(?:ed|ing)\b", "rounded": r"\brounded\s+(?:tea|table)?(?:spoon|tsp|tbsp|cup)", "generous": r"\bgenerous\b"}
@@ -623,7 +628,7 @@ def _other_heat(old_texts: list[str], new: list[dict]) -> list[str]:
     """"Over low heat" may not become "over high heat", and "half the sugar" not "the sugar": there is no number to compare."""
     out, before, after = [], "\n".join(old_texts), "\n".join(s.get("text") or "" for s in new)
     for level in dict.fromkeys(_heats(before)):
-        if level not in _heats(after):
+        if level not in _heats(after) and not re.search(rf"\b{level.replace(' ', '(?:[ -]+(?:to[ -]+)?)')}\b", after, re.I):
             out.append(f"heat lost or changed: {level}")
     for n, s in enumerate(new, 1):
         left = iter(x for k in sorted(set(_sources(s, len(old_texts)))) for x in _heats(old_texts[k]))
@@ -634,13 +639,18 @@ def _other_heat(old_texts: list[str], new: list[dict]) -> list[str]:
     out += [f"\"{x} the ...\" lost" for x in shares[0] - shares[1]] + [f"\"{x} the ...\" added" for x in shares[1] - shares[0]]
     of = [re.escape(m[1]) for m in re.finditer(rf"{_THE_REST.pattern}\s+(?:of\s+)?(?:the\s+)?([^\W\d_]+)", before, re.I)]
     said = sum(bool(re.search(rf"\d\S*\s+(?:[^\W\d_]+\s+){{0,2}}{x}\b", after, re.I)) for x in of)  # "the remaining water" -> "2 cups water"
-    if len(_THE_REST.findall(after)) + said < len(_THE_REST.findall(before)):
+    if len(_REST_TOO.findall(after)) + said < len(_THE_REST.findall(before)):
         out.append("\"the remaining ...\" lost")
     was, now = ({_RACKS.get(x.lower(), x.lower()) for x in _RACK.findall(text)} for text in (before, after))
     if was != now and was and now:
         out.append(f"another place in the oven: {', '.join(sorted(now))}")
-    if re.search(r"\buncovered\b", after, re.I) and not re.search(r"\b(?:uncover|un-?covered|not cover|(?:remove|take|without|lift)\w*\s+(?:\w+\s+){0,3}(?:lid|cover|foil))", before, re.I):
-        out.append("\"uncovered\" is not in the recipe")
+    lid, open_ = ([bool(x.search(text)) for text in (before, after)] for x in (_COVERED, _UNCOVERED))
+    if open_[1] and not open_[0] or open_[0] and not open_[1] and lid[1] and not lid[0]:
+        out.append("covered and uncovered changed places")
+    if lid[0] and not lid[1] and not re.search(r"\b(?:cover|lid|foil|wrap)", after, re.I):
+        out.append("\"cover\" lost")
+    if re.search(r"\b(?:per|each|a|every|both)\s+sides?\b", after, re.I) and not _SIDES.search(before) and times(before):
+        out.append("\"per side\" is not in the recipe")
     out += [f"\"{x}\" lost" for x, pattern in _SPOONED.items() if re.search(pattern, before, re.I) and not re.search(pattern, after, re.I)]
     return out
 

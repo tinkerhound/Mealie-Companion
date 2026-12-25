@@ -599,6 +599,61 @@ class NoNumberTests(unittest.TestCase):
             with self.subTest(old, new=new):
                 self.assertFalse(self.answer(old, new).ok)
 
+    def test_refused_too(self):
+        for old, new in (
+                ("Cook, covered, for 25 minutes.", "Cook 25 minutes."),
+                ("Place on the top shelf.", "Place on the bottom shelf."),
+                ("Broil on high for 2 minutes.", "Broil on low for 2 minutes."),
+                ("Turn the burner down to low.", "Turn the burner up to high."),
+                ("Add two thirds of the milk.", "Add the milk."),
+                ("Add two thirds of the milk.", "Add one third of the milk."),
+                ("Beat on low speed, then on high speed.", "Beat on high speed, then on low speed."),
+                ("Bake in a slow oven.", "Bake in a hot oven."),
+                ("Simmer without a lid.", "Simmer with the lid on."),
+                ("Add most of the cream.", "Add the cream."),
+                ("Fry for 3 minutes.", "Fry for 3 minutes on each side."),
+                ("Simmer on low.", "Simmer."),
+                ("Bake, uncovered, for 15 minutes.", "Cover and bake for 15 minutes."),
+                ("Grill over indirect heat.", "Grill over direct heat."),
+                ("Cook 5 minutes on medium-low.", "Cook 5 minutes on medium-high."),
+        ):
+            with self.subTest(old, new=new):
+                self.assertFalse(self.answer(old, new).ok)
+
+    def test_everyday_rewordings_pass(self):
+        for old, new in (
+                ("Place the lid on the pot and cook on low for 6 hours.", "Put the lid on. Cook on low for 6 hours."),
+                ("Lower the heat to medium-low and cook, covered, for 25 minutes.", "Turn heat to medium-low. Cover. Cook 25 minutes."),
+                ("Remove the foil and bake for 10 minutes.", "Take off the foil. Bake 10 minutes."),
+                ("Bake for 30 minutes covered with foil, then remove the foil and bake 10 minutes.", "Cover with foil. Bake 30 minutes. Uncover. Bake 10 minutes."),
+                ("Cover with plastic wrap and chill for 1 hour.", "Wrap in plastic. Chill 1 hour."),
+                ("Cover the dough with a towel and let it rise for 1 hour.", "Put a towel over the dough. Let it rise 1 hour."),
+                ("Pour the sauce over the noodles to cover.", "Pour sauce over noodles."),
+                ("Add enough water to cover the potatoes.", "Add water until the potatoes are covered."),
+                ("Stir in most of the cream.", "Add most of the cream."),
+                ("Add half of an onion.", "Add half an onion."),
+                ("Set aside one third of the flour.", "Keep 1/3 of the flour for later."),
+                ("Bring to a boil over high heat, then turn down to medium.", "Boil on high. Then turn to medium."),
+                ("Preheat a grill to medium-high.", "Heat grill to medium-high."),
+                ("Grill for 4 minutes per side.", "Grill 4 minutes. Flip. Grill 4 minutes."),
+                ("Fry 3 minutes, flip and fry 3 minutes.", "Fry 3 minutes on each side."),
+                ("Beat on low speed until mixed, then on high speed for 2 minutes.", "Mix on low speed. Then beat on high speed for 2 minutes."),
+                ("Fold in the rest of the flour.", "Add the remaining flour."),
+                ("Spread the remaining butter on top.", "Top with the rest of the butter."),
+                ("Bake on the center rack for 20 minutes.", "Bake 20 minutes on the middle rack."),
+                ("Whip the cream to medium peaks.", "Whip cream to medium peaks."),
+                ("Cook over a medium flame.", "Cook over medium heat."),
+                ("Serve half of the cake warm.", "Serve half the cake warm."),
+                ("Cook, stirring, over moderate heat.", "Stir over medium heat."),
+                ("Heat the pan over medium-high heat.", "Heat pan on medium-high."),
+                ("Reduce the heat to low.", "Turn down to low."),
+                ("Add half of the cheese.", "Add half of cheese."),
+                ("Heat the remaining 2 tablespoons oil.", "Heat the other 2 tablespoons oil."),
+                ("Cook on low for 8 hours or on high for 4 hours.", "Cook 8 hours on low, or 4 hours on high."),
+        ):
+            with self.subTest(old, new=new):
+                self.assertEqual(self.answer(old, new).problems, [])
+
     def test_the_same_in_other_words(self):
         for old, new in (
                 ("Cook over medium heat.", "Heat the pan over medium heat."), ("Reduce the heat to low and simmer.", "Turn the heat down to low. Simmer."), ("Cook over medium-high heat.", "Use medium high heat."), ("Cook over medium to high heat.", "Cook over medium-high heat."),
