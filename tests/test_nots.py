@@ -19,6 +19,9 @@ TURNED = [
     ("Use oil instead of butter.", "Use butter instead of oil."), ("Do not add the salt yet. Add the sugar.", "Do not add the sugar yet. Add the salt."),
     ("Don’t forget to add the sugar.", "Don’t add the sugar."), ("Do not add salt before the beans are soft.", "Do not add salt after the beans are soft."),
     ("Whether or not you peel them, wash the apples.", "Do not peel the apples. Wash the apples."), ("Do not stir.", "Do not stir. Stir."),
+    ("Do not add the salt. Add the salted butter.", "Add the salt. Do not add the salted butter."), ("Add the cream, not the cream cheese.", "Add the cream cheese, not the cream."),
+    ("Do not add the rice vinegar, add the rice.", "Do not add the rice, add the rice vinegar."),
+    ("Do not add salt yet. Add the salted butter first.", "Add the salt first. Do not add the salted butter yet."),
     ("Avoid opening the oven. Turn the pan.", "Open the oven. Avoid turning the pan."), ("Die Milch rühren.", "Die Milch nicht rühren."),
 ]
 SAME = [
@@ -28,6 +31,8 @@ SAME = [
     ("You don't need to peel the potatoes.", "No need to peel the potatoes."), ("Peeling is not necessary.", "It is not necessary to peel."),
     ("Let it cook so it does not burn and serve warm.", "Let it cook so it does not burn. Serve it warm."),
     ("Stir gently (do not mash the beans).", "Stir gently. Do not mash the beans."), ("Do not open the oven while baking.", "While baking, do not open the oven."),
+    ("Cook the rice, covered, without lifting the lid for 15 minutes.", "Cover the rice. Cook for 15 minutes. Do not lift the lid."),
+    ("Do not salt the salted butter.", "Never salt the salted butter."),
     ("Bake 20 minutes, not over 25 minutes.", "Bake 20 minutes and no longer than 25 minutes."),
 ]
 

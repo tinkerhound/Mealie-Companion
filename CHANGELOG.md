@@ -17,6 +17,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - When Mealie's answer is not what was sent and the disk is full at that moment, writing now stops too. A `writes-stopped.json` without a reason in it, or empty, counts as stopped.
 - A recipe that was skipped and then done with `process` goes off the list of skipped ones.
 - **A list of easy copies that can't be read stops only Easy to follow.** Before, no recipe was done at all. It is never taken for "no copies": what needs the list waits, also a new recipe with the name of an easy copy, and Home says which file it is.
+- **A change after such an undo no longer hides it:** when Companion could not note an undo (or "Put back") and then changed the recipe again, the older change could not be undone any more, or Undo asked about an edit that nobody made.
+- Clearer steps and easy copies: a "not" that moves between two foods with a word in common ("the salt" and "the salted butter", "the cream" and "the cream cheese") is noticed too.
 - **An undo on a full disk is no longer forgotten.** When Mealie had taken the undo and Companion could not note it, the next undo said that someone had edited the recipe. Now it sees that the recipe is
   already as it was before, says so and notes it. Mealie's answer is checked too when the note fails.
 - **A damaged line in the history costs only that line.** A line that was cut off (power, full disk) made the whole History page, `history` and `undo` stop working, and the next line was lost with it.

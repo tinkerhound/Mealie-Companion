@@ -612,7 +612,7 @@ class EasyTest(test_loop_ai.AiStageTest):
         store = SnapshotStore(self.data)
         path = store.history(copy_id)[-1][0]
         store.update(path, status="pending", updatedAtAfter=None)  # stopped before Mealie's answer came
-        with self.assertRaisesRegex(UndoRefused, "was interrupted"):
+        with self.assertRaisesRegex(UndoRefused, "could not finish noting"):
             undo(comp.client, store, copy_id)
         self.assertEqual(len(self.fake.recipes), 2)
 

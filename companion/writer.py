@@ -351,6 +351,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
     if dry_run:
         return WriteResult({**copy.deepcopy(base), **copy.deepcopy(body)}, body, None, dry_run=True)
 
+    _note_lost_undo(store, base, now)  # after this write the recipe can't tell any more
     snapshot = {
         **_new_snapshot(base, feature, body, now()),
         "markerValue": (body.get("extras") or {}).get(MARKERS.get(feature, ""), None),
@@ -435,6 +436,7 @@ def add_photo(client: MealieClient, store: SnapshotStore, base: dict, url: str, 
     sent = {"image": url}
     if dry_run:
         return WriteResult(copy.deepcopy(base), sent, None, dry_run=True)
+    _note_lost_undo(store, base, now)
     path = store.save(_new_snapshot(base, PHOTO, sent, now()), now())
     try:
         fresh = client.get_recipe(base["id"])
@@ -535,6 +537,8 @@ def _latest_undoable(store: SnapshotStore, recipe: dict) -> tuple[Path, dict] | 
             # Unknown whether the PATCH landed: only if the recipe carries its marker, or carried it at a later change.
             marker = snap.get("markerValue")
             if marker and marker in later:
+                return path, snap
+            if not marker and snap["feature"] == "easy-sync" and _still_there(snap, recipe):  # has none, but the recipe says just what it sent
                 return path, snap
     return None
 
@@ -687,8 +691,8 @@ def _remove_copy(client: MealieClient, store: SnapshotStore, recipe: dict, made:
             expected = None  # someone edited it between two of Companion's changes
             break
         expected = snap.get("updatedAtAfter")
-        if expected is None:  # stopped before Mealie's answer came
-            raise UndoRefused(f"Companion was interrupted while it changed {recipe['name']!r}, so it can't tell whether someone edited it since, "
+        if expected is None:  # stopped before Mealie's answer came, or a full disk
+            raise UndoRefused(f"Companion could not finish noting a change to {recipe['name']!r}, so it can't tell whether someone edited it since, "
                               "and won't delete it. Delete it in Mealie yourself if you don't want it")
     if expected is None or recipe["updatedAt"] != expected:
         raise UndoRefused(f"{recipe['name']!r} was edited after Companion made it, so Companion won't delete it. "

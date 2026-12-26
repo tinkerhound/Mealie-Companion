@@ -507,6 +507,11 @@ class EndToEnd(unittest.TestCase):
             return real(store, path, **changes)
         return mock.patch.object(SnapshotStore, "update", update)
 
+    @property
+    def once(self):
+        """Asks only once: a lost answer stays lost."""
+        return MealieClient(self.fake.url, TOKEN, timeout=5, retries=0)
+
     def statuses(self, slug):
         return [(s["feature"], s["status"]) for _, s in self.store.history(self.fake.recipes[slug]["id"])]
 
@@ -574,6 +579,63 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.statuses(slug), [("cleanup", WRITTEN), ("undo", UNDONE), ("undo", WRITTEN)])
         undo(self.client, self.store, slug)
         self.assertEqual(self.texts(slug), ["Mix everything.", "Bake."])
+
+    def test_a_later_change_first_settles_an_undo_that_could_not_be_noted(self):
+        """After that change the recipe can't tell any more what the undo did."""
+        for how in ("full", "lost"):
+            for back in (False, True):
+                with self.subTest(how=how, back=back):
+                    slug = self.add(f"Settle {how} {back}", ["2 cups flour"])
+                    self.change(slug, "Mix it.")
+                    act = undo
+                    if back:
+                        undo(self.client, self.store, slug)
+                        act = take_back_undo
+                    if how == "full":
+                        with self.full_from(1), self.assertRaises(NotNoted):
+                            act(self.client, self.store, slug)
+                    else:
+                        self.fake.fail_next("PATCH", "/api/recipes", "lost")
+                        with self.assertRaises(h.HttpError):
+                            act(self.once, self.store, slug)
+                    before = self.texts(slug)
+                    self.change(slug, "Mix it well.", feature="measure")
+                    undo(self.client, self.store, slug)  # nobody edited it: nothing to ask
+                    self.assertEqual(self.texts(slug), before)
+                    if back:  # the change that was put back can still be undone
+                        undo(self.client, self.store, slug)
+                    self.assertEqual(self.texts(slug), ["Mix everything.", "Bake."])
+                    with self.assertRaisesRegex(UndoRefused, "No change by Companion"):
+                        undo(self.client, self.store, slug)
+
+    def test_nothing_is_written_while_such_an_undo_can_still_not_be_noted(self):
+        slug = self.add("Still full", ["2 cups flour"])
+        self.change(slug, "Mix it.")
+        with self.full_from(1), self.assertRaises(NotNoted):
+            undo(self.client, self.store, slug)
+        patches = self.fake.count("PATCH")
+        with self.full_from(1), self.assertRaises(NotNoted):
+            self.change(slug, "Mix it well.", feature="measure")
+        self.assertEqual((self.fake.count("PATCH"), self.texts(slug)), (patches, ["Mix everything.", "Bake."]))
+
+    def test_a_sync_without_an_answer_is_undone_without_a_question(self):
+        """It has no marker, but the recipe says just what it sent. After an edit it asks."""
+        for edited in (False, True):
+            slug = self.add(f"Sync {edited}", ["2 cups flour"])
+            self.change(slug, "Mix it.")
+            self.fake.fail_next("PATCH", "/api/recipes", "lost")
+            with self.assertRaises(h.HttpError):
+                apply_change(self.once, self.store, self.client.get_recipe(slug), self.steps(slug, "Mix it well."), feature="easy-sync")
+            if edited:
+                self.client.patch_recipe(slug, self.steps(slug, "Mix it by hand."))
+                with self.assertRaises(EditedSince):
+                    undo(self.client, self.store, slug)
+                self.assertEqual(self.texts(slug), ["Mix it by hand."])
+                continue
+            undo(self.client, self.store, slug)
+            self.assertEqual(self.texts(slug), ["Mix it."])
+            undo(self.client, self.store, slug)
+            self.assertEqual(self.texts(slug), ["Mix everything.", "Bake."])
 
     def test_a_wrong_answer_is_noticed_on_a_full_disk_too(self):
         slug = self.add("Wrong", ["2 cups flour"])

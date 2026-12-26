@@ -9,7 +9,7 @@ the number of nots counts, and other languages are not read.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .easy_words import _VERBS
 
@@ -27,6 +27,8 @@ _TO_YOU = re.compile(r"(?:^|[,.;:!?()]\s*|\b(?:and|but|then|you|please|also|just
 _END = re.compile(r"[.!?;:()\n]|\s[-–—]\s|\b(?P<when>before|after|unless)\b|\b(?:but|then|until|till|while|if|when|whenever|once|because|since|so|as)\b|"
                   r"\bor\s+(?:else\b|(?:it|they|you|(?:the|your)\s+\w+)(?:\s+(?:will|may|might|can|could)\b|'ll\b))", re.I)
 _WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+_THE = frozenset("the a an any your more some this that these those".split())
+_FOR_TIME = re.compile(r"\bfor\s+(?:(?:about|another|at\s+least|the)\s+)*\d[\d\s./½¼¾-]*(?:(?:to|or)\s+\d+\s+)?(?:more\s+)?(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\b", re.I)
 _POINTS = frozenset("it them this that these those they".split())
 _SMALL = _POINTS | frozenset("""a an the and or nor of in on at for with to into onto from by is are was were be been being its your you use using well up over out let lets
     letting allow allowing make making sure any all careful do does will would so as very""".split())
@@ -56,6 +58,20 @@ def _roots(text: str) -> set[str]:
     return {root(w) for w in _WORD.findall(text.lower()) if w not in _SMALL}
 
 
+def _things(text: str) -> frozenset:
+    """What it is done to: "add the salt" is about salt, although "salt" can be something to do as well."""
+    words, action = _WORD.findall(text.lower()), False
+    out = set()
+    for n, word in enumerate(words):
+        if word in _SMALL or word in _HOW_MUCH:
+            continue
+        if not action and root(word) in _DO and not (n and words[n - 1] in _THE):
+            action = True
+        else:
+            out.add(root(word))
+    return frozenset(out)
+
+
 @dataclass(frozen=True)
 class Not:
     said: str  # as written
@@ -65,6 +81,8 @@ class Not:
     points: bool  # "it"
     when: str  # "before", "after", "unless"
     around: frozenset  # the words of the sentence
+    things: frozenset = frozenset()  # what it is done to
+    beside: frozenset = frozenset()  # the words of the sentence that no "not" is about
 
     @property
     def does(self) -> frozenset:
@@ -105,16 +123,19 @@ def read(text: str) -> tuple[list[Not], set[str]]:
     for sentence in _SENTENCE.split(_clean(text)):
         found = list(_NOT.finditer(sentence))
         around = frozenset(_roots(sentence))
-        plain = sentence
+        plain, here = sentence, []
         for n, m in enumerate(found):
             parts, when = _about(sentence, m, found[n + 1].start() if n + 1 < len(found) else len(sentence))
             if not parts:  # "peeling is not necessary"
                 parts = [re.split(r"[,;:()]", sentence[found[n - 1].end() if n else 0:m.start()])[-1]]
             for part in parts:
-                plain = plain.replace(part, " ", 1)
                 every = _WORD.findall(part.lower())
-                out.append(Not(f"{m[0]} {' '.join(part.split())}".strip(), bool(m.group("need")), frozenset(_roots(part) - _HOW_MUCH), frozenset(every) & _HOW_MUCH,
-                               bool(_POINTS & set(every)), when, around))
+                if at := re.compile(r"[\W\d_]+(?:(?:or|nor)[\W\d_]+)?".join(map(re.escape, every)), re.I).search(sentence, m.end() if part in sentence[m.end():] else 0):
+                    plain = plain[:at.start()] + " " * (at.end() - at.start()) + plain[at.end():]
+                about = _FOR_TIME.sub(" ", part)  # how long is compared with the other times
+                here.append(Not(f"{m[0]} {' '.join(part.split())}".strip(), bool(m.group("need")), frozenset(_roots(about) - _HOW_MUCH), frozenset(every) & _HOW_MUCH,
+                                bool(_POINTS & set(every)), when, around, _things(about)))
+        out += [replace(x, beside=frozenset(_roots(plain))) for x in here]
         does |= _roots(plain) & _DO
     return out, does
 
@@ -125,7 +146,9 @@ def _same(a: Not, b: Not) -> bool:
         return False
     if any(x.when and root(x.when) not in y.around for x, y in ((a, b), (b, a))):
         return False
-    return all(x.words <= y.around or y.points or y.words <= _DO for x, y in ((a, b), (b, a)))
+    if a.things and b.things and a.things != b.things and any(x.things <= y.beside for x, y in ((a, b), (b, a))):
+        return False  # "add the cream, not the cream cheese": the other way round
+    return all(x.words <= y.around or y.points or not y.things for x, y in ((a, b), (b, a)))
 
 
 def compare(old: str, new: str) -> tuple[list[str], list[str]]:
