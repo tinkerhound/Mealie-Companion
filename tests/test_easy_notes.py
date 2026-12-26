@@ -103,6 +103,23 @@ class WholeRecipeTest(unittest.TestCase):
         self.assertEqual(self.line(CAKE, total="1 hour 32 minutes"), "Whole recipe: about 1 hour 30 minutes, hands-on about 20 minutes")
         self.assertEqual(self.line(CAKE, None, "about 1 hour and 30 min"), "Whole recipe: about 1 hour 30 minutes")
 
+    def test_never_less_than_the_times_in_the_steps(self):
+        def total(*steps, known=1, hands_on=0):
+            return self.line(list(steps), Times(hands_on, known, known, False)).removeprefix("Whole recipe: about ").split(", hands-on")[0]
+        soup = ["Saute the onion for 5 minutes, stir in the cumin and cook 1 minute.", "Add the lentils, bring to a boil, then simmer for 20 to 25 minutes."]
+        self.assertEqual(total(*soup, known=26, hands_on=5), "35 minutes")
+        self.assertEqual(total("Mix.", known=31), "35 minutes")  # up, not down
+        self.assertEqual(total("Mix.", known=30), "30 minutes")
+        self.assertEqual(total("Bake for 30 to 40 minutes. Fry for 10 minutes.", known=40), "50 minutes")
+        self.assertEqual(total("Fry the fish for 4 to 5 minutes per side.", "Rest for 10 minutes.", known=14), "20 minutes")
+        self.assertEqual(total("Simmer for 30 minutes to 1 hour.", known=60), "1 hour")
+        self.assertEqual(total("Simmer for 30 minutes. Meanwhile, fry the onions for 10 minutes.", known=30), "30 minutes")
+        self.assertEqual(total("Simmer for 10 minutes. Meanwhile, roast the squash for 40 minutes.", known=40), "40 minutes")
+        self.assertEqual(total("Bake for 40 minutes, stirring every 10 minutes.", known=40), "40 minutes")
+        for unsure in ("Fry in batches, 5 minutes each.", "Simmer for up to 40 minutes."):
+            self.assertEqual(total(unsure, known=50), "", unsure)
+        self.assertEqual(self.line(["Simmer for 20 to 25 minutes."], None, "31 minutes"), "Whole recipe: about 30 minutes")  # the recipe's own stays
+
     def test_nothing_rather_than_a_guess(self):
         self.assertEqual(self.line(CAKE, None), "")
         for wait in ("Let the dough rise until doubled.", "Refrigerate overnight.", "Bake until golden.", "Cook in the slow cooker."):

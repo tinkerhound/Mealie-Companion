@@ -109,13 +109,44 @@ def _own_total(recipe: dict) -> float:
     return sum(timing.durations(said)) if found in (["h"], ["m"], ["h", "m"]) and not _RANGE.search(said) and not _ONLY_TIME.sub("", timing._DURATION.sub(" ", said)) else 0
 
 
-def _about(minutes: float) -> str:
-    return "about " + step_times.words(60 * (5 * round(minutes / 5) if minutes >= 10 else max(1, round(minutes))))
+def _about(minutes: float, up: bool = False) -> str:
+    whole = math.ceil if up else round
+    return "about " + step_times.words(60 * (5 * whole(minutes / 5) if minutes >= 10 else max(1, whole(minutes))))
+
+
+_SIDES = re.compile(r"\s*(?:per|(?:on\s+)?each|on\s+(?:both|either)|a)\s+sides?\b", re.I)
+_MORE_THAN_ONCE = re.compile(r"\bbatch(?:es)?\b|\brepeat\w*|\btimes\b|\btwice\b|\bone at a time\b", re.I)
+
+
+def _longest_row(recipe: dict) -> float:
+    """The times in the steps one after the other, in minutes, each at the upper end of its range. What goes on at the same time counts
+    only for what it lasts longer than the step before. -1: not certain ("5 minutes a batch", "simmer for up to 40 minutes")."""
+    total = before = 0.0
+    for step in recipe.get("recipeInstructions") or []:
+        for s in re.split(r"(?<=[.!?;])\s+|\n", step.get("text") or ""):
+            found = timing.step_times_top(s)
+            if not found:
+                continue
+            does = timing._WAITING.search(s) or timing._WORKING.search(s)
+            if timing._KEEPING.search(s):
+                if does and re.search(r"\bup to\b", s, re.I):
+                    return -1
+                continue
+            if _MORE_THAN_ONCE.search(s):
+                return -1
+            minutes = [m * (2 if _SIDES.match(after) else 1) for m, after in found]
+            if timing._PARALLEL.search(s):
+                total += max(0.0, max(minutes) - before)
+                before = max(before, *minutes)
+            else:
+                total += sum(minutes)
+                before = sum(minutes)
+    return total
 
 
 def whole_recipe(recipe: dict, times: timing.Times | None) -> str:
     """"Whole recipe: about 1 hour 30 minutes, hands-on about 25 minutes", or "" when the total is not certain: the recipe gives
-    no total of its own and a wait has no time ("rise until doubled"), or its own total can't be true."""
+    no total of its own and a wait has no time ("rise until doubled"), or its own total can't be true. One that is worked out is rounded up."""
     longest = work = 0.0
     untimed = night = False
     for step in recipe.get("recipeInstructions") or []:
@@ -133,13 +164,17 @@ def whole_recipe(recipe: dict, times: timing.Times | None) -> str:
             untimed = untimed or not found and bool(waiting or timing._SLOW_COOKER.search(s) or _SLOW.search(s) or re.search(r"\b(?:until|till)\b", s, re.I) and not _QUICK.search(s))
             if timing._WORKING.search(s) and not waiting and not timing._PARALLEL.search(s):
                 work += sum(timing._step_times(s))
-    total = _own_total(recipe)
+    own = total = _own_total(recipe)
     if not total and times and not (untimed or night or times.overnight):
         total = times.total
     if not total or total < max(longest, timing.OVERNIGHT_MINUTES if night else 0):
         return ""
     hands_on = max(times.hands_on, work) if times else 0
-    return f"Whole recipe: {_about(total)}" + (f", hands-on {_about(hands_on)}" if 0 < hands_on <= total else "")
+    if not own:  # worked out, so never less than the recipe's own times
+        if (row := _longest_row(recipe)) < 0:
+            return ""
+        total = max(total, row + max(0, hands_on - work))
+    return f"Whole recipe: {_about(total, up=not own)}" + (f", hands-on {_about(hands_on)}" if 0 < hands_on <= total else "")
 
 
 # --- where you can sit down or stop -----------------------------------------------------------------------

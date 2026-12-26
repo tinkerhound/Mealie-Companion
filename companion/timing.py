@@ -124,6 +124,23 @@ def _step_times(sentence: str) -> list[float]:
     return found
 
 
+def step_times_top(sentence: str) -> list[tuple[float, str]]:
+    """As ``_step_times``, each at the upper end of its range, with the words behind it. "30 minutes to 1 hour" is one time."""
+    found: list[tuple[float, str]] = []
+    sentence, end = joined(html.unescape(sentence)), None
+    for m in _DURATION.finditer(sentence):
+        before, after = sentence[:m.start()], sentence[m.end():]
+        if _LEAD_BEFORE.fullmatch(before) and re.match(r"\s*before\b", after, re.I) or _NOT_A_STEP.search(before):
+            end = None
+            continue
+        minutes = _minutes(re.findall(_NUM, m.group(0), re.I)[-1], m.group(2))
+        if found and end is not None and re.fullmatch(r"\s*(?:-|–|—|to|or)\s*", sentence[end:m.start()], re.I):
+            minutes = max(minutes, found.pop()[0])
+        found.append((minutes, after))
+        end = m.end()
+    return found
+
+
 @dataclass(frozen=True)
 class Times:
     hands_on: int  # minutes of work

@@ -771,7 +771,7 @@ A second copy of a recipe where every step is one thing to do, for reading while
   tested to help.
 - `EASY_TIMES=true` puts a line above the first step of a new copy: "Whole recipe: about 1 hour 30 minutes, hands-on about 25
   minutes". The total is the recipe's own total time, or else what the AI said when it chose the tags, checked against
-  the steps. The hands-on time comes from the tags only. When a wait has no time ("rise until doubled") and the recipe gives no
+  the steps: never less than their times one after the other (the longer end of "20 to 25 minutes"), and rounded up. The hands-on time comes from the tags only. When a wait has no time ("rise until doubled") and the recipe gives no
   total, there is no line. A wait in words ("a couple of hours", "until tomorrow") counts as a wait without a time.
 - `EASY_BREAKS=true` shows where you can take a long break. "You can stop here and go on later" stands above a step when the recipe itself says
   that it can be made ahead (in a step with no cooking in it), or lets something wait overnight or 4 hours or more in the fridge or freezer.
