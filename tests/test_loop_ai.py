@@ -103,6 +103,23 @@ class AiStageTest(unittest.TestCase):
         self.assertEqual(self.chats(), 1)  # not asked twice
         self.assertEqual(self.notes.sent, [])
 
+    def test_no_part_of_the_key_in_the_status_or_a_message(self):
+        """The server repeats it, just where a long answer is cut."""
+        key = "sk-proj-Zq7WmT4vXb9LcR2dHs8JfK1nPg6YaUe3Qo5iBtMx0wVzNhC"
+        comp = self.companion()
+        comp.ai = AiClient(self.ai.url, "fake-model", key, timeout=2)
+        self.new_recipe(comp)
+        self.ai.replies += [(401, {"error": {"message": "x" * 248 + " " + key}})] * 9
+        with self.assertLogs("companion", "INFO") as logs:
+            comp.cycle()
+            self.later(comp, 31)
+            self.later(comp, 31)
+        self.assertIn(WAIT_TITLE, [title for title, _, _ in self.notes.sent])
+        said = str(self.notes.sent) + str(logs.output) + "".join(p.read_text() for p in self.data.glob("*.json*"))
+        self.assertIn("xxxx", said)
+        for i in range(len(key) - 5):
+            self.assertNotIn(key[i:i + 6], said)
+
     def test_suggestion_message_at_review_level(self):
         comp = self.companion(notify_level="review")
         self.new_recipe(comp)

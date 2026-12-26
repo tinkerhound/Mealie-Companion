@@ -1,6 +1,6 @@
 // Only polish: the colours change in place instead of loading the page again, and a settings form
 // says when something is not saved yet. On the Waiting page: All / None, and a look now and then whether the
-// AI is done. On Home: what Companion is doing. Everything also works without this file.
+// AI is done. On Settings, AI: the list of models. On Home: what Companion is doing. Everything also works without this file.
 "use strict";
 document.addEventListener("submit", async (event) => {
   const form = event.target, button = event.submitter;
@@ -26,6 +26,30 @@ document.addEventListener("submit", async (event) => {
 document.addEventListener("input", (event) => {
   const note = event.target.closest("[data-settings]")?.querySelector("[data-unsaved]");
   if (note && !note.textContent) note.textContent = "Changed, not saved yet";
+});
+// Settings, AI: the list of models comes into the page, so what is typed stays (a new AI key too).
+document.addEventListener("submit", async (event) => {
+  const form = event.target, button = event.submitter, box = button?.closest("[data-models]");
+  if (!box) return;
+  event.preventDefault();
+  const data = new URLSearchParams(new FormData(form, button));
+  button.disabled = true;
+  button.textContent = "Looking…";
+  try {
+    const answer = await fetch(form.action, {method: "POST", body: data});
+    const next = new DOMParser().parseFromString(await answer.text(), "text/html").querySelector("[data-models]");
+    if (!next) return location.reload(); // signed out
+    box.replaceWith(next);
+    next.querySelector("select, button").focus();
+  } catch {
+    button.disabled = false;
+    button.textContent = "Companion does not answer. Try again";
+  }
+});
+document.addEventListener("change", (event) => {
+  if (event.target.id !== "pick_model" || !event.target.value) return;
+  document.getElementById("i-AI_MODEL").value = event.target.value; // shown as typed, and can still be changed
+  event.target.value = "";
 });
 let touched = false; // never throw away what someone is choosing
 for (const both of document.querySelectorAll("[data-all]")) {

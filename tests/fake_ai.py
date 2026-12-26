@@ -25,6 +25,8 @@ class FakeAI:
     def __init__(self, *, key: str | None = None, models: list[str] | None = None, delay: float = 0):
         self.key = key
         self.models = models if models is not None else ["fake-model"]
+        self.model_list: tuple | None = None  # (status, body[, headers]) instead of the usual list of models
+        self.looks: list[str | None] = []  # the Authorization of each request for the list
         self.delay = delay
         self.replies: list = []
         self.down = False  # True: every chat request gets 503, like an AI that is not up
@@ -56,11 +58,13 @@ class FakeAI:
             def log_message(self, *args):
                 pass
 
-            def send(self, status: int, body) -> None:
+            def send(self, status: int, body, headers: dict | None = None) -> None:
                 raw = body if isinstance(body, bytes) else json.dumps(body).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(raw)
 
@@ -71,9 +75,12 @@ class FakeAI:
                 return True
 
             def do_GET(self):
+                fake.looks.append(self.headers.get("Authorization"))
                 if not self.authorised():
                     return
-                if self.path == "/v1/models":
+                if self.path == "/v1/models" and fake.model_list:
+                    self.send(*fake.model_list)
+                elif self.path == "/v1/models":
                     self.send(200, {"object": "list", "data": [{"id": m} for m in fake.models]})
                 else:
                     self.send(404, {"error": "not found"})

@@ -4,6 +4,7 @@ import contextlib
 import dataclasses
 import io
 import os
+import random
 import stat
 import tempfile
 import threading
@@ -190,6 +191,13 @@ class FileTests(SettingsTest):
             self.assertIn(part, found)
         self.assertNotIn("oops-secret", found)
 
+    def test_ai_extra_by_hand(self):
+        self.edit('AI_EXTRA: ""', 'AI_EXTRA: {"top_k": 5}')
+        self.assertIn("AI_EXTRA in settings.yml must be one value, not a list. Put quotes around it", self.problems())
+        self.edit('AI_EXTRA: {"top_k": 5}', """AI_EXTRA: '{"top_k": 5}'""")
+        self.assertEqual(load_saved(self.data).ai_extra, '{"top_k": 5}')
+        self.assertEqual(save_changes(self.data, {"POLL_SECONDS": 60}).ai_extra, load_saved(self.data).ai_extra)
+
     def test_broken_or_missing_files(self):
         good = self.secrets.read_text()
         self.secrets.write_text(f'MEALIE_TOKEN: "{TOKEN}\nNOTIFY_URL')
@@ -251,6 +259,54 @@ class SaveTests(SettingsTest):
                 self.assertEqual((config.ai_api_key, config.leave_alone_tag), (key, f"a{ch}b"))
                 self.assertEqual(load_saved(self.data).values(), config.values())
                 save_changes(self.data, {"POLL_SECONDS": 300})  # an old value does not stop another setting
+
+    def test_an_ai_key_that_can_not_be_sent(self):
+        before = (self.file.read_bytes(), self.secrets.read_bytes())
+        for key in ("mk-\u20acuro1234567", "mk-z\u01421234567890", "mk-\u2019quote"):
+            for only_check in (False, True):
+                found = self.problems(lambda: save_changes(self.data, {"AI_API_KEY": key}, only_check=only_check))
+                self.assertIn("AI_API_KEY can't be used: it has a character in it that can't be sent", found)
+                self.assertNotIn(key[-6:], found)
+        self.assertEqual((self.file.read_bytes(), self.secrets.read_bytes()), before)
+        self.assertEqual(save_changes(self.data, {"AI_API_KEY": "mk-\u00e91234"}).ai_api_key, "mk-\u00e91234")
+        # One that is there already does not stop Companion, which does more than ask the AI. It says so.
+        self.edit("mk-\u00e91234", "mk-\u20ac1234", self.secrets)
+        self.assertIn("can't be used", load_saved(self.data).summary()["AI_API_KEY"])
+        self.assertEqual(save_changes(self.data, {"POLL_SECONDS": 300}).poll_seconds, 300)
+
+    def test_every_value_that_is_taken_reads_back_the_same(self):
+        """Some are changed on their way in: what is saved then has to be good too, or Companion doesn't start again."""
+        rnd = random.Random(128)
+        bits = {"int": ["0", "00", "_", "+", "-", "7", "99", "\u0663", " "], "float": ["0", ".", "1", "e-", "5", "_", "9999", "\u0661"],
+                "time": ["0", ":", "08", "23", "5", "\u0663", "59"], "bool": ["TRUE", "yes", "On", "0"], "choice": [],
+                "url": ["http://", "HTTPS://", "h.test", ":80", "/", "/v1", "/api", "/chat/completions", "\u00c9", "[::1]", "@", "%20", ";", "\\"],
+                "proxies": ["10.0.0.7", "/8", "/0", ",", " ", "::1", "fe80::1%x", "::ffff:1.2.3.4", "/64", "010.1.1.1"],
+                "servers": ["NTFY.test", ":080", ":8080", ",", " ", "Matrix://", "http://", "/", "\u212a", "a-b"]}
+        texts = {"TITLE_REMOVE_WORDS": ["Easy", " ", ",", "\u00df", "SS", "  x", "\t", "\u00a0", "Best "],
+                 "AI_EXTRA": ['"a"', ":", "{", "}", "[", "]", ",", "1", "1.50", "-0.0", "1e5", "1E22", '"\u00e9"', '"\\ud83d\\ude00"', '"\\u00e9"', "true",
+                              '{"a":', '{"b":[1,2,', "3]}", '{"c":"' + "\u00e9" * 300 + '"}', "1" * 400, " ", '{"d":[' + "1," * 700 + "1]}", '{"k": 0.1}', "12345678901234567890"]}
+        taken = 0
+        for o in OPTIONS:
+            some = texts.get(o.key) or bits.get(o.kind) or ["a", " ", '"', "\\", "\u00e9", "://", "ntfy", "\t", "#", "'", ":"]
+            for _ in range(4000 if o.key in texts else 400):
+                raw = rnd.choice([*o.choices, *(c.upper() for c in o.choices)]) if o.choices else "".join(rnd.choice(some) for _ in range(rnd.randint(1, 7)))
+                try:
+                    value = check(o, raw)
+                except ValueError:
+                    continue
+                taken += 1
+                self.assertEqual(check(o, as_text(value)), value, (o.key, raw))
+        self.assertGreater(taken, 5000)
+
+    def test_extra_ai_settings_that_grow_when_saved(self):
+        """From the page, a backup file or Docker: refused, and the old ones still work."""
+        before = (self.file.read_bytes(), self.secrets.read_bytes())
+        for text in ('{"stop":["' + "\u00e9" * 400 + '"]}', '{"stop_ids":[' + "1," * 899 + "1]}"):
+            self.assertIn("the way it is saved", self.problems(lambda: save_changes(self.data, {"AI_EXTRA": text})))
+            self.assertIn("the way it is saved", self.problems(lambda: load_config({**self.env, "DATA_DIR": str(self.data / "new"), "AI_EXTRA": text})))
+        self.assertEqual((self.file.read_bytes(), self.secrets.read_bytes()), before)
+        save_changes(self.data, {"AI_EXTRA": '{"stop":["' + "\u00e9" * 300 + '"]}'})
+        self.assertEqual(save_changes(self.data, {"AI_EXTRA": ""}).ai_extra, "")
 
     def test_a_file_that_would_not_read_back_replaces_nothing(self):
         before = (self.file.read_bytes(), self.secrets.read_bytes())

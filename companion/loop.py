@@ -73,7 +73,7 @@ from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, 
 from .as_is import AsIsStore
 from .gone import SURE_AFTER, GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
-from .ai import AiBadReply, AiClient, AiUnavailable
+from .ai import AiBadReply, AiClient, AiUnavailable, way_of
 from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, follow_recipe,
                               is_cleaned, nothing_to_check, suggest, suggestions_after_parse)
 from .report import review_reason
@@ -145,7 +145,7 @@ def _parse_settings(config: Config) -> ParseSettings:
 
 def _ai_settings(config: Config) -> tuple:
     return (config.uses_ai, config.ai_base_url, config.ai_model, config.ai_api_key,
-            config.ai_timeout_seconds)
+            config.ai_timeout_seconds, config.ai_extra)
 
 
 class _Abort(Exception):
@@ -2344,6 +2344,7 @@ class Companion:
             "waiting": len(self.state.ai_waiting),
             "catchUp": len(self.state.ai_catch_up),
             "whenDown": self.config.ai_unavailable,
+            "asked": way_of(self.config.ai_base_url, self.config.ai_model),
         }
 
     def write_status(self) -> None:

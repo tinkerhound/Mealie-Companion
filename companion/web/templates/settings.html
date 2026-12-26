@@ -9,6 +9,7 @@
 {% if idle %}<p class="strong" id="idle">{{ idle }}</p>{% endif %}
 {% for text in problems %}{{ parts.problem(text) }}{% endfor %}
 <form class="card" method="post" data-settings action="{{ here }}">{{ parts.token() }}
+{% if slug == 'ai' %}<button hidden>Save</button>{# what Enter presses: the first button #}{% endif %}
 <input type="hidden" name="seen" value="{{ seen }}">
 {% if seen_tags %}<input type="hidden" name="seen_tags" value="{{ seen_tags }}">{% endif %}
 {% if mealie_url %}
@@ -16,7 +17,7 @@
 <div class="c"><span>{{ mealie_url }}</span>{% if person.admin %}<a class="b" href="{{ url_for('connect') }}">Change or connect again</a>{% endif %}</div></div>
 {% endif %}
 {% set ns = namespace(part='') %}
-{% for f in fields if not f.more %}{% if f.part and f.part != ns.part %}<h2 class="part-of">{{ f.part }}</h2>{% set ns.part = f.part %}{% endif %}{{ parts.field(f) }}{% endfor %}
+{% for f in fields if not f.more %}{% if f.part and f.part != ns.part %}<h2 class="part-of">{{ f.part }}</h2>{% set ns.part = f.part %}{% endif %}{{ parts.field(f) }}{% if f.key == 'AI_MODEL' %}{{ parts.models(models) }}{% endif %}{% endfor %}
 {% set more = fields | selectattr('more') | list %}
 {% if more %}
 <details class="adv"{% if more | selectattr('error') | list %} open{% endif %}>

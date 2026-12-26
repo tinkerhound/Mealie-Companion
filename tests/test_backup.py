@@ -34,7 +34,7 @@ class BackupTest(unittest.TestCase):
         p.save_group("", "Kids", [SEE], ""), p.start_in("look")
         MySettings(self.data).save("u1", {"url": "ntfy://ntfy.sh/my-own-topic", "quiet": True, "quietFrom": "21:00"})
         ts.save(self.data, dataclasses.replace(ts.load(self.data), max_tags=4, remove=("Old",)))
-        save_changes(self.data, {"POLL_SECONDS": "60", "BACKFILL": "true"})
+        save_changes(self.data, {"POLL_SECONDS": "60", "BACKFILL": "true", "AI_EXTRA": '{"top_k": 5}'})
 
     def folder(self):
         tmp = tempfile.TemporaryDirectory()
@@ -63,6 +63,7 @@ class BackupTest(unittest.TestCase):
         self.assertEqual((list(p.lines), p.problems), (list(backup.PARTS), {}))
         self.assertIn("Include older recipes: off → on", p.lines["settings"])
         self.assertEqual(load_saved(self.other).backfill, False)  # looking changes nothing
+        self.assertIn('Extra AI settings: empty → {"top_k": 5}', p.lines["settings"])
         before = backup.restore(self.other, p, set(backup.PARTS))
         a, b = load_saved(self.data), load_saved(self.other)
         self.assertEqual(dataclasses.replace(b, data_dir=a.data_dir), a)

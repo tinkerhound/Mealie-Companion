@@ -51,6 +51,18 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   a line that no longer fits is offered to be taken off, and "Keep these lines" is only about the step as it is then.
 - **How long an easy copy takes:** `EASY_TIMES` (off) puts a line above the first step of a new easy copy with the total and the hands-on
   time. Both are "about", and there is no line when the time is not known well enough.
+- **Choose the AI model from a list:** Settings, AI has the button "Show the models on this server". Typing the name yourself still works.
+  The saved AI key is only used for the address it was entered for; for another address you type it again. It waits 15 seconds at most, for
+  one list at a time, so a slow server can't hold up the other pages.
+- **Works with more AI services:** some refuse a request that names the exact form of the answer (a JSON schema). Companion then asks for
+  plain JSON, and if that is refused too, only in words. Every answer is checked as strictly as before. `companion status` and Settings, AI
+  say which way is used. Other errors (key, limit, unknown model) are never tried in another way.
+- **Extra AI settings** (`AI_EXTRA`, empty): one JSON object that goes along with every question, for what only some services know, such as
+  `{"reasoning_effort": "none"}`. It can't replace the model, the question, or the form and length of the answer. It is not secret.
+- An AI server that repeats your AI key in an error or an answer: the key is now taken out before that is shown anywhere, also when only a part
+  of a long answer is shown, or when the server writes the key in another way (as in JSON or a web address). The same for the Mealie token.
+- An AI key with a character that can't be sent, such as € or a curly quote, is refused when you save it. One that is there already gives a
+  clear message; before, the AI just never worked.
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,
   and deletes its copy. The Backup page and History say what was found. A damaged one gives a warning, is made again, and never costs you an
   older one. The Backup page has "Check" for each backup Companion made. `MEALIE_BACKUP_CHECK` (on) switches the check of new ones off.

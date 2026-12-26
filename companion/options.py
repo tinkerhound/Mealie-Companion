@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from .ai_extra import clean as clean_extra
 from .lines import RANGE_MODES
 from .measures import DIRECTIONS
 from .store import whole
@@ -284,6 +285,10 @@ OPTIONS: tuple[Option, ...] = (
     Option("AI_API_KEY", AI, "text", "", "AI key", "Only if your AI server asks for one.", secret=True),
     Option("AI_TIMEOUT_SECONDS", AI, "int", 180, "Longest AI answer",
            "Seconds to wait for one answer, loading the model included.", minimum=10),
+    Option("AI_EXTRA", AI, "text", "", "Extra AI settings",
+           "For what only some AI services know: one JSON object that goes along with every question, for example "
+           '{"reasoning_effort": "none"} (no long thinking first). Not for the model, the question, or the form and length of '
+           "the answer: Companion sets those. Never put a key or password in it: this is shown on the page and in the history."),
     Option("AI_TAG", AI, "text", "AI enhanced", "AI tag",
            "Put on a recipe when an AI change is written to it. Empty = no tag.", empty_is_off=True),
     Option("AI_UNAVAILABLE", AI, "choice", "wait-then-continue", "When the AI does not answer",
@@ -384,11 +389,26 @@ def quoted(text: str) -> str:
     return _ESCAPE.sub(lambda m: f"\\u{ord(m[0]):04x}", json.dumps(text, ensure_ascii=False))
 
 
+CANT_SEND = "it has a character in it that can't be sent (such as € or a curly quote), so the AI can't be asked. Copy the key again"
+
+
+def can_be_sent(key: str) -> bool:
+    """A key goes along in a header, which can only hold these characters."""
+    try:
+        key.encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def unseen(o: Option, value: Any) -> str:
-    """What is wrong with a new value that has a character in it nobody can see, or "". Never quotes the value."""
+    """What is wrong with a new value that has a character in it nobody can see, or one that can't be sent, or "".
+    Never quotes the value."""
     text = as_text(value).strip()
     if _UNSEEN.search(text) or ((o.secret or o.kind == "url") and _NO_WIDTH.search(text)):
         return f"{o.key} has a character in it that you can't see. Type it, or copy it again without what is around it"
+    if o.key == "AI_API_KEY" and not can_be_sent(text):
+        return f"{o.key} can't be used: {CANT_SEND}"
     return ""
 
 
@@ -443,6 +463,8 @@ def check(o: Option, raw: str | None) -> Any:
     if o.kind == "servers":
         hosts, types = notify_servers(raw, o.key)
         return ", ".join([*sorted(h if p is None else f"{h}:{p}" for h, p in hosts), *sorted(f"{t}://" for t in types)])
+    if o.key == "AI_EXTRA":
+        return clean_extra(raw, o.key)
     if o.key == "TITLE_REMOVE_WORDS":
         return ", ".join(phrases(raw, o.key))
     if o.key == "NOTIFY_URL" and "://" not in raw:

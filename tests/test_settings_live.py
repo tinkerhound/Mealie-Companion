@@ -149,6 +149,9 @@ class ReloadTests(LiveTest):
         save_changes(self.data, {"POLL_SECONDS": 60})
         comp.cycle()
         self.assertIs(comp.ai, ai)  # not touched by another setting
+        save_changes(self.data, {"AI_EXTRA": '{"top_k": 5}'})
+        comp.cycle()
+        self.assertEqual(comp.ai.extra, {"top_k": 5})
         save_changes(self.data, {"AI_MODEL": "other"})
         comp.cycle()
         self.assertEqual((comp.ai.model, comp.ai_down_since), ("other", None))
