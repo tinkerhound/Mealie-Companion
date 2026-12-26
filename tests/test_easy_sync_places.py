@@ -100,6 +100,42 @@ class PlacesTest(SyncTest):
                 self.assertEqual(self.texts(self.copied()), after)
                 self.quiet(comp)
 
+    def goes_over(self, comp, n, new):
+        """An edit of the original, looked at and approved: the texts of the copy."""
+        self.set_step(self.original(), n, new)
+        self.ai.replies.clear()
+        self.ai.replies += [answer({n + 1: [new]})] * 3
+        if self.look(comp):
+            self.yes(comp)
+        self.quiet(comp)
+        return self.texts(self.copied())
+
+    def test_what_a_step_does_beside_heating_the_oven_is_never_lost(self):
+        oven, mix, shape, chill, bake = "Preheat the oven to 350°F", "Mix the dough.", "Shape it.", "Chill it for 1 hour.", "Bake at 350°F for 20 minutes."
+        rack, stone = f"{oven} and place a rack in the middle.", f"{oven} with a stone inside."
+        for steps, edits in (
+                ([mix, chill, bake], [(0, f"{oven} and mix the dough.", [mix, chill, f"{oven}.", bake])]),
+                ([mix, chill, bake], [(0, f"{oven} and mix the dough for 5 minutes.", ["Mix the dough for 5 minutes.", chill, f"{oven}.", bake])]),
+                (["Grease a pan.", mix, bake], [(0, "Heat the oven to 350°F; line a tray.", [f"{oven}.", "Line a tray.", mix, bake])]),
+                (["Grease a pan.", mix, bake], [(0, rack, [rack, mix, bake]), (0, "Grease a pan.", [f"{oven}.", "Grease a pan.", mix, bake])]),
+                (["Grease a pan.", mix, bake], [(0, stone, [stone, mix, bake])]),
+                ([f"{oven} and mix the dough.", shape, bake], [(0, mix, [f"{oven}.", mix, shape, bake])])):
+            with self.subTest(steps=steps, edits=edits):
+                self.setUp()
+                self.addCleanup(self.doCleanups)
+                comp = self.really_made(steps, {n: [t] for n, t in enumerate(steps, 1)})
+                for n, new, after in edits:
+                    self.assertEqual(self.goes_over(comp, n, new), after)
+
+    def test_a_person_s_words_in_the_oven_line_do_not_go_without_a_word(self):
+        comp = self.really_made(["Mix the dough.", "Bake at 350°F for 20 minutes."], {1: ["Mix the dough."], 2: ["Bake at 350°F for 20 minutes."]})
+        self.set_step(self.copied(), 0, "Preheat the oven to 350°F with my stone inside.")
+        self.look(comp)
+        self.set_step(self.original(), 1, "Fry for 20 minutes.")
+        self.ai.replies += [answer({2: ["Fry for 20 minutes."]})] * 3
+        item = self.look(comp)
+        self.assertIn(easy_sync.OWN_LOST, item["ways"][easy_sync.TO_COPY]["unsure"])
+
     def test_a_line_that_waits_now_changes_what_the_oven_line_says(self):
         oven, bake = "Preheat the oven to 350°F.", "Bake the dough at 350°F for 20 minutes."
         whole = "Chill the dough for 1 hour, slice, then bake the dough at 350°F for 20 minutes."

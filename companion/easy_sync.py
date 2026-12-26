@@ -1137,6 +1137,19 @@ def _often(rows: list[tuple], row: tuple) -> int:
     return sum(x[0].key == row[0].key and (_alike_words(x[1], row[1]) or not x[1] and not row[1]) for x in rows)
 
 
+def _without_line(head: list[tuple], body: list[tuple], line: tuple, texts: dict, steps: list[dict]) -> tuple[list[tuple], list[tuple]]:
+    """The two parts of a copy without this line about the oven. Its title goes to the next one."""
+    title, first = line[0].get("title") or "", head and head[0] is line
+    head, body = [e for e in head if e is not line], [e for e in body if e is not line]
+    if title:
+        line[0]["title"] = ""
+        if first and head:
+            head[0][0]["title"] = head[0][0].get("title") or title
+    if not head and body and first and body[0][0].get("title") == texts["cook"] and not any((s.get("title") or "").strip() == texts["cook"] for s in steps):
+        body[0][0]["title"] = ""
+    return head, body
+
+
 def _oven_place(lines: list[tuple], steps: list[str]) -> tuple[int, int, int, str] | None:
     """How many actions of a copy (text, number of its step in the original, kind) stand before its line about the oven, how many should,
     how many stand before the first one that uses the oven, and what the line should say."""
@@ -1475,7 +1488,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     if remade or order:  # a step that stays as it is, with nothing in the copy: making others again could lose what it says
         for n, step in enumerate(steps, 1):
             text = easy.plain_step(step.get("text") or "")[0].strip()
-            if text and n not in changed and n not in numbers and not easy._is_preheat(text):
+            if text and n not in changed and n not in numbers and not easy.only_preheat(text):
                 raise CleanupRefused("Companion can't tell which steps of the copy belong to which of the original")
     made, tools, model = answers.items(original, remade)
     for n in remade:
@@ -1523,26 +1536,38 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     lang = easy.language(original)
     texts = easy.TEXTS.get(lang)
     if preheats and other_oven:
+        own_words: list[str] = []
+        by_person = {theirs[m]["raw"] for m in preheats if theirs[m].get("own")}
+
         def move(entry: tuple) -> list:
             if entry[2] not in _PREHEAT_KINDS:
                 return [entry]
-            if not temp or not texts:
-                return []
             text = entry[0]["text"]
+            more = text in by_person and not easy.only_preheat(text)
+            if not temp or not texts:
+                rest = easy.oven_apart(text)[1:] if more else []
+                own_words.extend([text] if more and not rest else [])
+                return [({**entry[0], "text": x}, 0, "") for x in rest]
             key = values(old_temp)["temps"][0].key if old_temp else None
             there = [v for v in values(text)["temps"] if v.key == key]
             if len(there) == 1:  # with its second size
                 text = text[:there[0].start] + temp + text[(there[0].second or there[0]).end:]
             else:
+                own_words.extend([text] if more else [])
                 text = texts["preheat"].format(temp)
             return [({**entry[0], "text": text}, oven_step, entry[2])]
         first = next((e[0]["title"] for e in head if e[0].get("title")), "")
         head, rows = [e for x in head for e in move(x)], [e for x in rows for e in move(x)]
+        if own_words:
+            own_lost = True
         if first and head and not any(e[0].get("title") for e in head):  # the oven line had it, and went
             head[0] = ({**head[0][0], "title": first}, *head[0][1:])
     if preheats:
-        made = {n: [i for i in items if not (easy._is_preheat(i["text"])
-                                             and checks.numbers(i["text"]) <= checks.numbers(temp))]
+        def ours_says(text: str) -> bool:
+            return easy.only_preheat(text) and checks.numbers(text) <= checks.numbers(temp)
+        # only the part that our line says already goes: "Preheat the oven to 350°F and mix the dough." is still to mix it
+        made = {n: [i if text == i["text"] else {**i, "text": text} for i in items
+                    for text in ((x for x in easy.oven_apart(i["text"]) if not ours_says(x)) if ours_says(easy.oven_apart(i["text"])[0]) else [i["text"]])]
                 for n, items in made.items()}
 
     # what a step of the copy that stays says already is not added
@@ -1605,7 +1630,12 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
         for n in [n for n in remade if groups.get(n)]:  # the copy had nothing for it
             at = max((k + 1 for k, e in enumerate(body) if e[1] and 0 < e[1] < n), default=0)
             body[at:at] = groups.pop(n)
-    if texts and temp and not old_temp and not preheats:  # the oven is new
+    heating = [e for e in body if e[2] not in _PREHEAT_KINDS and e[1] in remade and easy._is_preheat(e[0]["text"])
+               and checks.numbers(temp) & checks.numbers(e[0]["text"])] if temp else []
+    if heating and texts and len(preheats) == 1 and not theirs[preheats[0]].get("own"):  # "Preheat the oven to 350°F with a stone inside.": once is enough
+        head, body = _without_line(head, body, next(e for e in head + body if e[2] in _PREHEAT_KINDS), texts, steps)
+    heated = any(easy._is_preheat(s["raw"]) for s in theirs) and not any(easy._is_preheat(e[0]["text"]) for e in head + body)
+    if texts and temp and (not old_temp or heated) and not preheats:  # the oven is new, or the line that said it does something else now
         items = [{"text": s["text"], "from": number, "entry": (s, number, kind)} for s, number, kind in body]
         with_oven = easy.place_preheat(items, temp, oven_step, texts, [s.get("text") or "" for s in steps])
         if style == "adhd" and lang == "en":
@@ -1629,14 +1659,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
             elif was[0] <= was[2] and now_at[0] > now_at[2]:
                 spot = now_at[2]
         if spot is not None:
-            title, first = line[0].get("title") or "", head and head[0] is line
-            head, body = [e for e in head if e is not line], [e for e in body if e is not line]
-            if title:
-                line[0]["title"] = ""
-                if first and head:
-                    head[0][0]["title"] = head[0][0].get("title") or title
-            if not head and body and first and body[0][0].get("title") == texts["cook"] and not any((s.get("title") or "").strip() == texts["cook"] for s in steps):
-                body[0][0]["title"] = ""
+            head, body = _without_line(head, body, line, texts, steps)
             at = [k for k, e in enumerate(body) if e[1] != 0][spot - 1] + 1 if spot else 0
             body[at:at] = [(line[0], line[1], "oven")]
 

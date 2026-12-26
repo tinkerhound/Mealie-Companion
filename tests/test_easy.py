@@ -134,6 +134,18 @@ class PureTest(unittest.TestCase):
         self.assertEqual(easy.oven_temperature(recipe(["Den Backofen auf 180 °C vorheizen."])["recipeInstructions"]),
                          ("180 °C", 1))
 
+    def test_only_the_oven_part_of_a_line_moves_behind_the_wait(self):
+        steps = ["Shape the rolls. Let them rise 1 hour. Preheat the oven to 350°F.", "Bake for 20 minutes."]
+        found = [i["text"] for i in easy.assemble(recipe(steps), {1: ["Preheat the oven to 350°F and shape the rolls.", "Let them rise 1 hour."], 2: ["Bake for 20 minutes."]}, [], [])]
+        self.assertEqual(found, ["Shape the rolls.", "Let them rise 1 hour.", "Preheat the oven to 350°F.", "Bake for 20 minutes."])
+
+    def test_heating_the_oven_and_something_else_is_cut_only_where_it_is_certain(self):
+        oven = "Preheat the oven to 350°F"
+        for more, rest in ((" and mix the dough.", "Mix the dough."), (", then mix the dough.", "Mix the dough."), ("; line a tray.", "Line a tray.")):
+            self.assertEqual(easy.oven_apart(oven + more), [f"{oven}.", rest])
+        for more in (".", " and place a rack in the middle.", " with a stone inside.", " and put a tray in it.", " and the grill.", " and mix the dough while it heats."):
+            self.assertEqual(easy.oven_apart(oven + more), [oven + more])
+
     def test_an_ai_line_that_does_more_than_preheating_stays(self):
         r = recipe(["Preheat the oven to 350°F and line a tin.", "Bake 20 minutes."])
         items = easy.assemble(r, {1: ["Preheat the oven to 350°F and line a tin."], 2: ["Bake for 20 minutes."]}, [], [])

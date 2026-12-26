@@ -532,7 +532,7 @@ def step_order(step_text: str, ingredients: list[dict], actions: list[str]) -> t
     a "then" is a problem; across an "and" or a comma, or where the step says "after" or "before", it is a warning."""
     names = _order_names(ingredients)
     old = checks._clean(step_text)
-    new = checks._clean(" ".join(_unmarked(a) for a in actions if not _is_preheat(a)))
+    new = checks._clean(" ".join(_unmarked(x) for a in actions for x in oven_apart(a) if not _is_preheat(x)))
     before, after = _marks(old, names), _marks(new, names)
     shared = sorted((k for k in before if k in after), key=lambda k: before[k])
     problems: list[str] = []
@@ -713,7 +713,29 @@ _ONLY_PREHEAT = set("at the same time meanwhile preheat pre heat your an a oven 
 
 
 def _is_preheat(text: str) -> bool:
+    """It starts with heating the oven. It may do more: only ``only_preheat`` may be left out for the line of ours."""
     return bool(_PREHEAT.match(_SAME_PREFIX.sub("", text)))
+
+
+def only_preheat(text: str) -> bool:
+    return _is_preheat(text) and set(_words(_TEMP.sub(" ", text))) <= _ONLY_PREHEAT
+
+
+# "Preheat the oven to 350°F and ...": this is still about the oven, so the line stays one
+_ABOUT_OVEN = re.compile(r"\b(?:ovens?|racks?|shel(?:f|ves)|stones?|steel|inside|fan|convection|element|(?:pre-?)?heat(?:s|ed|ing)?|hot|warms?|middle|cent(?:er|re)|"
+                         r"on\s+the\s+bottom|(?:in|into)\s+it|while|meanwhile)\b|^(?:let|leave|allow|keep|wait|set)\b|\d\s*[°º]", re.I)
+_OVEN_AND = re.compile(r"[^,;.]*?(?=\s*[,;.]\s*\S|\s+(?:and|then)\b)", re.I)
+
+
+def oven_apart(text: str) -> list[str]:
+    """"Preheat the oven to 350°F and mix the dough." as two actions, when it is certain where to cut; else the line as it is."""
+    heat = _OVEN_AND.match(text)
+    if not heat or not only_preheat(heat.group(0)):
+        return [text]
+    rest = re.sub(r"^(?:\s|[,;.]|(?:and|then)\b)+", "", text[heat.end():], flags=re.I)
+    if not easy_words._START.match(rest) or _ABOUT_OVEN.search(rest):
+        return [text]
+    return [heat.group(0).strip() + ".", rest[0].upper() + rest[1:]]
 
 
 # The recipe itself says to heat the oven ("an oven preheated to 400°F" does not).
@@ -798,8 +820,7 @@ def place_preheat(items: list[dict], temp: str, step: int, texts: dict, said: li
         return _DUTCH.sub("big pot", said[number - 1]) if number and number <= len(said) else ""
 
     def pure(text: str) -> bool:  # only preheats, and at our temperature
-        return (_is_preheat(text) and set(_words(_TEMP.sub(" ", text))) <= _ONLY_PREHEAT
-                and checks.numbers(text) <= degrees)
+        return only_preheat(text) and checks.numbers(text) <= degrees
 
     def heats(item: dict) -> bool:  # in the recipe's own way: more than a "preheat" line
         text = _DUTCH.sub("big pot", item["text"])
@@ -813,8 +834,8 @@ def place_preheat(items: list[dict], temp: str, step: int, texts: dict, said: li
     for n, group in itertools.groupby(items, key=lambda i: i["from"]):
         group = list(group)
         at = _after_waits(source(n), [i["text"] for i in group])
-        early = [i for i in group[:at] if _is_preheat(i["text"])]
-        ordered += [i for i in group[:at] if not _is_preheat(i["text"])] + early + group[at:]
+        early = [i for i in group[:at] if _is_preheat(i["text"]) and len(oven_apart(i["text"])) == 1]  # what else a line does stays where it is
+        ordered += [i for i in group[:at] if i not in early] + early + group[at:]
     kept: list[dict] = []
     stated = None  # where the recipe says it: the place in ``kept``, and the AI's line
     for item in ordered:
@@ -977,6 +998,8 @@ def assemble(recipe: dict, per_step: dict[int, list[str]], tools: list[str], pre
     if texts:
         temp, step = oven_temperature(steps)
         if temp:
+            actions = [{**a, "text": x} for a in actions for x in (oven_apart(a["text"]) if _after_waits(
+                _DUTCH.sub("big pot", steps[a["from"] - 1].get("text") or ""), per_step[a["from"]]) else [a["text"]])]  # so that only the oven moves behind the wait
             actions = place_preheat(actions, temp, step, texts, [s.get("text") or "" for s in steps])
             if actions and actions[0]["kind"] == "preheat":
                 ready.append(actions.pop(0))
