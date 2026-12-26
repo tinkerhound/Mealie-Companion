@@ -1137,6 +1137,18 @@ def _often(rows: list[tuple], row: tuple) -> int:
     return sum(x[0].key == row[0].key and (_alike_words(x[1], row[1]) or not x[1] and not row[1]) for x in rows)
 
 
+def _oven_place(lines: list[tuple], steps: list[str]) -> tuple[int, int] | None:
+    """How many actions of a copy (text, number of its step in the original, kind) stand before its line about the oven, and how many should."""
+    temp, step = easy.oven_temperature([{"text": x} for x in steps])
+    at = next((k for k, x in enumerate(lines) if x[2] in _PREHEAT_KINDS), None)
+    if not temp or at is None:
+        return None
+    rest = [{"text": text, "from": number} for text, number, kind in lines if number != 0 and kind not in _PREHEAT_KINDS]
+    placed_ = easy.place_preheat(rest, temp, step, easy.TEXTS["en"], steps)
+    should = next((k for k, i in enumerate(placed_) if i.get("kind") in _PREHEAT_KINDS), None)
+    return None if should is None else (sum(x[1] != 0 and x[2] not in _PREHEAT_KINDS for x in lines[:at]), should)
+
+
 def _twice_or_lost(ours: list[str], before: list[str], after: list[str]) -> str:
     """What steps made again would say twice in the copy, or no longer, although the original (``ours``) says it: when someone
     joined or split steps, one with the same amount can stay beside the new one, or go with the old one."""
@@ -1597,6 +1609,23 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
         body = [i["entry"] if "entry" in i else
                 ({"title": "", "summary": "", "text": i["text"], "ingredientReferences": [], "noteReferences": [],
                   "durationSeconds": None}, i["from"], i["kind"]) for i in with_oven]
+
+    if texts and temp and len(preheats) == 1 and not theirs[preheats[0]].get("own"):  # a wait that is new or longer now: not with the oven on
+        home = {s["uid"]: n for n, s in enumerate(old, 1)}
+        was = _oven_place([(s["raw"], home.get(s["from"], s["from"] if isinstance(s["from"], int) else -1), s["kind"]) for s in theirs], [s["raw"] for s in old])
+        now_at = _oven_place([(s["text"], number, kind) for s, number, kind in head + body], [s.get("text") or "" for s in steps])
+        if was and now_at and was[0] >= was[1] and now_at[0] < now_at[1]:
+            [line] = [e for e in head + body if e[2] in _PREHEAT_KINDS]
+            title, first = line[0].get("title") or "", head and head[0] is line
+            head, body = [e for e in head if e is not line], [e for e in body if e is not line]
+            if title:
+                line[0]["title"] = ""
+                if first and head:
+                    head[0][0]["title"] = head[0][0].get("title") or title
+            if not head and body and first and body[0][0].get("title") == texts["cook"] and not any((s.get("title") or "").strip() == texts["cook"] for s in steps):
+                body[0][0]["title"] = ""
+            spot = [k for k, e in enumerate(body) if e[1] != 0][now_at[1] - 1] + 1
+            body[spot:spot] = [(line[0], line[1], "oven")]
 
     persons = {s["raw"] for s in base["copy"]["steps"] + theirs if s.get("own")}
     ours_to_keep = {id(entry[0]) for entry in head if entry[0].get("text") in persons}

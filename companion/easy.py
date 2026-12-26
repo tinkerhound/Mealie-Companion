@@ -16,6 +16,7 @@ which copy in ``<data>/easy-pairs.json``.
 from __future__ import annotations
 
 import copy
+import itertools
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -649,6 +650,51 @@ _HEAT_TO = re.compile(r"(?:^|[,:]\s*|\b(?:and|then)\s+)(?:pre-?)?heat\b", re.I)
 _BAKES = re.compile(r"\b(?:bake(?!\s+(?:soda|powder))|roast|broil|backen|backe|überbacken)\b", re.I)
 
 
+# Waits without a time ("until doubled", "chill the dough", "at room temperature"). They count as long.
+_WAITS = re.compile(
+    r"\b(?:chill|refrigerate|freeze|marinate|soak|proof|prove|thaw|defrost|ferment)\b|^(?:\W*\w+ly\W+)?(?:rest|rise|cool)\b(?!\s+(?:slightly|briefly|a\s))|"
+    r"\b(?:let|leave|allow|set)\b[^.;]*?\b(?:rest(?!\s+of)|rise|stand|sit|cool|dry)\b(?!\s+(?:slightly|briefly|a\s))|"
+    r"\b(?:cool|cooled)\s+(?:completely|fully)\b|\b(?:completely|fully)\s+cool(?:ed)?\b|\buntil\b[^.;,]*\b(?:doubled?|risen|puffy|cold|chilled|cooled|thawed)\b|"
+    r"\b(?:cool|come|bring|leave|let|keep|stand|rest|rise)\b[^.;]*\broom temperature\b|\b(?:in|into|to)\s+(?:the\s+)?(?:fridge|refrigerator|freezer)\b|"
+    r"\b(?:ahead(?:\s+of\s+time)?|in\s+advance|(?:day|night|evening)\s+before)\b|"
+    r"\b(?:gehen|ruhen|ziehen|abkühlen|auskühlen)\s+lassen\b|\bkalt\s*stellen\b|\bmarinieren\b|\beinweichen\b", re.I)
+_NEXT_DAY = re.compile(r"\W*(?:on\s+|in\s+)?(?:the\s+)?(?:next|following)\s+(?:day|morning)\b|\W*am\s+nächsten\s+(?:tag|morgen)\b", re.I)
+_BEFORE_IT = re.compile(r"\b\d+(?:\s*(?:-|to)\s*\d+)?\s*(?:minutes?|mins?|hours?)\s+before\b", re.I)  # "30 minutes before the rise is over"
+# Not using the oven: a roast, an oven-safe pan, "before baking"
+_NO_OVEN = re.compile(
+    r"\b(?:the|a|an|your|this|rib|chuck|rump|beef|pork|lamb|veal|pot|loin|sirloin|shoulder|pasta|assemble|make|build|wrap)\s+(?:roast|bake|broil)\b|\boven[- ]?(?:safe|proof)\b|"
+    r"\boven\s+(?:mitts?|gloves?)\b|\b(?:before|until|till|after|for|when|if|to)\b(?:\s+\w+){0,3}?\s+(?:bak(?:e|ing)|roast(?:ing)?)\b", re.I)
+
+
+_ROAST = re.compile(r"(^|[.,;:!?(]\s*|\b(?:and|then|or|now|finally|\w+ly)\s+)?\broast\b", re.I)
+
+
+def _oven_words(text: str) -> str:
+    text = _NO_OVEN.sub(" ", _DUTCH.sub("big pot", _SAME_PREFIX.sub("", text)))
+    return _ROAST.sub(lambda m: m.group(0) if m.group(1) is not None else " ", text)  # "Rub roast with salt": the meat, in ADHD Friendly without "the"
+
+
+def long_wait(text: str) -> bool:
+    """``LONG_WAIT`` minutes or more, or a wait without a time."""
+    for part in re.split(r"(?<=[.!?;])\s+|,?\s+\bthen\b\s+", text):
+        if wait_minutes(part) >= LONG_WAIT:
+            return True
+        m = _WAITS.search(part)
+        # "let it rest, covered, for 10 minutes" has a time; the one in "chill until firm and roll for 2 minutes" is not the wait's
+        if m and not _times(re.split(r"\b(?:and|until)\b", part[m.start():], flags=re.I)[0]):
+            return True
+    return False
+
+
+def _after_waits(source: str, texts: list[str]) -> int:
+    """How many of the actions ``texts`` of a step come before its "heat the oven", when the step has a long wait before that; else 0."""
+    heat = _HEAT_OVEN.search(source)
+    before = _BEFORE_IT.sub(" ", source[:heat.start()]) if heat else ""
+    waits = sum(long_wait(x) for x in re.split(r"(?<=[.!?;])\s+|,?\s+\bthen\b\s+", before))
+    at = [k + 1 for k, text in enumerate(texts) if not _is_preheat(text) and long_wait(text)]
+    return at[min(waits, len(at)) - 1] if waits and at else 0
+
+
 def place_preheat(items: list[dict], temp: str, step: int, texts: dict, said: list[str] = ()) -> list[dict]:
     """Drop the AI's own "preheat" actions and put ours in: at the start, unless a long wait comes before the oven is
     used; then after the last such wait, or where the recipe says it after that. Never later than the recipe itself says, and not at all when it says it in its
@@ -672,31 +718,62 @@ def place_preheat(items: list[dict], temp: str, step: int, texts: dict, said: li
             re.search(r"\boven\b", x, re.I) and first in checks.numbers(x)
             for x in re.split(r"(?<=[.!?;])\s+", source(item["from"]))))
 
+    ordered: list[dict] = []  # a "preheat" that the AI put before the wait of its step goes back behind it
+    for n, group in itertools.groupby(items, key=lambda i: i["from"]):
+        group = list(group)
+        at = _after_waits(source(n), [i["text"] for i in group])
+        early = [i for i in group[:at] if _is_preheat(i["text"])]
+        ordered += [i for i in group[:at] if not _is_preheat(i["text"])] + early + group[at:]
     kept: list[dict] = []
     stated = None  # where the recipe says it: the place in ``kept``, and the AI's line
-    for item in items:
+    for item in ordered:
         if not pure(item["text"]):
             if stated is None and _HEAT_OVEN.search(source(item["from"])) and not any(
                     pure(i["text"]) or heats(i) for i in items if i["from"] == item["from"]):
-                stated = len(kept), None
+                stated = len(kept) + _after_waits(source(item["from"]), [i["text"] for i in items if i["from"] == item["from"]]), None
             kept.append(item)
         elif stated is None and (not said or _HEAT_OVEN.search(source(item["from"]))):
             stated = len(kept), item
-    bakes = next((k for k, i in enumerate(kept) if _BAKES.search(_SAME_PREFIX.sub("", i["text"]))), len(kept))
+    bakes = next((k for k, i in enumerate(kept) if _BAKES.search(_oven_words(i["text"]))), len(kept))
     own = next((k for k, i in enumerate(kept[:bakes + 1]) if heats(i)), None)
     if own is not None and (stated is None or own < stated[0]):
         return kept
-    use = next((k for k, i in enumerate(kept)
-                if _USES_OVEN.search(_DUTCH.sub("big pot", _SAME_PREFIX.sub("", i["text"])))
-                or (first is not None and _TEMP.search(i["text"]) and first in checks.numbers(i["text"]))), 0)
+
+    def uses(text: str) -> bool:
+        if first is not None and _TEMP.search(text) and first in checks.numbers(text):
+            return True
+        text = _oven_words(text)
+        wait = _WAITS.search(text)  # "let it rise in the oven with the light on"
+        return bool(_USES_OVEN.search(text)) and not (wait and not _BAKES.search(text) and wait.start() < _USES_OVEN.search(text).start())
+
+    use = next((k for k, i in enumerate(kept) if uses(i["text"])),
+               len(kept) if stated else next((k for k, i in enumerate(kept) if (i["from"] or 0) >= step), 0))
+    if not stated and use < len(kept) and (oven := _BAKES.search(kept[use]["text"])) and any(
+            long_wait(x) for x in re.split(r"[.;,]\s+|\b(?:then|and)\b", kept[use]["text"][:oven.start()])[:-1]):
+        return kept  # one line that waits and then bakes: there is no right place before it
     until = min(use, stated[0]) if stated else use
-    at = next((k + 1 for k in range(until - 1, -1, -1) if wait_minutes(kept[k]["text"]) >= LONG_WAIT), 0)
-    if at and stated and stated[1] and _SAME_PREFIX.match(stated[1]["text"]):  # during that wait, not after it
+    at = next((k + 1 for k in range(until - 1, -1, -1) if long_wait(kept[k]["text"])), 0)
+    for k, item in enumerate(kept[:until + 1]):  # "The next day, ...": the wait is before it
+        if _NEXT_DAY.match(item["text"]) or _NEXT_DAY.match(source(item["from"])) and (not k or kept[k - 1]["from"] != item["from"]):
+            at = max(at, k)
+    if at and stated and stated[1] and _SAME_PREFIX.match(stated[1]["text"]) and (not said or any(
+            _HEAT_OVEN.search(x) and _SAME_TIME.search(x) for x in re.split(r"(?<=[.!?;])\s+", source(stated[1]["from"])))):  # during that wait, not after it
         return kept[:stated[0]] + [stated[1]] + kept[stated[0]:]
     if at and stated and stated[1]:
         at = stated[0]
     line = {"text": texts["preheat"].format(temp), "from": step, "kind": "oven" if at else "preheat"}
     return kept[:at] + [line] + kept[at:]
+
+
+def oven_before_wait(old: list[str], new: list[str]) -> str:
+    """The long wait that stands between "heat the oven" and its use in the steps ``new``, and not in ``old``, or ""."""
+    def waits(steps: list[str]) -> list[str]:
+        parts = [x for t in steps for x in re.split(r"(?<=[.!?;])\s+|\n+|,?\s+\bthen\b\s+", _DUTCH.sub("big pot", t)) if x]
+        on = next((k for k, x in enumerate(parts) if _HEAT_OVEN.search(x)), len(parts))
+        used = next((k for k in range(on + 1, len(parts)) if _BAKES.search(_oven_words(parts[k]))), len(parts))
+        return [x for x in parts[on + 1:used] if long_wait(x) and (_WAITS.search(x) or _NIGHT.search(x) or wait_minutes(x) >= 60)]
+    found = waits(new)
+    return found[0] if len(found) > len(waits(old)) else ""
 
 
 def _first_and_last(text: str, lang: str) -> str:

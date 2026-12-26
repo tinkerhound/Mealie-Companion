@@ -41,7 +41,7 @@ Rewrite the steps so they are clear, plain English, in a sensible order:
   moves earlier.
 - Do not add new actions or techniques (no extra stirring, covering, resting, flipping and
   so on). The one exception: "Preheat the oven to ..." when the recipe already gives the
-  oven temperature. Never invent an amount, temperature, time or ingredient. Never change
+  oven temperature, never before a long wait (chilling, rising, overnight). Never invent an amount, temperature, time or ingredient. Never change
   one. Never claim a step makes food safe.
 - Keep vague amounts as written ("a few handfuls of ice", "a pinch", "to taste", "about").
 - Keep optional things optional ("you may need", "if desired", "optional").
@@ -79,7 +79,7 @@ TASKS = {
 """, """- Change as little as you can. A sentence that is already clear stays exactly as it is.
 """),
         ("""so on). The one exception: "Preheat the oven to ..." when the recipe already gives the
-  oven temperature. Never invent""", """so on). Never invent"""),
+  oven temperature, never before a long wait (chilling, rising, overnight). Never invent""", """so on). Never invent"""),
         ("- Keep the same number of steps unless merging or splitting clearly helps.",
          "- Give back exactly the same steps in the same order: never move, join or split one."),
         ("""it comes from. Every
@@ -257,6 +257,12 @@ def make_suggestion(ai: AiClient, recipe: dict, *, level: str = "normal", links:
     return _checked(recipe, reply.data, reply.model, level, now().isoformat(), lines)
 
 
+def _oven_too_early(steps: list[dict], reply: dict) -> str:
+    from .easy import oven_before_wait  # here: it imports this module
+    wait = oven_before_wait([s.get("text") or "" for s in steps], [s.get("text") or "" for s in reply.get("steps") or []])
+    return f"the oven would go on before a long wait, and the recipe does not do that: \"{wait[:100]}\"" if wait else ""
+
+
 def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str, lines: list | None = None,
              kept: list[str] = ()) -> Suggestion:
     """The suggestion for this version of the recipe. Raises SuggestionRejected or NoChange.
@@ -274,6 +280,8 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str,
             if again.ok and not again.unchanged:  # else there is nothing left to suggest: say why
                 reply, check, kept = other, again, [*kept, *notes]
                 break
+    if check.ok and (early := _oven_too_early(steps, reply)):
+        check.problems.append(early)
     linked: list[list[dict]] = [[] for _ in check.steps]
     if new_style and check.ok:
         by_id = {i.get("referenceId"): i for i in ingredients}
@@ -457,7 +465,8 @@ def chosen_steps(saved: dict, recipe: dict, only: list[str]) -> list[dict]:
             reply.append(said)
         check = check_suggestion(original, recipe.get("recipeIngredient") or [], {**saved["reply"], "steps": reply},
                                  level=saved.get("level") or "normal", amounts_stay="linked" in saved)
-        return copy.deepcopy(steps), check.problems
+        early = _oven_too_early(original, {"steps": reply}) if check.ok else ""
+        return copy.deepcopy(steps), [*check.problems, *([early] if early else [])]
 
     steps, problems = put_together(on)
     if not problems:

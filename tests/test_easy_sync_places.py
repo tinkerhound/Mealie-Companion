@@ -64,6 +64,20 @@ class PlacesTest(SyncTest):
         pair["sync"].pop("reads")
         self.store.set_pair(self.id, pair)
 
+    def test_a_wait_that_got_long_goes_before_the_oven_line(self):
+        ours = ["Mix the dough.", "Rest the dough for 10 minutes.", "Bake at 350°F for 20 minutes."]
+        oven = "Preheat the oven to 350°F."
+        for longer, order in (("4 hours", ["Mix the dough.", "Rest the dough for 4 hours.", oven]), ("12 minutes", [oven, "Mix the dough.", "Rest the dough for 12 minutes."])):
+            with self.subTest(longer):
+                self.setUp()
+                self.addCleanup(self.doCleanups)
+                comp = self.pair_of(ours, [(oven, 3), *((t, n) for n, t in enumerate(ours, 1))])
+                self.set_step(self.original(), 1, f"Rest the dough for {longer}.")
+                self.look(comp)
+                self.yes(comp)
+                self.assertEqual(self.texts(self.copied()), [*order, ours[2]])
+                self.quiet(comp)
+
     # --- two values change places -----------------------------------------------------------------
 
     def test_a_swap_in_the_original_goes_to_the_right_places(self):

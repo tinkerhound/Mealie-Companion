@@ -51,6 +51,18 @@ class CleanupCommandTests(unittest.TestCase):
     def steps(self):
         return self.fake.recipes[self.slug]["recipeInstructions"]
 
+    def test_the_oven_never_goes_on_before_a_long_wait(self):
+        dough, bake = "Mix the flour and butter. Cover and chill for 4 to 12 hours.", "Heat the oven to 300°F. Bake for 40 minutes."
+        wrong = [{"text": "Preheat the oven to 300°F.", "from": [2]}, {"text": "Mix the flour and butter.", "from": [1]},
+                 {"text": "Cover and chill for 4 to 12 hours.", "from": [1]}, {"text": "Bake for 40 minutes.", "from": [2]}]
+        for texts, right in (([dough, bake], False), (["Heat the oven to 300°F.", dough, "Bake for 40 minutes."], True)):
+            slug = self.fake.add_recipe("Butter Bars", ["1 cup butter", "2 cups flour"], steps=texts)["slug"]
+            steps = wrong if not right else [{"text": "Preheat the oven to 300°F.", "from": [1]}, *({**x, "from": [2]} for x in wrong[1:3]), {**wrong[3], "from": [3]}]
+            self.ai.replies.append(json.dumps({"steps": steps, "additions": []}))
+            code, out = self.cli("suggest", slug)
+            self.assertEqual("the oven would go on before a long wait" in out, not right, out)
+            self.assertEqual(code == 0, right, out)
+
     def test_suggest_show_apply_undo(self):
         before = [s["text"] for s in self.steps()]
         self.ai.replies.append(json.dumps(GOOD))

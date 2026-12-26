@@ -240,6 +240,25 @@ class SyncTest(EasyTest):
         self.assertEqual(self.chats(), self.asked + 1)  # taking away needs no AI
         self.quiet(comp)
 
+    def test_a_new_long_wait_does_not_come_after_the_oven_line(self):
+        for line, wait in (("Chill the dough for 4 hours.", True), ("Rest the dough for 5 minutes.", False)):
+            self.setUp()
+            self.addCleanup(self.doCleanups)
+            comp = self.pair_up()
+            oven = "Preheat the oven to 350°F."
+            self.assertEqual(self.texts(self.copied())[0], oven)
+            titles = self.titles()
+            self.original()["recipeInstructions"].insert(1, {**copy.deepcopy(self.original()["recipeInstructions"][0]), "id": None, "title": "", "text": line, "ingredientReferences": []})
+            self.saved(self.original())
+            self.ai.replies.append(answer({2: [line]}))
+            self.look(comp)
+            self.yes(comp)
+            texts = self.texts(self.copied())
+            self.assertEqual(texts.count(oven), 1)
+            self.assertEqual(texts.index(oven) > texts.index(line), wait, texts)
+            self.assertEqual(self.titles()[:2], ["", ""] if wait else titles[:2])
+            self.quiet(comp)
+
     def test_a_new_oven_temperature_reaches_the_preheat_line(self):
         comp = self.pair_up()
         self.assertIn("Preheat the oven to 350°F.", self.texts(self.copied()))

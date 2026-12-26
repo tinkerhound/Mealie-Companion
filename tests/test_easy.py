@@ -69,7 +69,7 @@ class PureTest(unittest.TestCase):
         texts, items = self.pie()
         at = texts.index("Preheat the oven to 400°F (200°C).")
         self.assertEqual(texts.count("Preheat the oven to 400°F (200°C)."), 1)
-        self.assertEqual(texts[at - 1], "Simmer for 2 hours until tender.")
+        self.assertEqual(texts[at - 1], "Let the filling cool.")  # a wait without a time is a long one
         self.assertLess(at, texts.index("Bake for 35 minutes until golden. Careful, the filling is very hot."))
 
     def test_the_times_of_more_minutes_are_kept(self):

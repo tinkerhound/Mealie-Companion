@@ -85,6 +85,64 @@ class OvenLineTest(unittest.TestCase):
         found = texts(steps, {1: ["Chill the dough for 2 hours."], 2: ["Bake at 350°F for 20 minutes."]})
         in_order(self, found, "Chill", "Preheat the oven", "Bake")
 
+    def oven(self, steps, *actions):
+        """The lines of the copy; the oven is in one of them at most."""
+        found = texts(steps, dict(enumerate(actions, 1)))
+        self.assertLessEqual(sum(easy._is_preheat(t) for t in found), 1, found)
+        return found
+
+    def test_a_long_wait_and_then_the_recipe_heats_the_oven(self):
+        steps = ["Rub the pork with the salt. Cover and chill for 4 to 12 hours.",
+                 "Heat the oven to 300°F (150°C). Put the pork in a Dutch oven with the juice, cover and braise for 4 hours."]
+        rub, braise = ["Rub the pork with the salt.", "Cover the pork.", "Chill the pork for 4 to 12 hours."], ["Put the pork in a Dutch oven.", "Braise the pork for 4 hours."]
+        for said in ([], ["Preheat the oven to 300°F (150°C)."], ["Heat the oven to 300°F (150°C)."], ["At the same time: preheat the oven to 300°F (150°C)."]):
+            found = self.oven(steps, rub, said + braise)
+            self.assertEqual(found.index("Preheat the oven to 300°F (150°C)."), found.index("Chill the pork for 4 to 12 hours.") + 1, found)
+
+    def test_a_wait_in_the_same_step(self):
+        steps = ["Knead the dough. Let it rise until doubled. Heat the oven to 375°F. Shape the rolls.", "Bake for 20 minutes."]
+        for actions in (["Knead the dough.", "Let the dough rise until doubled.", "Shape the rolls."],
+                        ["Preheat the oven to 375°F.", "Knead the dough.", "Let the dough rise until doubled.", "Shape the rolls."],
+                        ["Knead the dough.", "Let the dough rise until doubled.", "Heat the oven to 375°F.", "Shape the rolls."],
+                        ["Preheat the oven to 375°F with a rack in the middle.", "Knead the dough.", "Let the dough rise until doubled.", "Shape the rolls."]):
+            in_order(self, self.oven(steps, actions, ["Bake for 20 minutes."]), "Knead", "rise until doubled", "eat the oven to 375°F", "Shape", "Bake")
+
+    def test_every_long_wait_comes_before_the_oven(self):
+        for wait in ("Let the dough rise until doubled.", "Refrigerate the dough overnight.", "Soak the beans.", "Marinate the chicken.", "Chill the dough.",
+                     "Cover and leave the dough at room temperature.", "Put the dough in the fridge.", "Let the dough rest, covered, for 1 hour.",
+                     "Assemble the pasta bake ahead.", "Chill until firm and roll for 2 minutes.", "Chill the dough for 2 hours before baking.",
+                     "Let the dough rise in the oven with the light on.", "Rub the roast with salt and refrigerate."):
+            in_order(self, self.oven([wait, "Bake at 350°F for 20 minutes."], [wait], ["Bake at 350°F for 20 minutes."]), wait, "Preheat the oven", "Bake at")
+        for wait in ("Season the pork roast.", "Brown it in an oven-safe pot."):  # these do not use the oven yet
+            in_order(self, self.oven([wait, "Chill for 4 hours.", "Roast at 350°F for 1 hour."], [wait], ["Chill for 4 hours."], ["Roast at 350°F for 1 hour."]),
+                     "Chill for", "Preheat the oven", "Roast at")
+
+    def test_the_short_words_of_adhd_friendly(self):
+        steps = ["Rub the roast with the salt. Put it in the fridge overnight.", "Let the roast stand at room temperature for 1 hour. Heat the oven to 325°F.", "Roast for 2 hours."]
+        found = self.oven(steps, ["Rub roast with salt.", "Put roast in fridge overnight."], ["Let roast stand at room temperature 1 hour.", "Heat oven to 325°F."], ["Roast 2 hours."])
+        self.assertEqual(found[3:], ["Preheat the oven to 325°F.", "Roast 2 hours."])
+        in_order(self, self.oven(["Put the dough in the fridge.", "Bake at 350°F for 20 minutes."], ["Put dough in fridge."], ["Bake at 350°F for 20 minutes."]), "Put dough", "Preheat", "Bake")
+        for line in ("Roast 1 hour.", "Cover and roast 1 hour.", "Season, then roast 1 hour."):
+            self.assertTrue(easy._BAKES.search(easy._oven_words(line)), line)
+
+    def test_the_next_day(self):
+        found = self.oven(["Cover the bowl with a towel.", "The next day, shape the dough.", "Bake at 350°F for 20 minutes."],
+                          ["Cover the bowl with a towel."], ["Shape the dough."], ["Bake at 350°F for 20 minutes."])
+        in_order(self, found, "Cover", "Preheat the oven", "Bake at")
+
+    def test_no_line_when_one_line_waits_and_then_bakes(self):
+        step = "Let the rolls rise for 45 minutes, then bake at 375°F for 20 minutes."
+        self.assertEqual(self.oven([step], [step]), [step])
+
+    def test_short_waits_and_other_words_keep_the_oven_first(self):
+        for line in ("Rest the dough for 10 minutes.", "Let the dough rest, covered, for 10 minutes.", "Let the butter cool slightly.", "Sprinkle with the rest of the sugar.",
+                     "Mix the flour."):
+            self.assertEqual(self.oven([line, "Bake at 350°F for 20 minutes."], [line], ["Bake at 350°F for 20 minutes."])[0], "Preheat the oven to 350°F.", line)
+
+    def test_the_recipe_itself_heats_first_and_then_waits(self):
+        steps = ["Heat the oven to 350°F. Mix the dough.", "Chill the dough overnight.", "Bake for 20 minutes."]
+        self.assertEqual(self.oven(steps, ["Mix the dough."], ["Chill the dough overnight."], ["Bake for 20 minutes."])[0], "Preheat the oven to 350°F.")
+
     def test_a_second_temperature_later_does_not_take_the_first_away(self):
         steps = ["Preheat the oven to 425°F. Slice the bread.", "Bake for 10 minutes.",
                  "Heat the oven to 450°F and bake for 5 minutes."]
