@@ -8,8 +8,8 @@ So Companion only does it for a person who said yes to a question about one pair
 
 Mealie has no "only if nobody changed it", so some moments stay open. Someone who changes the kept one between the last look at it and the save
 of its names loses that change (``_add_aliases``). A recipe that starts to use the first one between the last look at the recipes and the merge
-is merged too, without a copy: it is counted and named afterwards (``_others_wrong``). And the first one may be renamed while the list of
-recipes is read for the last time: it is merged under its new name, and nobody can see that afterwards.
+is merged too, without a copy: it is counted and named afterwards (``_others_wrong``). And the first one may be renamed between the very last
+answer and the merge: it is merged under its new name, and nobody can see that afterwards.
 
 An answer that was lost, or a restart in between, is never a reason to ask Mealie again: Companion looks at what is there. As long as
 one merge is not cleared up, or came out other than it should, there are no others (``open_record``), until a person has looked.
@@ -716,14 +716,17 @@ def _merge(config: Config, client: MealieClient, job: Any, kind: str, from_id: s
 
     if add:
         _add_aliases(data_dir, client, kind, kept, add, give_up, path, record)
-    # That took a while: is everything still as it was read? The recipes come last, right before Mealie is asked.
+    aside = lambda item: _stable({**item, "aliases": None})  # noqa: E731
+
+    def both_as_read(now_there: dict[str, dict]) -> None:
+        if (there.keys() - now_there.keys() or _stable(now_there[from_id]) != _stable(gone) or aside(now_there[to_id]) != aside(kept)
+                or not _all_known(now_there[to_id], [*aliases(kept), *add])):
+            raise give_up(CHANGED)
+    # That took a while: is everything still as it was read? The recipes take the longest, so after them only the two themselves once more: a
+    # recipe that slips through is named afterwards, a new name of the first one could never be seen.
     try:
         all_now = {k: _lists(client, k) for k in sorted(KINDS, key=lambda k: k == kind)}
-        there_now = all_now[kind]
-        aside = lambda item: _stable({**item, "aliases": None})  # noqa: E731
-        if (there.keys() - there_now.keys() or _stable(there_now[from_id]) != _stable(gone) or aside(there_now[to_id]) != aside(kept)
-                or not _all_known(there_now[to_id], [*aliases(kept), *add])):
-            raise give_up(CHANGED)
+        both_as_read(all_now[kind])
         compare = _compare(all_now, {rid: r for rid, r in recipes.items() if rid not in before}, to_id)
         for _ in range(LAST_LOOKS):
             stamps = {r["id"]: r["updatedAt"] for r in client.iter_recipes()}
@@ -739,6 +742,7 @@ def _merge(config: Config, client: MealieClient, job: Any, kind: str, from_id: s
                 break
         else:
             raise give_up("Nothing was merged: recipes are being edited in Mealie all the time now. Try again later.")
+        both_as_read(_lists(client, kind))
     except HttpError as exc:
         raise give_up(f"Nothing was merged: Mealie could not be read any more ({exc.kind.replace('_', ' ')}). Try again later.") from None
     compare["recipes"] = {rid: row for rid, row in compare["recipes"].items() if rid in stamps}

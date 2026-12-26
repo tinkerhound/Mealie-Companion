@@ -1146,9 +1146,10 @@ class LastMomentTests(MergeCase):
         self.eggs()
 
     def test_the_recipes_are_the_last_thing_it_looks_at(self):
+        """After them only the two foods, in one request."""
         path = self.path()
-        last = path.index(("PUT", "/api/foods/merge")) - 1
-        self.assertEqual(path[last], ("GET", "/api/recipes"))
+        last = path.index(("PUT", "/api/foods/merge")) - 2
+        self.assertEqual(path[last:last + 2], [("GET", "/api/recipes"), ("GET", "/api/foods")])
         for n in range(1, last + 2):  # a recipe with the first one is added or edited at any request before that
             for what, do in (("added", lambda: self.recipe("Latecomer", self.line(self.old))),
                              ("edited", lambda: self.bread.update(recipeIngredient=[self.line(self.old)], updatedAt=self.fake.now())),
@@ -1214,6 +1215,19 @@ class LastMomentTests(MergeCase):
         said = " ".join(note["lines"])
         self.assertIn("Bread, which did not use “eggs”: ingredient count 2, sent 1.", said)
         self.assertIn("1 recipe more has “egg” now", said)
+
+    def test_a_new_name_while_the_recipes_are_read_for_the_last_time(self):
+        path = self.path()
+        last = max(n for n, x in enumerate(path[:path.index(("PUT", "/api/foods/merge"))]) if x == ("GET", "/api/recipes"))
+        self.assertEqual(path[last + 1:last + 3], [("GET", "/api/foods"), ("PUT", "/api/foods/merge")])
+        for do in (lambda: self.old.update(name="quail eggs"), lambda: self.egg.update(name="egg white"), lambda: self.fake.foods.remove(self.old)):
+            self.again()
+            asked = self.asked()
+            self.at(last + 1, do)
+            with self.assertRaisesRegex(merge.MergeRefused, "different now"):
+                self.merge()
+            self.assertEqual(self.asked(), asked)
+            self.assertIsNone(merge.open_record(self.data))
 
     def test_a_new_recipe_without_it_is_nothing_to_tell(self):
         last = self.merge_at()
