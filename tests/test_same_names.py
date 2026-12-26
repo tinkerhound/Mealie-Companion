@@ -25,9 +25,10 @@ salt|kosher salt; salt|sea salt; salt|garlic salt; garlic|garlic powder; onion p
 cayenne pepper|cayenne peppers; Cayenne Pepper|cayenne-peppers; white pepper|white peppers; black pepper|black peppers; lemon pepper|lemon peppers; hot pepper|hot peppers; red pepper|red peppers
 ground pepper|ground peppers; orange bitter|orange bitters; peppermint|peppermints; spearmint|spearmints; after-dinner mint|after-dinner mints; mustard green|mustard greens; apple crisp|apple crisps
 chips|chip; Chips|chip; crisps|crisp; grits|grit; corn grit|corn grits; Smarties|smarty; smartie|smarty; mixed spice|mixed spices; 5-spice powder|spice powder; 5 spice|7 spice
+dripping|drippings; beef dripping|beef drippings; lady finger|lady's finger; lady fingers|lady’s fingers; ladyfingers|lady's fingers; lady finger|ladies' fingers
 scotch whisky|irish whiskey; whisky|whisky sauce; bell pepper|pepper; bell peppers|peppers; chili pepper|chili; chili pepper|bell peppers"""
 
-SAME = """egg|eggs; tomato|tomatoes; Butter|butter; crème fraîche|creme fraiche; olive  oil|olive oil; yogurt|yoghurt; all-purpose flour|all purpose flour; EGG|egg
+SAME = """lady's finger|lady’s fingers; Lady's Fingers|ladies' fingers; lady finger|lady fingers; egg|eggs; tomato|tomatoes; Butter|butter; crème fraîche|creme fraiche; olive  oil|olive oil; yogurt|yoghurt; all-purpose flour|all purpose flour; EGG|egg
 potato|Potatoes; berry|berries; cherry|cherries; cookie|cookies; pie|pies; peach|peaches; radish|radishes; box|boxes; olive|olives; chive|chives; endive|endives; bay leaf|bay leaves
 loaf|loaves; cheese|cheeses; quiche|quiches; brioche|brioches; kiwi|kiwis; zucchini|zucchinis; chili|chilis; chilli|chili; chillies|chilies; chilies|chili; mango|mangoes; mango|mangos
 bell pepper|bell peppers; red onion|Red Onions; green bean|green beans; egg white|egg whites; heart of palm|hearts of palm; corn starch|cornstarch; ice berg|iceberg; half-and-half|half and half

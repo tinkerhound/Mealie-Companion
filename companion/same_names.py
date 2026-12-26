@@ -17,7 +17,7 @@ FOOD, UNIT = "food", "unit"
 KINDS = (FOOD, UNIT)
 
 # Without the s it is something else: pepper is a spice, peppers are a vegetable. Also as the last word of a longer name (cayenne peppers) ...
-_OTHER_ALONE = {"greens", "peppers", "bitters", "sweets", "mints", "peppermints", "spearmints", "shells", "spirits", "crisps", "grits"}
+_OTHER_ALONE = {"greens", "peppers", "bitters", "sweets", "mints", "peppermints", "spearmints", "shells", "spirits", "crisps", "grits", "drippings"}
 # ... but not in these, where one and more are the same thing. Short on purpose: a pair that is not offered harms nobody.
 _SAME_AFTER_ALL = {"bell pepper", "sweet pepper", "chili pepper", "chile pepper", "jalapeno pepper", "serrano pepper", "poblano pepper", "habanero pepper",
                    "taco shell", "tart shell", "pie shell", "potato crisp"}
@@ -58,6 +58,7 @@ def _bare(text: str) -> str:
 
 
 def _words(text: str) -> str:
+    text = re.sub(r"\blad(?:y['’]?s|ies['’]?) (?=fingers?\b)", "okra ", text)  # lady's fingers are okra, lady fingers are biscuits
     text = re.sub(r"['’‘`´]", "", text.replace("&", " and "))
     text = re.sub(r"[-‐‑‒–—_]", " ", text)
     return " ".join(w if w[:-1].isdigit() else w.rstrip(".") for w in text.split())
