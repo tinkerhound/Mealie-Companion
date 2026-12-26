@@ -687,8 +687,9 @@ def _remove_copy(client: MealieClient, store: SnapshotStore, recipe: dict, made:
             expected = None  # someone edited it between two of Companion's changes
             break
         expected = snap.get("updatedAtAfter")
-        if expected is None:
-            break
+        if expected is None:  # stopped before Mealie's answer came
+            raise UndoRefused(f"Companion was interrupted while it changed {recipe['name']!r}, so it can't tell whether someone edited it since, "
+                              "and won't delete it. Delete it in Mealie yourself if you don't want it")
     if expected is None or recipe["updatedAt"] != expected:
         raise UndoRefused(f"{recipe['name']!r} was edited after Companion made it, so Companion won't delete it. "
                           "Delete it in Mealie yourself if you don't want it")

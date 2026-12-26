@@ -605,6 +605,17 @@ class EasyTest(test_loop_ai.AiStageTest):
                 undo(comp.client, SnapshotStore(self.data), live["id"], force=force)
         self.assertEqual(len(self.fake.recipes), 2)
 
+    def test_undo_of_a_copy_that_was_never_confirmed_says_so(self):
+        comp, r = self.made()
+        self.apply(comp, r)
+        copy_id = self.the_copy()["id"]
+        store = SnapshotStore(self.data)
+        path = store.history(copy_id)[-1][0]
+        store.update(path, status="pending", updatedAtAfter=None)  # stopped before Mealie's answer came
+        with self.assertRaisesRegex(UndoRefused, "was interrupted"):
+            undo(comp.client, store, copy_id)
+        self.assertEqual(len(self.fake.recipes), 2)
+
     def test_a_locked_recipe_of_someone_else_is_left_as_it_is(self):
         self.fake.user["admin"] = False
         comp = self.easy_only()
