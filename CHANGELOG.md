@@ -7,6 +7,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Fixed
+- **A very slow AI server can no longer keep Companion waiting without end:** “Longest AI answer” (`AI_TIMEOUT_SECONDS`) now counts for the whole answer. Before, it started again with every bit the server sent, and all other
+  questions to the AI and new recipes waited behind it. Companion hangs up, says so in the log and on the page, and tries again later. If your AI is only slow, raise that setting.
 - Easy copies: the oven no longer goes on before a long wait ("chill for 4 to 12 hours", "until doubled", "the next day"). The line stands behind the wait, also when a sync brings a new or longer wait; where the recipe itself heats the oven first, its order stays. Clearer steps that would heat the oven before such a wait are refused. "Chill 1 hour, then bake at 350°F" becomes two actions, with the oven line between them; a line that waits and then bakes and can't be cut
   ("After chilling overnight, bake at 350°F" or "Chill for 1 hour before placing it in the oven at 350°F") gets "Preheat the oven to 350°F only shortly before you need it." in front of it. A sync never puts the oven line behind the baking. A copy made before keeps its order: make its steps again.
 - **Easy copies: a sync no longer loses what a step does beside heating the oven.** After an edit to "Preheat the oven to 350°F and mix the dough", the copy lost "Mix the dough". Now only the oven part is left out when the copy says it already;

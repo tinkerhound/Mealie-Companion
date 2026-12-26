@@ -524,8 +524,8 @@ class AiKeyTests(unittest.TestCase):
                 AiClient(fake.url, "fake-model", "wrong", timeout=10).ask("t", {}, SCHEMA)
 
 
-class SlowListTests(unittest.TestCase):
-    """The list of models: someone waits for it."""
+class SlowServerTests(unittest.TestCase):
+    """The list of models: someone waits for it. A question: every other one waits for it."""
 
     def server(self, *parts, every=0.05):
         """Sends the parts, and then one byte now and then until the other side hangs up. Returns (address, hung up)."""
@@ -560,6 +560,46 @@ class SlowListTests(unittest.TestCase):
                 self.assertLess(time.monotonic() - start, 3)
                 self.assertRegex(caught.exception.for_people, "0.6 s|HTTP 401")
                 self.assertTrue(gone.wait(5))
+
+    def test_a_drip_ends_a_question_too(self):
+        head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
+        for parts in ((head,), (head + b'{"choices": [',), (b"HTTP/1.1 200 OK\r\nContent-Length: 9999\r\n\r\n",), (b"HTTP/1.1 200 OK\r\nX: ",), ()):
+            with self.subTest(parts), FakeAI() as fake:
+                url, gone = self.server(*parts)
+                start = time.monotonic()
+                with self.assertRaises(AiUnavailable) as caught:
+                    AiClient(url, "m", timeout=0.6).ask("t", {}, SCHEMA)
+                self.assertLess(time.monotonic() - start, 3)
+                self.assertFalse(caught.exception.answered)
+                self.assertRegex(caught.exception.for_people, "no (whole )?answer within 0.6 s.*raise “Longest AI answer”")
+                self.assertTrue(gone.wait(5))  # hung up, so the AI stops working on it
+                fake.replies.append(json.dumps({"tags": ["a"]}))
+                AiClient(fake.url, "fake-model").ask("t", {}, SCHEMA)  # the next question gets its turn
+
+    def test_a_slow_answer_that_comes_in_time(self):
+        body = json.dumps({"choices": [{"message": {"content": json.dumps({"tags": ["a"]})}, "finish_reason": "stop"}]}).encode()
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(65536)
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % (len(body) + 5))
+                for part in [b"\n"] * 5 + [body]:  # some services send empty lines while the model works
+                    time.sleep(0.05)
+                    conn.sendall(part)
+
+        threading.Thread(target=serve, daemon=True).start()
+        ai = AiClient(f"http://127.0.0.1:{listener.getsockname()[1]}/v1", "m", timeout=20)
+        self.assertEqual(ai.ask("t", {}, SCHEMA).data, {"tags": ["a"]})
+
+    def test_an_answer_without_end(self):
+        with FakeAI() as fake, mock.patch("companion.ai.ANSWER_BYTES", 1000):
+            fake.replies.append(json.dumps({"tags": ["x" * 2000]}))
+            with self.assertRaises(AiUnavailable) as caught:
+                AiClient(fake.url, "fake-model").ask("t", {}, SCHEMA)
+        self.assertIn("its answer is far too big", caught.exception.for_people)
 
     def test_too_big(self):
         with FakeAI() as fake, mock.patch("companion.ai.LIST_BYTES", 1000):
@@ -679,5 +719,7 @@ class AiServerErrorTests(unittest.TestCase):
             with self.assertRaises(AiUnavailable) as caught:
                 AiClient(fake.url, "fake-model", timeout=0.5).ask("t", {}, SCHEMA)
         self.assertFalse(caught.exception.answered)
-        self.assertEqual(caught.exception.for_people,
-                         "The AI does not answer (no answer within 0.5 s). Is its server running? Nothing was changed.")
+        self.assertRegex(caught.exception.for_people,  # the wait and the whole end at the same time
+                         r"^The AI does not answer \(no (whole )?answer within 0\.5 s\)\. Is its server running\? "
+                         r"If it is only slow, raise “Longest AI answer” \(Settings, AI, Advanced options\)\. Nothing was changed\.$")
+        self.assertIn("raise AI_TIMEOUT_SECONDS", str(caught.exception))

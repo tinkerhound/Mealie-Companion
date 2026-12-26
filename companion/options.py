@@ -284,7 +284,7 @@ OPTIONS: tuple[Option, ...] = (
     Option("AI_MODEL", AI, "text", "", "AI model", "The model's name on that server, for example qwen3:8b."),
     Option("AI_API_KEY", AI, "text", "", "AI key", "Only if your AI server asks for one.", secret=True),
     Option("AI_TIMEOUT_SECONDS", AI, "int", 180, "Longest AI answer",
-           "Seconds to wait for one answer, loading the model included.", minimum=10),
+           "Seconds for one whole answer, loading the model included.", minimum=10),
     Option("AI_EXTRA", AI, "text", "", "Extra AI settings",
            "For what only some AI services know: one JSON object that goes along with every question, for example "
            '{"reasoning_effort": "none"} (no long thinking first). Not for the model, the question, or the form and length of '

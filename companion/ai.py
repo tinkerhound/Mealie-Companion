@@ -11,7 +11,8 @@ Used only when the AI is on (``AI_BASE_URL`` and ``AI_MODEL`` set). Rules:
   stops. The reply goes through the same check.
 - **A cut-off reply is thrown away** (``finish_reason`` is ``length``), never repaired. It is asked
   once more, with twice the room and without "thinking" (which counts towards the limit).
-- **One request at a time**, across the whole process.
+- **One request at a time**, across the whole process. So one answer has a time limit as a whole (``AI_TIMEOUT_SECONDS``),
+  however slowly it comes in: every other question waits for it.
 - **No retries here.** An asleep or unreachable AI raises ``AiUnavailable``: the caller
   leaves the recipe waiting and tries again next cycle. It never makes the container
   unhealthy and never alerts.
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .ai_extra import bare
-from .httpclient import AUTH, BAD_RESPONSE, FORBIDDEN, NOT_FOUND, NOT_SENT, TOO_BIG, HttpError, JsonClient
+from .httpclient import AUTH, BAD_RESPONSE, FORBIDDEN, NOT_FOUND, NOT_SENT, TIMEOUT, TOO_BIG, HttpError, JsonClient
 from .log import get_logger, hide
 
 log = get_logger("ai")
@@ -42,6 +43,7 @@ WAYS = {
 }
 _THINKING = {"reasoning", "reasoningeffort", "thinking"}  # one setting, three ways to write it
 LIST_SECONDS, LIST_BYTES = 15, 5_000_000  # for the list of models, all together
+ANSWER_BYTES = 20_000_000  # of one answer, with its thinking
 _known_ways: dict[tuple[str, str], str] = {}  # (address, model) -> what it accepted
 # An error about the setting itself, not about an answer that came out wrong.
 _FORMAT_REFUSED = re.compile(
@@ -210,10 +212,11 @@ class AiClient:
         for way in ways[ways.index(_known_ways.get(where, SCHEMA)):]:
             try:
                 with _ONE_AT_A_TIME:
-                    answer = self.http.request("POST", "/chat/completions", body=_asked(body, form, way), retry=False)
+                    answer = self.http.request("POST", "/chat/completions", body=_asked(body, form, way), retry=False,
+                                               total=self.timeout, limit=ANSWER_BYTES)
             except HttpError as exc:
                 if way == WORDS or not _refuses_format(exc):
-                    raise _unavailable(exc, extra=bool(self.extra)) from None
+                    raise _unavailable(exc, extra=bool(self.extra), question=True) from None
                 log.info("The AI server refuses to be asked %s: %s", WAYS[way].partition(" (")[0], server_error(exc.detail))
                 continue
             if _known_ways.get(where) != way:
@@ -260,7 +263,7 @@ def _refuses_format(exc: HttpError) -> bool:
             and not _FORMAT_FAILED.search(exc.detail))
 
 
-def _unavailable(exc: HttpError, *, extra: bool = False) -> AiUnavailable:
+def _unavailable(exc: HttpError, *, extra: bool = False, question: bool = False) -> AiUnavailable:
     said = server_error(exc.detail) if exc.status else _no_answer(str(exc))
     about = {"answered": exc.status is not None, "said": said, "status": exc.status}
     if exc.kind in (AUTH, FORBIDDEN):
@@ -284,6 +287,9 @@ def _unavailable(exc: HttpError, *, extra: bool = False) -> AiUnavailable:
         return AiUnavailable(f"the AI server sent an answer that is not JSON ({exc}); check AI_BASE_URL",
                              answered=True, said="its answer is not JSON",
                              hint="Check the AI address under Settings, AI.")
+    if exc.kind == TIMEOUT and question:
+        return AiUnavailable(f"the AI took too long ({exc}); will try again later. If it is only slow, raise AI_TIMEOUT_SECONDS",
+                             hint="If it is only slow, raise “Longest AI answer” (Settings, AI, Advanced options).", **about)
     return AiUnavailable(f"the AI is not reachable ({exc}); will try again later", **about)
 
 
