@@ -14,7 +14,7 @@ It copies the behaviours of Mealie v3.33.0 that matter to Companion (see BRIEF.m
 - A photo: POST .../image with an address "downloads" it and gives the recipe a new ``image`` key, also over a photo that is there; DELETE
   takes it away. Both count as a save, and the answer says nothing. ``bad_images``: addresses that are no picture (400).
 - Merging two foods (or units): every recipe line that used the first now has the second, the first is gone, nothing else changes.
-  This was read in Mealie's code and never tried. ``merge_touches``: the recipes get a new ``updatedAt`` too (not known);
+  Mealie v3.33.0 does it like that (tests/real_merge.py). ``merge_touches``: the recipes get a new ``updatedAt`` too (v3.33.0 does not);
   ``merge_does``: something else happens instead (a function that gets the first and the second). A PUT of a food or unit replaces
   all of it: what is not sent is empty after it. ``put_does``: a function that gets it after the save.
 - A wrong token gets 401 on everything except /api/app/about.

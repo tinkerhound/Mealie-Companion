@@ -5,7 +5,8 @@
 ``tests/real_mealie.py`` runs it too, for each new release of Mealie. ``check`` raises AssertionError when something is not as merge.py expects, and returns what else it saw. In the normal tests it runs
 against the fake one, which proves that the check works and not that Mealie does.
 
-What Companion takes for granted. It was read in Mealie's code or guessed, and NEVER seen on a real Mealie yet. The number is the step in
+What Companion takes for granted. All of it was seen on a real Mealie v3.33.0 on 2026-12-25, except that a rating stays (this check could not set
+one there). The number is the step in
 ``check`` that proves it:
 
  1. PUT /api/foods/<id> (and units) with all fields that Mealie gave, one more alias, and without label, createdAt and updatedAt changes only
@@ -22,8 +23,8 @@ What Companion takes for granted. It was read in Mealie's code or guessed, and N
     someone else was at work.
 11. A recipe that nobody touches is given the same way every time, so that a sum of it from before a restart can be compared.
 
-Not taken for granted, only told, because Companion works either way: whether a recipe's updatedAt changes (6), what happens to a shopping list
-that has the first one (7; if Mealie refuses to merge because of it, step 3 fails), and whether a save with the id that is gone makes the food again (8;
+Not taken for granted, only told, because Companion works either way: whether a recipe's updatedAt changes (6: v3.33.0 leaves it as it was), what happens to a shopping list
+that has the first one (7: it follows the merge; if Mealie refuses to merge because of it, step 3 fails), and whether a save with the id that is gone makes the food again (8: not on v3.33.0;
 writer.py refuses such a save).
 
 Not checked here: a recipe with a photo, cookbooks and meal plan rules that name the food, a food that is a substitute in a line (Companion refuses to merge that one), a food with a label, several households, a merge that
