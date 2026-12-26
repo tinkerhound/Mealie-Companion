@@ -695,19 +695,15 @@ A second copy of a recipe where every step is one thing to do, for reading while
   minutes". The total is the recipe's own total time, or else what the AI said when it chose the tags, checked against
   the steps. The hands-on time comes from the tags only. When a wait has no time ("rise until doubled") and the recipe gives no
   total, there is no line. A wait in words ("a couple of hours", "until tomorrow") counts as a wait without a time.
-- `EASY_BREAKS=true` shows where you can take a break. "You can sit down for about 45 minutes" stands above a step that only waits (bake,
-  roast, chill, cool, rise, rest, marinate, soak) for a stated time of 10 minutes or more. Companion must understand every word of
-  the step: one it does not know means no line. The same for what comes after it, until the wait is clearly over (out of the oven, cooled,
-  served, shaped): "make the icing" is fine, "turn the cake at 25 minutes" means no line. There is none either when an
-  earlier step may have put anything on the stove, under the grill or in hot oil, also when it was taken off again. The oven by itself is
-  fine. So these lines are rare: in 121 short test recipes only 3 steps got one.
-  A wait of more than 2 hours outside the oven and the fridge gets no such line, unless it is dough or beans that soak. "You can stop
-  here and go on later" is only there when the recipe itself says that it can be made ahead (in a step with no cooking in it), or lets
-  something wait overnight or 4 hours or more in the fridge or freezer. Without the fridge it is only for dough and for dry beans,
-  grains, nuts or fruit that soak, and never when a step up to there names meat, fish, eggs or dairy. How long it keeps is what the step says,
-  Companion adds nothing. Plain rules, no AI, and they can miss something: the recipe goes first.
+- `EASY_BREAKS=true` shows where you can take a long break. "You can stop here and go on later" stands above a step when the recipe itself says
+  that it can be made ahead (in a step with no cooking in it), or lets something wait overnight or 4 hours or more in the fridge or freezer.
+  Without the fridge it is only for dough and for dry beans, grains, nuts or fruit that soak, and never when a step up to there names meat, fish,
+  eggs or dairy. Companion must understand every word of the step, and of what comes after it until the wait is clearly over: one it does not
+  know means no line. There is none either when an earlier step says that something is on the stove, under the grill or in hot oil. So these
+  lines are rare. How long it keeps is what the step says, Companion adds nothing. Plain rules, no AI, and they can miss something: the
+  recipe goes first, and look that nothing is still on the stove. Short breaks ("sit down while it bakes") are not shown: a recipe often does not say what is on the stove.
 - When a step or the total time is changed later, by you or by syncing, these lines are looked at again. One that no longer fits is
-  taken off or gets the new time, on the card of that change or on a card of its own ("Lines that do not fit any more"), with the same
+  taken off, on the card of that change or on a card of its own ("Lines that do not fit any more"), with the same
   **Approve** (or `auto`) as any change to the copy. **Keep these lines** leaves them, and Companion asks again when that step changes. Until then the old line stays, and with `EASY_SYNC=off` nobody looks. A line you wrote or changed yourself is never
   touched, and one you took off stays off.
 - `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.

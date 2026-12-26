@@ -17,6 +17,13 @@ CAKE = ["Mix the flour and butter.", "Bake at 350°F for 45 minutes."]
 KNOWN = Times(20, 65, 65, False)
 
 
+def setUpModule():
+    """The rules for "You can sit down" are kept and tested, although nobody is shown that line now (easy_notes.OFFER_SIT)."""
+    patch = mock.patch.object(easy_notes, "OFFER_SIT", True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 
 def made(steps, **more):
     """What the lines of a copy with these steps were made for."""

@@ -1,14 +1,44 @@
 """Where an easy copy says that you can sit down or stop: only where every word of the step is understood (easy_waits.py)."""
 
 import unittest
+from unittest import mock
 
 from companion import easy_notes
 
 SIT, STOP = "You can sit down for about ", "You can stop here and go on later"
 
 
+def setUpModule():
+    """The rules for "You can sit down" are kept and tested, although nobody is shown that line now (easy_notes.OFFER_SIT)."""
+    patch = mock.patch.object(easy_notes, "OFFER_SIT", True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 def line(steps, at=0):
     return easy_notes.break_at([{"text": s, "from": n} for n, s in enumerate(steps, 1)], at, steps)
+
+
+class AsItIsShownTest(unittest.TestCase):
+    """Without the switch that the other tests turn on."""
+
+    def setUp(self):
+        patch = mock.patch.object(easy_notes, "OFFER_SIT", False)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_nobody_reads_that_they_can_sit_down(self):
+        for steps in (["Bake for 45 minutes."], ["Chill for 30 minutes."], ["Roast for 5 hours."], ["Mix the dough.", "Let the dough rise for 1 hour."],
+                      ["Bring the water to a boil.", "Add the potatoes to the water.", "Chill the dough for 1 hour."], ["Add the chicken to the hot coconut oil.", "Bake for 40 minutes."]):
+            self.assertEqual([line(steps, n) for n in range(len(steps))], [""] * len(steps), steps)
+
+    def test_stop_here_stays(self):
+        for text in ("Refrigerate overnight.", "The dough can be made a day ahead.", "Cover and chill for 4 hours or overnight."):
+            self.assertEqual(line([text]), STOP, text)
+
+    def test_a_step_that_never_had_a_line_is_not_one_that_a_person_took_off(self):
+        self.assertFalse(easy_notes._has_a_line("Bake for 45 minutes."))
+        self.assertTrue(easy_notes._has_a_line("Refrigerate overnight."))
 
 
 class OneStepTest(unittest.TestCase):

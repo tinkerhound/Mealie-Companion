@@ -20,6 +20,13 @@ TOTAL = "Whole recipe: about 2 hours"
 BAKE, CHILL = "You can sit down for about 45 minutes", "You can sit down for about 30 minutes"
 
 
+def setUpModule():
+    """The rules for "You can sit down" are kept and tested, although nobody is shown that line now (easy_notes.OFFER_SIT)."""
+    patch = mock.patch.object(easy_notes, "OFFER_SIT", True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 class LinesTest(SyncTest):
     def pair_up(self, notes=("times", "breaks"), steps=STEPS, **changes):
         comp = self.easy_only(**{"easy_for": "chosen", "easy_sync": "ask", "mealie_backup": "daily", **changes})

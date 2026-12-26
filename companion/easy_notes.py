@@ -1,5 +1,5 @@
 """The small lines that Companion puts above steps of an easy copy: how long the whole recipe takes (``EASY_TIMES``)
-and where you can sit down or stop (``EASY_BREAKS``).
+and where you can stop and go on later (``EASY_BREAKS``).
 
 They go in the step's ``summary``, which Mealie shows as the name of the step. So the text of the step stays as it is, and
 syncing, which only reads that text, never takes such a line for an edit. Plain rules, no AI is asked: what is not
@@ -144,6 +144,9 @@ def whole_recipe(recipe: dict, times: timing.Times | None) -> str:
 
 # --- where you can sit down or stop -----------------------------------------------------------------------
 
+# Off: "You can sit down" is never shown. Three rounds of tests kept finding steps that put something on the stove without a word of it ("Add the
+# potatoes to the water"), and then that line is dangerous. The rules and their tests stay, for a way that does not guess.
+OFFER_SIT = False
 SIT_SECONDS = 600  # a shorter wait is no break
 STOP_SECONDS = 4 * 3600  # nobody sits down for so long: with nothing hot, that is where you can stop
 WARM_SECONDS = 2 * 3600  # and no longer where the recipe does not say that it is in the fridge or the oven
@@ -188,7 +191,7 @@ def _line_for(own: list[str], raw: bool) -> tuple[str, easy_waits.Wait | None, l
     safe = wait.fridge or wait.keeps and not raw
     if safe and (wait.seconds >= STOP_SECONDS or wait.night and not wait.seconds) and not any(easy_waits.hot(s) for s in tail):
         return STOP, wait, tail
-    if wait.night or wait.seconds < SIT_SECONDS or wait.seconds > (STOP_SECONDS - 1 if safe else WARM_SECONDS) and not wait.oven:
+    if not OFFER_SIT or wait.night or wait.seconds < SIT_SECONDS or wait.seconds > (STOP_SECONDS - 1 if safe else WARM_SECONDS) and not wait.oven:
         return "", None, []
     return SIT + step_times.words(wait.seconds), wait, tail
 

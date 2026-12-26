@@ -42,11 +42,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - README: "Approve or reject" also allows making easy copies. That was so already.
 
 ### Added
-- **Where you can take a break:** `EASY_BREAKS` (off) marks the steps of a new easy copy where you can sit down for 10 minutes or more, and
-  those where the recipe itself says that you can stop and go on later. Plain rules, and no line when it is not certain: not when a later
-  step may go back into the wait, not when an earlier step may have used the stove, and not for raw food outside the fridge. When a
-  step is edited later, a line that no longer fits is offered to be taken off or corrected, and "Keep these lines" is only about the
-  step as it is then.
+- **Where you can stop and go on later:** `EASY_BREAKS` (off) marks the steps of a new easy copy where the recipe itself says so: made ahead,
+  overnight, or 4 hours or more in the fridge. Plain rules, and no line when it is not certain: not when a later step may go back into the
+  wait, not when an earlier step says that something is on the stove, and not for raw food outside the fridge. When a step is edited later,
+  a line that no longer fits is offered to be taken off, and "Keep these lines" is only about the step as it is then.
 - **How long an easy copy takes:** `EASY_TIMES` (off) puts a line above the first step of a new easy copy with the total and the hands-on
   time. Both are "about", and there is no line when the time is not known well enough.
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,
