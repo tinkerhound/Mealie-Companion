@@ -1,8 +1,10 @@
 """The History page: look, filter, find, and Undo."""
 
+import errno
 import html
 import re
 from datetime import timedelta
+from unittest import mock
 
 from companion.history import TAG_DELETED, ActivityLog, browse, undoable
 from companion.state import stop_writes, write_lock, writes_stopped
@@ -90,6 +92,19 @@ class HistoryTests(WebTest):
         again = self.undo(b, first)
         self.assertEqual(again.status_code, 409)  # ... and it asks about the edit again
         self.assertEqual(self.texts(r), ["Stir. My own edit."])
+
+    def test_an_undo_that_a_full_disk_kept_from_being_noted(self):
+        b = self.start()
+        recipe = self.recipe()
+        self.new_steps(recipe, "Stir.")
+        [change] = self.buttons(b.get("/history").text)
+        with mock.patch.object(SnapshotStore, "update", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            page = self.after(b, self.undo(b, change))
+        self.assertIn("could not note that in its data folder (No space left on device). Make room there", page)
+        self.assertEqual(self.texts(recipe), OLD)
+        page = self.after(b, self.undo(b, change))
+        self.assertIn("is already as it was before that change", page)
+        self.assertNotIn(change, self.buttons(page))
 
     def test_an_undo_is_not_taken_back_over_a_later_edit(self):
         b = self.start()

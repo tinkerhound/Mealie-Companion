@@ -7,6 +7,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Fixed
+- **An undo on a full disk is no longer forgotten.** When Mealie had taken the undo and Companion could not note it, the next undo said that someone had edited the recipe. Now it sees that the recipe is
+  already as it was before, says so and notes it. Mealie's answer is checked too when the note fails.
 - **A damaged line in the history costs only that line.** A line that was cut off (power, full disk) made the whole History page, `history` and `undo` stop working, and the next line was lost with it.
 - **Reject and "Leave as is" now wait for an approval that is being written.** Before, the page or the command could say "nothing is changed" while the change was on its way to Mealie.
 - Waiting on a phone: a tag of one very long word no longer makes the page scroll sideways.

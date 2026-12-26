@@ -29,7 +29,7 @@ from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes
                     cutoff_time, write_lock, writes_stopped)
 from .store import SnapshotStore, utc_now, write_json
 from .tag_cleanup import deleted_names
-from .writer import EditedMeanwhile, LeftAlone, UndoRefused, VerifyError, take_back_undo, undo
+from .writer import EditedMeanwhile, LeftAlone, NotNoted, UndoRefused, VerifyError, take_back_undo, undo
 
 log = get_logger("cmd")
 
@@ -200,6 +200,9 @@ def undo_cmd(config: Config, slug: str, force: bool, out: TextIO, client: Mealie
     except VerifyError as exc:
         stop_writes(config.data_dir, str(exc), utc_now())
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe in Mealie.", file=out)
+        return ERROR
+    except NotNoted as exc:
+        print(f"PROBLEM: {exc}. Make room there, then run the same command again: it looks at the recipe first.", file=out)
         return ERROR
     if result.removed:
         print(f"Removed the copy {result.recipe['name']!r}. The original recipe was not changed.", file=out)

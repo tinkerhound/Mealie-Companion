@@ -72,8 +72,20 @@ class VerifyError(Exception):
     """Mealie's answer does not match what was sent. Stop writing and alert."""
 
 
+class NotNoted(OSError):
+    """Mealie has the change, but Companion's own files could not be written after it (a full disk). An OSError, so it
+    counts as Companion's own trouble. The snapshot stays as it was, and ``undo`` finds out later."""
+
+    def __str__(self) -> str:
+        return str(self.strerror)
+
+
 class UndoRefused(Exception):
     pass
+
+
+class AlreadyUndone(UndoRefused):
+    """An earlier undo had reached Mealie without Companion being able to note it."""
 
 
 class EditedSince(UndoRefused):
@@ -295,6 +307,15 @@ def _new_snapshot(base: dict, feature: str, sent: dict, now: datetime) -> dict:
     }
 
 
+def _note(store: SnapshotStore, path: Path, recipe: dict, **changes) -> None:
+    """In a snapshot, after Mealie took the change."""
+    try:
+        store.update(path, **changes)
+    except OSError as exc:
+        raise NotNoted(exc.errno, f"{recipe.get('name') or recipe['slug']!r} was changed in Mealie, but Companion could not note that in its "
+                                  f"data folder ({exc.strerror or type(exc).__name__})") from exc
+
+
 def _follow_own_write(store: SnapshotStore, before: dict, after: dict, feature: str) -> None:
     """Tell the others that this was Companion and not a person."""
     from .easy_sync import own_write  # here: it imports this module
@@ -370,15 +391,24 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
             store.update(path, status=FAILED, failure=str(exc))
         raise
 
-    store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"])
+    not_noted = None
+    try:
+        _note(store, path, base, status=WRITTEN, updatedAtAfter=after["updatedAt"])
+    except NotNoted as exc:  # the answer is still checked first
+        not_noted = exc
     _follow_own_write(store, fresh, after, feature)
     if "name" in body:
         from .titles import follow_rename  # here: titles imports this module
         follow_rename(store.root.parent, fresh, after)
     problems = verify_answer(body, fresh, after)
     if problems:
-        store.update(path, verifyProblems=problems)
+        try:
+            store.update(path, verifyProblems=problems)
+        except OSError as exc:
+            log.error("Could not note what is wrong with %r (%s)", base["name"], exc)
         raise VerifyError(f"Mealie's answer for {base['name']!r} is not what was sent: " + "; ".join(problems))
+    if not_noted:
+        raise not_noted
     return WriteResult(after, body, path)
 
 
@@ -429,7 +459,7 @@ def add_photo(client: MealieClient, store: SnapshotStore, base: dict, url: str, 
     except HttpError as exc:
         raise PhotoUnclear(str(exc)) from exc
     problems = verify_answer({}, fresh, after) + ([] if has_photo(after) else ["the photo is not there"])
-    store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"], imageAfter=after.get("image"))
+    _note(store, path, base, status=WRITTEN, updatedAtAfter=after["updatedAt"], imageAfter=after.get("image"))
     _follow_own_write(store, fresh, after, PHOTO)
     if problems:
         store.update(path, verifyProblems=problems)
@@ -472,8 +502,8 @@ def _remove_photo(client: MealieClient, store: SnapshotStore, recipe: dict, adde
     problems = verify_answer({}, fresh, after) + (["the photo is still there"] if has_photo(after) else [])
     if lost and problems:
         raise lost
-    store.update(path, status=WRITTEN, updatedAtAfter=after["updatedAt"])
-    store.update(added, status=UNDONE, undoneAt=now().isoformat())
+    _note(store, path, recipe, status=WRITTEN, updatedAtAfter=after["updatedAt"])
+    _note(store, added, recipe, status=UNDONE, undoneAt=now().isoformat())
     _follow_own_write(store, fresh, after, "undo")
     if problems:
         store.update(path, verifyProblems=problems)
@@ -514,6 +544,36 @@ def _last_write_time(store: SnapshotStore, recipe_id: str) -> str | None:
     return None
 
 
+def _last(store: SnapshotStore, recipe_id: str) -> tuple[Path, dict] | None:
+    """The newest change that reached Mealie, or may have."""
+    return next(((path, snap) for path, snap in reversed(store.history(recipe_id)) if snap["status"] != FAILED), None)
+
+
+def _note_lost_undo(store: SnapshotStore, recipe: dict, now: Callable[[], datetime]) -> str | None:
+    """The last undo is in the recipe, but that was never (wholly) noted, because of a full disk or a lost answer: note it
+    now. Returns the feature that was undone. Only when the recipe says just what the undo sent. Whether a person changed something
+    else since is not known, so ``updatedAtAfter`` stays empty: then nothing counts as untouched."""
+    last = _last(store, recipe["id"])
+    if not last or last[1]["feature"] != "undo" or last[1].get("verifyProblems") or trimmed(last[1]):
+        return None
+    path, snap = last
+    undone = path.with_name(str(snap.get("undoes")))
+    if not undone.is_file() or (was := read_json(undone))["status"] == UNDONE:
+        return None
+    there = not has_photo(recipe) if "image" in snap["sent"] else not verify_answer(snap["sent"], recipe, recipe) and _still_there(snap, recipe)
+    if not there:
+        return None
+    if was["feature"] == "undo":  # an undo that was taken back: the change itself is on the recipe again
+        original = path.with_name(str(was.get("undoes")))
+        if original.is_file() and read_json(original)["status"] == UNDONE:
+            _note(store, original, recipe, status=WRITTEN)
+    if snap["status"] == PENDING:
+        _note(store, path, recipe, status=WRITTEN, notedLate=True)
+    _note(store, undone, recipe, status=UNDONE, undoneAt=now().isoformat())
+    log.info("The last undo of %r had reached Mealie; that is noted now", recipe.get("name"))
+    return was["feature"]
+
+
 def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: bool = False,
          deleted: dict[str, str] | None = None, only: str | None = None,
          now: Callable[[], datetime] = utc_now) -> WriteResult:
@@ -524,6 +584,9 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     ``only``: the snapshot file name of the change someone looked at; nothing else is undone.
     """
     recipe = _recipe_for_undo(client, store, slug_or_id)
+    if _note_lost_undo(store, recipe, now) not in (None, "undo"):
+        raise AlreadyUndone(f"{recipe['name']!r} is already as it was before that change: the last undo did reach Mealie, only "
+                            "noting it had failed. It is noted now")
     for path, snap in store.history(recipe["id"]) if only else ():
         if path.name == only and snap["feature"] == PHOTO and snap["status"] == WRITTEN and not _photo_is_ours(snap, recipe):
             _refuse_other_photo(store, recipe, path)
@@ -546,7 +609,8 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
             edited = around is None and _edited_between(store, recipe["id"], path)
         except measure_again.Unclear:
             edited = True
-    if snap["status"] == PENDING and around is None:  # when it was saved is not known, so only what it says can tell
+    late = _last(store, recipe["id"])[1].get("notedLate")
+    if (snap["status"] == PENDING or late) and around is None:  # when it was saved is not known, so only what it says can tell
         edited = not _still_there(snap, recipe)
     elif not edited and around is None:
         edited = _chain_broken(store, recipe["id"], path) and not _still_there(snap, recipe)
@@ -575,7 +639,7 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
 
     result = apply_change(client, store, recipe, changes, feature="undo",
                           note={"undoes": path.name, **({"forced": True} if edited else {})}, now=now)
-    store.update(path, status=UNDONE, undoneAt=now().isoformat())
+    _note(store, path, recipe, status=UNDONE, undoneAt=now().isoformat())
     created = snap.get("createdFoods") or []
     if created:
         log.info("Undo of %r does not remove foods Companion created: %s", recipe["name"], ", ".join(created))
@@ -666,13 +730,16 @@ def take_back_undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, 
                    now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Put back what the last undo changed, edits that a forced undo overwrote included."""
     recipe = _recipe_for_undo(client, store, slug_or_id)
+    if _note_lost_undo(store, recipe, now) == "undo":
+        raise AlreadyUndone(f"The undo of {recipe['name']!r} was taken back already: that did reach Mealie, only noting it had failed. "
+                            "It is noted now")
     found = undo_to_take_back(store.history(recipe["id"]))
     if only and (found is None or found[0].name != only):
         raise NotTheLatest(f"That undo is not the last thing Companion did to {recipe['name']!r}")
     if not found:
         raise UndoRefused(f"The last thing Companion did to {recipe['name']!r} is not an undo that can be taken back")
     path, snap = found
-    if recipe["updatedAt"] != snap.get("updatedAtAfter"):
+    if recipe["updatedAt"] != snap.get("updatedAtAfter") and not (snap.get("notedLate") and _still_there(snap, recipe)):
         raise UndoRefused(f"{recipe['name']!r} was edited after the undo, and taking it back would lose that edit")
     changes = copy.deepcopy(snap["old"])
     _refuse_taken_name(client, recipe, changes)
@@ -681,10 +748,10 @@ def take_back_undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, 
         raise UndoRefused(f"Cannot take back the undo of {recipe['name']!r}: it would refer to {', '.join(missing)} "
                           "that no longer exist (Mealie would create new ones)")
     result = apply_change(client, store, recipe, changes, feature="undo", note={"undoes": path.name}, now=now)
-    store.update(path, status=UNDONE, undoneAt=now().isoformat())
     original = path.with_name(str(snap.get("undoes")))
     if original.exists() and read_json(original).get("status") == UNDONE:
-        store.update(original, status=WRITTEN)  # it is on the recipe again, so it can be undone again
+        _note(store, original, recipe, status=WRITTEN)  # it is on the recipe again, so it can be undone again
+    _note(store, path, recipe, status=UNDONE, undoneAt=now().isoformat())
     if snap.get("forced"):  # the person's edits are back too: an undo has to ask about them again
         store.update(result.snapshot, updatedAtAfter=None)
     return result
