@@ -151,7 +151,7 @@ in a dry run: you rename, merge or delete them in Mealie.
 - "Fine, don't show again" puts one away in Companion only. The filter "Put away" shows those, with "Show again".
 
 ### Foods that may be the same
-Mealie easily ends up with "egg" and "eggs", or "tbsp" and "tablespoon". The page **Foods that may be the same** (linked on What's missing; it
+Mealie easily ends up with "egg" and "eggs", or "tbsp" and "tablespoon". The page **Foods that may be the same** (linked on Home and What's missing; it
 needs the right to change settings) lists such pairs, for foods and for units, with the reason and how many recipes use each. Companion only
 looks when you press **Look now**, and changes nothing by that.
 
@@ -1191,7 +1191,7 @@ So far it has passed its automated tests against a simulated Mealie; testing on 
 Mealie server is in progress.
 
 `.github/workflows/mealie-release.yml` is made to test each new release of Mealie: GitHub starts that release, new and empty,
-and `tests/real_mealie.py` has Companion parse, change, undo, copy, back up and delete in it. The result becomes an issue, and a
+and `tests/real_mealie.py` has Companion parse, change, undo, copy, back up, merge and delete in it. The result becomes an issue, and a
 person decides whether the version is added to the tested ones. You can run the same test on your computer, only on a Mealie that you
 throw away afterwards:
 ```bash

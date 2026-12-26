@@ -3,6 +3,9 @@
 All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3-beta.1`.
 
 ## Unreleased (dev branch)
+**Going back to an older version:** once you saved a setting with this version, an older one does not know the new settings and refuses `settings.yml`.
+Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
+
 ### Fixed
 - **Wrong sizes and times for amounts in fractions:** "2 and 1/2 cups" was read as 1/2 cup, "1⁄2 cup" (with the slash many sites use) as 2 cups, and only one
   end of "1-1/2 to 2 cups" and "350°F-375°F" was seen. All of these are read right now, also for easy copies, step times and servings.
@@ -42,8 +45,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - README: "Approve or reject" also allows making easy copies. That was so already.
 
 ### Added
-- **New releases of Mealie are tested by themselves:** GitHub starts each new release of Mealie, new and empty, lets Companion work with it
-  and throws it away. The result is one issue: it works, so the version can be added to the tested ones, or which checks failed. No server
+- **New releases of Mealie are tested by themselves:** GitHub starts each new release of Mealie, new and empty, lets Companion work with it (merging
+  foods and units too) and throws it away. The result is one issue: it works, so the version can be added to the tested ones, or which checks failed. No server
   of a user and no AI is used. This is for the project; nothing changes in Companion itself.
 - **Where you can stop and go on later:** `EASY_BREAKS` (off) marks the steps of a new easy copy where the recipe itself says so: made ahead,
   overnight, or 4 hours or more in the fridge. Plain rules, and no line when it is not certain: not when a later step may go back into the
@@ -63,7 +66,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
   of a long answer is shown, or when the server writes the key in another way (as in JSON or a web address). The same for the Mealie token.
 - An AI key with a character that can't be sent, such as € or a curly quote, is refused when you save it. One that is there already gives a
   clear message; before, the AI just never worked.
-- **Foods that may be the same:** a new page, linked on What's missing, that lists foods and units Mealie has twice under almost the same name,
+- **Foods that may be the same:** a new page, linked on Home and on What's missing, that lists foods and units Mealie has twice under almost the same name,
   with the reason and how many recipes use each. "Not the same" takes a pair off the list. An admin can merge one pair at a time. That can't be
   undone, so it asks first with the names of all recipes that change, needs a backup from the last 24 hours that opens, and compares every recipe
   before and after, and all other foods and units. The one that is kept gets the other names as aliases. Tested with a made-up Mealie only, not with a real one yet.
@@ -116,7 +119,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - **Same recipes:** a page, linked on Home and on What's missing, that lists the recipes you may have twice: the same web address, the same or
   nearly the same name, or almost the same ingredients and amounts, with the reason and a link to both in Mealie. When a food is only in one of
   the two, such as beef in one and turkey in the other, the pair is "Less likely" and the food is named (the same name and only something extra in one: still
-  "Likely"). It only looks when you press the button, and changes nothing in Mealie. "Not the same" puts a pair away.
+  "Likely"). It only looks when you press the button, also sees foods that were merged or renamed since, and changes nothing in Mealie. "Not the same" puts a pair away.
 - **Names in capitals and odd names:** with `TITLE_TIDY` (off unless you switch it on), "GRANDMA'S BEST BBQ RIBS!!!" becomes "Grandma's
   Best BBQ Ribs!". Also names without any capitals, doubled spaces, codes like `&amp;` and loose dashes. Plain rules, no AI; what is not
   clearly odd or not certain stays. It goes with the words you take out in one suggestion, waits for your OK in the same way, and

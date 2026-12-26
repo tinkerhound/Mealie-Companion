@@ -1,13 +1,14 @@
 """The page Same recipes: two recipes that are possibly the same. It only tells: nothing is changed in Mealie, so it also works in a dry run.
 
 Only when a person presses the button, as a job: Mealie's list gives names and addresses, and each recipe is read once for its ingredients,
-and again when it was changed (as on What's missing). ``same_recipes.py`` says which ones are alike.
+and again when it was changed (as on What's missing), or when a food or unit in it was merged or renamed: Mealie may not count that as a
+change of the recipe. ``same_recipes.py`` says which ones are alike.
 
 ``<data>/same-recipes.json``: the last look that was finished, and what was read of each recipe (also by one that was not):
 
     {"rule", "at", "count": recipes compared, "more": [the levels with too many pairs], "unread": [names],
      "recipes": {id: {"name", "slug", "added", "site"}} of the pairs, "pairs": [{"a", "b", "level", "why", "copy"}],
-     "read": {id: {"updatedAt", "copy", "foods", "names", "notes", "mark": see ``ingredients``}}}
+     "read": {id: {"updatedAt", "copy", "foods", "names", "notes", "mark": see ``ingredients``, "uses": {id of a food or unit: its name}}}}
 
 ``<data>/not-the-same-recipes.json``: {"pairs": {"id|id": when a person said so}}. A file of its own, so that it can be written during a look.
 
@@ -39,7 +40,7 @@ log = get_logger("web")
 JOB = "same-recipes"
 FILE = "same-recipes.json"
 AWAY_FILE = "not-the-same-recipes.json"
-RULE = 2  # one more when ``ingredients`` or the reasons are not the same any more: then the last result is dropped and every recipe is read again
+RULE = 3  # one more when ``ingredients`` or the reasons are not the same any more: then the last result is dropped and every recipe is read again
 AWAY = "away"
 NEEDED = ("id", "name", "slug", "orgURL", "createdAt", "updatedAt")  # of each recipe: thousands of whole ones take too much memory
 NO_FILES = "Companion can't read or write its data folder{}. The log says why."
@@ -63,11 +64,16 @@ def _called(r: dict) -> str:
     return next((x for x in (r["name"], r["slug"]) if x and isinstance(x, str) and whole(x)), "a recipe without a name")
 
 
+def _uses(recipe: dict) -> dict[str, str]:
+    """The foods and units of its lines."""
+    return {x["id"]: x["name"] for line in recipe.get("recipeIngredient") or [] for x in (line.get("food"), line.get("unit")) if x and x.get("id") and isinstance(x.get("name"), str)}
+
+
 def _check(data: dict) -> None:
     if data.get("rule") != RULE:  # not used
         return
     for x in data["read"].values():
-        if not _texts(x, "updatedAt", "mark") or not isinstance(x["copy"], bool) or not all(isinstance(v, str) for k in ("foods", "names", "notes") for v in x[k].values()):
+        if not _texts(x, "updatedAt", "mark") or not isinstance(x["copy"], bool) or not all(isinstance(v, str) for k in ("foods", "names", "notes", "uses") for v in x[k].values()):
             raise ValueError("read")
     if "at" in data:
         if not _texts(data, "at") or not isinstance(data["count"], int) or not all(isinstance(n, str) for k in ("more", "unread") for n in data[k]):
@@ -157,7 +163,8 @@ def _look(config: Config, client: MealieClient, job: Job, now: Callable[[], date
                 recipes[r["id"]] = r
         for rid in read.keys() - recipes.keys():
             del read[rid]
-        todo = [r for rid, r in recipes.items() if (read.get(rid) or {}).get("updatedAt") != r["updatedAt"]]
+        names = {i["id"]: i["name"] for i in (*client.list_foods(), *client.list_units())}
+        todo = [r for rid, r in recipes.items() if (read.get(rid) or {}).get("updatedAt") != r["updatedAt"] or any(names.get(i) != name for i, name in read[rid]["uses"].items())]
         job.total = len(todo)
         for summary in todo:
             stop()
@@ -168,7 +175,7 @@ def _look(config: Config, client: MealieClient, job: Job, now: Callable[[], date
                 newer = {**summary, **{k: recipe[k] for k in NEEDED if k in recipe}, "id": rid}
                 if _odd(newer):
                     raise ValueError("an odd name or address")
-                read[rid] = {"updatedAt": recipe["updatedAt"], "copy": store.is_copy(recipe), **ingredients(recipe)}
+                read[rid] = {"updatedAt": recipe["updatedAt"], "copy": store.is_copy(recipe), **ingredients(recipe), "uses": _uses(recipe)}
                 recipes[rid] = newer
                 in_a_row = 0
             except HttpError as exc:

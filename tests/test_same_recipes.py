@@ -325,6 +325,32 @@ class PageTests(WebTest):
         self.assertEqual(self.pairs(self.look(b)), [])
         self.assertEqual(sum(r["path"].startswith("/api/recipes/") for r in self.fake.requests), 1)
 
+    def test_a_food_that_was_merged_or_renamed_is_seen(self):
+        """Mealie may not give the recipes a new time for that."""
+        b = self.start()
+        peas, pea, salt = (self.fake.add_food(n) for n in ("chick pea", "garbanzo", "salt"))
+
+        def line(food):
+            return {"quantity": 2, "unit": None, "food": food, "note": "", "display": food["name"], "referenceId": food["id"], "title": None, "originalText": None}
+        first, second = self.recipe("Hummus"), self.recipe("Hummus (1)")
+        first["recipeIngredient"], second["recipeIngredient"] = [line(peas), line(salt)], [line(pea), line(salt)]
+        self.recipe("Tomato Soup", ["2 tomatoes", "1 onion"])
+        self.assertEqual(self.pairs(self.look(b)), [])
+        self.fake.really_merge(pea, peas)
+        self.fake.requests.clear()
+        page = self.look(b)
+        self.assertEqual(self.pairs(page), [("Hummus", "Hummus (1)")])
+        self.assertEqual([r["path"] for r in self.fake.requests if r["path"].startswith("/api/recipes/")], [f"/api/recipes/{second['id']}"])
+        salt["name"] = "sea salt"
+        for r in (first, second):
+            r["recipeIngredient"][1]["food"] = salt
+        self.fake.requests.clear()
+        self.look(b)
+        self.assertEqual(sum(r["path"].startswith("/api/recipes/") for r in self.fake.requests), 2)
+        self.fake.requests.clear()
+        self.look(b)
+        self.assertEqual(sum(r["path"].startswith("/api/recipes/") for r in self.fake.requests), 0)
+
     def test_easy_copies_are_left_out_and_a_duplicate_is_not(self):
         b = self.start(LEAVE_ALONE_TAG="Hands off")
         first = self.recipe("Stew", tags=[self.fake.add_tag("Hands off")])
