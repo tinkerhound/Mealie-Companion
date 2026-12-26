@@ -80,7 +80,7 @@ from .report import review_reason
 from .log import add_secrets, get_logger
 from .mealie import MealieClient
 from .measure_feature import MeasureSettings
-from .my_notify import (AI as AI_EVENT, FOODS, PROCESSED, REVIEW, SKIPPED, SUGGESTION, TAGS as TAGS_WAIT, UNUSED, Courier)
+from .my_notify import (AI as AI_EVENT, FOODS, PROCESSED, REVIEW, SKIPPED, SUGGESTION, TAGS as TAGS_WAIT, UNUSED, Courier, first_summary_day, summary_day)
 from .notify import notify_policy
 from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe, rules_of
@@ -2207,18 +2207,13 @@ class Companion:
         if not self.config.notify_summary or not self.state.usable:
             return
         local = now.astimezone(self.tz)
-        hh, mm = (int(x) for x in self.config.notify_summary_time.split(":"))
-        due = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        today = local.date().isoformat()
         last = self.state.summary.get("lastOn")
         if last is None:  # first start: the first summary comes at the next due time
-            first = today if local >= due else (local - timedelta(days=1)).date().isoformat()
-            self.state.summary_sent(first, reset=False)
+            self.state.summary_sent(first_summary_day(local, self.config.notify_summary_time), reset=False)
             return
-        if last == today or local < due:
-            return
-        if self.alerts.send(*self._summary_message(), "summary"):
-            self.state.summary_sent(today, reset=True)
+        day = summary_day(local, self.config.notify_summary_time, last)
+        if day and self.alerts.send(*self._summary_message(), "summary"):
+            self.state.summary_sent(day, reset=True)
 
     def _summary_message(self) -> tuple[str, str]:
         c = self.state.summary.get("counts") or {}

@@ -194,6 +194,13 @@ class LoopNotifyTest(unittest.TestCase):
         comp.cycle()
         self.assertIn("0 parsed", self.notes.sent[1][1])  # counts start again
 
+    def test_a_summary_just_before_midnight(self):
+        comp = self.companion(notify_summary=True, notify_summary_time="23:59")
+        for _ in range(4 * 24 * 6):
+            comp._maybe_summary(comp.now())
+            self.clock.advance(607)
+        self.assertEqual(len(self.notes.sent), 4)
+
     def test_container_tz(self):
         import os
         from unittest import mock

@@ -50,6 +50,9 @@ SKIPPED, REVIEW, SUGGESTION, TAGS, UNUSED = "skipped", "review", "suggestion", "
 PROCESSED, FOODS = "processed", "foods"
 
 
+LATE_MINUTES = 120  # how long after its time a summary may still come, past midnight
+
+
 @dataclass(frozen=True)
 class Event:
     name: str
@@ -317,6 +320,27 @@ def wants(mine: Mapping[str, Any], event: str) -> bool:
     return mine["events"].get(event, EVENTS[event].first)
 
 
+def _days_ago(local: datetime, n: int) -> str:
+    return (local - timedelta(days=n)).date().isoformat()
+
+
+def first_summary_day(local: datetime, at: str) -> str:
+    """The day to note when daily summaries are switched on: the first one comes at the next time ``at``."""
+    return _days_ago(local, 0 if local.strftime("%H:%M") >= at else 1)
+
+
+def summary_day(local: datetime, at: str, last: str) -> str:
+    """The day whose summary is due now, or "". One set for just before midnight still goes out when the next look comes after it."""
+    if local.strftime("%H:%M") >= at:
+        day = _days_ago(local, 0)
+    elif (local.hour + 24 - int(at[:2])) * 60 + local.minute - int(at[3:]) <= LATE_MINUTES:
+        day = _days_ago(local, 1)
+    else:
+        return ""
+    # After a clock that was wrong, ``last`` can lie ahead: tomorrow is left alone (that was today's), further away is nonsense.
+    return day if last < day or last > _days_ago(local, -1) else ""
+
+
 def in_quiet_hours(mine: Mapping[str, Any], local: datetime) -> bool:
     start, end, now = mine["quietFrom"], mine["quietTo"], local.strftime("%H:%M")
     if not mine["quiet"] or start == end:
@@ -523,20 +547,18 @@ class Courier:
     def _deliver_summaries(self, everyone: Mapping[str, Person], total: Mapping[str, int],
                            problems: Mapping[str, health.Problem], config) -> None:
         local = self.now().astimezone(self.tz)
-        today = local.date().isoformat()
         with self._change() as data:
             for uid, person in everyone.items():
                 mine, box = person.mine, data.setdefault(uid, {})
                 if mine["summary"] == NO_SUMMARY:
                     box.pop("summaryOn", None), box.pop("base", None)
                     continue
-                due = local.strftime("%H:%M") >= mine["summaryTime"]
                 last = box.get("summaryOn")
                 if last is None:  # just switched on: the first one comes at the next due time
-                    box["summaryOn"] = today if due else (local - timedelta(days=1)).date().isoformat()
+                    box["summaryOn"] = first_summary_day(local, mine["summaryTime"])
                     box["base"] = dict(total)
                     continue
-                if not due or last == today:
+                if not (day := summary_day(local, mine["summaryTime"], last)):
                     continue
                 base = box.get("base") or {}
                 new = {k: n - base.get(k, 0) if n >= base.get(k, 0) else n for k, n in total.items()}
@@ -545,7 +567,7 @@ class Courier:
                     waits = self._waiting(person)
                     self._put(box, "Mealie Companion: daily summary", text or "Nothing new, and nothing waits for you.",
                               "summary", self._link(config, "/waiting" if waits else "/"))
-                box["summaryOn"], box["base"] = today, dict(total)
+                box["summaryOn"], box["base"] = day, dict(total)
 
     def _waiting(self, person: Person) -> int:
         try:

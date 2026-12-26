@@ -7,7 +7,7 @@ import logging
 import stat
 import tempfile
 import unittest
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -368,6 +368,26 @@ class Sending(CourierTest):
 
 
 class Summary(CourierTest):
+    def test_the_day_of_a_summary(self):
+        def at(text):
+            return datetime.fromisoformat(text)
+        for now, time_, last, want in (
+                ("2026-03-02 08:00", "08:00", "2026-03-01", "2026-03-02"), ("2026-03-02 07:59", "08:00", "2026-03-01", ""), ("2026-03-02 23:00", "08:00", "2026-03-02", ""),
+                ("2026-03-02 00:03", "23:59", "2026-02-28", "2026-03-01"), ("2026-03-02 00:03", "23:59", "2026-03-01", ""), ("2026-03-02 01:59", "23:59", "2026-02-28", "2026-03-01"),
+                ("2026-03-02 02:00", "23:59", "2026-02-28", ""),  # too late: with the next one
+                ("2026-03-02 03:00", "08:00", "2026-02-27", ""),  # was off for days: not in the middle of the night
+                ("2026-03-02 09:00", "08:00", "2026-03-03", ""), ("2026-03-02 09:00", "08:00", "2027-03-02", "2026-03-02")):  # the clock was wrong
+            with self.subTest(now=now, at=time_, last=last):
+                self.assertEqual(my.summary_day(at(now), time_, last), want)
+        self.assertEqual((my.first_summary_day(at("2026-03-02 12:00"), "08:00"), my.first_summary_day(at("2026-03-02 07:00"), "08:00")), ("2026-03-02", "2026-03-01"))
+
+    def test_just_before_midnight_comes_every_day(self):
+        self.person("robin", SEE, summary=my.DAILY, summaryTime="23:59")
+        for _ in range(6 * 144):  # every 10 minutes and a bit, six days
+            self.check(total={})
+            self.clock.advance(607)
+        self.assertEqual(len(self.box.to("robin")), 6)
+
     def test_counts_from_the_persons_own_last_summary(self):
         self.person("robin", SEE, summary=my.DAILY, summaryTime="08:00")
         self.check(total={"parsed": 10})  # 12:00: the first one comes tomorrow
