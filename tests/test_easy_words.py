@@ -202,6 +202,19 @@ class TwiceTest(unittest.TestCase):
         self.assertEqual(self.made(steps, {1: [whip], 2: [whip, *own]}, *[{2: [whip, *own]}] * 2), ([whip, *own], [2]))
         self.assertEqual(self.made(steps, {1: ["Stir."], 2: [whip, *own]}, {1: [whip]}, {2: own}), ([whip, *own], []))  # step 1 has it only later
 
+    def test_an_action_of_another_step_beside_the_use_of_it(self):
+        first, beat = ["Mix the crumbs and butter.", "Press the mixture into 6 cups."], ["Beat the cream cheese and sugar until smooth.", "Fold in the cream.", "Divide the mixture between the cups."]
+        whip = "Whip the cream to stiff peaks."
+        steps = ["Mix the crumbs and butter and press into 6 cups. Whip the cream to stiff peaks.", "Beat the cream cheese and sugar until smooth, fold in the cream, then divide between the cups."]
+        for wrong in ([whip, *beat], [beat[0], whip, *beat[1:]]):
+            self.assertEqual(self.made(steps, {1: [*first, whip], 2: wrong}, {2: beat}), ([*first, whip, *beat], []))
+            found, own = self.made(steps, {1: [*first, whip], 2: wrong}, *[{2: wrong}] * 2)
+            self.assertEqual((found.count(whip), own), (1, [2]))
+            in_order(self, found, whip, "Beat the cream cheese and sugar until smooth", "old in the cream", "ivide between the cups")
+        # one cream of the step is in no other line: the action may be meant for it
+        alone = ["Whip the cream.", "Spoon the cream over the cake and dot cream on top."], [["Whip the cream."], ["Spoon the cream over the cake.", "Whip the cream.", "Dot on top."]]
+        self.assertEqual(self.made(alone[0], dict(enumerate(alone[1], 1))), ([a for x in alone[1] for a in x], []))
+
     def test_nothing_is_taken_out_of_the_answer(self):
         salad = "Arrange the warm lentil salad on a large serving platter"
         for steps, actions in (

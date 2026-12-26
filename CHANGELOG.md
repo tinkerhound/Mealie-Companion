@@ -8,8 +8,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 
 ### Fixed
 - Easy copies: the oven no longer goes on before a long wait ("chill for 4 to 12 hours", "until doubled", "the next day"). The line stands behind the wait, also when a sync brings a new or longer wait; where the recipe itself heats the oven first, its order stays. Clearer steps that would heat the oven before such a wait are refused. "Chill 1 hour, then bake at 350°F" becomes two actions, with the oven line between them. A copy made before keeps its order: make its steps again.
-- Easy copies: when the AI gives an action twice in the same words and the step says it once, or gives an action of another step that has nothing to do with this one, it is asked again;
-  if it stays wrong, the step keeps the recipe's own words. Nothing is taken out of the AI's answer. A double stays when the step names the same ingredient or may mean it ("2 minutes on the other side").
+- Easy copies: when the AI gives an action twice in the same words and the step says it once, or gives an action that only another step says ("Whip the cream to stiff peaks." beside "Fold in the cream."), it is asked again;
+  if it stays wrong, the step keeps the recipe's own words. Nothing is taken out of the AI's answer. A double stays when the step may mean it ("2 minutes on the other side", or an ingredient that no other line of the step uses).
 - Easy copies: "Whole recipe: about ..." is no longer less than the times in the steps one after the other (the longer end of "20 to 25 minutes"), and it is rounded up. No line for "20 minutes per pound". A total that the recipe gives itself stays as it is. Lines in copies made before stay.
 - **Wrong sizes and times for amounts in fractions:** "2 and 1/2 cups" was read as 1/2 cup, "1⁄2 cup" (with the slash many sites use) as 2 cups, and only one
   end of "1-1/2 to 2 cups" and "350°F-375°F" was seen. All of these are read right now, also for easy copies, step times and servings.

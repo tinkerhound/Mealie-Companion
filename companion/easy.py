@@ -611,12 +611,16 @@ def said_twice(step_text: str, actions: list[str]) -> str:
 
 
 def said_elsewhere(step: int, steps: list[dict], per_step: dict[int, list[str]]) -> str:
-    """An action of this step that only another step says, and has in the same words, or "". Not when the step names anything of it: then it may be its own."""
+    """An action of this step that only another step says, and has in the same words, or "". When the step names a thing of it, only if
+    its other lines have that thing as often as the step ("Fold in the cream." beside "Whip the cream."): else it may be the step's own."""
+    def named(x: str) -> list[str]:
+        return [w.removesuffix("s") for w in _words(x)]
     text = steps[step - 1].get("text") or ""
-    here = {w.removesuffix("s") for w in _words(text)}
+    here = named(text)
     for action in per_step.get(step, []):
         verb, words = _does_what(action)
-        if words and not words & here and not _says_verb(text, verb) and not _is_preheat(action) and not _AGAIN.search(text) and any(
+        others = [w for x in per_step[step] if not _same_action(x, action) for w in named(x)]
+        if words and all(others.count(w) >= here.count(w) for w in words) and not _says_verb(text, verb) and not _is_preheat(action) and not _AGAIN.search(text) and any(
                 m != step and _times_said(steps[m - 1].get("text") or "", action) and any(_same_action(action, x) for x in lines) for m, lines in per_step.items()):
             return action
     return ""
