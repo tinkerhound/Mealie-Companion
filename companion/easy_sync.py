@@ -21,6 +21,10 @@ Each value has its place: two that changed places are a change, and one is only 
 the same thing (``easy_values.placed``, ``astray``, ``unplaced``); else a person does it by hand. A pair where they changed places
 already, from before this was looked at, waits as ``apart``.
 
+The lines that Companion put above steps of the copy (``easy_notes``) are no facts. A change that is written to the copy brings them along, and its
+card shows it. When an edit makes one of them wrong and nothing would be written to the copy for it, taking that line off is an item
+of its own (``_own_lines``), with the same yes, the same write and the same "auto".
+
 The saved facts are ``pair["sync"]`` in ``easy-pairs.json``; what waits is ``<data>/easy-sync/<original id>.json``.
 """
 
@@ -38,7 +42,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import easy, easy_prep, easy_words, step_times
+from . import easy, easy_notes, easy_prep, easy_words, step_times
 from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .easy_values import (UNIT_WORDS, UNITS, Value, amounts_said, astray, beside, clause, differ, in_order, is_size, left, mismatch, of_another, other_thing, placed, same_thing, same, shuffled, subject, things,
@@ -66,6 +70,8 @@ NEARLY = 0.12  # as good a fit as another one
 PART_OF = 0.6  # of a step's words are in another one: it was split off or joined to it
 _PREHEAT_KINDS = ("preheat", "oven")
 KINDS = ("amounts", "times", "temps")
+OWN_LINES = "copy|own-lines"  # the key of the item about Companion's own lines
+MOST_KEPT = 100  # of those that someone left as they are
 
 
 class Later(Exception):
@@ -681,7 +687,8 @@ def first_baseline(original: dict, copy_recipe: dict, items: list[dict]) -> dict
     base = {"original": snap(original), "copy": snap(copy_recipe)}
     for step, i in zip(base["copy"]["steps"], items):
         step["from"], step["kind"] = i["from"], i["kind"] if i["kind"] in _PREHEAT_KINDS else ""
-    return _numbered_steps({**base, "refs": {a: b for a, (b, _) in easy.line_pairs(original, copy_recipe).items()}})
+    made = easy_notes.made_for(items, original, copy_recipe)
+    return _numbered_steps({**base, "refs": {a: b for a, (b, _) in easy.line_pairs(original, copy_recipe).items()}, **({"lines": made} if made else {})})
 
 
 def is_current(sync: dict | None) -> bool:
@@ -802,7 +809,7 @@ def _saved(base: dict, sides: dict, refs: dict) -> dict:
                 and not _same_values(home[s["from"]], s) and len(others := [x["uid"] for x in here if _tells(x, s)]) == 1:
             theirs[n] = {**s, "from": others[0]}
     return {"v": VERSION, "reads": READS, "original": _stripped(sides["original"]), "copy": _stripped({**sides["copy"], "steps": theirs}),
-            "refs": refs}
+            "refs": refs, **({"lines": base["lines"]} if base.get("lines") else {})}
 
 
 def _by_text(old: list[dict], new: list[dict]) -> list[int | None]:
@@ -891,6 +898,9 @@ def own_write(data_dir: Path, before: dict, after: dict, feature: str = "") -> N
                 base = _upgraded(pair["sync"])
                 was = _known(base[side], snap(before), is_copy=side == "copy")
                 made = _onward(base[side], was, snap(after), edits(base[side], was, side))
+                if side == "copy" and base.get("lines") and [s["raw"] for s in was["steps"]] == [s["raw"] for s in snap(after)["steps"]] and (
+                        marks := _line_marks(after["recipeInstructions"], before["recipeInstructions"], was["steps"], base["original"]["steps"], base["lines"].get("now", base["lines"]["total"]))):
+                    base = {**base, "lines": _kept(base, marks)}  # a person undid that: not again
                 if made:
                     sync = _saved(base, {**base, side: made}, base.get("refs") or {})
                     pair["sync"] = {**sync, **({"mixed": True} if base.get("mixed") else {})}
@@ -1639,6 +1649,7 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
     if [(s.get("title") or "", s["text"]) for s in out] != [(s.get("title") or "", s.get("text") or "")
                                                             for s in current] or changes:
         changes["recipeInstructions"] = step_times.follow(current, out)
+        easy_notes.follow(current, changes["recipeInstructions"], came, [n for _, n, _ in result], original, base.get("lines"))
     return {**plan, **({"changes": changes} if changes else {"nothing": True})}
 
 
@@ -2181,7 +2192,63 @@ def _offers(base: dict, now: dict, recipes: dict, answers: Answers) -> list[dict
                        for way, plan in planned[frozenset(x)]["ways"].items() if "touched" in plan
                        for key in y if known[key]["side"] == TARGET[way])
         if not join(hits):
-            return [planned[frozenset(keys)] for keys in groups]
+            offers = [planned[frozenset(keys)] for keys in groups]
+            return offers + _own_lines(base, now, recipes, offers)
+
+
+def _lines_said(old: list[dict], new: list[dict]) -> list[str]:
+    """What becomes of Companion's own lines above these steps, in plain words."""
+    lines = [easy_notes.lines_in(steps) for steps in (old, new)]
+    return [f"Step {n}: “{a}” -> “{b}”" if b else f"Step {n}: “{a}” goes, it does not fit any more" for n, (a, b) in enumerate(zip(*lines), 1) if a != b]
+
+
+def _line_marks(old: list[dict], new: list[dict], steps: list[dict], ours: list[dict], total: float) -> dict[int, str]:
+    """For each of Companion's own lines that becomes another one or goes: what that was judged about, so that a "no" is only about that. The words of its step
+    and of that step in the original; for the line about the whole recipe also every time in the copy, and the recipe's own ``total``."""
+    home, times = {s["uid"]: s["raw"] for s in ours}, easy_notes._said({"recipeInstructions": [{"text": s["raw"]} for s in steps]})
+    return {n: hashlib.sha256(json.dumps([a, b, s["raw"], home.get(s.get("from")), [times, total] if a.startswith("Whole recipe") else None]).encode()).hexdigest()[:16]
+            for n, (a, b, s) in enumerate(zip(easy_notes.lines_in(old), easy_notes.lines_in(new), steps)) if a != b}
+
+
+def _kept(base: dict, marks: dict[int, str]) -> dict:
+    """``base["lines"]`` with these left as they are."""
+    lines = {k: v for k, v in (base.get("lines") or {}).items() if k != "left"}
+    return {**lines, "kept": [*sorted(_kept_marks(base) - set(marks.values())), *marks.values()][-MOST_KEPT:]}
+
+
+def _kept_marks(base: dict) -> set[str]:
+    """An earlier version saved only the words of the card ("left"): they were about the steps as they are saved in the pair."""
+    lines, steps = base.get("lines") or {}, base["copy"]["steps"]
+    found = set(lines.get("kept") or ())
+    for said in lines.get("left") or ():
+        m = re.fullmatch(r"Step (\d+): “(.*?)”(?: -> “(.*)”| goes, it does not fit any more)", said)
+        if m and 0 < (n := int(m[1])) <= len(steps):
+            old, new = [[{"summary": text if k == n - 1 else ""} for k in range(len(steps))] for text in (m[2], m[3] or "")]
+            found |= set(_line_marks(old, new, steps, base["original"]["steps"], lines.get("total") or 0).values())
+    return found
+
+
+def _own_lines(base: dict, now: dict, recipes: dict, offers: list[dict]) -> list[dict]:
+    """An item for the lines of Companion's own in the copy that an edit made wrong. None while another change would write the steps of the copy:
+    that one puts them right too, and shows it."""
+    if not base.get("lines") or any("recipeInstructions" in o["ways"].get(TO_COPY, {}).get("changes", {}) for o in offers):
+        return []
+    target, places = recipes["copy"], {s["uid"]: n for n, s in enumerate(now["original"]["steps"], 1)}
+    theirs = _saved(base, now, {})["copy"]["steps"]  # each with the step it belongs to by now
+    current = target.get("recipeInstructions") or []
+    steps = copy.deepcopy(current)
+    easy_notes.follow(current, steps, list(range(len(steps))), [None if s.get("kind") in _PREHEAT_KINDS else places.get(s.get("from")) for s in theirs],
+                      recipes["original"], base["lines"])
+    marks, kept = _line_marks(current, steps, theirs, now["original"]["steps"], easy_notes._own_total(recipes["original"])), _kept_marks(base)
+    for n in [n for n, mark in marks.items() if mark in kept]:  # someone said that this one stays
+        steps[n]["summary"] = current[n]["summary"]
+        del marks[n]
+    if not marks:
+        return []
+    said = _lines_said(current, steps)
+    changes = {"recipeInstructions": steps}
+    return [{"keys": [OWN_LINES], "changes": {"copy": said}, "says": [[OWN_LINES, said]], "ways": {TO_COPY: {
+        "changes": changes, "marks": list(marks.values()), "came": list(range(len(steps))), "link": {}, "unsure": "", "old": _shown(target), "new": _shown({**target, **changes})}}}]
 
 
 def _agree(base: dict, now: dict, mine: list[dict]) -> bool:
@@ -2337,6 +2404,9 @@ def _sign(offer: dict) -> str:
         ways[way] = [_other(plan["old"]["lines"], plan["new"]["lines"]), [
             [_other([a[0], *a[1].split()], [b[0], *b[1].split()]) for a, b in zip(was, now)] if len(was) == len(now)
             else [was, now] for was, now in _other(old, new)]]
+        lines = [easy_notes.breaks_in(plan[k]["steps"]) for k in ("old", "new")]
+        if lines[0] != lines[1]:  # (the line about the whole recipe can only go, and may have gone with another change)
+            ways[way].append(_other(*lines))
     return hashlib.sha256(json.dumps([offer["says"], ways], sort_keys=True).encode()).hexdigest()[:32]
 
 
@@ -2345,7 +2415,7 @@ def _sign(offer: dict) -> str:
 
 def _shown(recipe: dict) -> dict:
     return {"lines": [ingredient_line(i) for i in recipe.get("recipeIngredient") or []],
-            "steps": [{"title": s.get("title") or "", "text": s.get("text") or ""}
+            "steps": [{"title": s.get("title") or "", "text": s.get("text") or "", **({"summary": s["summary"]} if s.get("summary") else {})}
                       for s in recipe.get("recipeInstructions") or []]}
 
 
@@ -2524,18 +2594,21 @@ def _that_one(queue: SyncStore, key: str) -> dict:
 
 
 def leave(store: easy.EasyStore, queue: SyncStore, key: str) -> dict:
-    """"Leave them different": this change is not asked about again. Works without Mealie."""
+    """"Leave them different", or "Keep these lines": this change is not asked about again. Works without Mealie."""
     with _lock(store.data_dir):
         item = _that_one(queue, key)
         rid = item["recipeId"]
         pair, data = store.pair(rid), queue.load(rid)
         if pair:
             keys = set(item["keys"])
-            sync = _settled(_upgraded(pair["sync"]), {**data["snaps"], **{k: _read_again(data["snaps"][k]) for k in ("original", "copy")}},
-                            keys, {})
+            base = _upgraded(pair["sync"])
+            sync = _settled(base, {**data["snaps"], **{k: _read_again(data["snaps"][k]) for k in ("original", "copy")}}, keys, {})
             if sync is None:
                 raise CleanupRefused("Companion can't tell this change apart from the others. Answer those first")
-            store.set_pair(rid, {**pair, "sync": sync, **_left(pair, add=keys)})
+            if OWN_LINES in keys:  # nothing that the two say is different
+                marks = item["ways"][TO_COPY].get("marks")  # (a card from before has none)
+                sync = {**sync, "lines": _kept(base, dict(enumerate(marks))) if marks else {**(base.get("lines") or {}), "left": item["changes"]["copy"]}}
+            store.set_pair(rid, {**pair, "sync": sync, **_left(pair, add=keys - {OWN_LINES})})
         queue.change(item["key"], drop=True)
     return item
 
@@ -2603,6 +2676,8 @@ def approve(client: MealieClient, snapshots: SnapshotStore, store: easy.EasyStor
         if pair:  # (another change may have been answered while Mealie wrote)
             base = _upgraded(pair["sync"])
             sync = _settled(base, both, keys, plan["link"], way, plan, snap(result.recipe))
+            if sync and OWN_LINES in keys:  # for an undo of this: what it was judged about
+                sync = {**sync, "lines": {**sync["lines"], "now": easy_notes._own_total(recipes["original"])}}
             if sync:
                 store.set_pair(rid, {**pair, "sync": sync, **_left(pair, drop=keys)})
             else:  # both say it now, which the next look finds
@@ -2621,6 +2696,13 @@ def approve(client: MealieClient, snapshots: SnapshotStore, store: easy.EasyStor
     return done
 
 
+def left_text(item: dict) -> str:
+    """What to say after ``leave``."""
+    if item.get("keys") == [OWN_LINES]:
+        return f"The lines stay. Companion asks about them again only when their step in {item['name']} or its copy changes."
+    return f"Left different. Companion does not ask about this change of {item['name']} again."
+
+
 def changes_text(item: dict) -> str:
     return "; ".join(x for found in item["changes"].values() for x in found)
 
@@ -2633,6 +2715,8 @@ def told(item: dict) -> str:
                          for way in (TO_ORIGINAL, TO_COPY))
         return f"{item['name']} and its easy copy were changed in the same place: {what}."
     [side] = item["changes"]
+    if item.get("keys") == [OWN_LINES]:
+        return f"{both[side]} has lines that do not fit any more: {'; '.join(item['changes'][side])}."
     return f"{both[side]} was changed: {'; '.join(item['changes'][side])}."
 
 
@@ -2643,7 +2727,7 @@ def _marked(plan: dict) -> dict:
     for n, step in enumerate(new):
         if n not in found:
             step["mark"] = "new"
-        elif (step["title"], step["text"]) != (old[found[n]]["title"], old[found[n]]["text"]):
+        elif (step["title"], step["text"]) != (old[found[n]]["title"], old[found[n]]["text"]) or easy_notes.lines_in([step]) != easy_notes.lines_in([old[found[n]]]):
             step["mark"] = old[found[n]]["mark"] = "changed"
     for k, step in enumerate(old):
         if k not in found.values():
@@ -2657,7 +2741,8 @@ def card(item: dict) -> dict:
     return {"copyName": item["copyName"], "why": item.get("why") or "",
             "doubts": [item["ways"][w]["unsure"] for w in ready
                        if item["ways"][w].get("unsure") and item["ways"][w]["unsure"] != item.get("why")],
-            "changes": [{"where": "the original" if side == "original" else "the copy", "lines": found}
+            "own_lines": item.get("keys") == [OWN_LINES],
+            "changes": [{"title": "Lines that do not fit any more:" if item.get("keys") == [OWN_LINES] else f"Changed in {'the original' if side == 'original' else 'the copy'}:", "lines": found}
                         for side, found in item["changes"].items()],
             "ways": [{"way": way, "where": WAY_WORDS[way], **_marked(item["ways"][way])} for way in ready],
             "manual": [plan["manual"] for plan in item["ways"].values() if "manual" in plan],
@@ -2668,10 +2753,11 @@ def describe(item: dict) -> list[str]:
     seen = card(item)
     out = [f"{item['name']}  ({item['slug']})  and  {item['copyName']}"]
     for part in seen["changes"]:
-        out += [f"Changed in {part['where']}:"] + [f"  - {x}" for x in part["lines"]]
+        out += [part["title"]] + [f"  - {x}" for x in part["lines"]]
     for way in seen["ways"]:
         out += ["", f"Suggested for {way['where']}:"]
         out += [f"  {x}" for x in way["new"]["lines"] if way["new"]["lines"] != way["old"]["lines"]]
-        out += [f"  {n}. {s['text']}" for n, s in enumerate(way["new"]["steps"], 1)]
+        for n, (s, line) in enumerate(zip(way["new"]["steps"], easy_notes.lines_in(way["new"]["steps"])), 1):
+            out += ([f"  ({line})"] if line else []) + [f"  {n}. {s['text']}"]
     out += seen["manual"] + seen["doubts"] + ([seen["why"]] if seen["why"] else [])
     return out

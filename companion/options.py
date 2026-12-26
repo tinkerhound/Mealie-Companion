@@ -223,6 +223,11 @@ OPTIONS: tuple[Option, ...] = (
     Option("EASY_COOKBOOK", EASY, "text", "Easy to follow", "Cookbook",
            "A Mealie cookbook that shows every recipe with that tag. Made once, never changed. Empty = none.",
            empty_is_off=True),
+    Option("EASY_TIMES", EASY, "bool", False, "How long it takes, at the top",
+           "A line above the first step of a new copy: the total time, and the hands-on time when Companion worked it out with the "
+           "tags. Both are \"about\". When the time is not known well enough there is no line."),
+    Option("EASY_BREAKS", EASY, "bool", False, "Show where you can take a break",
+           "A line above a step of a new copy: \"You can stop here and go on later\", where the recipe itself says so (overnight, made ahead, or 4 hours or more in the fridge). When it is not certain there is no line."),
     Option("EASY_SYNC", EASY, "choice", "ask", "When one of the two is edited",
            "When the ingredients, the order of the steps, a time or a temperature change in the original or in its copy: "
            "ask = the same change for the other one waits for your OK, each change on its own; off = do nothing; auto = do it without asking. "

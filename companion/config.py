@@ -127,6 +127,8 @@ class Config:
     easy_tag: str = default("EASY_TAG")
     easy_cookbook: str = default("EASY_COOKBOOK")
     easy_style: str = default("EASY_STYLE")
+    easy_times: bool = default("EASY_TIMES")
+    easy_breaks: bool = default("EASY_BREAKS")
     easy_sync: str = default("EASY_SYNC")
     easy_sync_where: str = default("EASY_SYNC_WHERE")
     title_remove_words: str = default("TITLE_REMOVE_WORDS")
@@ -142,6 +144,11 @@ class Config:
     @property
     def titles_on(self) -> bool:
         return bool(self.title_phrases or self.title_tidy)
+
+    @property
+    def easy_notes(self) -> tuple[str, ...]:
+        """What ``easy_notes.add`` puts above the steps of a new copy."""
+        return (("times",) if self.easy_times else ()) + (("breaks",) if self.easy_breaks else ())
 
     @property
     def own_tags(self) -> tuple[str, ...]:
@@ -210,6 +217,8 @@ class Config:
             "EASY_TAG": self.easy_tag,
             "EASY_COOKBOOK": self.easy_cookbook or "(none)",
             "EASY_STYLE": self.easy_style,
+            "EASY_TIMES": str(self.easy_times).lower(),
+            "EASY_BREAKS": str(self.easy_breaks).lower(),
             "EASY_SYNC": self.easy_sync,
             "EASY_SYNC_WHERE": self.easy_sync_where,
             "TITLE_REMOVE_WORDS": self.title_remove_words or "(off)",

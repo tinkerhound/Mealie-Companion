@@ -85,7 +85,7 @@ def one(config: Config, ai: AiClient, client: MealieClient, recipe_id: str) -> d
     if is_left_alone(recipe, config.leave_alone_tag):
         return _result(f"The AI was not asked: {recipe['name']} has the tag that says to leave it alone.", bad=True)
     try:
-        easy.suggest(ai, store, recipe, style=config.easy_style)
+        easy.suggest(ai, store, recipe, style=config.easy_style, notes=config.easy_notes)
     except SuggestionRejected:
         return _result(f"The AI's version of {recipe['name']} did not pass Companion's checks, so it was thrown away. "
                        "You can try again.", bad=True)
@@ -123,7 +123,7 @@ def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
         if store.is_copy(recipe) or not any((s.get("text") or "").strip() for s in recipe["recipeInstructions"]):
             continue
         try:
-            easy.suggest(ai, store, recipe, style=config.easy_style)
+            easy.suggest(ai, store, recipe, style=config.easy_style, notes=config.easy_notes)
             good.append(recipe["id"])
         except easy.NotEnglish:  # not one of the ten, and not asked about again
             continue

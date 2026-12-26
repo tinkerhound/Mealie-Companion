@@ -45,6 +45,12 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 - **New releases of Mealie are tested by themselves:** GitHub starts each new release of Mealie, new and empty, lets Companion work with it
   and throws it away. The result is one issue: it works, so the version can be added to the tested ones, or which checks failed. No server
   of a user and no AI is used. This is for the project; nothing changes in Companion itself.
+- **Where you can stop and go on later:** `EASY_BREAKS` (off) marks the steps of a new easy copy where the recipe itself says so: made ahead,
+  overnight, or 4 hours or more in the fridge. Plain rules, and no line when it is not certain: not when a later step may go back into the
+  wait, not when an earlier step says that something is on the stove, and not for raw food outside the fridge. When a step is edited later,
+  a line that no longer fits is offered to be taken off, and "Keep these lines" is only about the step as it is then.
+- **How long an easy copy takes:** `EASY_TIMES` (off) puts a line above the first step of a new easy copy with the total and the hands-on
+  time. Both are "about", and there is no line when the time is not known well enough.
 - **Is the backup good?** After Companion made a backup of Mealie, it fetches the file, looks whether it opens and how many recipes are in it,
   and deletes its copy. The Backup page and History say what was found. A damaged one gives a warning, is made again, and never costs you an
   older one. The Backup page has "Check" for each backup Companion made. `MEALIE_BACKUP_CHECK` (on) switches the check of new ones off.

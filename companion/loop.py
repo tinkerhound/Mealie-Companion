@@ -87,7 +87,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_ma
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
-from . import ai_pause, author, background, easy, easy_sync, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
+from . import ai_pause, author, background, easy, easy_notes, easy_sync, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -1220,7 +1220,7 @@ class Companion:
                 if easy.basis(recipe) != saved["basis"]:  # a person changed it since: it is outdated, as usual
                     self.easy.save({k: v for k, v in saved.items() if k != "remake"})
                     continue
-                easy.suggest(self._easy_ai(), self.easy, recipe, style=saved.get("style") or self.config.easy_style,
+                easy.suggest(self._easy_ai(), self.easy, recipe, style=saved.get("style") or self.config.easy_style, notes=self.config.easy_notes,
                              now=self.now)
             except HttpError as exc:
                 if exc.kind == NOT_FOUND:
@@ -1248,7 +1248,7 @@ class Companion:
             self.state.ease_later(rid, name)
         else:
             try:
-                easy.suggest(self.ai, self.easy, recipe, style=self.config.easy_style, now=self.now)
+                easy.suggest(self.ai, self.easy, recipe, style=self.config.easy_style, notes=self.config.easy_notes, now=self.now)
             except AiUnavailable as exc:
                 self.state.ease_later(rid, name)
                 self._ai_failed(str(exc), now)
@@ -1429,7 +1429,7 @@ class Companion:
         """EASY_SYNC=auto: write the change. None when that is dealt with, else why someone is asked instead."""
         if len(item["changes"]) > 1:
             return "The same thing was changed in both, so Companion asks which one goes over."
-        way = easy_sync.TO_COPY if "original" in item["changes"] else easy_sync.TO_ORIGINAL
+        [way] = item["ways"]  # (its own lines in the copy go to the copy, though the copy was changed)
         if way not in easy_sync.ready_ways(item):
             return ""  # the item says why it is by hand
         if self.config.easy_sync_where not in (way, "both"):
@@ -1742,6 +1742,7 @@ class Companion:
             log.info("AI tags for %r: %s", name, exc)
             self._ai_unusable(recipe, "tags", exc)
             return recipe
+        easy_notes.remember(self.data_dir, recipe, picks.times)
         if self.as_is.holds(recipe):  # since the AI was asked
             return recipe
         tagging.queue_new_names(self.tag_queue, recipe, picks, now=now)

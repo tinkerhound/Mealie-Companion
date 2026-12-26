@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from .. import easy, easy_sync, server, step_names, titles
+from .. import easy, easy_notes, easy_sync, server, step_names, titles
 from ..ai import AiClient
 from ..as_is import AsIsStore
 from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
@@ -366,8 +366,7 @@ def reject(config: Config, item_id: str, seen: str) -> dict:
             step_names.reject(NameSuggestionStore(data_dir), {"id": key, "name": name})
             text = f"Rejected. {name} keeps its step names, and the AI is not asked again until the steps change."
         elif kind == EASY_SYNC:
-            easy_sync.leave(easy.EasyStore(data_dir), easy_sync.SyncStore(data_dir), key)
-            text = f"Left different. Companion does not ask about this change of {name} again."
+            text = easy_sync.left_text(easy_sync.leave(easy.EasyStore(data_dir), easy_sync.SyncStore(data_dir), key))
         elif kind == EASY:
             store = easy.EasyStore(data_dir)
             easy.reject(store, {"id": key, "name": name})
@@ -460,7 +459,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
         if kind == STEPS:
             suggest(ai, store, recipe, level=config.cleanup_level, links=config.cleanup_links)
         elif kind == EASY:
-            easy.suggest(ai, store, recipe, style=config.easy_style)
+            easy.suggest(ai, store, recipe, style=config.easy_style, notes=config.easy_notes)
         elif kind == NAMES:
             on = config.step_names != "off"
             step_names.suggest(ai, store, recipe, mode=config.step_names if on else "missing",
@@ -469,6 +468,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
             settings, queue = load(data_dir), TagQueue(data_dir)
             picks, model = make_picks(ai, recipe, settings, own_tags=config.own_tags,
                                       auto_left=queue.auto_left(settings.new_names_per_day))
+            easy_notes.remember(data_dir, recipe, picks.times)
             queue_new_names(queue, recipe, picks)
             save_suggestion(store, recipe, picks, model)
     except SuggestionRejected:
@@ -493,8 +493,8 @@ def _sync_again(config: Config, ai: AiClient, client: MealieClient, key: str) ->
         recipes = [client.get_recipe(key), client.get_recipe((pair or {}).get("copyId") or key)]
     except HttpError as exc:
         if exc.kind == NOT_FOUND:
-            raise CantDo("One of the two is not in Mealie any more. Press “Leave them different” to take this off the "
-                         "list.") from None
+            button = "Keep these lines" if (queue.get(shown) or {}).get("keys") == [easy_sync.OWN_LINES] else "Leave them different"
+            raise CantDo(f"One of the two is not in Mealie any more. Press “{button}” to take this off the list.") from None
         raise
     name = recipes[0]["name"]
     if pair:
