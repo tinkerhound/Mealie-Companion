@@ -486,7 +486,10 @@ def _remove_photo(client: MealieClient, store: SnapshotStore, recipe: dict, adde
 
 def _latest_undoable(store: SnapshotStore, recipe: dict) -> tuple[Path, dict] | None:
     """The most recent change that is not itself an undo and has not been undone."""
+    seen = set((recipe.get("extras") or {}).values())  # the markers there now, and further back in the loop those of before
     for path, snap in reversed(store.history(recipe["id"])):
+        # A later change of the same kind takes the place of the marker, but it noted the one it found.
+        later, seen = seen, seen | set(((snap.get("old") or {}).get("extras") or {}).values())
         if snap["feature"] == "undo":
             continue
         if snap["feature"] == PHOTO and not _photo_is_ours(snap, recipe):  # someone else's now, or never came
@@ -499,9 +502,9 @@ def _latest_undoable(store: SnapshotStore, recipe: dict) -> tuple[Path, dict] | 
         if snap["status"] == WRITTEN:
             return path, snap
         if snap["status"] == PENDING:
-            # Unknown whether the PATCH landed: only if the recipe carries its marker.
+            # Unknown whether the PATCH landed: only if the recipe carries its marker, or carried it at a later change.
             marker = snap.get("markerValue")
-            if marker and marker in (recipe.get("extras") or {}).values():
+            if marker and marker in later:
                 return path, snap
     return None
 

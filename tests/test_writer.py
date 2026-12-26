@@ -385,6 +385,47 @@ class EndToEnd(unittest.TestCase):
     def steps(self, slug, *texts):
         return {"recipeInstructions": [{**copy.deepcopy(self.fake.recipes[slug]["recipeInstructions"][0]), "text": t} for t in texts]}
 
+    def test_undo_goes_back_past_a_change_that_was_never_confirmed(self):
+        """Killed after Mealie saved it, and then the same kind of change came again: its marker is gone from the recipe."""
+        slug = self.add("Cookies", ["2 cups flour", "1 tbsp sugar"])
+        rid, before = self.fake.recipes[slug]["id"], copy.deepcopy(self.fake.recipes[slug]["recipeIngredient"])
+        self.run_parse(slug)
+        first = self.store.history(rid)[0][0]
+        self.store.update(first, status=PENDING, updatedAtAfter=None)
+        recipe = self.client.get_recipe(slug)
+        apply_change(self.client, self.store, recipe, {"tags": [], "extras": {**recipe["extras"], MARK: "0.1.0 later 0/2"}}, feature="parse")
+        undo(self.client, self.store, slug)
+        self.assertEqual([t["name"] for t in self.fake.recipes[slug]["tags"]], ["Dessert"])
+        undo(self.client, self.store, slug)
+        self.assertEqual([l["note"] for l in self.fake.recipes[slug]["recipeIngredient"]], [l["note"] for l in before])
+        self.assertEqual([l["food"] for l in self.fake.recipes[slug]["recipeIngredient"]], [None, None])
+        with self.assertRaises(UndoRefused):
+            undo(self.client, self.store, slug)
+
+    def test_a_change_that_never_reached_mealie_is_passed_over(self):
+        slug = self.add("Cookies", ["2 cups flour", "1 tbsp sugar"])
+        rid = self.fake.recipes[slug]["id"]
+        self.run_parse(slug)
+        first = self.store.history(rid)[0][0]
+        self.store.update(first, status=PENDING, updatedAtAfter=None, markerValue="0.1.0 never 2/2")
+        recipe = self.client.get_recipe(slug)
+        apply_change(self.client, self.store, recipe, {"tags": [], "extras": {**recipe["extras"], MARK: "0.1.0 later 0/2"}}, feature="parse")
+        undo(self.client, self.store, slug)
+        with self.assertRaises(UndoRefused):
+            undo(self.client, self.store, slug)
+
+    def test_undo_past_an_unconfirmed_change_still_asks_about_an_edit(self):
+        slug = self.add("Cookies", ["2 cups flour", "1 tbsp sugar"])
+        self.run_parse(slug)
+        first = self.store.history(self.fake.recipes[slug]["id"])[0][0]
+        self.store.update(first, status=PENDING, updatedAtAfter=None)
+        recipe = self.client.get_recipe(slug)
+        apply_change(self.client, self.store, recipe, {"tags": [], "extras": {**recipe["extras"], MARK: "0.1.0 later 0/2"}}, feature="parse")
+        undo(self.client, self.store, slug)
+        self.fake.recipes[slug]["recipeIngredient"][0]["quantity"] = 5  # a person
+        with self.assertRaises(EditedSince):
+            undo(self.client, self.store, slug)
+
     def test_undo_asks_before_it_drops_an_edit_after_a_lost_answer(self):
         slug = self.add("Lost", ["2 cups flour"])
         path = self.lost(slug, self.steps(slug, "Mix it.", "Bake it."))
