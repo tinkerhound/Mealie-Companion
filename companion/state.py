@@ -71,7 +71,9 @@ def writes_stopped(data_dir: Path) -> dict | None:
         data = read_json(path)
     except (OSError, ValueError):
         return {"reason": f"{path} exists but cannot be read", "at": None}
-    return data if isinstance(data, dict) else {"reason": str(data), "at": None}
+    if not isinstance(data, dict):
+        return {"reason": str(data), "at": None}
+    return {"at": None, **data, "reason": str(data.get("reason") or f"{path} does not say why")}  # in doubt: stopped
 
 
 def stop_writes(data_dir: Path, reason: str, now: datetime) -> None:
@@ -153,10 +155,11 @@ def acquire_lock(data_dir: Path) -> TextIO:
         f.close()
         raise AlreadyRunning(f"Another copy of Mealie Companion is using {path.parent}"
                              + (f" ({holder})" if holder else "")) from None
-    f.seek(0)
-    f.truncate()
-    f.write(f"pid {os.getpid()} since {iso(utc_now())}\n")
-    f.flush()
+    try:  # only to say who has it: a full disk is no reason not to start
+        os.ftruncate(f.fileno(), 0)
+        os.write(f.fileno(), f"pid {os.getpid()} since {iso(utc_now())}\n".encode())
+    except OSError:
+        pass
     return f
 
 

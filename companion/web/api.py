@@ -28,7 +28,7 @@ from flask import Flask, g, jsonify, request
 from .. import __version__, actor, ai_pause, background, commands, server
 from ..access_keys import ASK_PER_DAY, CHECK, PAUSE, PREFIX, SUGGEST, TASKS, TEST, AccessKey, KeyProblem, KeysDamaged
 from ..config import Config
-from ..health import ADDRESS, HARD, TOKEN, UNREACHABLE, evaluate, read_status
+from ..health import ADDRESS, HARD, TOKEN, UNREACHABLE, evaluate, read_status, status_now
 from ..history import ACCESS_KEYS, ADMIN, ActivityLog, describe_event, latest_changes, note_change
 from ..log import get_logger
 from ..mealie import MealieClient
@@ -183,7 +183,7 @@ def _short(text: str) -> str:
 
 def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
     """Flat, and always with the same names, so a dashboard can count on them. ``None``: not known."""
-    data = read_status(site.data_dir / STATUS_FILE)
+    data = status_now(site.data_dir / STATUS_FILE)
     s = data or {}
     problems = [p for p in s.get("problems") or [] if isinstance(p, dict)]
     codes = {p.get("code") for p in problems}

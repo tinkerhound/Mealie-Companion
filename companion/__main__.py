@@ -151,13 +151,13 @@ def _settings_source(config) -> str:
 def healthcheck(env: Mapping[str, str] | None = None) -> int:
     """Docker HEALTHCHECK. Reads only files, so it needs no token and no network. Waiting for
     the first-start setup on the web page counts as healthy."""
-    from .health import evaluate, read_status
+    from .health import evaluate, status_now
     from .state import STATUS_FILE, service_running
     from .store import utc_now
 
     env = os.environ if env is None else env
     data_dir = data_dir_of(env)
-    healthy, reasons = evaluate(read_status(data_dir / STATUS_FILE), utc_now())
+    healthy, reasons = evaluate(status_now(data_dir / STATUS_FILE), utc_now())
     if not healthy and service_running(data_dir):
         try:
             load_config(env)
@@ -371,8 +371,10 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
         return test_notify(config)
 
     from . import actor, commands as c, server
+    from .easy import PairsUnreadable
     from .httpclient import HttpError
-    from .writer import LeftAlone
+    from .store import own_trouble
+    from .writer import LeftAlone, NotNoted
 
     actor.act_as(actor.Actor(actor.COMMAND))
 
@@ -496,6 +498,12 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     except Busy as exc:
         print(f"Refused: {exc}. Try again in a minute.", file=out)
         return c.REFUSED
+    except OSError as exc:
+        if not own_trouble(exc):
+            raise
+        own_words = isinstance(exc, (NotNoted, PairsUnreadable))
+        print(f"Stopped: {exc if own_words else f'Companion can not use a file in its data folder: {exc}'}", file=out)
+        return c.ERROR
     finally:
         actor.act_as(actor.Actor())
     raise AssertionError(f"unhandled command {command}")

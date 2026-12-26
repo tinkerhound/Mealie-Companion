@@ -1,6 +1,7 @@
 """The one-off commands, run through ``main()`` against the fake Mealie."""
 
 import contextlib
+import errno
 import io
 import json
 import tempfile
@@ -74,6 +75,19 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("DRY_RUN is on", out)
         self.assertEqual(self.fake.count("PATCH"), 0)
+
+    def test_undo_on_a_full_disk_says_so_and_the_next_one_finds_it(self):
+        self.cli("process", self.slug)
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch("companion.store.SnapshotStore.update", side_effect=full):
+            code, out = self.cli("undo", self.slug)
+        self.assertEqual(code, 1, out)
+        self.assertIn("No space left on device", out)
+        self.assertNotIn("Traceback", out)
+        code, out = self.cli("undo", self.slug)
+        self.assertEqual(code, 3, out)
+        self.assertIn("already as it was before that change", out)
+        self.assertNotIn("--force", out)
 
     def test_undo_back(self):
         self.cli("process", self.slug)

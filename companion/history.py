@@ -14,6 +14,7 @@ Entries never hold secrets (no token, no notify topic).
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from dataclasses import dataclass
@@ -75,10 +76,14 @@ class ActivityLog:
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o750)
         if self.path.exists() and self.path.stat().st_size > MAX_BYTES:
             os.replace(self.path, self.folder / ACTIVITY_FILE.replace(".jsonl", ".1.jsonl"))
-        line = json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n"
-        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+        line = (json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+        fd = os.open(self.path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o640)
         try:
-            os.write(fd, line.encode("utf-8"))  # one write per line: lines never interleave
+            size = os.fstat(fd).st_size
+            if size and os.pread(fd, 1, size - 1) != b"\n":
+                line = b"\n" + line  # the last one was cut off (power, full disk): this one starts on its own line
+            if os.write(fd, line) < len(line):  # one write per line: lines never interleave
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(self.path))
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -91,14 +96,12 @@ class ActivityLog:
         for path in (self.path, self.folder / ACTIVITY_FILE.replace(".jsonl", ".1.jsonl")):
             if not path.exists():
                 continue
-            with open(path, encoding="utf-8") as f:
-                lines = f.readlines()
-            for raw in reversed(lines):
+            for raw in reversed(path.read_bytes().split(b"\n")):  # bytes: a letter that was cut in two costs only its own line
                 try:
-                    entry = json.loads(raw)
-                except ValueError:
+                    entry = json.loads(raw.decode("utf-8"))
+                except (ValueError, RecursionError):
                     continue
-                if not isinstance(entry, dict):
+                if not isinstance(entry, dict) or not isinstance(entry.get("at"), str):
                     continue
                 if (kind is None or entry.get("kind") == kind) and (want is None or want(entry)):
                     out.append(entry)

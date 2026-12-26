@@ -1127,6 +1127,12 @@ Run them in the container: `docker exec mealie-companion companion <command>` (u
 **When writing stops:** after each save, Companion compares Mealie's answer with what it sent. If they differ, it stops
 changing recipes and says so on Home. Look at that recipe, undo it if needed, then run `resume`.
 
+**When the disk is full** (or the data folder can't be written): Companion changes nothing in Mealie, because it could not keep what is needed
+to undo it. Home, `status`, the health check and an alert say so (`status` and the health check notice it within a few minutes). New recipes wait and lose no try; it goes on by itself when there is
+room. If only one file or folder can't be used, only what needs it waits. Versions before this one skipped a new recipe after three such errors, with "No space left on device" or
+"Permission denied" as the reason on Home and in `status`. Companion does not try those again by itself: run `process <recipe-slug>`, or edit the recipe in Mealie.
+If `easy-pairs.json` or `easy-making.json` (which recipes have an easy copy) can't be read, only Easy to follow waits, and a recipe that may be such a copy; other new recipes go on.
+
 ## What Mealie does itself
 Companion adds to Mealie and does not replace it:
 

@@ -16,7 +16,7 @@ from . import __version__, ai_pause, background, mealie_backup, release
 from .catalog import Catalog
 from .cleanup_feature import SuggestionStore
 from .config import Config
-from .health import evaluate, read_status
+from .health import evaluate, status_now
 from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED
 from .log import get_logger
@@ -29,7 +29,7 @@ from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes
                     cutoff_time, write_lock, writes_stopped)
 from .store import SnapshotStore, utc_now, write_json
 from .tag_cleanup import deleted_names
-from .writer import EditedMeanwhile, LeftAlone, UndoRefused, VerifyError, take_back_undo, undo
+from .writer import EditedMeanwhile, LeftAlone, NotNoted, UndoRefused, VerifyError, take_back_undo, undo
 
 log = get_logger("cmd")
 
@@ -200,6 +200,9 @@ def undo_cmd(config: Config, slug: str, force: bool, out: TextIO, client: Mealie
     except VerifyError as exc:
         stop_writes(config.data_dir, str(exc), utc_now())
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe in Mealie.", file=out)
+        return ERROR
+    except NotNoted as exc:
+        print(f"PROBLEM: {exc}. Make room there, then run the same command again: it looks at the recipe first.", file=out)
         return ERROR
     if result.removed:
         print(f"Removed the copy {result.recipe['name']!r}. The original recipe was not changed.", file=out)
@@ -376,7 +379,7 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
     print(f"  AI tags:    {tags_status(config)}", file=out)
 
     print("\nService", file=out)
-    service = read_status(Path(config.data_dir) / STATUS_FILE)
+    service = status_now(Path(config.data_dir) / STATUS_FILE)
     healthy, reasons = evaluate(service, utc_now())
     print(f"  Running:    {'yes' if service_running(config.data_dir) else 'no'}", file=out)
     print(f"  Health:     {'healthy' if healthy else 'UNHEALTHY'}", file=out)

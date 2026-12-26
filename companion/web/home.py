@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from .. import ai_pause, background
 from ..config import Config
-from ..health import (ADDRESS, HARD, SOFT, TOKEN, UNREACHABLE, evaluate, parse_time, read_status)
+from ..health import (ADDRESS, HARD, SOFT, TOKEN, UNREACHABLE, evaluate, parse_time, status_now)
 from ..history import ActivityLog, Change, latest_changes, when
 from ..log import get_logger
 from ..state import STATUS_FILE, State
@@ -67,7 +67,7 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
     """Everything the template needs, as plain text and numbers. ``kinds``: what this person can approve;
     ``sees``: whether they may read an event."""
     tz = tz or timezone.utc
-    status = read_status(Path(data_dir) / STATUS_FILE)
+    status = status_now(Path(data_dir) / STATUS_FILE)
     problems = [p for p in (status or {}).get("problems") or [] if isinstance(p, dict)]
     codes = {p.get("code") for p in problems}
     waiting = _safe("the waiting list", lambda: [i for i in list_waiting(data_dir) if i.kind in kinds], None)

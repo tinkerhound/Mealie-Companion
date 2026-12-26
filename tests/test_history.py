@@ -3,9 +3,11 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from companion import history as h
 from companion.store import UNDONE, WRITTEN, SnapshotStore
+from companion.tag_cleanup import deleted_names
 
 T0 = datetime(2026, 12, 14, 23, 0, tzinfo=timezone.utc)
 RID = "1f0c3a2e-aaaa-bbbb-cccc-0123456789ab"
@@ -38,6 +40,32 @@ class Activity(unittest.TestCase):
         self.log.add(h.TAG_DELETED, name="Coal", now=T0)
         with open(self.log.path, "a") as f:
             f.write("{half a line\n")
+        self.log.add(h.TAG_DELETED, name="Lump", now=T0)
+        self.assertEqual([e["name"] for e in self.log.recent()], ["Lump", "Coal"])
+
+    def test_a_line_cut_off_in_the_middle_of_a_letter_costs_only_itself(self):
+        self.log.add(h.TAG_DELETED, name="Coal", tagId="t1", now=T0)
+        with open(self.log.path, "ab") as f:
+            f.write('{"name":"Cr\u00e8'.encode()[:-1])  # no line end either
+        self.log.add(h.TAG_DELETED, name="Crème", tagId="t2", now=T0)
+        self.log.add(h.TAG_DELETED, name="Lump", tagId="t3", now=T0)
+        self.assertEqual([e["name"] for e in self.log.recent()], ["Lump", "Crème", "Coal"])
+        self.assertEqual(deleted_names(self.data), {"t1": "Coal", "t2": "Crème", "t3": "Lump"})  # what an undo asks
+        self.assertEqual(h.timeline(self.data)[1], 3)
+        self.assertEqual(len(self.log.path.read_bytes().splitlines()), 4)
+
+    def test_other_damage_in_a_line(self):
+        self.log.add(h.TAG_DELETED, name="Coal", now=T0)
+        with open(self.log.path, "ab") as f:
+            f.write(b'\xff\xfe\x00\n{"at": 5, "kind": "tag-deleted"}\n[]\n' + b"[" * 100_000 + b"\n")
+        self.assertEqual([e["name"] for e in self.log.recent()], ["Coal"])
+        self.assertEqual(h.timeline(self.data)[1], 1)
+
+    def test_half_a_line_written_on_a_full_disk_is_an_error(self):
+        self.log.add(h.TAG_DELETED, name="Coal", now=T0)
+        real = h.os.write
+        with mock.patch.object(h.os, "write", lambda fd, data: real(fd, data[:9])), self.assertRaises(OSError):
+            self.log.add(h.TAG_DELETED, name="Lost", now=T0)
         self.log.add(h.TAG_DELETED, name="Lump", now=T0)
         self.assertEqual([e["name"] for e in self.log.recent()], ["Lump", "Coal"])
 

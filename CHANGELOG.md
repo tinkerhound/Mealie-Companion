@@ -10,6 +10,16 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Undo after Companion was stopped in the middle of a change:** when Mealie had saved that change and the same kind of change was made again later, Undo said there was nothing to undo. It now goes all the way back.
 - Small ones: a notification server that answers very slowly holds Companion up for 15 seconds at most; `eval` with a list file that is not there says so.
 - **A daily summary set for just before midnight** (23:59) was skipped on most days, because the next look came after midnight. It now comes up to two hours late. A clock that was wrong for a while no longer gives a second summary on the same day.
+- **A full disk no longer makes Companion skip new recipes.** Three checks on a full disk, or with a data folder it could not write, and a new recipe was skipped until someone edited it, while Home said "All good". Now recipes wait and
+  lose no try, nothing is changed in Mealie, Home, `status`, the health check and an alert say what is wrong, and it goes on by itself when there is room. The AI is not asked again and again for an answer that can't be kept.
+  For recipes that an older version skipped this way: `process <recipe-slug>` (README, "When the disk is full").
+- **The service goes on after any error in a check:** it logs it, counts the check as failed and looks again at the next one. Before, two damaged things at once could end it.
+- When Mealie's answer is not what was sent and the disk is full at that moment, writing now stops too. A `writes-stopped.json` without a reason in it, or empty, counts as stopped.
+- A recipe that was skipped and then done with `process` goes off the list of skipped ones.
+- **A list of easy copies that can't be read stops only Easy to follow.** Before, no recipe was done at all. It is never taken for "no copies": what needs the list waits, also a new recipe with the name of an easy copy, and Home says which file it is.
+- **An undo on a full disk is no longer forgotten.** When Mealie had taken the undo and Companion could not note it, the next undo said that someone had edited the recipe. Now it sees that the recipe is
+  already as it was before, says so and notes it. Mealie's answer is checked too when the note fails.
+- **A damaged line in the history costs only that line.** A line that was cut off (power, full disk) made the whole History page, `history` and `undo` stop working, and the next line was lost with it.
 - **Reject and "Leave as is" now wait for an approval that is being written.** Before, the page or the command could say "nothing is changed" while the change was on its way to Mealie.
 - Waiting on a phone: a tag of one very long word no longer makes the page scroll sideways.
 - **A waiting tag suggestion could put "Vegan" on a recipe with bacon:** when someone changed the ingredients after the AI looked, Approve still added the diet tags. The diet and alcohol checks (and your "never" list) now run again at that

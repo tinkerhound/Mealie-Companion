@@ -22,7 +22,7 @@ from ..report import describe_line
 from ..state import stop_writes, write_lock, writes_stopped
 from ..store import FAILED, PENDING, UNDONE, Busy, SnapshotStore, trimmed, utc_now
 from ..tag_cleanup import deleted_names
-from ..writer import EditedMeanwhile, EditedSince, NotTheLatest, UndoRefused, VerifyError, take_back_undo, undo
+from ..writer import EditedMeanwhile, EditedSince, NotNoted, NotTheLatest, UndoRefused, VerifyError, take_back_undo, undo
 from .waiting_page import LOCK_WAIT, SHOWN, CantDo
 
 OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and people
@@ -230,6 +230,8 @@ def undo_change(config: Config, client: MealieClient, change_id: str, *, force: 
         stop_writes(data_dir, str(exc), utc_now())
         raise CantDo(f"Something went wrong: {exc}. Companion has stopped changing recipes. Check the recipe in "
                      "Mealie.") from None
+    except NotNoted as exc:
+        raise CantDo(f"{exc}. Make room there, then press Undo once more: Companion looks at the recipe first.") from None
     except HttpError as exc:
         if exc.kind == NOT_FOUND:
             raise CantDo("The recipe is not in Mealie any more, so there is nothing to undo.") from None

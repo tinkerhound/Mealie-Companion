@@ -1,9 +1,11 @@
 import copy
+import errno
 import json
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 from companion import httpclient as h
 from companion.catalog import Catalog
@@ -11,7 +13,7 @@ from companion.lines import Rules
 from companion.mealie import MealieClient
 from companion.parse_feature import ALREADY_DONE, DONE, NOTHING_TO_DO, ParseSettings, process_recipe
 from companion.store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore
-from companion.writer import (MARKERS, EditedMeanwhile, EditedSince, UndoRefused, VerifyError, apply_change, take_back_undo, undo,
+from companion.writer import (MARKERS, AlreadyUndone, EditedMeanwhile, EditedSince, NotNoted, UndoRefused, VerifyError, apply_change, take_back_undo, undo,
                               verify_answer)
 from tests.fake_mealie import TOKEN, FakeMealie
 
@@ -492,9 +494,94 @@ class EndToEnd(unittest.TestCase):
                 undo(self.client, self.store, slug)
             self.assertEqual(self.texts(slug), ["Mix it.", "Bake it with cream."])
 
+    # --- Mealie has the undo, but a full disk kept Companion from noting it --------------
 
-if __name__ == "__main__":
-    unittest.main()
+    def full_from(self, nth):
+        """The snapshots can't be written any more from the ``nth`` time on."""
+        real, calls = SnapshotStore.update, []
+
+        def update(store, path, **changes):
+            calls.append(path)
+            if len(calls) >= nth:
+                raise OSError(errno.ENOSPC, "No space left on device", str(path))
+            return real(store, path, **changes)
+        return mock.patch.object(SnapshotStore, "update", update)
+
+    def statuses(self, slug):
+        return [(s["feature"], s["status"]) for _, s in self.store.history(self.fake.recipes[slug]["id"])]
+
+    def change(self, slug, *texts, feature="cleanup"):
+        recipe = self.client.get_recipe(slug)
+        extras = {**(recipe.get("extras") or {}), MARKERS[feature]: f"{feature} done"}
+        return apply_change(self.client, self.store, recipe, {**self.steps(slug, *texts), "extras": extras}, feature=feature)
+
+    def test_an_undo_that_could_not_be_noted_is_found_and_said(self):
+        for nth in (1, 2):
+            with self.subTest(nth):
+                slug = self.add(f"Full {nth}", ["2 cups flour"])
+                self.change(slug, "Mix it.")
+                self.change(slug, "Mix it well.", feature="measure")
+                with self.full_from(nth), self.assertRaises(NotNoted) as caught:
+                    undo(self.client, self.store, slug)
+                self.assertIn("No space left", str(caught.exception))
+                self.assertEqual(self.texts(slug), ["Mix it."])
+                patches = self.fake.count("PATCH")
+                with self.assertRaises(AlreadyUndone) as caught:  # and not EditedSince: nobody edited it
+                    undo(self.client, self.store, slug)
+                self.assertIn("already as it was before that change", str(caught.exception))
+                self.assertEqual(self.fake.count("PATCH"), patches)
+                self.assertEqual(self.statuses(slug), [("cleanup", WRITTEN), ("measure", UNDONE), ("undo", WRITTEN)])
+                undo(self.client, self.store, slug)  # the change before it: nothing to ask either
+                self.assertEqual(self.texts(slug), ["Mix everything.", "Bake."])
+
+    def test_after_such_an_undo_a_real_edit_is_still_asked_about(self):
+        slug = self.add("Full", ["2 cups flour"])
+        self.change(slug, "Mix it.")
+        self.change(slug, "Mix it well.", feature="measure")
+        with self.full_from(1), self.assertRaises(NotNoted):
+            undo(self.client, self.store, slug)
+        self.client.patch_recipe(slug, self.steps(slug, "Mix it by hand."))
+        for _ in range(2):
+            with self.assertRaises(EditedSince):
+                undo(self.client, self.store, slug)
+        self.assertEqual(self.texts(slug), ["Mix it by hand."])
+        self.assertEqual(self.statuses(slug)[-1], ("undo", PENDING))
+
+    def test_an_edit_between_the_undo_and_the_next_look_is_not_lost(self):
+        """Of something the undo did not touch: it is noted, but the change before it asks when it would go over the edit."""
+        slug = self.add("Full", ["2 cups flour"])
+        self.change(slug, "Mix it.")
+        apply_change(self.client, self.store, self.client.get_recipe(slug), {"tags": []}, feature="tags")
+        with self.full_from(1), self.assertRaises(NotNoted):
+            undo(self.client, self.store, slug)
+        self.client.patch_recipe(slug, self.steps(slug, "Mix it by hand."))
+        with self.assertRaises(AlreadyUndone):
+            undo(self.client, self.store, slug)
+        with self.assertRaises(EditedSince):
+            undo(self.client, self.store, slug)
+        self.assertEqual(self.texts(slug), ["Mix it by hand."])
+
+    def test_an_undo_that_was_noted_late_can_be_taken_back(self):
+        slug = self.add("Back", ["2 cups flour"])
+        self.change(slug, "Mix it.")
+        with self.full_from(1), self.assertRaises(NotNoted):
+            undo(self.client, self.store, slug)
+        with self.full_from(3), self.assertRaises(NotNoted):  # two notes about the undo, then its own can't be made
+            take_back_undo(self.client, self.store, slug)
+        self.assertEqual(self.texts(slug), ["Mix it."])
+        with self.assertRaises(AlreadyUndone):
+            take_back_undo(self.client, self.store, slug)
+        self.assertEqual(self.statuses(slug), [("cleanup", WRITTEN), ("undo", UNDONE), ("undo", WRITTEN)])
+        undo(self.client, self.store, slug)
+        self.assertEqual(self.texts(slug), ["Mix everything.", "Bake."])
+
+    def test_a_wrong_answer_is_noticed_on_a_full_disk_too(self):
+        slug = self.add("Wrong", ["2 cups flour"])
+        recipe = self.client.get_recipe(slug)
+        real = self.client.patch_recipe
+        self.client.patch_recipe = lambda *a, **kw: {**real(*a, **kw), "description": "?"}
+        with self.full_from(1), self.assertRaises(VerifyError):
+            apply_change(self.client, self.store, recipe, {"tags": []}, feature="tags")
 
 
 class VerifyAnswerTests(unittest.TestCase):
@@ -525,3 +612,7 @@ class VerifyAnswerTests(unittest.TestCase):
         after["recipeInstructions"].append(copy.deepcopy(before["recipeInstructions"][0]))
         self.assertEqual(verify_answer({"extras": {}}, before, after),
                          ["recipeInstructions changed although it was not sent"])
+
+
+if __name__ == "__main__":
+    unittest.main()
