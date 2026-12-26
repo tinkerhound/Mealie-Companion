@@ -36,7 +36,8 @@ import re
 from collections.abc import Callable
 
 from . import cleanup_checks as checks
-from .easy_words import _VERBS
+from . import nots
+from .easy_words import _VERBS, is_warning
 
 
 def _words(text: str) -> frozenset[str]:
@@ -756,3 +757,65 @@ def _could_be_another(name: str, others: list[tuple[tuple[set[str], set[str]], d
         if not full and _find_names({name}).search(_line_text(line)):  # still text, or a name like "1% milk"
             return True
     return False
+
+
+# --- a step that has its links already, cut into lines (the easy copies) ---------------------------------
+
+_SOME_BEFORE = re.compile(rf"\b(?:an?\s+)?(?:{_SOME}|(?:the\s+)?other\s+half)\s+(?:of\s+)?(?:(?:the|your)\s+)?{_HOWS}$")  # "the rest of the butter"
+_ALL_OF_THEM = re.compile(r"\bingredients\b|\beverything\b")
+_NOT_ANOTHER = _PIECE | _words("juice zest yolk yolks white whites leaf leaves")  # "egg yolks" are of the eggs, "butter beans" not of the butter
+
+
+def _written_names(line: dict) -> list[set[str]]:
+    """The names of a line, the surest first. A line that is still text: "brown sugar" and then "sugar"."""
+    full, short = _names(line)
+    if full:
+        return [full, short]
+    text = _plain((line.get("food") or {}).get("name") or line.get("note") or line.get("originalText") or line.get("display") or "")
+    words = [w for w in re.findall(r"[^\W\d_]+(?:['-][^\W\d_]+)*", re.split(r"[,(]", text)[0]) if w not in checks.MEASURE_UNITS and w not in checks.FILLER]
+    return [{" ".join(words)} - {""}, {" ".join(words[n:]) for n in range(1, len(words))}]
+
+
+def places(texts: list[str], ingredients: list[dict], linked: list[str]) -> dict[str, list[int]]:
+    """Under which of these lines, made of one step, each ingredient of that step goes: where it is used first, and again where some of
+    it is ("the rest of the butter"). None when no line surely says it: a wrong link is worse than none."""
+    if len(texts) == 1:
+        return {ref: [0] for ref in linked}
+    refs = [i.get("referenceId") for i in ingredients]
+    names = [_written_names(i) for i in ingredients]
+    words = [_bare(_line_text(i)) for i in ingredients]
+    for at, (full, short) in enumerate(names):  # "the oil" is the olive oil, and "the cheese" the cheddar, when no other line can be meant
+        own = {w for n in full for w in n.split()[-1:] if len(w) > 2 and w not in _AROUND | _MIXTURE}
+        names[at] += [{w for w in some if _can_mean(w, words) <= {at}} for some in (own, _their_words(full))]
+    found = [[_find_names(some) for some in line] for line in names]
+    every = _find_names({n for line in names for some in line for n in some})
+    sure: dict[str, list[tuple[int, bool]]] = {ref: [] for ref in linked}
+    maybe: dict[str, list[tuple[int, bool]]] = {ref: [] for ref in linked}
+    group = None
+    for n, text in enumerate(texts):
+        for sentence in _sentences(text):
+            if is_warning(sentence):
+                continue  # "Do not let the butter brown."
+            sentence = _TO_CREAM.sub(r"\1beat", sentence)
+            if group is None and _ALL_OF_THEM.search(sentence):
+                group = n
+            forbidden = [x for said in nots.read(sentence)[0] for x in said.words]
+            for m in every.finditer(sentence) if every else ():
+                rank = {at: k for at, line in enumerate(found) for k, name in reversed(list(enumerate(line))) if name and name.fullmatch(m[0])}
+                if nots.root(m[0].split()[-1]) in forbidden:
+                    continue
+                best = {refs[at] for at, k in rank.items() if k == min(rank.values())} & set(linked)
+                before, after = re.search(r"([^\W\d_]+)\s+$", sentence[:m.start()]), re.match(r"\s+([^\W\d_]+)", sentence[m.end():])
+                another = any(x and _stem(x[1]) in _ON_A_LIST and x[1] not in _USE | _HOW for x in (before, after if after and after[1] not in _NOT_ANOTHER else None))
+                part = bool(_SOME_BEFORE.search(sentence[:m.start()]) or (a := _OWN_AMOUNT.search(sentence[:m.start()])) and a[1] not in ("a", "an"))
+                for ref in best or {refs[at] for at, k in rank.items() if k < 2} & set(linked):
+                    (sure if best and min(rank.values()) < 3 and not another else maybe)[ref].append((n, part))
+            if _SEASON.search(sentence):
+                for at, ref in enumerate(refs):
+                    if ref in maybe and re.search(r"\b(?:salt|pepper|seasoning)\b", _line_text(ingredients[at])):
+                        maybe[ref].append((n, False))
+    out = {}
+    for ref in linked:
+        here = sure[ref] or maybe[ref] or ([(group, False)] if group is not None else [])
+        out[ref] = sorted({here[0][0], *(n for n, part in here[1:] if part)}) if here else []
+    return out

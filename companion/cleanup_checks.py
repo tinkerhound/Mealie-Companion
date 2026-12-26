@@ -8,7 +8,8 @@ strict and dumb: they don't trust the model's own list of what it changed.
   compared by value, so "1/2", "½" and "0.5" are the same. Number words ("ten") count too.
 - No temperature and no time from the original steps is lost or changed.
 - Every ingredient that the original steps mention is still mentioned.
-- No "not", "never", "without" ... is lost: "Do not stir" may not become "Stir".
+- No "not", "never", "without" ... is lost or goes to something else: "Do not stir. Add the milk." may not become "Stir. Do not
+  add the milk." (``nots``). One that is added is a warning.
 - The times and the temperatures of an original step stay in their order, and two amounts do not trade foods.
 - "At least", "up to", "minus", "half of the 2 cups" beside an amount stay, and a range keeps both ends.
 - No food-safety claim ("safe to eat", "kills bacteria") that the original didn't make.
@@ -37,7 +38,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import lru_cache
 
-from . import step_times
+from . import nots, step_times
 from .easy_words import _VERBS
 from .mixed_numbers import unmarked
 
@@ -345,6 +346,12 @@ def _mentions(text: str, name: str) -> bool:
         name.endswith("s") and re.search(rf"(?<!\w){re.escape(name[:-1])}(?!\w)", text, re.I) is not None)
 
 
+def _without(text: str, names: list[str]) -> str:
+    for name in sorted(names, key=len, reverse=True):
+        text = re.sub(_named(name).replace(r"\ ", r"\s+"), " ", text, flags=re.I)
+    return text
+
+
 def ingredient_names(ingredients: list[dict]) -> list[str]:
     out = []
     for ing in ingredients or []:
@@ -451,7 +458,8 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
         if not _has_temp(old_temps, t):
             p.append(f"temperature not in the recipe: {_show_key(t)}")
     for name in ingredient_names(ingredients):
-        if _mentions(must, name) and not _mentions(new_all, name):
+        longer = [f for f in foods if len(f) > len(name) and _mentions(f, name)]  # "peanut butter" does not say that the butter is still there
+        if _mentions(_without(must, longer), name) and not _mentions(_without(new_all, longer), name):
             p.append(f"ingredient no longer mentioned: {name}")
     for m in _SAFETY_RE.finditer(new_all):
         if not _SAFETY_RE.search(old_all):
@@ -469,6 +477,8 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
     old_not, new_not = (len(_NOT_RE.findall(t.replace("’", "'"))) for t in (must, new_all))
     if new_not < old_not:
         p.append(f"a \"not\" was dropped: the original has {old_not} (not, never, without...), the suggestion {new_not}")
+    lost_nots, added_nots = _nots(old_texts, new)
+    p += [f"the \"not\" in {said} is gone, or is about something else now" for said in lost_nots]
     if len(_UNCLEAR.findall(_whole(new_all))) < len(_UNCLEAR.findall(_whole(must))):
         p.append("an amount with \"and a half\" in it can't be read for certain, and it changed")
     p += _changed_places(old_texts, new) + _lost_each(old_texts, new_texts) + _traded(old_texts, new) + _lost_beside("\n".join(old_texts), new_all) + _other_heat(old_texts, new)
@@ -482,8 +492,9 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
         about_amounts = _added_amounts(original_steps, new, foods)
     r.warnings = (about_amounts + _moved_facts(old_texts, new)
                   + _other_partners(old_all, new_all, foods or _food_guesses(ingredients)))
-    if new_not > old_not:
-        r.warnings.append("a \"not\", \"never\" or \"without\" was added: check that it says the same")
+    if new_not > old_not or added_nots or nots.warning_words(new_all) != nots.warning_words(must):
+        r.warnings.append("a \"not\", \"never\" or \"without\" was added: check that it says the same"
+                          if new_not > old_not or added_nots else "a warning was added or dropped: check that it says the same")
     r.new_words = sorted(w for w in _words(new_all) - _words(source_all) if w not in FILLER)
     r.unchanged = [t for t in new_texts] == [t.strip() for t in old_texts]
     if not p:
@@ -505,6 +516,19 @@ def _temps_in_order(text: str) -> list[tuple]:
 
 def _sources(s: dict, n_old: int) -> list[int]:
     return [k - 1 for k in dict.fromkeys(s.get("from") or []) if isinstance(k, int) and 1 <= k <= n_old]
+
+
+def _nots(old_texts: list[str], new: list[dict]) -> tuple[list[str], list[str]]:
+    """What the steps forbid and lost, and what was added, each step beside those it was made of."""
+    groups: list[tuple[set[int], list[str]]] = []
+    for s in new:
+        sources, texts = set(_sources(s, len(old_texts))), [s.get("text") or ""]
+        for g in [g for g in groups if g[0] & sources]:
+            groups.remove(g)
+            sources, texts = sources | g[0], g[1] + texts
+        groups.append((sources, texts))
+    found = [nots.compare("\n".join(old_texts[k] for k in sorted(sources)), "\n".join(texts)) for sources, texts in groups]
+    return [x for lost, _ in found for x in lost], [x for _, added in found for x in added]
 
 
 def _changed_places(old_texts: list[str], new: list[dict]) -> list[str]:

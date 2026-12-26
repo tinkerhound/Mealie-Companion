@@ -357,7 +357,7 @@ class PureTest(unittest.TestCase):
                  ("Melt the butter.", "Add the flour.", "Cook the flour for 2 minutes.")]
         new = easy.build_steps(r, items, target)
         refs = [[x["referenceId"] for x in s["ingredientReferences"]] for s in new]
-        self.assertEqual(refs, [["c0", "c2"], ["c1"], ["c1"]])  # salt is not named: the first action
+        self.assertEqual(refs, [["c0"], ["c1"], []])  # the flour where it goes in; salt is not named, and a wrong link is worse than none
         self.assertEqual([s["durationSeconds"] for s in new], [None, None, 120])
         self.assertEqual(new[2]["noteReferences"], [{"referenceId": "m1"}])
 
