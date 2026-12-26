@@ -198,6 +198,8 @@ class Companion:
         self._failures: dict[str, tuple[str, int]] = {}  # id -> (updatedAt, attempts)
         self._data_seen = False  # trouble with Companion's own files since the last whole check
         self._later: dict[str, datetime] = {}  # id -> not before: the file for it can't be used, and the AI is not asked for nothing
+        self._easy_off = False  # which recipes have an easy copy can't be read now
+        self._easy_known: set[str] = set()  # the ids of the copies and their originals when it last could
         self._stop_unsaved = ""  # why writing is stopped, while that can't be kept in the data folder
         self._foods_left: dict[str, set[str]] = {}  # id -> foods made for a recipe that was not saved yet
         self._foods_refused = False
@@ -302,6 +304,11 @@ class Companion:
     def _data_trouble(self, exc: OSError) -> None:
         """HARD when the folder can't be written: nothing is started then. Else a warning about this one file."""
         self._data_seen = True
+        if isinstance(exc, easy.PairsUnreadable):
+            if not self._data_down:
+                self._raise(DATA, WARNING, f"{exc}. Easy to follow waits until it can; the ingredients of new recipes are still read. "
+                                           "Let Companion's user read that file, or put back a good copy of it.")
+            return
         why = cant_write(self.data_dir)
         if why:
             self._raise(DATA, HARD, data_problem(why))
@@ -332,6 +339,30 @@ class Companion:
         if self._later.get(rid, self.now()) <= self.now():
             self._later.pop(rid, None)
         return rid in self._later
+
+    def _look_at_easy_lists(self) -> None:
+        self._easy_off = False
+        try:
+            self._easy_known = self.easy.copy_ids() | set(self.easy.pairs())
+            self.easy.making()
+        except OSError as exc:
+            self._easy_off = True
+            self._data_trouble(exc)
+
+    def _is_copy(self, recipe: dict, unsure: bool | None = None) -> bool:
+        """While the lists can't be read, only the marker in a copy is sure. One without it that may be a copy all the same (it has the name of
+        one, or was in the list before) gives ``unsure``, or PairsUnreadable: that one waits. So does an original: a change by Companion
+        could not be noted in the list, and would look like an edit by a person. Any other recipe goes on."""
+        try:
+            return self.easy.is_copy(recipe)
+        except easy.PairsUnreadable:
+            name = (recipe.get("name") or "").strip().casefold()
+            ends = tuple(x.strip().casefold() for x in (self.config.easy_name, Config.easy_name) if x.strip())
+            if recipe.get("id") not in self._easy_known and not name.endswith(ends):
+                return False
+            if unsure is None:
+                raise
+            return unsure
 
     def _stop_writes(self, exc: VerifyError) -> None:
         """Also when that can't be kept: then it holds as long as the service runs."""
@@ -525,6 +556,7 @@ class Companion:
                 self._data_trouble(why)
                 raise _Abort()
             self._clear(DATA)
+        self._look_at_easy_lists()
         self._check_requests(now)
         self._check_stopped(now)
         if not self.state.has_cutoff:
@@ -879,7 +911,7 @@ class Companion:
 
     def _queue_for_titles(self, recipe: dict) -> None:
         # (one that has its new name already is looked at again if a suggestion was left behind)
-        if (self.config.titles_on and not self.easy.is_copy(recipe)
+        if (self.config.titles_on and not self._is_copy(recipe, unsure=True)
                 and (not titles.is_cleaned(recipe) or self.title_suggestions.get(recipe["id"]))):
             self.state.title_later(recipe["id"], recipe.get("name") or recipe["slug"])
 
@@ -1027,7 +1059,7 @@ class Companion:
         """False: it stays in the queue. What the page said is remembered, so it is not asked again then."""
         try:
             recipe = self.client.get_recipe(rid)
-            if (self._leave(recipe) or self._locked_for_us(recipe) or self.as_is.holds(recipe) or self.easy.is_copy(recipe)
+            if (self._leave(recipe) or self._locked_for_us(recipe) or self.as_is.holds(recipe) or self._is_copy(recipe)
                     or author.raw(recipe) is not None or not author.source_of(recipe) or author.kept_before(self.store, rid)):
                 return True
             answer = self.authors.get(rid) or author.ask(self.client, self.authors, recipe, self.now)
@@ -1273,9 +1305,9 @@ class Companion:
 
     # --- Easy to follow ---------------------------------------------------------------------
 
-    def _leave(self, recipe: dict) -> bool:
+    def _leave(self, recipe: dict, unsure: bool | None = None) -> bool:
         """The owner said so (LEAVE_ALONE_TAG), or it is one of Companion's own Easy to follow copies."""
-        return is_left_alone(recipe, self.config.leave_alone_tag) or self.easy.is_copy(recipe)
+        return is_left_alone(recipe, self.config.leave_alone_tag) or self._is_copy(recipe, unsure)
 
     @property
     def _easy_new(self) -> bool:
@@ -1295,7 +1327,7 @@ class Companion:
 
     def _easy_must_wait(self, rid: str) -> bool:
         """The easy version is made last: after the clearer steps, the step names and the other measurements."""
-        return (self._names_must_wait(rid)
+        return (self._easy_off or self._names_must_wait(rid)
                 or (self.measure.on and not self.config.dry_run and rid in self.state.to_measure))
 
     def _easy_ai(self) -> AiClient | None:
@@ -1350,7 +1382,9 @@ class Companion:
         rid, name, upd = recipe["id"], recipe.get("name") or recipe["slug"], recipe["updatedAt"]
         cutoff = _parse_iso(self.state.cutoff)  # as times: Mealie writes "+00:00" in its list and "Z" in a recipe
         older = cutoff is not None and (_parse_iso(recipe["createdAt"]) or cutoff) <= cutoff
-        if (not self._easy_new or older or self.as_is.holds(recipe) or not recipe.get("recipeInstructions") or self.easy.get(rid)
+        if self._easy_off and self._easy_new:
+            self.state.ease_later(rid, name)
+        elif (not self._easy_new or older or self.as_is.holds(recipe) or not recipe.get("recipeInstructions") or self.easy.get(rid)
                 or self.easy.pair(rid) or self.easy.was_rejected(rid, easy.basis(recipe)) or self.easy.was_removed(rid)):
             self.state.eased(rid)
         elif self._easy_must_wait(rid):
@@ -1394,7 +1428,7 @@ class Companion:
                                               "Companion asks on the Waiting page.")
         else:
             self._clear(SYNC_BACKUP)
-        if not c.easy or c.easy_sync == "off":
+        if not c.easy or c.easy_sync == "off" or self._easy_off:
             return
         try:
             pairs = {rid: p for rid, p in self.easy.pairs().items() if not p.get("unfinished")}
@@ -1740,7 +1774,7 @@ class Companion:
                     continue
                 self._mealie_failed(exc)
                 raise _Abort() from None
-            if self._locked_for_us(before) or self.easy.is_copy(before):
+            if self._locked_for_us(before) or self._is_copy(before, unsure=True):
                 self._tidy_left_alone.add((rid, upd))
                 continue
             try:
@@ -1766,7 +1800,7 @@ class Companion:
         return done > 0
 
     def _to_tidy(self, s: dict, settings) -> bool:
-        return not ((s["id"], s["updatedAt"]) in self._tidy_left_alone or self._still_new(s) or self._leave(s)
+        return not ((s["id"], s["updatedAt"]) in self._tidy_left_alone or self._still_new(s) or self._leave(s, unsure=True)
                     or tag_cleanup.plan_recipe(s, settings, own_tags=self._own_tags).empty)
 
     def _still_new(self, summary: dict) -> bool:
@@ -2095,7 +2129,7 @@ class Companion:
         self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
         if self.config.dry_run and created_after is None:  # also the ones that were put there as older
             self._save_preview(lambda p: p.keep(listed, older=True))
-        self._unread = {s["id"]: s.get("name") or s["slug"] for s in out if not self._leave(s)}
+        self._unread = {s["id"]: s.get("name") or s["slug"] for s in out if not self._leave(s, unsure=False)}
         current = {s["id"] for s in out}
         self._observed = {k: v for k, v in self._observed.items() if k in current}
         return out
@@ -2137,7 +2171,7 @@ class Companion:
                 log.info("Leaving %r alone: it has the tag %r", name, self.config.leave_alone_tag)
                 self._done(rid, upd)  # without the tag it is a newer version: then it is looked at again
                 return
-            if self.easy.is_copy(recipe):
+            if self._is_copy(recipe):
                 self._done(rid, upd)
                 return
             if is_marked(recipe):

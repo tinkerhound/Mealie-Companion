@@ -1382,6 +1382,22 @@ def _newer(recipe: dict, after: str) -> bool:
     return made is not None and (since is None or made > since)
 
 
+class PairsUnreadable(OSError):
+    """easy-pairs.json or easy-making.json is there and can't be read. That never means "no copies": a copy could be made twice, or
+    taken for a normal recipe. What needs them waits."""
+
+    def __str__(self) -> str:
+        return str(self.strerror)
+
+
+def _read_list(path: Path, fits: Callable[[dict], None]) -> dict:
+    try:
+        return read_checked(path, fits, strict=True) or {}
+    except OSError as exc:
+        raise PairsUnreadable(exc.errno, f"Companion can't read {path.name} in its data folder ({exc.strerror or type(exc).__name__}), so it "
+                              "does not know which recipes have an easy copy", str(path)) from exc
+
+
 class EasyStore:
     def __init__(self, data_dir: Path, now: Callable[[], datetime] = utc_now):
         self.data_dir = Path(data_dir)
@@ -1461,7 +1477,7 @@ class EasyStore:
             if not all(isinstance(x["copyId"], str) for x in data.values()):
                 raise ValueError("not a list of copies")
         # (strict: a list that can't be read must not be written over; the marker in a copy holds anyway)
-        return read_checked(self.pairs_file, fits, strict=True) or {}
+        return _read_list(self.pairs_file, fits)
 
     def pair(self, recipe_id: str) -> dict | None:
         return self.pairs().get(recipe_id)
@@ -1499,7 +1515,7 @@ class EasyStore:
             if not all(isinstance(x["name"], str) and datetime.fromisoformat(x["at"]).tzinfo
                        and isinstance(x["after"], str) for x in data.values()):
                 raise ValueError("not a list of copies being made")
-        return read_checked(self.making_file, fits, strict=True) or {}
+        return _read_list(self.making_file, fits)
 
     def set_making(self, recipe_id: str, what: dict | None) -> None:
         with file_lock(self.data_dir / "easy-pairs.lock", timeout=10):

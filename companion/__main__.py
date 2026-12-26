@@ -371,6 +371,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
         return test_notify(config)
 
     from . import actor, commands as c, server
+    from .easy import PairsUnreadable
     from .httpclient import HttpError
     from .store import own_trouble
     from .writer import LeftAlone, NotNoted
@@ -497,7 +498,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     except OSError as exc:
         if not own_trouble(exc):
             raise
-        own_words = isinstance(exc, NotNoted)
+        own_words = isinstance(exc, (NotNoted, PairsUnreadable))
         print(f"Stopped: {exc if own_words else f'Companion can not use a file in its data folder: {exc}'}", file=out)
         return c.ERROR
     finally:

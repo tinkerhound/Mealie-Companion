@@ -1,5 +1,6 @@
-"""Companion's own files: a full disk, a data folder that can't be written. Never the fault of a recipe."""
+"""Companion's own files: a full disk, a data folder that can't be written, a list that can't be read. Never the fault of a recipe."""
 
+import contextlib
 import errno
 import io
 import json
@@ -9,12 +10,13 @@ import time
 import unittest
 from unittest import mock
 
-from companion import health
-from companion.__main__ import healthcheck
+from companion import easy, health
+from companion.__main__ import healthcheck, main
 from companion.commands import process, status as status_cmd
 from companion.health import CYCLE_ERROR, DATA, HARD, WARNING, WRITES_STOPPED, evaluate, status_now
 from companion.state import STOP_FILE, State, resume_writes, writes_stopped
-from companion.store import SnapshotStore, read_checked
+from companion.store import SnapshotStore, read_checked, write_json
+from companion.writer import MARKERS
 from tests.test_loop import LoopTest as _LoopTest
 from tests.test_loop_ai import GOOD, AiStageTest as _AiStageTest
 
@@ -256,6 +258,55 @@ class FolderTest(_LoopTest):
                 comp.cycle()
                 self.assertEqual(code(comp, WRITES_STOPPED), HARD)
 
+    # --- the lists of easy copies -----------------------------------------------------------
+
+    def test_an_unreadable_list_stops_only_the_easy_copies(self):
+        for name in ("easy-pairs.json", "easy-making.json"):
+            with self.subTest(name):
+                self.setUp()
+                (self.data / name).mkdir(parents=True)  # a folder in its place: can't be read, whoever asks
+                comp = self.companion(easy=True)
+                comp.cycle()
+                slug, maybe = self.recipe("Cake"), self.recipe("Cake (Easy to follow)")
+                report = self.settle(comp)
+                self.assertTrue(report["good"])
+                self.assertTrue(self.marked(slug))
+                self.assertFalse(self.marked(maybe))  # it may be a copy that was just made: it waits
+                self.assertEqual(comp.state.skip_list, {})
+                self.assertIsNone(comp.state.seen_at(self.fake.recipes[maybe]["id"]))
+                self.assertEqual((code(comp, DATA), code(comp, CYCLE_ERROR)), (WARNING, None))
+                self.assertIn(f"can't read {name}", comp.problems[DATA].message)
+                self.assertEqual(self.notes.titles(), ["Mealie Companion: warning"])
+                self.assertTrue(self.status()["healthy"])
+                (self.data / name).rmdir()
+                self.again(comp, 2)
+                self.assertTrue(self.marked(maybe))
+                self.assertEqual(comp.problems, {})
+
+    def test_a_known_copy_stays_one_when_the_list_goes(self):
+        """Without its marker and its name: only the list said so."""
+        comp = self.companion()
+        comp.cycle()
+        slug, original = self.recipe("Quick Cake"), self.recipe("Slow Cake")
+        rid = self.fake.recipes[slug]["id"]
+        write_json(self.data / "easy-pairs.json", {self.fake.recipes[original]["id"]: {"copyId": rid}})
+        comp.cycle()
+        (self.data / "easy-pairs.json").unlink()
+        (self.data / "easy-pairs.json").mkdir()
+        self.again(comp, 3)
+        self.assertEqual((self.marked(slug), self.marked(original)), (False, False))
+        self.assertIsNone(comp.state.seen_at(rid))
+        self.assertRaises(easy.PairsUnreadable, comp.easy.set_pair, "y", {"copyId": "z"})  # and never written over
+
+
+    def test_commands_say_it_in_words(self):
+        env = {"MEALIE_URL": self.fake.url, "MEALIE_TOKEN": "x", "DRY_RUN": "false", "DATA_DIR": str(self.data)}
+        (self.data / "easy-pairs.json").mkdir()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["easy", "list"], env), 1)
+        self.assertIn("Stopped: Companion can't read easy-pairs.json in its data folder", out.getvalue())
+
     def test_a_recipe_that_an_older_version_skipped(self):
         """README: ``process`` does it, and Home does not list it any more."""
         comp = self.companion()
@@ -272,6 +323,19 @@ class FolderTest(_LoopTest):
 
 
 class AiTest(_AiStageTest):
+    def test_no_easy_version_is_made_while_the_list_cant_be_read(self):
+        comp = self.companion(cleanup=False, easy=True, easy_for="new")
+        recipe = self.new_recipe(comp)
+        (self.data / "easy-pairs.json").mkdir()
+        for _ in range(3):
+            self.later(comp, 2)
+        self.assertEqual((self.chats(), list(comp.state.to_ease)), (0, [recipe["id"]]))
+        self.assertIn(MARKERS["parse"], self.fake.recipes[recipe["slug"]]["extras"])
+        (self.data / "easy-pairs.json").rmdir()
+        self.ai.replies += ["{}"] * 9
+        self.later(comp, 2)
+        self.assertGreater(self.chats(), 0)
+
     def test_the_ai_is_not_asked_for_nothing(self):
         disk, comp = Disk(self), self.companion()
         recipe = self.new_recipe(comp)
