@@ -20,6 +20,7 @@ on:
     paths:
       - .github/workflows/mealie-release.yml
       - tests/real_mealie.py
+      - tests/real_merge.py
       - tests/mealie_release.py
 
 permissions:

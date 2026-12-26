@@ -29,20 +29,25 @@ import sys
 import tempfile
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from companion import backup_check, mealie_backup
+from companion import backup_check, mealie_backup, merge
+from companion.config import load_config
 from companion.easy import build_steps, ensure_cookbook
 from companion.httpclient import AUTH, BAD_RESPONSE, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from companion.loop import run_self_test
 from companion.mealie import MealieClient, renew_sign_in, sign_in
 from companion.preview import PREVIEW_FILE
 from companion.state import STATUS_FILE
+from companion.same_names import FOOD, UNIT, aliases
 from companion.store import SnapshotStore
+from companion.web.jobs import Job
 from companion.writer import (MARKERS, STABLE_FIELDS, EditedMeanwhile, apply_change, find_or_create_tag, marker_value, slugify, undo,
                               verify_answer, with_marker, with_tag)
 from tests.fake_ai import FakeAI
+from tests.real_merge import _recipe as recipe_with, check_kind
 
 PROJECT = Path(__file__).resolve().parent.parent
 ADMIN, PASSWORD = "changeme@example.com", "MyPassword"  # what every new Mealie starts with, as its documentation says
@@ -53,7 +58,7 @@ ADDRESS = re.compile(r"http://(localhost|127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}
 NOTHING_IN = (("/api/recipes", "recipes"), ("/api/organizers/tags", "tags"), ("/api/organizers/categories", "categories"),
               ("/api/households/cookbooks", "cookbooks"), ("/api/foods", "foods"))
 NOT_COVERED = ("reading a recipe's web page and fetching a photo (Mealie needs the internet for those)",
-               "a user of Mealie who is not an admin, and recipes that are locked",
+               "a user of Mealie who is not an admin, and saving a recipe that is locked",
                "whether a photo stays when a recipe is saved", "whether a restore of the backup works")
 UNITS = (("cup", "cups", 1, "cup"), ("pound", "pounds", 1, "pound"), ("teaspoon", "teaspoons", 1, "teaspoon"))
 
@@ -599,6 +604,45 @@ def _ai(t: Test) -> None:
     code, said = t.command(env, "undo", base["slug"])
     expect(code == 0, f"undo says: {said.strip()[-300:]}")
     expect(step_texts(t.client.get_recipe(base["id"])) == step_texts(base), "undo did not put the old steps back")
+
+
+@check("Mealie merges two foods as Companion expects")
+def _merge_foods(t: Test) -> None:
+    check_kind(t.client, FOOD, t.note)
+
+
+@check("Mealie merges two units as Companion expects")
+def _merge_units(t: Test) -> None:
+    check_kind(t.client, UNIT, t.note)
+
+
+@check("Companion merges two foods, from the look to the check afterwards")
+def _merge(t: Test) -> None:
+    data = t.folder / "merge"
+    data.mkdir()
+    config, now = load_config(t.env(data, DRY_RUN="false")), lambda: datetime.now(timezone.utc)
+    client, cup = MealieClient(t.url, t.token()), t.units["cup"]
+    kept, gone = client.create_food("spring onion"), client.create_food("spring onions")
+    using = recipe_with(client, "Onion Dip", [(2.5, cup, gone, "sliced"), (1, cup, kept, ""), (0.5, cup, t.foods["butter"], "soft")])
+    other = recipe_with(client, "Onion Toast", [(1, cup, kept, "")])
+    backups = {b["name"] for b in client.list_backups()}
+    try:
+        done = mealie_backup.backup_now(data, client, keep=7)
+        expect(done.result == mealie_backup.DONE, f"the backup before it: {done.message}")
+        merge.look(config, client, Job("look"), now)
+        asked = merge.question(data, FOOD, gone["id"], kept["id"])
+        expect(not asked["refused"], f"Companion refuses it: {asked['refused']}")
+        expect([r["id"] for r in asked["recipes"]] == [using["id"]], "the look did not find the one recipe that uses the food")
+        said = merge.merge(config, client, Job("merge"), FOOD, gone["id"], kept["id"], asked["seen"], now, lambda: "")
+        expect(not said["bad"], " ".join([said["text"], *said["lines"]]))
+    finally:
+        for name in {b["name"] for b in client.list_backups()} - backups:
+            client.delete_backup(name)
+    foods = {f["id"]: f for f in client.list_foods()}
+    expect(gone["id"] not in foods, "the food that was merged away is still there")
+    expect(aliases(foods[kept["id"]]) == [gone["name"]], "the food that stays did not get the other name")
+    wrong = merge.differences(using, client.get_recipe(using["id"]), (FOOD, gone["id"], kept["id"])) + merge.differences(other, client.get_recipe(other["id"]))
+    expect(not wrong, f"more than the food changed in a recipe: {'; '.join(wrong)}")
 
 
 # --- all of it -------------------------------------------------------------------------------

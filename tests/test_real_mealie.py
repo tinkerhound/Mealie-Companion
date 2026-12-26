@@ -80,10 +80,37 @@ class Works(Base):
         result = json.loads((out / "r.json").read_text())
         self.assertEqual([c["name"] for c in result["checks"]][1:], [name for name, _ in real.CHECKS])
         self.assertEqual({c["result"] for c in result["checks"]}, {"ok"})
-        self.assertEqual([n[:40] for n in result["notes"]], ["Mealie did not fill in its own units (PO"])  # the fake has no list of its own
+        self.assertEqual(result["notes"][0][:40], "Mealie did not fill in its own units (PO")  # the fake has no list of its own
+        self.assertEqual({n.split(":")[0] for n in result["notes"][1:]}, {"food", "unit", "shopping list"})  # what tests/real_merge.py saw
         self.assertIn("Mealie v3.33.0 works with Companion", (out / "s.md").read_text())
         self.assertNotIn("Bearer never-used", {r["auth"] for r in fake.requests})
         self.assertEqual(fake.backups, [])
+
+
+class Merges(Base):
+    CHECKS = ("Mealie merges two foods as Companion expects", "Mealie merges two units as Companion expects",
+              "Companion merges two foods, from the look to the check afterwards")
+
+    def test_a_merge_that_loses_an_amount_is_seen_by_all_three(self):
+        fake = self.mealie()
+
+        def wrong(first, second):
+            fake.really_merge(first, second)
+            for recipe in fake.recipes.values():
+                if len(recipe["recipeIngredient"]) == 3:
+                    recipe["recipeIngredient"][0]["quantity"] = 1
+        fake.merge_does = wrong
+        result = self.go(fake, only=self.CHECKS)
+        self.assertEqual([c["result"] for c in result["checks"][1:]], ["failed"] * 3, result)
+        self.assertIn("4, 5: more than the merge changed in a recipe", result["checks"][1]["why"])
+        self.assertIn("did not go as it should", result["checks"][3]["why"])
+        self.assertEqual(fake.backups, [])  # also when it fails
+
+    def test_a_merge_that_does_nothing_is_seen(self):
+        fake = self.mealie()
+        fake.merge_does = lambda first, second: None
+        result = self.go(fake, only=self.CHECKS)
+        self.assertEqual([c["result"] for c in result["checks"][1:]], ["failed"] * 3, result)
 
 
 class Broken(Base):
