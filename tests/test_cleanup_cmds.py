@@ -63,6 +63,16 @@ class CleanupCommandTests(unittest.TestCase):
             self.assertEqual("the oven would go on before a long wait" in out, not right, out)
             self.assertEqual(code == 0, right, out)
 
+    def test_a_wait_after_the_oven_is_no_reason_to_refuse(self):
+        heat = "Preheat the oven to 350°F."
+        for use, wait in (("Put the dish in the oven at 350°F for 30 minutes.", "Cool for 1 hour."), ("Slide it into the oven at 350°F for 40 minutes.", "Cool completely."),
+                          ("Cook in the oven at 350°F for 30 minutes.", "Chill overnight."), ("The cake is baked at 350°F for 30 minutes.", "Cool completely.")):
+            slug = self.fake.add_recipe("Batter Cake", ["1 cup butter", "2 cups flour"], steps=["Mix the batter well.", use, wait])["slug"]
+            new = [(heat, 2), ("Mix the batter well.", 1), (use, 2), (wait, 3)]
+            self.ai.replies.append(json.dumps({"steps": [{"text": t, "from": [n]} for t, n in new], "additions": []}))
+            code, out = self.cli("suggest", slug)
+            self.assertEqual(code, 0, out)
+
     def test_splitting_a_sentence_does_not_move_the_oven(self):
         heat, soft, mix, bake = "Preheat the oven to 350°F.", "Let the butter come to room temperature.", "Mix it with the sugar.", "Bake for 20 minutes."
         chill = "Chill the dough for 4 hours."

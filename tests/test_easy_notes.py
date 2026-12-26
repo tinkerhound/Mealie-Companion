@@ -118,6 +118,16 @@ class WholeRecipeTest(unittest.TestCase):
         self.assertEqual(total("Bake for 40 minutes, stirring every 10 minutes.", known=40), "40 minutes")
         self.assertEqual(total("Fry the fish for 5 minutes each side.", known=10), "10 minutes")
         self.assertEqual(total("Cook a pound of beef for 10 minutes.", known=10), "10 minutes")
+        self.assertEqual(total("Bake the base for 30 minutes.", "Cook the glaze for 20 minutes while stirring often.", known=45), "50 minutes")
+        self.assertEqual(total("Roast for 1 hour, basting for the last 10 minutes.", "Rest for 20 minutes.", known=60), "1 hour 20 minutes")
+        self.assertEqual(total("Simmer 30 minutes.", "Keep stirring and cook 25 minutes.", known=40), "55 minutes")
+        self.assertEqual(total("Bake for 25 minutes.", "Keep covered and bake for 25 minutes more.", known=30), "50 minutes")
+        self.assertEqual(total("Chill for 40 minutes.", "Bake for 30 minutes while you make the sauce.", known=45), "1 hour 10 minutes")
+        self.assertEqual(total("Simmer for 30 minutes.", "Meanwhile, fry the onions for 10 minutes, then boil the rice for 25 minutes.", known=30), "")  # a row of its own?
+        self.assertEqual(total("Simmer for 10 minutes. After 5 minutes, add the peas.", known=10), "10 minutes")
+        self.assertEqual(total("Cook for 10 minutes. It keeps for 5 hours.", known=10), "10 minutes")
+        for unsure in ("Simmer the sauce for 20 minutes while the rice cooks for 15 minutes.", "While the cake cools for 20 minutes, whip the cream.", "Mix. After 1 hour in the fridge, fry for 5 minutes."):
+            self.assertEqual(total("Bake for 40 minutes.", unsure, known=70), "", unsure)
         for unsure in ("Fry in batches, 5 minutes each.", "Simmer for up to 40 minutes.", "Roast for 20 minutes per pound.", "Roast 20 minutes a pound.", "For each pound, roast for 20 minutes.",
                        "Roast for 45 minutes per kg."):
             self.assertEqual(total(unsure, known=50), "", unsure)

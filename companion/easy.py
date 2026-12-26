@@ -48,8 +48,10 @@ LONG_WAIT = 15  # minutes: the oven is not heated before a wait this long
 # say "Get ready" and keep it: no code may look for a title to find these lines (see ``from`` in ``easy_sync._known``).
 TEXTS = {
     "en": {"ready": "Prepare", "cook": "Cook", "take": "Take out: {}.", "preheat": "Preheat the oven to {}.",
+           "soon": "Preheat the oven to {} only shortly before you need it.",
            "same": "At the same time:"},
     "de": {"ready": "Vorbereiten", "cook": "Kochen", "take": "Bereitlegen: {}.", "preheat": "Den Ofen auf {} vorheizen.",
+           "soon": "Den Ofen auf {} vorheizen, aber erst kurz bevor er gebraucht wird.",
            "same": "Gleichzeitig:"},
 }
 
@@ -688,7 +690,7 @@ def oven_temperature(steps: list[dict]) -> tuple[str, int]:
     """(the oven temperature as the recipe writes it, the number of its step), or ("", 0)."""
     for n, step in enumerate(steps or [], 1):
         for sentence in re.split(r"(?<=[.!?;])\s+", _DUTCH.sub("big pot", step.get("text") or "")):
-            if not re.search(r"\b(?:oven|bake\w*|roast\w*|broil\w*|pre-?heat\w*|ofen|backofen|\w*backen|backe)\b",
+            if not re.search(r"\b(?:oven|bake\w*|baking(?=\s+(?:(?:it|them)\s+)?at\b)|roast\w*|broil\w*|pre-?heat\w*|ofen|backofen|\w*backen|backe)\b",
                              sentence, re.I):
                 continue
             for m in _TEMP.finditer(sentence):
@@ -726,7 +728,8 @@ _BAKES = re.compile(r"\b(?:bake(?!\s+(?:soda|powder))|roast|broil|backen|backe|�
 _WAITS = re.compile(
     r"\b(?:chill|refrigerate|freeze|marinate|soak|proof|prove|thaw|defrost|ferment)\b|^(?:\W*\w+ly\W+)?(?:rest|rise|cool)\b(?!\s+(?:slightly|briefly|a\s))|"
     r"\b(?:let|leave|allow|set)\b[^.;]*?\b(?:rest(?!\s+of)|rise|stand|sit|cool|dry)\b(?!\s+(?:slightly|briefly|a\s))|"
-    r"\b(?:cool|cooled)\s+(?:completely|fully)\b|\b(?:completely|fully)\s+cool(?:ed)?\b|\buntil\b[^.;,]*\b(?:doubled?|risen|puffy|cold|chilled|cooled|thawed)\b|"
+    r"\b(?:after|once|when)\s+(?:chilling|refrigerating|freezing|marinating|soaking|proofing|proving|thawing|resting|rising|cooling)\b|"
+    r"\b(?:cool|cooled)\s+(?:completely|fully)\b|\b(?:completely|fully)\s+cool(?:ed)?\b|\b(?:until|once|when|after)\b[^.;,]*\b(?:doubled?|risen|puffy|cold|chilled|cooled|thawed)\b|"
     r"\b(?:cool|come|bring|leave|let|keep|stand|rest|rise)\b[^.;]*\broom temperature\b|\b(?:in|into|to)\s+(?:the\s+)?(?:fridge|refrigerator|freezer)\b|"
     r"\b(?:ahead(?:\s+of\s+time)?|in\s+advance|(?:day|night|evening)\s+before)\b|"
     r"\b(?:gehen|ruhen|ziehen|abkühlen|auskühlen)\s+lassen\b|\bkalt\s*stellen\b|\bmarinieren\b|\beinweichen\b", re.I)
@@ -739,12 +742,21 @@ _NO_OVEN = re.compile(
     r"[\s-]+(?:bak(?:e|ing)|roast(?:ing)?)\b", re.I)
 
 
+_IN_OVEN = re.compile(r"\b(?:in|into|to)\s+(?:(?:the|an?|your|hot|preheated|\d+\s*[°º]\s*[FC]?)\s+)*oven\b(?![- ]?(?:safe|proof))|\b(?:bak|roast)(?:ing|ed)\s+(?:it\s+|them\s+)?at\s+\d", re.I)
 _ROAST = re.compile(r"(^|[.,;:!?(]\s*|\b(?:and|then|or|now|finally|\w+ly)\s+|\bto\s+(?=roast\s+(?:for|until|at|\w+ly|\d)))?\broast\b", re.I)
 
 
 def _oven_words(text: str) -> str:
     text = _NO_OVEN.sub(" ", _DUTCH.sub("big pot", _SAME_PREFIX.sub("", text)))
     return _ROAST.sub(lambda m: m.group(0) if m.group(1) is not None else " ", text)  # "Rub roast with salt": the meat, in ADHD Friendly without "the"
+
+
+def _oven_use(text: str) -> re.Match | None:
+    """Where the text uses the oven: "bake", "baking at 350°F", "put it in the oven", but not "let it rise in the oven"."""
+    if _BAKES.search(_oven_words(text)):
+        return next((m for m in _BAKES.finditer(text) if _BAKES.search(_oven_words(text[:m.end()]))), None)
+    found = _IN_OVEN.search(_DUTCH.sub("big pot   ", text))
+    return None if found and "oven" in found.group(0).lower() and (wait := _WAITS.search(text)) and wait.start() < found.start() and not re.search(r"[,.;]|\bthen\b|\band\b", text[wait.start():found.start()]) else found
 
 
 def long_wait(text: str) -> bool:
@@ -757,6 +769,12 @@ def long_wait(text: str) -> bool:
         if m and not _times(re.split(r"\b(?:and|until)\b", part[m.start():], flags=re.I)[0]):
             return True
     return False
+
+
+def _waits_first(before: str) -> bool:
+    """The words in front of "bake" in the same line have a long wait. Not "Give it 40 minutes to bake": that is the baking."""
+    return (long_wait(before) and bool(_WAITS.search(before) or _NIGHT.search(before))
+            or any(long_wait(x) for x in re.split(r"[.;,]\s+|\b(?:then|and)\b", before)[:-1]))
 
 
 def _after_waits(source: str, texts: list[str]) -> int:
@@ -821,14 +839,10 @@ def place_preheat(items: list[dict], temp: str, step: int, texts: dict, said: li
 
     use = next((k for k, i in enumerate(kept) if uses(i["text"])),
                len(kept) if stated else next((k for k, i in enumerate(kept) if (i["from"] or 0) >= step), 0))
-    if not stated and use < len(kept) and (oven := _BAKES.search(kept[use]["text"])) and any(
-            long_wait(x) for x in re.split(r"[.;,]\s+|\b(?:then|and)\b", kept[use]["text"][:oven.start()])[:-1]):
-        # one line that waits and then bakes: there is no right place before it, so the temperature has to be in the line
-        if first is None or any(first in checks.numbers(i["text"]) for i in kept):
-            return kept
-        text = kept[use]["text"]
-        if texts is TEXTS["en"] and (m := re.compile(r"\s+(?:it|them)\b").match(text, oven.end()) or oven) and re.match(r"\s*(?:$|[.,;]|(?:for|until|about)\b|\d)", text[m.end():]):
-            return kept[:use] + [{**kept[use], "text": f"{text[:m.end()]} at {temp}{text[m.end():]}"}] + kept[use + 1:]
+    # one line that waits and then bakes: no place is right for "preheat", so the line in front of it says when
+    if not stated and use < len(kept) and (oven := _oven_use(kept[use]["text"])) and _waits_first(kept[use]["text"][:oven.start()]) \
+            and not (use and re.match(r"(?:after|once|when)\b", kept[use]["text"], re.I) and long_wait(kept[use - 1]["text"])):  # that wait has its own line
+        return kept[:use] + [{"text": texts["soon"].format(temp), "from": step, "kind": "oven"}] + kept[use:]
     until = min(use, stated[0]) if stated else use
     at = next((k + 1 for k in range(until - 1, -1, -1) if long_wait(kept[k]["text"])), 0)
     for k, item in enumerate(kept[:until + 1]):  # "The next day, ...": the wait is before it
@@ -849,10 +863,10 @@ def oven_before_wait(old: list[str], new: list[str]) -> str:
         """(between the two, elsewhere)"""
         parts = [x for t in steps for s in re.split(r"(?<=[.!?;])\s+|\n+|,?\s+\bthen\b\s+", _DUTCH.sub("big pot", t)) for _, x in easy_words.pieces(s) if x]
         on = next((k for k, x in enumerate(parts) if _HEAT_OVEN.search(x)), len(parts))
-        used = next((k for k in range(on + 1, len(parts)) if _BAKES.search(_oven_words(parts[k]))), len(parts))
+        used = next((k for k in range(on + 1, len(parts)) if _oven_use(parts[k])), len(parts))
         found: tuple[list[str], list[str]] = [], []
         for k, x in enumerate(parts):
-            oven = _HEAT_OVEN.search(x) if k == on else _BAKES.search(x) if k == used else None
+            oven = _HEAT_OVEN.search(x) if k == on else _oven_use(x) if k == used else None
             for part, between in ((x, on < k < used),) if not oven else ((x[:oven.start()], k == used), (x[oven.end():], k == on)):
                 if long_wait(part) and (_WAITS.search(part) or _NIGHT.search(part) or wait_minutes(part) >= 60):
                     found[not between].append(part)

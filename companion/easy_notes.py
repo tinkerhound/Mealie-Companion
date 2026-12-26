@@ -120,31 +120,47 @@ _PER = re.compile(r"\b(?:minutes?|mins?|hours?|hrs?|h)\s*(?:/|(?:per|(?:for\s+)?
                   r"\b(?:per|(?:for\s+)?(?:each|every))\s+(?:\d+\s*)?(?:pounds?|lbs?|kilo\w*|kg|g|grams?|ounces?|oz|inch)\b", re.I)  # "20 minutes per pound"
 
 
+_WHILE_DOING = re.compile(r"\bwhile\s+(?:\w+ly\s+)?\w+ing\b|\b(?:for|during|in)\s+the\s+last\b[^.;,]*?\b(?:minutes?|mins?|hours?|hrs?)\b", re.I)  # "while stirring", "basting for the last 10 minutes": the same time
+_BESIDE = re.compile(r"\W*(?:meanwhile|in the meantime|at the same time|while)\b", re.I)
+
+
+def _stored(s: str) -> bool:
+    """How long it keeps, which is no time to wait. "Keep stirring and cook 25 minutes" is one."""
+    return bool(timing._KEEPING.search(re.sub(r"\bkeep\b", " ", s, flags=re.I) if timing._WAITING.search(s) or timing._WORKING.search(s) else s))
+
+
 def _longest_row(recipe: dict) -> float:
     """The times in the steps one after the other, in minutes, each at the upper end of its range. What goes on at the same time counts
-    only for what it lasts longer than the step before. -1: not certain ("5 minutes a batch", "20 minutes per pound", "simmer for up to 40 minutes")."""
-    total = before = 0.0
+    only for what it lasts longer than the step before. -1: not certain ("5 minutes a batch", "20 minutes per pound", "simmer for up to 40 minutes",
+    "simmer for 20 minutes while the rice cooks for 10 minutes")."""
+    total = before = beside = 0.0
     for step in recipe.get("recipeInstructions") or []:
         for s in re.split(r"(?<=[.!?;])\s+|\n", step.get("text") or ""):
+            s = _WHILE_DOING.sub(" ", s)
             found = timing.step_times_top(s)
             if timing.durations(s) and _PER.search(s):
                 return -1
             if not found:
                 continue
             does = timing._WAITING.search(s) or timing._WORKING.search(s)
-            if timing._KEEPING.search(s):
-                if does and re.search(r"\bup to\b", s, re.I):
+            if _stored(s):
+                if does or re.search(r"\bkeep\b", s, re.I):
                     return -1
                 continue
             if _MORE_THAN_ONCE.search(s):
                 return -1
+            if (m := re.match(r"\W*after\s+(?:about\s+)?", s, re.I)) and (n := timing._DURATION.match(s, m.end())) and timing.durations(n.group(0))[0] > total:
+                return -1  # "After 1 hour in the fridge": nothing before says that hour
             minutes = [m * (2 if _SIDES.match(after) else 1) for m, after in found]
-            if timing._PARALLEL.search(s):
-                total += max(0.0, max(minutes) - before)
-                before = max(before, *minutes)
+            if timing._PARALLEL.search(s) and (len(minutes) > 1 or re.match(r"\W*while\b[^,]*\d", s, re.I)):
+                return -1  # which of them go on together?
+            if _BESIDE.match(s):
+                more = max(0.0, beside + sum(minutes) - before)
+                if more and beside:
+                    return -1
+                total, beside = total + more, beside + sum(minutes)
             else:
-                total += sum(minutes)
-                before = sum(minutes)
+                total, before, beside = total + sum(minutes), minutes[-1], 0.0
     return total
 
 
@@ -156,7 +172,8 @@ def whole_recipe(recipe: dict, times: timing.Times | None) -> str:
     for step in recipe.get("recipeInstructions") or []:
         longest = max(longest, (step_times.stated(step.get("text") or "") or 0) / 60)  # it also reads "one and a half hours"
         for s in re.split(r"(?<=[.!?;])\s+|\n", step.get("text") or ""):
-            if not s or timing._KEEPING.search(s):
+            s = _WHILE_DOING.sub(" ", s)
+            if not s or _stored(s):
                 continue
             if _DAYS.search(s) and not timing._DAY_BEFORE.search(s):
                 return ""  # "ferment for 3 days": no total here counts in days

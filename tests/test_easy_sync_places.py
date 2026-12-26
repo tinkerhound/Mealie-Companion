@@ -5,6 +5,7 @@ from unittest import mock
 
 from companion import easy_sync, mealie_backup
 from companion.easy_values import astray, placed, unplaced, values
+from tests.test_easy import answer
 from tests.test_easy_sync import SyncTest, frozen
 
 BAKE = "Bake at 425°F for 15 minutes, then at 350°F for 30 minutes."
@@ -63,6 +64,53 @@ class PlacesTest(SyncTest):
             saved.update(easy_sync.step_facts(now))
         pair["sync"].pop("reads")
         self.store.set_pair(self.id, pair)
+
+    def really_made(self, steps, answers):
+        """The copy as the page makes it from this original, approved."""
+        comp = self.easy_only()
+        r = self.new_recipe(comp)
+        self.fake.recipes[r["slug"]]["recipeInstructions"] = [step(t, n) for n, t in enumerate(steps)]
+        self.ai.replies.append(answer(answers))
+        comp.cycle()
+        self.apply(comp, comp.client.get_recipe(r["id"]), now=self.clock)
+        self.slug, self.copy_slug, self.id = r["slug"], self.the_copy()["slug"], r["id"]
+        self.later(comp, 2)
+        self.quiet(comp)
+        return comp
+
+    def test_the_oven_line_never_comes_behind_the_baking(self):
+        chill, oven, bake = "Chill the dough for 1 hour.", "Preheat the oven to 350°F.", "Bake at 350°F for 20 minutes."
+        cut = "Chill the dough for 1 hour, then bake at 350°F for 20 minutes."
+        whole, soon = "Chill the dough for 1 hour, slice, then bake at 350°F for 20 minutes.", "Preheat the oven to 350°F only shortly before you need it."
+        alone, cold = "Bake the dough at 350°F for 20 minutes.", "Serve cold after 2 hours in the fridge."
+        for first, made, n, new, after in (
+                (cut, [chill, oven, bake], 2, cold, ["Mix the dough.", chill, oven, bake, cold]),
+                (cut, [chill, oven, bake], 1, alone, ["Mix the dough.", oven, alone, "Serve warm."]),
+                (whole, [soon, whole], 2, cold, ["Mix the dough.", soon, whole, cold]),
+                (whole, [soon, whole], 1, alone, ["Mix the dough.", oven, alone, "Serve warm."])):
+            with self.subTest(first=first, new=new):
+                self.setUp()
+                self.addCleanup(self.doCleanups)
+                comp = self.really_made(["Mix the dough.", first, "Serve warm."], {1: ["Mix the dough."], 2: [first], 3: ["Serve warm."]})
+                self.assertEqual(self.texts(self.copied()), ["Mix the dough.", *made, "Serve warm."])
+                self.set_step(self.original(), n, new)
+                self.ai.replies += [answer({n + 1: [new]})] * 3
+                self.assertTrue(self.look(comp))
+                self.yes(comp)
+                self.assertEqual(self.texts(self.copied()), after)
+                self.quiet(comp)
+
+    def test_a_line_that_waits_now_changes_what_the_oven_line_says(self):
+        oven, bake = "Preheat the oven to 350°F.", "Bake the dough at 350°F for 20 minutes."
+        whole = "Chill the dough for 1 hour, slice, then bake the dough at 350°F for 20 minutes."
+        comp = self.really_made(["Mix the dough.", bake], {1: ["Mix the dough."], 2: [bake]})
+        self.assertEqual(self.texts(self.copied()), [oven, "Mix the dough.", bake])
+        self.set_step(self.original(), 1, whole)
+        self.ai.replies += [answer({2: [whole]})] * 3
+        self.assertTrue(self.look(comp))
+        self.yes(comp)
+        self.assertEqual(self.texts(self.copied()), ["Mix the dough.", "Preheat the oven to 350°F only shortly before you need it.", whole])
+        self.quiet(comp)
 
     def test_a_wait_that_got_long_goes_before_the_oven_line(self):
         ours = ["Mix the dough.", "Rest the dough for 10 minutes.", "Bake at 350°F for 20 minutes."]

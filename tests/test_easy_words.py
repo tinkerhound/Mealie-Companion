@@ -150,11 +150,21 @@ class OvenLineTest(unittest.TestCase):
 
     def test_the_temperature_stays_when_the_line_can_not_be_cut(self):
         step = "Chill the dough for 1 hour, slice, then bake at 350°F for 20 minutes."
-        self.assertEqual(self.oven([step], ["Preheat the oven to 350°F.", "Chill the dough for 1 hour, slice, then bake for 20 minutes."]), [step])
+        self.assertEqual(self.oven([step], ["Preheat the oven to 350°F.", "Chill the dough for 1 hour, slice, then bake for 20 minutes."]),
+                         ["Preheat the oven to 350°F only shortly before you need it.", "Chill the dough for 1 hour, slice, then bake for 20 minutes."])
 
-    def test_no_line_when_one_line_waits_and_then_bakes(self):
-        step = "Let the rolls rise for 45 minutes, then bake at 375°F for 20 minutes."
-        self.assertEqual(self.oven([step], [step]), [step])
+    def test_a_line_that_waits_and_then_bakes_is_never_without_the_oven(self):
+        soon = "Preheat the oven to 350°F only shortly before you need it."
+        for step in ("Let the rolls rise for 45 minutes, then bake at 350°F for 20 minutes.", "After chilling overnight, bake at 350°F for 20 minutes.",
+                     "After 1 hour in the fridge, bake at 350°F for 20 minutes.", "Chill for 1 hour, then slice, place on a sheet, and bake at 350°F for 10 minutes.",
+                     "Let the dough rise for 1 hour, brush with egg, and bake at 350°F.", "Chill for 1 hour before baking at 350°F for 20 minutes.",
+                     "Once the dough has doubled, bake at 350°F for 25 minutes.", "Let the roast stand for 1 hour, brush with oil, then roast at 350°F."):
+            self.assertEqual(self.oven(["Mix.", step], ["Mix."], [step]), ["Mix.", soon, step])
+        plain = "Preheat the oven to 350°F."
+        for step in ("Give the rolls 20 minutes to bake at 350°F.", "Rest for 5 minutes, then bake at 350°F for 20 minutes.", "Bake at 350°F for 1 hour, then chill overnight."):
+            self.assertEqual(self.oven(["Mix.", step], ["Mix."], [step]), [plain, "Mix.", step])
+        wait, step = "Let the dough rise until doubled.", "Once the dough has doubled, bake at 350°F for 25 minutes."  # the wait has its own line
+        self.assertEqual(self.oven([wait, step], [wait], [step]), [wait, plain, step])
 
     def test_short_waits_and_other_words_keep_the_oven_first(self):
         for line in ("Rest the dough for 10 minutes.", "Let the dough rest, covered, for 10 minutes.", "Let the butter cool slightly.", "Sprinkle with the rest of the sugar.",
