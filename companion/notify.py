@@ -25,7 +25,7 @@ from typing import Protocol
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
-from .httpclient import BAD_RESPONSE, HttpError, JsonClient
+from .httpclient import BAD_RESPONSE, TOO_BIG, HttpError, JsonClient
 from .log import route_library_logger
 
 NTFY_PRIORITY = {"hard": 5, "soft": 4, "warning": 3, "resolved": 3, "review": 3, "activity": 2, "summary": 2}
@@ -58,6 +58,9 @@ class Notifier(Protocol):
     def send(self, title: str, message: str, level: str, link: str = "") -> None: ...
 
 
+ANSWER_BYTES = 1_000_000  # nobody reads it
+
+
 class _HttpNotifier:
     def __init__(self, base: str, path: str, headers: dict[str, str], timeout: float):
         self._client = JsonClient(base, headers, timeout=timeout, retries=0)
@@ -65,10 +68,10 @@ class _HttpNotifier:
 
     def _post(self, body: dict) -> None:
         try:
-            self._client.request("POST", self._path, body=body, retry=False)
+            self._client.request("POST", self._path, body=body, retry=False, total=self._client.timeout, limit=ANSWER_BYTES)
         except HttpError as exc:
-            if exc.kind == BAD_RESPONSE and exc.status is None:
-                return  # delivered (2xx); the reply just is not JSON, which is fine here
+            if exc.kind in (BAD_RESPONSE, TOO_BIG) and exc.status is None:
+                return  # delivered (2xx); the reply just is not JSON, or very long, which is fine here
             # The message holds the path (it may hold a secret): report only the kind.
             raise NotifyError(f"{exc.kind}" + (f" (HTTP {exc.status})" if exc.status else "")) from None
 

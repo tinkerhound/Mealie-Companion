@@ -272,6 +272,13 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.fake.count("POST", "/api/foods"), 0)
         self.assertEqual(self.fake.count("POST", "/api/organizers/tags"), 0)
 
+    def test_eval_without_its_file(self):
+        for file in (str(self.data / "nope.txt"), str(self.data), "x" * 5000):
+            with self.subTest(file[:20]):
+                code, out = self.cli("eval", "parse", file)
+                self.assertEqual(code, 2)
+                self.assertIn("Can't find the list file", out)
+
     def test_eval_other_parser_and_out(self):
         listing = self.data / "eval.txt"
         listing.write_text(self.slug)

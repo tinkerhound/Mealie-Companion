@@ -4,7 +4,9 @@ import base64
 import io
 import json
 import logging
+import socket
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -51,6 +53,33 @@ class NotifyTest(unittest.TestCase):
     def setUp(self):
         self.cap = Capture()
         self.addCleanup(self.cap.stop)
+
+    def test_a_server_that_never_finishes_does_not_hold_the_sender(self):
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                try:
+                    conn.recv(65536)
+                    conn.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+                    while True:
+                        time.sleep(0.05)
+                        conn.sendall(b" ")
+                except OSError:
+                    pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        start = time.monotonic()
+        with self.assertRaisesRegex(NotifyError, "timeout"):
+            make_notifier(f"http://127.0.0.1:{listener.getsockname()[1]}/x", timeout=0.5).send("t", "m", "hard")
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_a_long_answer_is_delivered(self):
+        self.cap.reply = b"x" * 1_500_000
+        make_notifier(f"http://{self.cap.hostport}/x").send("t", "m", "hard")
+        self.assertEqual(len(self.cap.requests), 1)
 
     def test_ntfy_topic_goes_in_the_body(self):
         n = make_notifier(f"ntfy://{self.cap.hostport}/my-secret-topic")

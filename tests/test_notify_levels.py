@@ -207,8 +207,9 @@ class LoopNotifyTest(unittest.TestCase):
         from companion.loop import container_tz
         with mock.patch.dict(os.environ, {"TZ": "America/Chicago"}):
             self.assertEqual(str(container_tz()), "America/Chicago")
-        with mock.patch.dict(os.environ, {"TZ": "Not/AZone"}):
-            self.assertEqual(container_tz(), timezone.utc)
+        for name in ("Not/AZone", "x" * 400):
+            with mock.patch.dict(os.environ, {"TZ": name}):
+                self.assertEqual(container_tz(), timezone.utc)
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(container_tz(), timezone.utc)
 

@@ -7,6 +7,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Fixed
+- Small ones: a notification server that answers very slowly holds Companion up for 15 seconds at most; `eval` with a list file that is not there says so.
 - **A daily summary set for just before midnight** (23:59) was skipped on most days, because the next look came after midnight. It now comes up to two hours late. A clock that was wrong for a while no longer gives a second summary on the same day.
 - **Reject and "Leave as is" now wait for an approval that is being written.** Before, the page or the command could say "nothing is changed" while the change was on its way to Mealie.
 - Waiting on a phone: a tag of one very long word no longer makes the page scroll sideways.

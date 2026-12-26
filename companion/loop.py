@@ -2368,6 +2368,6 @@ def container_tz():
         return timezone.utc
     try:
         return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         log.warning("Unknown time zone TZ=%r; the daily summary uses UTC", name)
         return timezone.utc

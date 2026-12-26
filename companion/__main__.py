@@ -405,6 +405,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return c.mealie_backup_cmd(config, args.action, out, label=args.label)
         if command == "restore":
             return c.restore_cmd(config, Path(args.file), args.only, args.apply, out)
+        if command == "eval" and args.file and not os.path.isfile(args.file):
+            print(f"Can't find the list file {args.file[:200]!r}", file=sys.stderr)
+            return 2
         if command == "eval" and args.feature == "tags":
             return c.eval_tags(config, Path(args.file) if args.file else None, out,
                                report_path=Path(args.out) if args.out else None)
