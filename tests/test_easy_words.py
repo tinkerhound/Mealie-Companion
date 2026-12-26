@@ -155,6 +155,50 @@ class OvenLineTest(unittest.TestCase):
                          ("", 0))
 
 
+CUPS = ["Mix the crumbs and butter and press into 6 cups. Whip the cream to stiff peaks.",
+        "Beat the cream cheese and sugar until smooth, fold in the cream, then divide between the cups."]
+
+
+class TwiceTest(unittest.TestCase):
+    def make(self, steps, *replies):
+        with FakeAI() as ai:
+            ai.replies += [answer(x) for x in replies]
+            found = easy.make(AiClient(ai.url, "m"), recipe(steps))
+        self.assertEqual(ai.replies, [])
+        return [i["text"] for i in found["items"]]
+
+    def test_an_action_of_another_step_is_not_there_twice(self):
+        ours = ["Mix the crumbs and butter.", "Press the mixture into 6 cups."]
+        beat = ["Beat the cream cheese and sugar until smooth.", "Fold in the cream.", "Divide the mixture between the cups."]
+        whip = "Whip the cream to stiff peaks."
+        for first, borrowed in ((whip, whip), ("Whip the heavy cream to stiff peaks.", whip), (whip, "whip the Cream to stiff peaks"), (whip, "Whip the cream.")):
+            for second in ([borrowed, *beat], [beat[0], borrowed, *beat[1:]]):
+                self.assertEqual(self.make(CUPS, {1: [*ours, first], 2: second}), [*ours, first, *beat])
+
+    def test_a_double_right_after_each_other_goes(self):
+        for again in ("Whip the cream.", "whip the cream", "Whip the CREAM."):
+            self.assertEqual(self.make(["Whip the cream. Chop the nuts."], {1: ["Whip the cream.", again, "Chop the nuts."]}), ["Whip the cream.", "Chop the nuts."])
+
+    def test_a_double_further_apart_is_asked_again(self):
+        good = ["Whip the cream.", "Chop the nuts."]
+        for again in ("Whip the cream.", "Whip the cream well."):
+            self.assertEqual(self.make(["Whip the cream. Chop the nuts."], {1: [*good, again]}, {1: good}), good)
+
+    def test_what_the_recipe_says_twice_stays(self):
+        for steps, actions in (
+                (["Knead for 5 minutes. Rest. Knead for 5 minutes."], [["Knead the dough for 5 minutes.", "Rest the dough.", "Knead the dough for 5 minutes."]]),
+                (["Fold in half the cream. Add the lemon juice. Fold in the rest of the cream."], [["Fold in half the cream.", "Add the lemon juice.", "Fold in the rest of the cream."]]),
+                (["Stir the soup.", "Add the peas. Stir the soup."], [["Stir the soup."], ["Add the peas.", "Stir the soup."]]),
+                (["Fry the fish for 3 minutes. Turn and fry for 3 minutes."], [["Fry the fish for 3 minutes.", "Turn the fish.", "Fry the fish for 3 minutes."]]),
+                (["Add the butter. Add the buttermilk."], [["Add the butter.", "Add the buttermilk."]]),
+                (["Mix the flour and salt.", "Combine the flour with the eggs."], [["Mix the flour and salt."], ["Mix the flour with the eggs."]]),
+                (["Season the soup.", "Serve the soup."], [["Season the soup."], ["Serve the soup."]])):
+            self.assertEqual(self.make(steps, dict(enumerate(actions, 1))), [a for x in actions for a in x])
+        dip = ["Dip the fish in the egg.", "Dip the fish in the crumbs."]
+        self.assertEqual(easy.said_twice("Dip the fish in the egg, then in the crumbs. Repeat.", dip * 2), "")
+        self.assertEqual(easy.said_twice("Dip the fish in the egg, then in the crumbs.", dip * 2), dip[0])
+
+
 class PiecesTest(unittest.TestCase):
     def tidy(self, step, *actions):
         return easy.tidy_actions(step, list(actions), "en")

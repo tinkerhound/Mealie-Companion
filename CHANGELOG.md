@@ -8,6 +8,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 
 ### Fixed
 - Easy copies: the oven no longer goes on before a long wait ("chill for 4 to 12 hours", "until doubled", "the next day"). The line stands behind the wait, also when a sync brings a new or longer wait; where the recipe itself heats the oven first, its order stays. Clearer steps that would heat the oven before such a wait are refused. A copy made before keeps its order: make its steps again.
+- Easy copies: an action that the recipe has once is no longer there twice ("Whip the cream to stiff peaks." in two steps in a row). What the recipe itself says twice stays.
 - **Wrong sizes and times for amounts in fractions:** "2 and 1/2 cups" was read as 1/2 cup, "1⁄2 cup" (with the slash many sites use) as 2 cups, and only one
   end of "1-1/2 to 2 cups" and "350°F-375°F" was seen. All of these are read right now, also for easy copies, step times and servings.
   Where it is not certain what is meant ("1 - 8 oz package", "1.500 g", "11/2 cups", "1:30 hours") nothing is added. The same goes for

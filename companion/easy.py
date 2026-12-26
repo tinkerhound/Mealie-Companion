@@ -30,7 +30,7 @@ from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingre
 from .httpclient import NOT_FOUND, HttpError
 from .log import get_logger
 from .mealie import MealieClient
-from .step_names import _same_word, _words
+from .step_names import _same_word, _stem, _words
 from .store import _SAFE_ID, FAILED, PENDING, SnapshotStore, file_lock, read_checked, utc_now, write_json
 from .writer import (MARKERS, VerifyError, apply_change, find_or_create_tag, refuse_left_alone, slugify, with_tag)
 
@@ -556,6 +556,84 @@ def order_warnings(step_text: str, ingredients: list[dict], actions: list[str]) 
     return step_order(step_text, ingredients, actions)[1]
 
 
+# The recipe itself wants it more often than it says it.
+_AGAIN = re.compile(r"\b(?:again|repeat\w*|twice|\w+\s+times|each|every|more|another|one at a time|batch\w*|wieder|nochmals?|zweimal|je\w*)\b", re.I)
+_LITTLE = _ARTICLES | {"it", "them", "in", "to", "of", "on", "and", "with", "for", "then", "until", "about", "at", "by", "into", "all", "minutes", "minute", "hours", "hour",
+                       "seconds", "und", "mit", "in", "auf", "bis", "minuten", "stunden"}
+_PART_WORDS = {"half", "rest", "remaining", "first", "second", "third", "other", "another", "more", "again", "not", "without"}
+
+
+def _does_what(text: str) -> tuple[str, frozenset, set]:
+    """(the verb, the other words that count, the numbers) of one action."""
+    text = _SAME_PREFIX.sub("", text)
+    words = _words(text)
+    while len(words) > 1 and words[0].endswith("ly"):
+        words = words[1:]
+    return words[0] if words else "", frozenset(w.removesuffix("s") for w in words[1:] if w not in _LITTLE), checks.numbers(text)
+
+
+def _same_action(a: str, b: str) -> bool:
+    """One says what the other says, maybe with fewer words: "Whip the cream." and "Whip the heavy cream to stiff peaks."."""
+    (verb, some, n), (other, more, m) = _does_what(a), _does_what(b)
+    return (verb == other and bool(some) == bool(more) and (some <= more or more <= some) and (n <= m or m <= n)
+            and not (some ^ more) & _PART_WORDS)
+
+
+def _says_verb(text: str, verb: str) -> bool:
+    return any(w == verb or w.endswith("ing") and _stem(w) == _stem(verb) for w in _words(text))
+
+
+def _pieces(step_text: str) -> list[str]:
+    return [piece for x in easy_words.sentences(step_text) for _, piece in easy_words.pieces(x)]
+
+
+def _times_said(step_text: str, action: str) -> int:
+    """How many times the step says this action, 0 when it uses another word for it."""
+    verb, words, _ = _does_what(action)
+    return sum(_says_verb(x, verb) and (not (others := _does_what(x)[1] - {verb}) or not words or bool(others & words)) for x in _pieces(step_text))
+
+
+def said_twice(step_text: str, actions: list[str]) -> str:
+    """An action that is there more often than the step says it, or ""."""
+    for n, action in enumerate(actions):
+        verb = _does_what(action)[0]
+        same = 1 + sum(_same_action(action, x) for x in actions[:n])
+        if same < 2 or re.search(r"\brepeat", step_text, re.I) or any(_AGAIN.search(x) and _says_verb(x, verb) for x in easy_words.sentences(step_text)):
+            continue
+        words = _does_what(action)[1]
+        said = _times_said(step_text, action) or sum(bool(_does_what(x)[1] & words) for x in _pieces(step_text))
+        if same > max(said, 1):
+            return action
+    return ""
+
+
+def _once_in_a_row(step_text: str, actions: list[str]) -> list[str]:
+    """Without the second one of two actions that are the same, word for word, right after each other."""
+    out: list[str] = []
+    for text in actions:
+        if not (out and _words(text) == _words(out[-1]) and checks.numbers(text) == checks.numbers(out[-1]) and said_twice(step_text, [out[-1], text])):
+            out.append(text)
+    return out
+
+
+def _not_from_others(steps: list[dict], per_step: dict[int, list[str]], ingredients: list[dict]) -> dict[int, list[str]]:
+    """Without what the AI put in a step although only another step says it, and has it: "Whip the cream" of step 1, again at the start of step 2.
+    Only when everything that the step itself says is still there."""
+    said = {n: s.get("text") or "" for n, s in enumerate(steps, 1)}
+    out = dict(per_step)
+    for n in per_step:
+        for action in per_step[n]:
+            if _is_preheat(action) or _times_said(said[n], action) or not any(
+                    m != n and _times_said(said[m], action) and any(_same_action(action, x) for x in out.get(m, [])) for m in said):
+                continue
+            rest = [x for x in out[n] if x is not action]
+            has = _words(" ".join(rest))
+            whole = all(sum(_has_word(w, has) for w in words) * 2 >= len(words) for x in _pieces(said[n]) if (words := [w for w in _words(x) if w not in _LITTLE]))
+            if rest and whole and not step_problems(said[n], ingredients, rest):
+                out[n] = rest
+    return out
+
+
 def step_problems(step_text: str, ingredients: list[dict], actions: list[str], short: bool = False) -> list[str]:
     """What is wrong with the actions of one old step; empty if nothing. ``short``: it was meant to lose words, so also
     look for the ones that count."""
@@ -573,6 +651,8 @@ def step_problems(step_text: str, ingredients: list[dict], actions: list[str], s
     wrong = step_order(step_text, ingredients, actions)[0]
     if wrong:
         problems.append("the order changed: " + ", ".join(wrong[:2]) + ". Keep the order of the step")
+    if twice := said_twice(step_text, actions):
+        problems.append(f"\"{twice[:80]}\" is there twice, and the step says it once")
     for piece in easy_words.cooking_with_sign(step_text):
         wanted = _times(piece[:re.search(r"\buntil\b", piece, re.I).start()])
         if not any(re.search(r"\buntil\b", a, re.I) and set(wanted) <= set(_times(a)) for a in actions):
@@ -1003,7 +1083,7 @@ def _ask(ai: AiClient, recipe: dict, numbers: list[int], task: str, fix: dict[in
 
 
 def _finished(text: str, actions: list[str], lang: str) -> list[str]:
-    return easy_prep.keep_about(text, tidy_actions(text, actions, lang))
+    return _once_in_a_row(text, easy_prep.keep_about(text, tidy_actions(text, actions, lang)))
 
 
 def own_words(text: str, ingredients: list[dict], lang: str, short: bool = False) -> tuple[list[str], bool]:
@@ -1105,7 +1185,7 @@ def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]],
     for n, why in failed.items():
         log.info("Step %d of %r keeps its own words: %s", n, recipe.get("name"), why)
         per_step[n] = own_words(steps[n - 1].get("text") or "", ingredients, lang)[0]
-    return per_step, tools, prepare, model, failed
+    return _not_from_others(steps, per_step, ingredients), tools, prepare, model, failed
 
 
 def _adhd_actions(ai: AiClient, recipe: dict, asked: list[list[int]]) -> tuple[dict, list, list, str, dict[int, str]]:
