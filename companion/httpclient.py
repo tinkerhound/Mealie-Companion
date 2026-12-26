@@ -89,12 +89,21 @@ def _kind_for_status(status: int) -> str:
     return CLIENT
 
 
-def _keep(base: type, line: list) -> urllib.request.BaseHandler:
-    """urllib's handler, which also puts its connection in ``line``."""
+def _keep(base: type, line: list, until: float) -> urllib.request.BaseHandler:
+    """urllib's handler, which also puts its connection in ``line``, and sends nothing when ``until`` is over."""
     class Keeping(base):
         def do_open(self, http_class, req, **how):
+            class Kept(http_class):
+                kept = None  # ``sock`` is gone once the headers are in, but the answer still comes through it
+
+                def connect(self):
+                    super().connect()  # looking up the name can take long, and has no time limit of its own
+                    self.kept = self.sock
+                    if time.monotonic() > until:
+                        raise TimeoutError()
+
             def connection(*args, **more):
-                line.append(http_class(*args, **more))
+                line.append(Kept(*args, **more))
                 return line[-1]
             return super().do_open(connection, req, **how)
     return Keeping()
@@ -218,7 +227,7 @@ class JsonClient:
         thread.start()
         thread.join(total)
         if not out:
-            for sock in filter(None, (connection.sock for connection in line)):
+            for sock in filter(None, (connection.kept or connection.sock for connection in line)):
                 try:
                     sock.shutdown(socket.SHUT_RDWR)
                 except OSError:  # gone already
@@ -258,7 +267,7 @@ class JsonClient:
             return HttpError(kind, hide(message, self._secrets), method=method, path=path, **kw)
 
         opener = self._opener if line is None else urllib.request.build_opener(
-            _NoRedirect, _keep(urllib.request.HTTPHandler, line), _keep(urllib.request.HTTPSHandler, line))
+            _NoRedirect, _keep(urllib.request.HTTPHandler, line, until), _keep(urllib.request.HTTPSHandler, line, until))
         try:
             try:
                 answer = opener.open(req, timeout=timeout)

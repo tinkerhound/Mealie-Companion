@@ -576,6 +576,27 @@ class SlowServerTests(unittest.TestCase):
                 fake.replies.append(json.dumps({"tags": ["a"]}))
                 AiClient(fake.url, "fake-model").ask("t", {}, SCHEMA)  # the next question gets its turn
 
+    def test_nothing_goes_on_after_giving_up(self):
+        for head in (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1;", b"HTTP/1.1 500 No\r\nTransfer-Encoding: chunked\r\n\r\n1;"):
+            with self.subTest(head):  # the size of a part, that never ends
+                url, gone = self.server(head)
+                with self.assertRaises(AiUnavailable):
+                    AiClient(url, "m", timeout=0.5).ask("t", {}, SCHEMA)
+                self.assertTrue(gone.wait(5))
+        look_up, asked = socket.getaddrinfo, threading.Event()
+
+        def slow(*args, **how):
+            time.sleep(1)
+            asked.set()
+            return look_up(*args, **how)
+
+        with FakeAI() as fake, mock.patch("socket.getaddrinfo", slow):
+            with self.assertRaises(AiUnavailable):
+                AiClient(fake.url, "m", timeout=0.3).ask("t", {}, SCHEMA)
+            self.assertTrue(asked.wait(5))
+            time.sleep(0.3)
+            self.assertEqual(fake.requests, [])
+
     def test_a_slow_answer_that_comes_in_time(self):
         body = json.dumps({"choices": [{"message": {"content": json.dumps({"tags": ["a"]})}, "finish_reason": "stop"}]}).encode()
         listener = socket.create_server(("127.0.0.1", 0))
