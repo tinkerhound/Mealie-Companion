@@ -63,6 +63,20 @@ class CleanupCommandTests(unittest.TestCase):
             self.assertEqual("the oven would go on before a long wait" in out, not right, out)
             self.assertEqual(code == 0, right, out)
 
+    def test_splitting_a_sentence_does_not_move_the_oven(self):
+        heat, soft, mix, bake = "Preheat the oven to 350°F.", "Let the butter come to room temperature.", "Mix it with the sugar.", "Bake for 20 minutes."
+        chill = "Chill the dough for 4 hours."
+        for old, new, right in (
+                ([f"{heat} Let the butter come to room temperature, mix it with the sugar, bake for 20 minutes."], [(heat, 1), (soft, 1), (mix, 1), (bake, 1)], True),
+                (["Preheat the oven to 350°F and bring the butter to room temperature.", "Mix the butter with the sugar and bake for 20 minutes."],
+                 [(heat, 1), ("Bring the butter to room temperature.", 1), ("Mix the butter with the sugar and bake for 20 minutes.", 2)], True),
+                ([chill, f"{heat} {soft} {bake}"], [(heat, 2), (chill, 1), (soft, 2), (bake, 2)], False)):  # another wait than the recipe's own
+            slug = self.fake.add_recipe("Sugar Bars", ["1 cup butter", "2 cups sugar"], steps=old)["slug"]
+            self.ai.replies.append(json.dumps({"steps": [{"text": t, "from": [n]} for t, n in new], "additions": []}))
+            code, out = self.cli("suggest", slug)
+            self.assertEqual(code == 0, right, out)
+            self.assertEqual("the oven would go on before a long wait" in out, not right, out)
+
     def test_suggest_show_apply_undo(self):
         before = [s["text"] for s in self.steps()]
         self.ai.replies.append(json.dumps(GOOD))

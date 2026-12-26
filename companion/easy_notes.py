@@ -116,15 +116,19 @@ def _about(minutes: float, up: bool = False) -> str:
 
 _SIDES = re.compile(r"\s*(?:per|(?:on\s+)?each|on\s+(?:both|either)|a)\s+sides?\b", re.I)
 _MORE_THAN_ONCE = re.compile(r"\bbatch(?:es)?\b|\brepeat\w*|\btimes\b|\btwice\b|\bone at a time\b", re.I)
+_PER = re.compile(r"\b(?:minutes?|mins?|hours?|hrs?|h)\s*(?:/|(?:per|(?:for\s+)?(?:each|every)|to\s+the)\b(?!\s+(?:sides?|other)\b)|an?\s+(?:pound|lb|kilo\w*|kg|piece|inch)\b)|"
+                  r"\b(?:per|(?:for\s+)?(?:each|every))\s+(?:\d+\s*)?(?:pounds?|lbs?|kilo\w*|kg|g|grams?|ounces?|oz|inch)\b", re.I)  # "20 minutes per pound"
 
 
 def _longest_row(recipe: dict) -> float:
     """The times in the steps one after the other, in minutes, each at the upper end of its range. What goes on at the same time counts
-    only for what it lasts longer than the step before. -1: not certain ("5 minutes a batch", "simmer for up to 40 minutes")."""
+    only for what it lasts longer than the step before. -1: not certain ("5 minutes a batch", "20 minutes per pound", "simmer for up to 40 minutes")."""
     total = before = 0.0
     for step in recipe.get("recipeInstructions") or []:
         for s in re.split(r"(?<=[.!?;])\s+|\n", step.get("text") or ""):
             found = timing.step_times_top(s)
+            if timing.durations(s) and _PER.search(s):
+                return -1
             if not found:
                 continue
             does = timing._WAITING.search(s) or timing._WORKING.search(s)

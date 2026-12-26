@@ -130,6 +130,28 @@ class OvenLineTest(unittest.TestCase):
                           ["Cover the bowl with a towel."], ["Shape the dough."], ["Bake at 350°F for 20 minutes."])
         in_order(self, found, "Cover", "Preheat the oven", "Bake at")
 
+    def test_to_a_tray_and_bake_uses_the_oven(self):
+        wait, last = "Chill the topping for 1 hour.", "Spread it on top and bake at 350°F for 5 minutes."
+        for first in ("Transfer to a tray and bake for 10 minutes.", "Move to the tin and bake until set.", "Put in a dish to bake for 10 minutes.", "Leave until set and bake for 10 minutes.",
+                      "Put in a tin to roast for 1 hour."):
+            self.assertEqual(self.oven([first, wait, last], [first], [wait], [last])[0], "Preheat the oven to 350°F.", first)
+        for first in ("Season the fish before baking.", "Cover until you are ready to bake.", "Get the fish ready to bake.", "Line a tin for baking.", "Set aside until baking."):
+            in_order(self, self.oven([first, wait, last], [first], [wait], [last]), "Chill the topping", "Preheat the oven", "Spread")
+
+    def test_a_wait_and_then_the_oven_in_one_action(self):
+        for step, wait, bake in (("Chill the dough for 1 hour, then bake at 350°F for 20 minutes.", "Chill the dough for 1 hour.", "Bake at 350°F for 20 minutes."),
+                                 ("Let the rolls rise for 1 hour and bake at 350°F for 20 minutes.", "Let the rolls rise for 1 hour.", "Bake at 350°F for 20 minutes.")):
+            with FakeAI() as ai:
+                ai.replies.append(answer({1: [step]}))
+                found = easy.make(AiClient(ai.url, "m"), recipe([step]))
+            self.assertEqual([i["text"] for i in found["items"]], [wait, "Preheat the oven to 350°F.", bake])
+        for whole in ("Simmer the sauce for 1 hour, then stir in the cream.", "Rest for 5 minutes, then bake for 20 minutes.", "Chill for 1 hour, slice, then bake for 20 minutes."):
+            self.assertEqual(easy._wait_and_bake(whole), [whole])
+
+    def test_the_temperature_stays_when_the_line_can_not_be_cut(self):
+        step = "Chill the dough for 1 hour, slice, then bake at 350°F for 20 minutes."
+        self.assertEqual(self.oven([step], ["Preheat the oven to 350°F.", "Chill the dough for 1 hour, slice, then bake for 20 minutes."]), [step])
+
     def test_no_line_when_one_line_waits_and_then_bakes(self):
         step = "Let the rolls rise for 45 minutes, then bake at 375°F for 20 minutes."
         self.assertEqual(self.oven([step], [step]), [step])
@@ -155,34 +177,44 @@ class OvenLineTest(unittest.TestCase):
                          ("", 0))
 
 
-CUPS = ["Mix the crumbs and butter and press into 6 cups. Whip the cream to stiff peaks.",
-        "Beat the cream cheese and sugar until smooth, fold in the cream, then divide between the cups."]
-
 
 class TwiceTest(unittest.TestCase):
-    def make(self, steps, *replies):
+    def made(self, steps, *replies):
         with FakeAI() as ai:
             ai.replies += [answer(x) for x in replies]
             found = easy.make(AiClient(ai.url, "m"), recipe(steps))
         self.assertEqual(ai.replies, [])
-        return [i["text"] for i in found["items"]]
+        return [i["text"] for i in found["items"]], found["ownWords"]
 
-    def test_an_action_of_another_step_is_not_there_twice(self):
-        ours = ["Mix the crumbs and butter.", "Press the mixture into 6 cups."]
-        beat = ["Beat the cream cheese and sugar until smooth.", "Fold in the cream.", "Divide the mixture between the cups."]
-        whip = "Whip the cream to stiff peaks."
-        for first, borrowed in ((whip, whip), ("Whip the heavy cream to stiff peaks.", whip), (whip, "whip the Cream to stiff peaks"), (whip, "Whip the cream.")):
-            for second in ([borrowed, *beat], [beat[0], borrowed, *beat[1:]]):
-                self.assertEqual(self.make(CUPS, {1: [*ours, first], 2: second}), [*ours, first, *beat])
+    def make(self, steps, *replies):
+        return self.made(steps, *replies)[0]
 
-    def test_a_double_right_after_each_other_goes(self):
-        for again in ("Whip the cream.", "whip the cream", "Whip the CREAM."):
-            self.assertEqual(self.make(["Whip the cream. Chop the nuts."], {1: ["Whip the cream.", again, "Chop the nuts."]}), ["Whip the cream.", "Chop the nuts."])
+    def test_a_double_is_asked_again_and_then_the_recipe_says_it(self):
+        step, good = "Whip the cream. Chop the nuts.", ["Whip the cream.", "Chop the nuts."]
+        for wrong in (["Whip the cream.", *good], ["whip the CREAM", *good], [*good, "Whip the cream."]):
+            self.assertEqual(self.made([step], {1: wrong}, {1: good}), (good, []))
+            self.assertEqual(self.made([step], *[{1: wrong}] * 3), (good, [1]))
 
-    def test_a_double_further_apart_is_asked_again(self):
-        good = ["Whip the cream.", "Chop the nuts."]
-        for again in ("Whip the cream.", "Whip the cream well."):
-            self.assertEqual(self.make(["Whip the cream. Chop the nuts."], {1: [*good, again]}, {1: good}), good)
+    def test_an_action_of_another_step_is_asked_again(self):
+        steps = ["Whip the cream to stiff peaks.", "Chop the nuts and toast the coconut."]
+        whip, own = "Whip the cream to stiff peaks.", ["Chop the nuts.", "Toast the coconut."]
+        self.assertEqual(self.made(steps, {1: [whip], 2: [whip, *own]}, {2: own}), ([whip, *own], []))
+        self.assertEqual(self.made(steps, {1: [whip], 2: [whip, *own]}, *[{2: [whip, *own]}] * 2), ([whip, *own], [2]))
+        self.assertEqual(self.made(steps, {1: ["Stir."], 2: [whip, *own]}, {1: [whip]}, {2: own}), ([whip, *own], []))  # step 1 has it only later
+
+    def test_nothing_is_taken_out_of_the_answer(self):
+        salad = "Arrange the warm lentil salad on a large serving platter"
+        for steps, actions in (
+                (["Sear 2 minutes, then 2 minutes on the other side."], [["Sear for 2 minutes.", "Sear for 2 minutes."]]),
+                (["Add 1 cup flour, mix, then the second cup of flour."], [["Add 1 cup flour.", "Add 1 cup flour."]]),
+                (["Add 1 cup flour, mix, then another cup flour."], [["Add 1 cup flour.", "Mix.", "Add 1 cup flour."]]),
+                (["Sear. Flip. Sear."], [["Sear the steak.", "Flip the steak.", "Sear the steak."]]),
+                (["Microwave for 30 seconds, stir, then 30 seconds after that."], [["Microwave for 30 seconds.", "Stir.", "Microwave for 30 seconds."]]),
+                (["Add the cheese.", f"{salad} topped with goat cheese."], [["Add the cheese."], [f"{salad}.", "Add the goat cheese."]]),
+                (["Heat the oil.", "Toss the crisp green beans with garlic and ginger in a shimmering slick of sesame oil."],
+                 [["Heat the oil."], ["Toss the crisp green beans with garlic and ginger.", "Heat the sesame oil."]]),
+                (["Add the sugar.", "Scatter sugar over the fruit."], [["Add the sugar."], ["Add the sugar.", "Scatter over the fruit."]])):  # the step names it
+            self.assertEqual(self.made(steps, dict(enumerate(actions, 1))), ([a for x in actions for a in x], []))
 
     def test_what_the_recipe_says_twice_stays(self):
         for steps, actions in (

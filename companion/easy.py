@@ -556,82 +556,70 @@ def order_warnings(step_text: str, ingredients: list[dict], actions: list[str]) 
     return step_order(step_text, ingredients, actions)[1]
 
 
-# The recipe itself wants it more often than it says it.
-_AGAIN = re.compile(r"\b(?:again|repeat\w*|twice|\w+\s+times|each|every|more|another|one at a time|batch\w*|wieder|nochmals?|zweimal|je\w*)\b", re.I)
+# The step wants something more than once, or does it to something else too, without saying the verb again.
+_AGAIN = re.compile(r"\b(?:again|repeat\w*|twice|once|\w+\s+times|each|every|per|both|more|an?other|others?|second|third|last|half|halves|rest|remaining|same|sides?|flip\w*|"
+                    r"turn(?:ing)?\s+(?:it|them|over|the\s+(?!heat|oven|stove|burner))|one at a time|batch\w*|wieder|nochmals?|zweimal|zweite\w*|andere\w*|je\w*|seiten?)\b", re.I)
 _LITTLE = _ARTICLES | {"it", "them", "in", "to", "of", "on", "and", "with", "for", "then", "until", "about", "at", "by", "into", "all", "minutes", "minute", "hours", "hour",
                        "seconds", "und", "mit", "in", "auf", "bis", "minuten", "stunden"}
-_PART_WORDS = {"half", "rest", "remaining", "first", "second", "third", "other", "another", "more", "again", "not", "without"}
 
 
-def _does_what(text: str) -> tuple[str, frozenset, set]:
-    """(the verb, the other words that count, the numbers) of one action."""
-    text = _SAME_PREFIX.sub("", text)
-    words = _words(text)
+def _does_what(text: str) -> tuple[str, frozenset]:
+    """(the verb, the other words that count) of one action."""
+    words = _words(_SAME_PREFIX.sub("", text))
     while len(words) > 1 and words[0].endswith("ly"):
         words = words[1:]
-    return words[0] if words else "", frozenset(w.removesuffix("s") for w in words[1:] if w not in _LITTLE), checks.numbers(text)
+    return words[0] if words else "", frozenset(w.removesuffix("s") for w in words[1:] if w not in _LITTLE)
 
 
 def _same_action(a: str, b: str) -> bool:
-    """One says what the other says, maybe with fewer words: "Whip the cream." and "Whip the heavy cream to stiff peaks."."""
-    (verb, some, n), (other, more, m) = _does_what(a), _does_what(b)
-    return (verb == other and bool(some) == bool(more) and (some <= more or more <= some) and (n <= m or m <= n)
-            and not (some ^ more) & _PART_WORDS)
+    """The same words and the same numbers. "Add the cheese" is not "Add the goat cheese"."""
+    one, two = ([w for w in _words(_SAME_PREFIX.sub("", x)) if w not in _ARTICLES] for x in (a, b))
+    return one == two and _NUMBER_AS_IS.findall(a) == _NUMBER_AS_IS.findall(b)
+
+
+_NUMBER_AS_IS = re.compile(r"\d+(?:[.,/]\d+)?|[½¼¾⅓⅔⅛]")
 
 
 def _says_verb(text: str, verb: str) -> bool:
     return any(w == verb or w.endswith("ing") and _stem(w) == _stem(verb) for w in _words(text))
 
 
-def _pieces(step_text: str) -> list[str]:
-    return [piece for x in easy_words.sentences(step_text) for _, piece in easy_words.pieces(x)]
-
-
 def _times_said(step_text: str, action: str) -> int:
     """How many times the step says this action, 0 when it uses another word for it."""
-    verb, words, _ = _does_what(action)
-    return sum(_says_verb(x, verb) and (not (others := _does_what(x)[1] - {verb}) or not words or bool(others & words)) for x in _pieces(step_text))
+    verb, words = _does_what(action)
+    said = 0
+    for piece in (p for x in easy_words.sentences(step_text) for _, p in easy_words.pieces(x)):
+        others = [w.removesuffix("s") for w in _words(piece)]
+        if _says_verb(piece, verb) and (not words or not _does_what(piece)[1] - {verb} or words & set(others)):
+            said += max(1, min((others.count(w) for w in words), default=1))  # "Layer the noodles, sauce, noodles, sauce"
+    return said
 
 
 def said_twice(step_text: str, actions: list[str]) -> str:
-    """An action that is there more often than the step says it, or ""."""
+    """An action that is there more often than the step says it, or "". Never what may be meant: the other side, another cup, the same time again."""
     for n, action in enumerate(actions):
-        verb = _does_what(action)[0]
         same = 1 + sum(_same_action(action, x) for x in actions[:n])
-        if same < 2 or re.search(r"\brepeat", step_text, re.I) or any(_AGAIN.search(x) and _says_verb(x, verb) for x in easy_words.sentences(step_text)):
+        if same < 2 or _AGAIN.search(step_text):
             continue
-        words = _does_what(action)[1]
-        said = _times_said(step_text, action) or sum(bool(_does_what(x)[1] & words) for x in _pieces(step_text))
-        if same > max(said, 1):
+        numbers, there = _NUMBER_AS_IS.findall(action), _NUMBER_AS_IS.findall(step_text)
+        if numbers and all(there.count(x) >= same for x in numbers):
+            continue
+        words = [w.removesuffix("s") for w in _words(step_text)]
+        if same > max(_times_said(step_text, action) or min((words.count(w) for w in _does_what(action)[1]), default=0), 1):
             return action
     return ""
 
 
-def _once_in_a_row(step_text: str, actions: list[str]) -> list[str]:
-    """Without the second one of two actions that are the same, word for word, right after each other."""
-    out: list[str] = []
-    for text in actions:
-        if not (out and _words(text) == _words(out[-1]) and checks.numbers(text) == checks.numbers(out[-1]) and said_twice(step_text, [out[-1], text])):
-            out.append(text)
-    return out
-
-
-def _not_from_others(steps: list[dict], per_step: dict[int, list[str]], ingredients: list[dict]) -> dict[int, list[str]]:
-    """Without what the AI put in a step although only another step says it, and has it: "Whip the cream" of step 1, again at the start of step 2.
-    Only when everything that the step itself says is still there."""
-    said = {n: s.get("text") or "" for n, s in enumerate(steps, 1)}
-    out = dict(per_step)
-    for n in per_step:
-        for action in per_step[n]:
-            if _is_preheat(action) or _times_said(said[n], action) or not any(
-                    m != n and _times_said(said[m], action) and any(_same_action(action, x) for x in out.get(m, [])) for m in said):
-                continue
-            rest = [x for x in out[n] if x is not action]
-            has = _words(" ".join(rest))
-            whole = all(sum(_has_word(w, has) for w in words) * 2 >= len(words) for x in _pieces(said[n]) if (words := [w for w in _words(x) if w not in _LITTLE]))
-            if rest and whole and not step_problems(said[n], ingredients, rest):
-                out[n] = rest
-    return out
+def said_elsewhere(step: int, steps: list[dict], per_step: dict[int, list[str]]) -> str:
+    """An action of this step that only another step says, and has in the same words, or "". Not when the step names anything of it: then it may be its own."""
+    text = steps[step - 1].get("text") or ""
+    here = {w.removesuffix("s") for w in _words(text)}
+    for action in per_step.get(step, []):
+        verb, words = _does_what(action)
+        if words and not words & here and not _says_verb(text, verb) and not _is_preheat(action) and not _AGAIN.search(text) and any(
+                m != step and _times_said(steps[m - 1].get("text") or "", action) and any(_same_action(action, x) for x in lines) for m, lines in per_step.items()):
+            return action
+    return ""
 
 
 def step_problems(step_text: str, ingredients: list[dict], actions: list[str], short: bool = False) -> list[str]:
@@ -743,10 +731,11 @@ _BEFORE_IT = re.compile(r"\b\d+(?:\s*(?:-|to)\s*\d+)?\s*(?:minutes?|mins?|hours?
 # Not using the oven: a roast, an oven-safe pan, "before baking"
 _NO_OVEN = re.compile(
     r"\b(?:the|a|an|your|this|rib|chuck|rump|beef|pork|lamb|veal|pot|loin|sirloin|shoulder|pasta|assemble|make|build|wrap)\s+(?:roast|bake|broil)\b|\boven[- ]?(?:safe|proof)\b|"
-    r"\boven\s+(?:mitts?|gloves?)\b|\b(?:before|until|till|after|for|when|if|to)\b(?:\s+\w+){0,3}?\s+(?:bak(?:e|ing)|roast(?:ing)?)\b", re.I)
+    r"\boven\s+(?:mitts?|gloves?)\b|\b(?:(?:before|until|till|after|when|if)(?:\s+(?:you|you[’']re|we|they|it|is|are|ready|time|to|the|just|going))*|ready[\s-]+to(?:\s+be)?|for(?:\s+the)?)"
+    r"[\s-]+(?:bak(?:e|ing)|roast(?:ing)?)\b", re.I)
 
 
-_ROAST = re.compile(r"(^|[.,;:!?(]\s*|\b(?:and|then|or|now|finally|\w+ly)\s+)?\broast\b", re.I)
+_ROAST = re.compile(r"(^|[.,;:!?(]\s*|\b(?:and|then|or|now|finally|\w+ly)\s+|\bto\s+(?=roast\s+(?:for|until|at|\w+ly|\d)))?\broast\b", re.I)
 
 
 def _oven_words(text: str) -> str:
@@ -830,7 +819,12 @@ def place_preheat(items: list[dict], temp: str, step: int, texts: dict, said: li
                len(kept) if stated else next((k for k, i in enumerate(kept) if (i["from"] or 0) >= step), 0))
     if not stated and use < len(kept) and (oven := _BAKES.search(kept[use]["text"])) and any(
             long_wait(x) for x in re.split(r"[.;,]\s+|\b(?:then|and)\b", kept[use]["text"][:oven.start()])[:-1]):
-        return kept  # one line that waits and then bakes: there is no right place before it
+        # one line that waits and then bakes: there is no right place before it, so the temperature has to be in the line
+        if first is None or any(first in checks.numbers(i["text"]) for i in kept):
+            return kept
+        text = kept[use]["text"]
+        if texts is TEXTS["en"] and (m := re.compile(r"\s+(?:it|them)\b").match(text, oven.end()) or oven) and re.match(r"\s*(?:$|[.,;]|(?:for|until|about)\b|\d)", text[m.end():]):
+            return kept[:use] + [{**kept[use], "text": f"{text[:m.end()]} at {temp}{text[m.end():]}"}] + kept[use + 1:]
     until = min(use, stated[0]) if stated else use
     at = next((k + 1 for k in range(until - 1, -1, -1) if long_wait(kept[k]["text"])), 0)
     for k, item in enumerate(kept[:until + 1]):  # "The next day, ...": the wait is before it
@@ -847,13 +841,24 @@ def place_preheat(items: list[dict], temp: str, step: int, texts: dict, said: li
 
 def oven_before_wait(old: list[str], new: list[str]) -> str:
     """The long wait that stands between "heat the oven" and its use in the steps ``new``, and not in ``old``, or ""."""
-    def waits(steps: list[str]) -> list[str]:
-        parts = [x for t in steps for x in re.split(r"(?<=[.!?;])\s+|\n+|,?\s+\bthen\b\s+", _DUTCH.sub("big pot", t)) if x]
+    def waits(steps: list[str]) -> tuple[list[str], list[str]]:
+        """(between the two, elsewhere)"""
+        parts = [x for t in steps for s in re.split(r"(?<=[.!?;])\s+|\n+|,?\s+\bthen\b\s+", _DUTCH.sub("big pot", t)) for _, x in easy_words.pieces(s) if x]
         on = next((k for k, x in enumerate(parts) if _HEAT_OVEN.search(x)), len(parts))
         used = next((k for k in range(on + 1, len(parts)) if _BAKES.search(_oven_words(parts[k]))), len(parts))
-        return [x for x in parts[on + 1:used] if long_wait(x) and (_WAITS.search(x) or _NIGHT.search(x) or wait_minutes(x) >= 60)]
-    found = waits(new)
-    return found[0] if len(found) > len(waits(old)) else ""
+        found: tuple[list[str], list[str]] = [], []
+        for k, x in enumerate(parts):
+            oven = _HEAT_OVEN.search(x) if k == on else _BAKES.search(x) if k == used else None
+            for part, between in ((x, on < k < used),) if not oven else ((x[:oven.start()], k == used), (x[oven.end():], k == on)):
+                if long_wait(part) and (_WAITS.search(part) or _NIGHT.search(part) or wait_minutes(part) >= 60):
+                    found[not between].append(part)
+        return found
+
+    def alike(wait: str, others: list[str]) -> int:
+        words = {*_words(wait), *checks.numbers(wait)} - _LITTLE
+        return max((len(words & {*_words(x), *checks.numbers(x)}) for x in others), default=0)
+    between, elsewhere = waits(old)
+    return next((x for x in waits(new)[0] if not between or alike(x, elsewhere) > alike(x, between)), "")
 
 
 def _first_and_last(text: str, lang: str) -> str:
@@ -1083,7 +1088,19 @@ def _ask(ai: AiClient, recipe: dict, numbers: list[int], task: str, fix: dict[in
 
 
 def _finished(text: str, actions: list[str], lang: str) -> list[str]:
-    return _once_in_a_row(text, easy_prep.keep_about(text, tidy_actions(text, actions, lang)))
+    if lang == "en":
+        actions = [x for a in actions for x in _wait_and_bake(a)]
+    return easy_prep.keep_about(text, tidy_actions(text, actions, lang))
+
+
+def _wait_and_bake(action: str) -> list[str]:
+    """"Chill the dough for 1 hour, then bake at 350°F." as two actions, so that the oven can go on between them. Only when it is certain where to cut."""
+    found = easy_words.pieces(action) if easy_words.one_sentence(action) and not _SAME_TIME.search(action) else []
+    if len(found) == 1 and (m := re.fullmatch(r"(.+?),?\s+and\s+((?:bake|roast|broil)\s+(?:at|for|in)\b.+)", action, re.I)):
+        found = [("", m.group(1)), (" and ", m.group(2))]  # "Let the rolls rise for 1 hour and bake at 350°F."
+    if len(found) == 2 and _BAKES.match(found[1][1]) and long_wait(found[0][1]) and not re.search(r",\s*\w+$", found[0][1]):  # not "chill, slice, then bake"
+        return [f"{found[0][1].rstrip(' ,;.')}.", found[1][1][:1].upper() + found[1][1][1:]]
+    return [action]
 
 
 def own_words(text: str, ingredients: list[dict], lang: str, short: bool = False) -> tuple[list[str], bool]:
@@ -1179,13 +1196,17 @@ def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]],
                         wrong[n] += ". Write \"about\" wherever the step does"
                 else:
                     per_step[n] = actions
+            for n in numbers:
+                if n in per_step and (action := said_elsewhere(n, steps, per_step)):
+                    wrong[n] = f"\"{action[:80]}\" is not in this step, only in another one"
+                    del per_step[n]
             if not wrong:
                 break
         failed.update(wrong)
     for n, why in failed.items():
         log.info("Step %d of %r keeps its own words: %s", n, recipe.get("name"), why)
         per_step[n] = own_words(steps[n - 1].get("text") or "", ingredients, lang)[0]
-    return _not_from_others(steps, per_step, ingredients), tools, prepare, model, failed
+    return per_step, tools, prepare, model, failed
 
 
 def _adhd_actions(ai: AiClient, recipe: dict, asked: list[list[int]]) -> tuple[dict, list, list, str, dict[int, str]]:

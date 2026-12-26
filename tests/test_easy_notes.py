@@ -116,7 +116,10 @@ class WholeRecipeTest(unittest.TestCase):
         self.assertEqual(total("Simmer for 30 minutes. Meanwhile, fry the onions for 10 minutes.", known=30), "30 minutes")
         self.assertEqual(total("Simmer for 10 minutes. Meanwhile, roast the squash for 40 minutes.", known=40), "40 minutes")
         self.assertEqual(total("Bake for 40 minutes, stirring every 10 minutes.", known=40), "40 minutes")
-        for unsure in ("Fry in batches, 5 minutes each.", "Simmer for up to 40 minutes."):
+        self.assertEqual(total("Fry the fish for 5 minutes each side.", known=10), "10 minutes")
+        self.assertEqual(total("Cook a pound of beef for 10 minutes.", known=10), "10 minutes")
+        for unsure in ("Fry in batches, 5 minutes each.", "Simmer for up to 40 minutes.", "Roast for 20 minutes per pound.", "Roast 20 minutes a pound.", "For each pound, roast for 20 minutes.",
+                       "Roast for 45 minutes per kg."):
             self.assertEqual(total(unsure, known=50), "", unsure)
         self.assertEqual(self.line(["Simmer for 20 to 25 minutes."], None, "31 minutes"), "Whole recipe: about 30 minutes")  # the recipe's own stays
 
