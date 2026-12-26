@@ -353,8 +353,23 @@ def _delete(config: Config, client: MealieClient, ids: Iterable[str]) -> dict:
                  bool(r.failed))
 
 
+@contextmanager
+def _nobody_writes(data_dir: Path) -> Iterator[None]:
+    """Around a no: an approval that is being written now is finished first, so that "nothing is changed" is true."""
+    try:
+        with write_lock(data_dir, timeout=LOCK_WAIT):
+            yield
+    except Busy:
+        raise CantDo("Companion is busy with a recipe. Try again in a minute.") from None
+
+
 def reject(config: Config, item_id: str, seen: str) -> dict:
     """Off the list; changes nothing in Mealie and works while Mealie is down."""
+    with _nobody_writes(config.data_dir):
+        return _reject(config, item_id, seen)
+
+
+def _reject(config: Config, item_id: str, seen: str) -> dict:
     kind, _, key = item_id.partition(":")
     saved, data_dir = _look_up(config.data_dir, item_id, seen), config.data_dir
     name = saved.get("name") or saved.get("slug")
@@ -398,6 +413,11 @@ def reject(config: Config, item_id: str, seen: str) -> dict:
 def leave_as_is(config: Config, client: MealieClient, item_id: str, seen: str) -> dict:
     """Put away everything that waits for this recipe, and ask nothing more until it changes. Writes nothing to Mealie,
     but asks it how the recipe is now."""
+    with _nobody_writes(config.data_dir):
+        return _leave_as_is(config, client, item_id, seen)
+
+
+def _leave_as_is(config: Config, client: MealieClient, item_id: str, seen: str) -> dict:
     if item_id.partition(":")[0] not in ABOUT_ONE:
         raise CantDo("That one is not about one recipe.")
     saved, data_dir = _look_up(config.data_dir, item_id, seen), config.data_dir

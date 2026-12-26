@@ -620,12 +620,25 @@ def remember_auto_names(data_dir: Path, settings: TagSettings, picks: Picks, rec
     return new
 
 
+def no_longer_fit(picks: Picks, recipe: dict, courses: set[str], settings: TagSettings) -> list[str]:
+    """What the recipe as it is now, or the owner's list, speaks against: bacon came into a "Vegan" recipe while the
+    suggestion waited. The same checks as when it was made; only those that can make a tag untrue."""
+    out = []
+    by_time = decided_tags(picks.times, settings)
+    for name in picks.categories + picks.tags + [a["name"] for a in picks.auto]:
+        why = ("on the never list" if settings.is_blocked(name) else diet_problem(name, recipe, settings)
+               or ("" if name in by_time or name in picks.categories else _misfit(name, courses, recipe, settings)))
+        if why:
+            out.append(f"{name}: {why}")
+    return out
+
+
 def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: TagSuggestionStore, recipe: dict, *,
                      dry_run: bool = False, ai_tag: str = "", settings: TagSettings | None = None,
                      only: Iterable[str] | None = None,
                      now: Callable[[], datetime] = utc_now) -> tuple[WriteResult, Picks]:
     """Write a saved tag suggestion, or just the names in ``only``. Refuses if the recipe's tags or
-    categories changed since."""
+    categories changed since, or if a name is not true any more."""
     saved = suggestions.get(recipe["id"])
     if not saved:
         raise TagsRefused(f"No tag suggestion waiting for {recipe.get('name')!r}; run tags suggest first")
@@ -634,8 +647,13 @@ def apply_suggestion(client: MealieClient, store: SnapshotStore, suggestions: Ta
         raise TagsOutdated(f"The tags or categories of {recipe.get('name')!r} changed after the suggestion was "
                           "made; run tags suggest again (tags reject removes the old one)")
     picks = Picks.from_data(saved)
+    settings = settings or load(store.root.parent)
+    courses = {name_key(settings.canonical_category(c) or c) for c in _names(recipe.get("recipeCategory")) + picks.categories}
     if only is not None:
         picks = picks.only(only)
+    if wrong := no_longer_fit(picks, recipe, courses, settings):
+        raise TagsRefused("; ".join(wrong) + ". The recipe or your tag list changed after the suggestion was made. "
+                          "Leave out what is wrong, or let the AI look again")
     result = write_picks(client, store, recipe, picks, dry_run=dry_run, ai_tag=ai_tag, model=saved.get("model", ""),
                          settings=settings, now=now)
     if not dry_run:

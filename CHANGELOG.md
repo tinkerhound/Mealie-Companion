@@ -7,6 +7,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Fixed
+- **Reject and "Leave as is" now wait for an approval that is being written.** Before, the page or the command could say "nothing is changed" while the change was on its way to Mealie.
+- Waiting on a phone: a tag of one very long word no longer makes the page scroll sideways.
+- **A waiting tag suggestion could put "Vegan" on a recipe with bacon:** when someone changed the ingredients after the AI looked, Approve still added the diet tags. The diet and alcohol checks (and your "never" list) now run again at that
+  moment, also for a new name that you approve. Nothing is written then, and the message says which tag is wrong.
 - **A very slow AI server can no longer keep Companion waiting without end:** “Longest AI answer” (`AI_TIMEOUT_SECONDS`) now counts for the whole answer. Before, it started again with every bit the server sent, and all other
   questions to the AI and new recipes waited behind it. Companion hangs up, says so in the log and on the page, and tries again later. If your AI is only slow, raise that setting.
 - Easy copies: the oven no longer goes on before a long wait ("chill for 4 to 12 hours", "until doubled", "the next day"). The line stands behind the wait, also when a sync brings a new or longer wait; where the recipe itself heats the oven first, its order stays. Clearer steps that would heat the oven before such a wait are refused. "Chill 1 hour, then bake at 350°F" becomes two actions, with the oven line between them; a line that waits and then bakes and can't be cut

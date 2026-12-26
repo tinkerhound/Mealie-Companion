@@ -1064,7 +1064,8 @@ does not look at those.
 - **Easy to follow:** the old steps next to the new ones, with what to check.
 - **Step names:** for each step the old name, the suggested one and the start of the step. Switch off the names you don't want.
 - **Titles:** the name now and the suggested one.
-- **Tag suggestions:** switch off the tags you don't want, then **Approve** adds the rest.
+- **Tag suggestions:** switch off the tags you don't want, then **Approve** adds the rest. The diet and alcohol checks run once more on the recipe
+  as it is now: "Vegan" is refused when someone added bacon meanwhile, and so is a name you put on "never" since.
 - **New names:** choose which recipes get the new tag or category. With none, it only goes on your list.
 - **Unused tags:** delete them from Mealie, or keep them.
 - **Suggest again** lets the AI look at the recipe once more; the new suggestion replaces the old one. Use it when you

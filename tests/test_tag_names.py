@@ -49,6 +49,12 @@ class Names(unittest.TestCase):
         kw.setdefault("write_mode", "direct")
         return approve_name(self.client, self.data, name, ai_tag="AI enhanced", **kw)
 
+    def test_a_diet_that_is_not_true_any_more_is_left_out(self):
+        self.want("Alcohol Free")
+        r = self.approve("Alcohol Free")
+        self.assertEqual((r.written, r.skipped), ([], ["Gin Fizz: the ingredients have gin", "Whisky Sour: the ingredients have whisky"]))
+        self.assertEqual(self.tags_of(self.a), [])
+
     def test_approve_adds_to_list_and_recipes(self):
         self.want("Highball")
         self.queue.want_name("Highball", kind="tag", recipe_id="gone-id", recipe_name="Deleted Drink")

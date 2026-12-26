@@ -6,6 +6,7 @@ Exit codes: 0 done, 1 error (Mealie, token, settings), 3 refused (nothing change
 from __future__ import annotations
 
 import collections
+import functools
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, TextIO
@@ -35,6 +36,19 @@ log = get_logger("cmd")
 OK, ERROR, REFUSED = 0, 1, 3
 LOCK_WAIT = 120  # seconds a command waits for the service to finish the recipe it is on
 APPROVED_GROUP_NAME = "approved"  # tag_names.APPROVED_GROUP
+
+
+def _nobody_writes(command: Callable[..., int]) -> Callable[..., int]:
+    """For a no: an approval that is being written now is finished first, so that "nothing was changed" is true."""
+    @functools.wraps(command)
+    def alone(config: Config, slug: str, out: TextIO, *args, **how) -> int:
+        try:
+            with write_lock(config.data_dir, timeout=LOCK_WAIT):
+                return command(config, slug, out, *args, **how)
+        except Busy as exc:
+            print(f"Refused: {exc}. Try again in a minute.", file=out)
+            return REFUSED
+    return alone
 
 
 def client_for(config: Config) -> MealieClient:
@@ -665,6 +679,7 @@ def apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | Non
     return OK
 
 
+@_nobody_writes
 def reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
     from .cleanup_feature import CleanupRefused, SuggestionStore, reject_suggestion
     recipe = (client or client_for(config)).get_recipe(slug)
@@ -1107,6 +1122,7 @@ def easy_sync_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieCl
     return OK
 
 
+@_nobody_writes
 def easy_sync_leave_cmd(config: Config, slug: str, out: TextIO, *, number: int | None = None) -> int:
     from . import easy, easy_sync
     from .cleanup_feature import CleanupRefused
@@ -1173,6 +1189,7 @@ def easy_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient 
     return OK
 
 
+@_nobody_writes
 def easy_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
     from . import easy
     from .cleanup_feature import CleanupRefused
@@ -1274,6 +1291,7 @@ def names_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient
     return OK
 
 
+@_nobody_writes
 def names_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
     from . import step_names
     from .cleanup_feature import CleanupRefused
@@ -1360,6 +1378,7 @@ def titles_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
     return OK
 
 
+@_nobody_writes
 def titles_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
     from . import titles
     from .cleanup_feature import CleanupRefused
@@ -1507,6 +1526,7 @@ def tags_approve_cmd(config: Config, name: str | None, out: TextIO, client: Meal
     return ERROR if r.failed else OK
 
 
+@_nobody_writes
 def tags_reject_any_cmd(config: Config, target: str, out: TextIO, client: MealieClient | None = None) -> int:
     """``tags reject``: a waiting new name if one matches, else an unused tag waiting to be
     deleted (it stays in Mealie), else the tag suggestion of a recipe."""

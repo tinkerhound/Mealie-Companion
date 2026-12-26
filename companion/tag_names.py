@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Collection
 
+from .diets import diet_problem
 from .history import NAME_APPROVED, NAME_REJECTED, ActivityLog
 from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from .log import get_logger
@@ -123,6 +124,9 @@ def approve_name(client: MealieClient, data_dir: Path, name: str, *, write_mode:
             if len(courses) >= new_settings.max_categories:
                 result.skipped.append(f"{rname}: already has {len(courses)} categories (max_categories)")
                 continue
+        if problem := diet_problem(spelled, recipe, new_settings):  # its ingredients can have changed since the AI asked
+            result.skipped.append(f"{rname}: {problem}")
+            continue
         picks = Picks(categories=[spelled]) if kind == "category" else Picks(tags=[spelled])
         saved = suggestions.get(rid)
         if saved is not None or write_mode == "suggest":

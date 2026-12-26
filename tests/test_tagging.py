@@ -210,6 +210,32 @@ class Writing(unittest.TestCase):
         with self.assertRaises(NothingToAdd):
             save_suggestion(sugg, self.get(), Picks(), "m")
 
+    def test_a_tag_that_is_not_true_any_more_is_refused(self):
+        sugg, recipe = TagSuggestionStore(self.data), self.fake.recipes[self.slug]
+        def lines(*texts):
+            recipe["recipeIngredient"] = [{**recipe["recipeIngredient"][0], "referenceId": str(n), "note": t, "originalText": t, "display": t} for n, t in enumerate(texts)]
+        for tags, added, why in ((["Vegan", "Easy"], "200 g bacon", "Vegan: the ingredients have bacon"), (["Alcohol Free"], "2 oz white rum", "Alcohol Free: the ingredients have rum"),
+                                 (["Mocktail"], "2 oz white rum", "Mocktail: the ingredients have rum")):
+            with self.subTest(tags):
+                lines("2 cups rice", "1 tbsp olive oil")
+                save_suggestion(sugg, self.get(), Picks(categories=["Side"], tags=tags), "m")
+                lines("2 cups rice", "1 tbsp olive oil", added)
+                writes = self.fake.count("PATCH") + self.fake.count("POST")
+                for dry in (True, False):
+                    with self.assertRaisesRegex(TagsRefused, why):
+                        apply_suggestion(self.client, self.store, sugg, self.get(), dry_run=dry)
+                self.assertEqual(self.fake.count("PATCH") + self.fake.count("POST"), writes)
+                self.assertIsNotNone(sugg.get(self.get()["id"]))  # still waits
+        save_suggestion(sugg, self.get(), Picks(categories=["Side"], tags=["Vegan", "Easy"]), "m")
+        apply_suggestion(self.client, self.store, sugg, self.get(), only=["Side", "Easy"])  # the wrong one left out
+        self.assertEqual(sorted(t["name"] for t in self.get()["tags"]), ["Easy", "Summer"])
+
+    def test_a_name_on_never_since_is_refused(self):
+        sugg = TagSuggestionStore(self.data)
+        save_suggestion(sugg, self.get(), Picks(tags=["Easy"]), "m")
+        with self.assertRaisesRegex(TagsRefused, "Easy: on the never list"):
+            apply_suggestion(self.client, self.store, sugg, self.get(), settings=ts.TagSettings(never=("Easy",)))
+
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
 class Commands(unittest.TestCase):

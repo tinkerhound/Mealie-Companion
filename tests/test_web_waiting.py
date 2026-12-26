@@ -1,6 +1,7 @@
 """The Waiting page: look, approve, reject, ask again, all at once."""
 
 import html
+import io
 import json
 import re
 import threading
@@ -8,8 +9,9 @@ import time
 import unittest
 from unittest import mock
 
-from companion import tag_cleanup, tagsettings as ts
+from companion import commands, tag_cleanup, tagsettings as ts
 from companion.ai import AiClient
+from companion.as_is import AsIsStore
 from companion.cleanup_feature import SuggestionStore, suggest
 from companion.config import save_changes
 from companion.easy import EasyStore, basis
@@ -77,6 +79,49 @@ class WaitingTests(WebTest):
         r = self.recipe(name)
         titles.TitleStore(self.data).save(titles.suggestion(r, new, NOW))
         return r
+
+    def test_a_no_waits_for_the_yes_that_is_being_written(self):
+        """Never "nothing is changed" while it is."""
+        self.start(ai=False, DRY_RUN="false")
+        def no(what, r):
+            item, out = f"tags:{r['id']}", io.StringIO()
+            if what == "command":
+                return commands.tags_reject_any_cmd(self.config, r["slug"], out, self.client), out.getvalue()
+            seen = waiting_page.mark(TagSuggestionStore(self.data).get(r["id"]))
+            time.sleep(0.2)  # the page looked before the write was done
+            args = (self.config, item, seen) if what == "reject" else (self.config, self.client, item, seen)
+            with self.assertRaises(waiting_page.CantDo) as caught:
+                getattr(waiting_page, what)(*args)
+            return commands.REFUSED, str(caught.exception)
+        for n, what in enumerate(("reject", "leave_as_is", "command")):
+            with self.subTest(what):
+                r = self.tags_wait(f"Cookies {n}")
+                seen = waiting_page.mark(TagSuggestionStore(self.data).get(r["id"]))
+                self.fake.fail_next("PATCH", "/api/recipes", ("delay", 1))
+                before = self.fake.count("PATCH")
+                yes = threading.Thread(target=waiting_page.approve, args=(self.config, self.client, f"tags:{r['id']}", seen))
+                yes.start()
+                while self.fake.count("PATCH") == before and yes.is_alive():
+                    time.sleep(0.01)
+                code, said = no(what, r)
+                yes.join()
+                self.assertEqual(code, commands.REFUSED)
+                self.assertRegex(said, "(?i)not waiting|no tag suggestion waiting|does not wait")
+                self.assertIn("Easy", [t["name"] for t in self.live(r)["tags"]])
+                self.assertFalse(TagSuggestionStore(self.data).was_rejected(r["id"]))
+                self.assertNotIn(r["id"], AsIsStore(self.data).all())
+
+    def test_a_no_while_companion_is_busy(self):
+        self.start(ai=False, DRY_RUN="false")
+        r = self.tags_wait()
+        seen = waiting_page.mark(TagSuggestionStore(self.data).get(r["id"]))
+        with write_lock(self.data), mock.patch.object(waiting_page, "LOCK_WAIT", 0.1), mock.patch.object(commands, "LOCK_WAIT", 0.1):
+            with self.assertRaisesRegex(waiting_page.CantDo, "busy"):
+                waiting_page.reject(self.config, f"tags:{r['id']}", seen)
+            out = io.StringIO()
+            self.assertEqual(commands.tags_reject_any_cmd(self.config, r["slug"], out, self.client), commands.REFUSED)
+            self.assertIn("Try again in a minute", out.getvalue())
+        self.assertIsNotNone(TagSuggestionStore(self.data).get(r["id"]))
 
     def test_title_card_approve_reject_and_outdated(self):
         b = self.start(ai=False, DRY_RUN="false")
