@@ -12,7 +12,7 @@ from pathlib import Path
 from flask import Flask, Response, abort, g, redirect, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
 
-from .. import access_keys as keys, actor, backup, easy, mealie_backup, server
+from .. import access_keys as keys, actor, backup, easy, mealie_backup, merge, server
 from ..config import ConfigError, SettingsChanged
 from ..history import may_read
 from ..httpclient import HttpError
@@ -28,9 +28,9 @@ from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import ai_page, api, author_page, foods_page, history_page, home, links_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, same_page, settings_page, tags_page, version_view, waiting_page
+from . import ai_page, api, author_page, foods_page, history_page, home, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, same_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
-from .site import SETUP_TRIES, SETUP_WAIT, Refused, Site, _in_words
+from .site import SETUP_TRIES, SETUP_WAIT, STILL_BUSY, Refused, Site, _in_words
 
 log = get_logger("web")
 
@@ -43,7 +43,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
+         "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -248,7 +248,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
+        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"), url_for("version_page"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
@@ -478,6 +478,61 @@ def create_app(site: Site) -> Flask:
         except waiting_page.CantDo as exc:
             why = str(exc)
         return render_template("same_recipes.html", title="Same recipes", note=note, job=job, busy=site.jobs.busy(), why=why, kind=kind, shown=shown, more=shown + waiting_page.SHOWN, view=view)
+
+    @app.route("/same-foods", methods=["GET", "POST"])
+    def same_foods():
+        """Foods and units that may be the same. Merging two of them can't be undone, so only an admin may, one pair at a time."""
+        config = g.config
+        kind, from_id, to_id = (request.values.get(k, "")[:100] for k in ("kind", "from", "to"))
+        here = {"kind": kind, "from": from_id, "to": to_id}
+        if request.method == "POST":
+            do, back = request.form.get("do"), {}
+            try:
+                if "backup" in request.form:
+                    need(g.person.admin)
+                    back = here
+                    if request.form["backup"] == "now":  # checked, whatever the setting says: a merge needs one that opens
+                        site.backup_mealie_now(config, "Before merging", check=True)
+                elif do == "look":
+                    site.look_for_same(config)
+                elif do == "stop":
+                    site.stop_job(merge_page.JOB)
+                elif do == "merge":
+                    need(g.person.admin)
+                    site.merge_same(config, kind, from_id, to_id, request.form.get("seen", ""))
+                elif do == "settle":
+                    need(g.person.admin)
+                    site.settle_merge(config)
+                elif site.jobs.busy():  # a look or a merge writes the same list
+                    raise Refused(STILL_BUSY, 409)
+                elif do == "looked":
+                    need(g.person.admin)
+                    said(merge.looked(site.data_dir))
+                elif do == "start-over":
+                    need(g.person.admin)
+                    said(merge.start_hidden_over(site.data_dir))
+                elif do == "hide":
+                    said(merge.hide(site.data_dir, kind, from_id, to_id))
+                elif do == "show":
+                    said(merge.show_again(site.data_dir, from_id, to_id))
+            except (Refused, merge.MergeRefused) as exc:
+                said(str(exc), bad=True)
+            return redirect(url_for("same_foods", **back), 303)
+        note, g.person.note = g.person.note, None
+        why, job, ask, offer = server.question(config.data_dir), site.jobs.of(merge_page.JOB), None, {}
+        mealie, group = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
+        if from_id and not why and not (job and job.running):
+            try:
+                ask = merge_page.question(site.data_dir, kind, from_id, to_id, lambda slug: home.recipe_link(mealie, group, slug))
+            except merge.MergeRefused as exc:
+                note = {"text": str(exc), "lines": [], "bad": True}
+        block = merge.dry_or_stopped(config) or ("An earlier merge has to be looked at first." if merge.open_record(site.data_dir) else "")
+        if ask and g.person.admin and not (ask["refused"] or block):
+            offer = site.backup_offer(config, day_and_time, opened=True)
+        _, shown = kind_and_shown(())
+        return render_template("same_foods.html", title="Foods that may be the same", note=note, why=why, job=job, busy=site.jobs.busy(), ask=ask, block=block, offer=offer,
+                               ready=bool(offer.get("fresh")), dry_run=config.dry_run, more=shown + waiting_page.SHOWN,
+                               view=None if why or ask else merge_page.build(site.data_dir, shown=shown, at=day_and_time))
 
     @app.route("/author", methods=["GET", "POST"])
     def author():

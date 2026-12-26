@@ -2,7 +2,7 @@
 {% import "_parts.html" as parts with context %}
 {% block above %}<p class="above"><a href="{{ url_for('home_page') }}">Home</a></p>{% endblock %}
 {% block content %}
-<p class="soft">Foods and units that are new in Mealie, so you see it when something odd came in, such as “2 cups flour” as a food. Companion only shows them: you rename, merge or delete them in Mealie.</p>
+<p class="soft">Foods and units that are new in Mealie, so you see it when something odd came in, such as “2 cups flour” as a food. Companion only shows them: you rename or delete them in Mealie. Two names for the same thing are under <a href="{{ url_for('same_foods') }}">Foods that may be the same</a>.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if why %}
 <div class="card">{{ why }}</div>

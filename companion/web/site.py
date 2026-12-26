@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
-from .. import access_keys, actor, background, backup, mealie_backup, people, release, server, settings as files
+from .. import access_keys, actor, background, backup, mealie_backup, merge, people, release, server, settings as files
 from ..loop import container_tz
 from ..ai import AiBadReply, AiClient, AiUnavailable
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
@@ -30,7 +30,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import author_page, easy_page, history_page, links_page, missing_page, older_page, photo_page, preview_page, real_steps, same_page, tags_page, waiting_page
+from . import author_page, easy_page, history_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, same_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -499,6 +499,37 @@ class Site:
         if job and job.running:
             job.about["stop"] = True
 
+    # --- foods that may be the same -----------------------------------------------------------------
+
+    def _merge_job(self, config: Config, what: str, work: Callable[[Job, MealieClient], Any]) -> None:
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+
+        def run(job: Job) -> Any:
+            with self.in_words():
+                try:
+                    return work(job, client)
+                except merge.MergeRefused as exc:
+                    raise JobFailed(str(exc)) from None
+
+        if not self.jobs.start(merge_page.JOB, run, what=what, stop=False):
+            raise Refused(STILL_BUSY, 409)
+
+    def look_for_same(self, config: Config) -> None:
+        self._merge_job(config, merge_page.LOOK, lambda job, client: merge.look(config, client, job, self.now))
+
+    def merge_same(self, config: Config, kind: str, from_id: str, to_id: str, seen: str) -> None:
+        """Yes to the question about this pair. It can't be undone."""
+        def stop() -> str:  # asked again right before it: someone may have switched the dry run on
+            return merge.dry_or_stopped(self.config()) or server.question(self.data_dir)
+
+        if why := stop():
+            raise Refused(why, 409)
+        self._merge_job(config, merge_page.MERGE, lambda job, client: merge.merge(config, client, job, kind, from_id, to_id, seen, self.now, stop))
+        log.info("On the web page%s: merge a %s", self._by(), kind)
+
+    def settle_merge(self, config: Config) -> None:
+        self._merge_job(config, merge_page.MERGE, lambda job, client: merge.settle(config, client, self.now))
+
     # --- source links ------------------------------------------------------------------------------
 
     def look_at_links(self, config: Config) -> None:
@@ -729,13 +760,13 @@ class Site:
         return {**card, "made": made, "count": sum(m["by"] == mealie_backup.SCHEDULE for m in made), "last": state.get("lastSuccess") or "", "size": state.get("lastSize") or "",
                 "name": state.get("lastName") or "", "next": mealie_backup._iso(coming) if coming else ""}
 
-    def backup_mealie_now(self, config: Config, label: str = "") -> bool:
-        """False: one is being made already."""
+    def backup_mealie_now(self, config: Config, label: str = "", *, check: bool = False) -> bool:
+        """False: one is being made already. ``check``: look whether it opens, whatever the setting says."""
         client = self._client(config.mealie_url, config.token)
 
         def work(job: Job) -> str:
             outcome = mealie_backup.backup_now(self.data_dir, client, keep=config.mealie_backup_keep, now=self.now,
-                                               tz=self.tz or container_tz(), label=label, check=config.mealie_backup_check)
+                                               tz=self.tz or container_tz(), label=label, check=check or config.mealie_backup_check)
             if outcome.result == mealie_backup.FAILED:
                 raise JobFailed(outcome.message)
             return outcome.message
@@ -757,11 +788,11 @@ class Site:
 
         return not mealie_backup.running(self.data_dir) and self.backup_jobs.start("mealie", work, checking=name)
 
-    def backup_offer(self, config: Config, at: Callable[[str], str]) -> dict[str, Any]:
+    def backup_offer(self, config: Config, at: Callable[[str], str], *, opened: bool = False) -> dict[str, Any]:
         """For a question about many recipes at once: is there a backup of Mealie from the last 24 hours? Only an offer:
-        whatever it says, a person may go on without one."""
+        whatever it says, a person may go on without one. ``opened``: only one that was seen to open counts, for a merge, which needs it."""
         job, card = self.backup_jobs.of("mealie"), self.mealie_backups(config)
-        fresh = mealie_backup.fresh_backup_there(self.data_dir, self._client(config.mealie_url, config.token), self.now())
+        fresh = (mealie_backup.opened_backup_there if opened else mealie_backup.fresh_backup_there)(self.data_dir, self._client(config.mealie_url, config.token), self.now())
         last = next((m["at"] for m in card["made"] if not mealie_backup.is_damaged(m)), card["last"]) if fresh else card["last"]
         problem = card["problem"]
         if job and not job.running:
