@@ -7,6 +7,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Fixed
+- **A damaged line in the history costs only that line.** A line that was cut off (power, full disk) made the whole History page, `history` and `undo` stop working, and the next line was lost with it.
 - **Reject and "Leave as is" now wait for an approval that is being written.** Before, the page or the command could say "nothing is changed" while the change was on its way to Mealie.
 - Waiting on a phone: a tag of one very long word no longer makes the page scroll sideways.
 - **A waiting tag suggestion could put "Vegan" on a recipe with bacon:** when someone changed the ingredients after the AI looked, Approve still added the diet tags. The diet and alcohol checks (and your "never" list) now run again at that
