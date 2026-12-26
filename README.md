@@ -172,6 +172,28 @@ in a dry run.
   trouble three times in a row is left alone until the next look.
 - When you change the address of a recipe in Mealie, the old result does not count for it any more. Easy to follow copies are left out.
 
+### Same recipes (what you may have twice)
+The page **Same recipes** (linked on Home and on What's missing; it needs the right to change settings) lists two recipes that are possibly the
+same, with the reason and a link to both in Mealie. It only tells you: nothing is changed or deleted in Mealie, the AI is asked nothing, and it
+also works in a dry run.
+
+- **Likely:** the same web address, the same or nearly the same name, or almost the same ingredients with the same amounts. Words like "best",
+  "easy" and "recipe" in a name don't count, and ingredients that are still text count as well. The page of a site for phones or to print is the
+  same address.
+- **Less likely:** a food that only one of the two has, such as ground beef in one and ground turkey in the other: the reason names it. It stays
+  under Likely when the web address is the same too, or when the name is the same and one of them only has something extra. Also here: the same name or web address with other ingredients, the same dish from two web
+  pages with other amounts, and the same name when the ingredients could not be compared. These are often two different recipes.
+- **Exactly the same ingredients**, and that one looks like a copy of the other, is only said when every word and number of the lines is the same.
+  Only the spelling ("1-1/2 cups" or "1½ cup"), the order, and whether a line was read into amount, unit and food may differ.
+- A number behind a name, as in "Pizza dough (12)", is only taken for the mark of a copy when there is also a recipe with the name without it.
+- Ingredients alone only count with at least five of them and mostly the same amounts, because many cakes are made of the same things. So a recipe
+  that was renamed and also scaled is not found. Steps are not compared.
+- **Not the same** puts a pair away, in Companion only; use it also for a copy you want to keep. It is under the filter "Not the same", where
+  **List again** brings it back. Companion's own backup file does not have these choices.
+- Mealie is only read when you press **Look now**, one recipe at a time, and you can stop it. After that only the recipes that were changed are
+  read again. The result stays until the next look, also when you deleted one of the two in Mealie. At most 500 pairs of each kind are listed.
+- Easy to follow copies are left out. Recipes with your `LEAVE_ALONE_TAG` are in it like all others.
+
 ### From the recipe's page (author, nutrition and more)
 Mealie keeps the link to a recipe's web page, but not who wrote it. The page **From the recipe's page** (linked on Home and on What's missing; it
 needs the right to change settings) keeps the author with the recipe, and

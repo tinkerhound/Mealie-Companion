@@ -30,7 +30,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import author_page, easy_page, history_page, links_page, missing_page, older_page, photo_page, preview_page, real_steps, tags_page, waiting_page
+from . import author_page, easy_page, history_page, links_page, missing_page, older_page, photo_page, preview_page, real_steps, same_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -514,6 +514,23 @@ class Site:
 
     def stop_links(self) -> None:
         job = self.jobs.of(links_page.JOB)
+        if job and job.running:
+            job.about["stop"] = True
+
+    # --- recipes that are possibly the same -----------------------------------------------------
+
+    def look_for_same_recipes(self, config: Config) -> None:
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+
+        def run(job: Job) -> Any:
+            with self.in_words():
+                return same_page.look(config, client, job, self.now)
+
+        if not self.jobs.start(same_page.JOB, run, stop=False):
+            raise Refused(STILL_BUSY, 409)
+
+    def stop_same_recipes(self) -> None:
+        job = self.jobs.of(same_page.JOB)
         if job and job.running:
             job.about["stop"] = True
 

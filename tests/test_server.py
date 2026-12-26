@@ -25,7 +25,7 @@ from tests.test_web import NOW, PASSWORD, WebTest
 LOGIN = {"name": "companion", "password": "bot-password"}
 SAME_WORDS = "This is the same Mealie at a new address. Nothing else changes."
 OLD = ("state.json", "snapshots", "suggestions", "waiting", "dry-run.json", "older-recipes.json", "whats-missing.json", "mealie-backups.json", "renames.json",
-       "activity.jsonl", "easy-suggestions", "easy-pairs.json", "easy-making.json", "easy-sync", "left-as-is.json", "authors.json", "photos.json", "source-links.json", "new-foods.json")
+       "activity.jsonl", "easy-suggestions", "easy-pairs.json", "easy-making.json", "easy-sync", "left-as-is.json", "authors.json", "photos.json", "source-links.json", "new-foods.json", "same-recipes.json", "not-the-same-recipes.json")
 
 
 def client(url, token=TOKEN):
@@ -70,7 +70,7 @@ class ServerTest(WebTest):
         state.add_skip(recipe["id"], name="Old", updated_at=recipe["updatedAt"], reason="test", now=NOW)
         state.save()
         TagQueue(self.data).want_name("Soup", kind="tag", recipe_id="old-recipe", recipe_name="Old")
-        for name in ("easy-pairs.json", "easy-making.json", "older-recipes.json", "whats-missing.json", "authors.json", "photos.json", "source-links.json", "new-foods.json"):
+        for name in ("easy-pairs.json", "easy-making.json", "older-recipes.json", "whats-missing.json", "authors.json", "photos.json", "source-links.json", "new-foods.json", "same-recipes.json", "not-the-same-recipes.json"):
             write_json(self.data / name, {})
         write_json(self.data / "left-as-is.json", {"recipes": {}, "again": {}})
         for folder in ("snapshots", "suggestions", "easy-suggestions", "easy-sync"):
