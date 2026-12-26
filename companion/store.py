@@ -7,6 +7,7 @@ Later steps add the cutoff, skip list, lock file, status and suggestions here.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
@@ -36,6 +37,35 @@ def utc_now() -> datetime:
 
 class Busy(Exception):
     """Another process or thread is using the file (or changing a recipe) right now."""
+
+
+_OWN_TROUBLE = {errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EACCES, errno.EPERM, errno.EIO, errno.EISDIR, errno.ENOTDIR,
+                errno.EMFILE, errno.ENFILE}
+ROOM = 1_000_000  # bytes that must fit, more than any one file here needs
+
+
+def own_trouble(exc: BaseException) -> bool:
+    """A full disk, or a file or folder that can't be used: Companion's own trouble, never that of the recipe in hand."""
+    return isinstance(exc, OSError) and exc.errno in _OWN_TROUBLE
+
+
+def cant_write(data_dir: Path) -> OSError | None:
+    """Why the data folder can't be written now, by trying it. Without the folder of the snapshots nothing may be changed
+    in Mealie, so that one counts too."""
+    data_dir = Path(data_dir)
+    if not data_dir.is_dir():  # nothing was ever started here
+        return None
+    try:
+        with tempfile.NamedTemporaryFile(prefix=".tmp-", dir=data_dir) as f:
+            f.write(os.urandom(ROOM))
+            f.flush()
+            os.fsync(f.fileno())
+        snapshots = data_dir / "snapshots"
+        if snapshots.is_dir() and not os.access(snapshots, os.W_OK | os.X_OK):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(snapshots))
+    except OSError as exc:
+        return exc
+    return None
 
 
 LOCK_WAIT = 10  # seconds; these locks are held for milliseconds
@@ -144,6 +174,11 @@ def read_checked(path: Path, check: Callable[[dict], object] | None = None, *, a
         try:
             path.replace(target)
         except FileNotFoundError:  # someone else was first
+            return None
+        except OSError as why:
+            if strict:
+                raise
+            log.warning("%s is damaged (%s: %s) and can't be put aside (%s)", path.name, type(exc).__name__, exc, why)
             return None
         log.warning("%s is damaged (%s: %s): put aside as %s", path.name, type(exc).__name__, exc, target.name)
     return None

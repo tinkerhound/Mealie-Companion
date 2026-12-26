@@ -23,7 +23,7 @@ from ..options import TAGS
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
                       PeopleError)
 from ..state import State, iso
-from ..store import Busy
+from ..store import Busy, own_trouble
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
@@ -212,6 +212,9 @@ def create_app(site: Site) -> Flask:
     @app.errorhandler(Exception)
     def crash(exc: Exception):
         log.error("The web page had an error on %s", request.endpoint, exc_info=exc)
+        if own_trouble(exc):  # a full disk, or a file with the wrong rights
+            return message("Companion can't use its data folder", f"{exc.strerror or 'A file can not be used'}. The log of the container says which file. "
+                           "Make room or repair the folder, then look under History what was done.", 500)
         return message("Something went wrong", "The log of the container says more. Companion keeps working on "
                        "your recipes.", 500)
 

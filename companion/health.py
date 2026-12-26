@@ -1,7 +1,7 @@
 """Problems, the health verdict and ``status.json`` (BRIEF "Noticing when it breaks").
 
 Three levels of problem:
-- HARD: wrong token, failed self-test, writing stopped, cutoff lost. Health fails at once
+- HARD: wrong token, failed self-test, writing stopped, cutoff lost, data folder can't be written. Health fails at once
   and an alert goes out at once.
 - SOFT: Mealie unreachable or answering with errors. Expected now and then (a nightly
   backup, a restart), so health fails, and an alert goes out, only once the last good
@@ -11,17 +11,19 @@ Three levels of problem:
 
 ``status.json`` is rewritten after every cycle. The ``healthcheck`` command (Docker's
 HEALTHCHECK) only reads that file, so it works even if the service is stuck: a stuck loop
-stops updating "lastGoodCycle" and health fails after ``STALE_SECONDS``.
+stops updating "lastGoodCycle" and health fails after ``STALE_SECONDS``. (Only when the file is older than one check, it also tries
+whether the data folder can be written: ``status_now``.)
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .store import read_json, write_json
+from .store import cant_write, read_json, write_json
 
 HARD = "hard"
 SOFT = "soft"
@@ -35,6 +37,7 @@ STATE = "state"
 ADDRESS = "mealie_address"
 UNREACHABLE = "mealie_unreachable"
 CYCLE_ERROR = "cycle_error"
+DATA = "data_folder"  # hard: it can't be written; a warning: one of the files in it can't be used
 VERSION = "untested_version"
 SETTINGS = "settings_not_used"
 RIGHTS = "mealie_rights"
@@ -107,8 +110,37 @@ def read_status(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def data_problem(why: OSError) -> str:
+    """Said in the same words by the service, Home, ``status`` and the health check."""
+    return (f"Companion can't write in its data folder: {why.strerror or type(why).__name__}. Nothing is changed in Mealie and new recipes "
+            "wait. It goes on by itself when the folder can be written again.")
+
+
+unsaved: dict[Path, dict] = {}  # the status that the service in this process could not write: Home is in the same process
+
+
+def status_now(path: Path) -> dict | None:
+    """``status.json`` for a person. When it is older than it should be, the data folder is tried: on a full disk the last status
+    stays there and still says that all is well."""
+    if path in unsaved:
+        return unsaved[path]
+    status = read_status(path)
+    try:
+        poll = (status or {}).get("pollSeconds")
+        if status and time.time() - path.stat().st_mtime <= (poll if isinstance(poll, int) else 120) + 10:
+            return status
+    except OSError:
+        pass
+    why = cant_write(path.parent)
+    if why is None:
+        return status
+    others = [p for p in (status or {}).get("problems") or [] if isinstance(p, dict) and p.get("code") != DATA]
+    return {**(status or {}), "problems": [asdict(Problem(DATA, HARD, data_problem(why), "")), *others]}
+
+
 def write_status(path: Path, status: dict) -> None:
     write_json(path, status)
+    unsaved.pop(path, None)
 
 
 def problems_to_json(problems: dict[str, Problem]) -> list[dict]:

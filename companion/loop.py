@@ -66,10 +66,10 @@ from . import settings as settings_files
 from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
 from .history import EASY_PAIR, note_change
 from .people import APPROVE
-from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, HARD, RIGHTS, SELF_TEST, SERVER, SETTINGS, SOFT, STATE, SYNC_BACKUP,
+from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, DATA, HARD, RIGHTS, SELF_TEST, SERVER, SETTINGS, SOFT, STATE, SYNC_BACKUP,
                      TAG_QUEUE,
                      TOKEN, UNREACHABLE, VERSION,
-                     WARNING, WRITES_STOPPED, Alerts, Problem, evaluate, problems_to_json, write_status)
+                     WARNING, WRITES_STOPPED, Alerts, Problem, data_problem, evaluate, problems_to_json, write_status)
 from .as_is import AsIsStore
 from .gone import SURE_AFTER, GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
@@ -85,9 +85,9 @@ from .notify import notify_policy
 from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe, rules_of
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
-from .store import WRITTEN, SnapshotStore, read_json, utc_now
+from .store import WRITTEN, SnapshotStore, cant_write, own_trouble, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
-from . import ai_pause, author, background, easy, easy_notes, easy_sync, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
+from . import ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import TagQueue
 
@@ -149,7 +149,7 @@ def _ai_settings(config: Config) -> tuple:
 
 
 class _Abort(Exception):
-    """Mealie stopped answering, or the token was rejected, in the middle of a cycle."""
+    """Mealie stopped answering, the token was rejected, or the data folder can't be written, in the middle of a cycle."""
 
 
 class _TryLater(Exception):
@@ -196,6 +196,9 @@ class Companion:
         self._next_forget: datetime | None = None
         self._observed: dict[str, tuple[str, datetime]] = {}  # id -> (updatedAt, first seen)
         self._failures: dict[str, tuple[str, int]] = {}  # id -> (updatedAt, attempts)
+        self._data_seen = False  # trouble with Companion's own files since the last whole check
+        self._later: dict[str, datetime] = {}  # id -> not before: the file for it can't be used, and the AI is not asked for nothing
+        self._stop_unsaved = ""  # why writing is stopped, while that can't be kept in the data folder
         self._foods_left: dict[str, set[str]] = {}  # id -> foods made for a recipe that was not saved yet
         self._foods_refused = False
         self._dry_seen: set[tuple[str, str]] = set()  # dry run: reported once, never saved
@@ -250,7 +253,10 @@ class Companion:
         if not self.state.usable:
             self._raise(STATE, HARD, self.state.problem or "state file problem")
         else:
-            self.state.save()  # first start: state.json exists before status.json does
+            try:
+                self.state.save()  # first start: state.json exists before status.json does
+            except OSError as exc:
+                self._data_trouble(exc)
         if self.state.writes_stopped:
             self._raise(WRITES_STOPPED, HARD, self._stopped_message(self.state.writes_stopped["reason"]))
         self._show_waits()  # also when Mealie is down at the start
@@ -263,9 +269,83 @@ class Companion:
         self.write_status()
         while not self.stop.is_set():
             self.check_now.clear()  # before the check: whoever asks during it gets another one
-            self.cycle()
+            good = self.last_good
+            try:
+                self.cycle()
+            except Exception as exc:  # whatever it is: the service goes on, and looks again at the next check
+                self.last_good = good
+                self._check_failed(exc)
             self._wait(self.config.poll_seconds)
         log.info("Stopped")
+
+    def _check_failed(self, exc: Exception) -> None:
+        """Something outside the parts that look after themselves."""
+        log.error("The check failed unexpectedly", exc_info=exc)
+        self.progress.clear()
+        self.last_cycle = {"at": iso(self.now()), "good": False, "new": 0, "ready": 0, "processed": 0, "errors": 1}
+        self._cycle_trouble(exc)
+        try:
+            if self.alerts.update(self.problems, self.now(), self.config.stale_seconds, self.last_good):
+                self.state.set_alerted(self.alerts.alerted)
+        except Exception as again:
+            log.error("Could not send the alerts (%s: %s)", type(again).__name__, again)
+        self.write_status()
+
+    def _cycle_trouble(self, exc: Exception) -> None:
+        if own_trouble(exc):
+            self._data_trouble(exc)
+        else:
+            self._raise(CYCLE_ERROR, SOFT, f"The cycle failed unexpectedly: {type(exc).__name__}: {exc}")
+
+    # --- Companion's own files --------------------------------------------------------------
+
+    def _data_trouble(self, exc: OSError) -> None:
+        """HARD when the folder can't be written: nothing is started then. Else a warning about this one file."""
+        self._data_seen = True
+        why = cant_write(self.data_dir)
+        if why:
+            self._raise(DATA, HARD, data_problem(why))
+        elif not self._data_down:
+            file = Path(str(exc.filename)) if exc.filename else None
+            file = file.parent if file and file.name.startswith(".tmp-") else file
+            name = file.relative_to(self.data_dir) if file and file.is_relative_to(self.data_dir) else file
+            self._raise(DATA, WARNING, f"Companion can't use {name or 'a file'} in its data folder: {exc.strerror or exc}. What needs it waits, "
+                                       "and is tried again by itself.")
+
+    @property
+    def _data_down(self) -> bool:
+        return DATA in self.problems and self.problems[DATA].level == HARD
+
+    def _own_trouble(self, exc: Exception, rid: str = "") -> bool:
+        """True: it was not the recipe, so it keeps its place and all its tries, and the next one can go on. ``rid``: the AI was asked
+        for it, so it is not tried again at every check. Ends the check when the whole folder can't be written."""
+        if not own_trouble(exc):
+            return False
+        self._data_trouble(exc)
+        if self._data_down:
+            raise _Abort() from None
+        if rid:
+            self._later[rid] = self.now() + AI_RETRY_EVERY
+        return True
+
+    def _put_off(self, rid: str) -> bool:
+        if self._later.get(rid, self.now()) <= self.now():
+            self._later.pop(rid, None)
+        return rid in self._later
+
+    def _stop_writes(self, exc: VerifyError) -> None:
+        """Also when that can't be kept: then it holds as long as the service runs."""
+        self._stop_unsaved = str(exc)
+        self._save_stop()
+        self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+
+    def _save_stop(self) -> None:
+        if self._stop_unsaved:
+            try:
+                self.state.stop_writes(self._stop_unsaved, self.now())
+                self._stop_unsaved = ""
+            except OSError as exc:
+                self._data_trouble(exc)
 
     def _wait(self, seconds: float) -> None:
         """Until the next check, or until someone asks for one now, or to stop."""
@@ -313,6 +393,8 @@ class Companion:
         self._clear(STATE)
         if not self.state.usable:
             self._raise(STATE, HARD, self.state.problem or "state file problem")
+        self._stop_unsaved = ""
+        self._later.clear()
         self._clear(WRITES_STOPPED)
 
     def _known_server(self) -> bool:
@@ -336,7 +418,7 @@ class Companion:
             pass
         except Exception as exc:  # a bug: keep the service alive, report it, retry next cycle
             log.exception("The cycle failed unexpectedly")
-            self._raise(CYCLE_ERROR, SOFT, f"The cycle failed unexpectedly: {type(exc).__name__}: {exc}")
+            self._cycle_trouble(exc)
         self.progress.clear()
         self._show_waits()
         if report["good"]:
@@ -350,6 +432,7 @@ class Companion:
             self.state.save()
         except OSError as exc:
             log.error("Cannot save %s: %s", self.state.path, exc)
+            self._data_trouble(exc)
         self._tell_people()
         self.write_status()
         return report
@@ -437,6 +520,11 @@ class Companion:
                 return True  # Mealie is fine; the hard STATE problem keeps everything else off
             self.state = reloaded
             self._clear(STATE)
+        if self._data_down:
+            if why := cant_write(self.data_dir):
+                self._data_trouble(why)
+                raise _Abort()
+            self._clear(DATA)
         self._check_requests(now)
         self._check_stopped(now)
         if not self.state.has_cutoff:
@@ -461,6 +549,10 @@ class Companion:
         self._drop_deleted(now)
         self._forget_undo_data(now)
         self._backup_stage()
+        self._later = {rid: at for rid, at in self._later.items() if at > self.now()}
+        if not self._data_seen and not self._later:
+            self._clear(DATA)
+        self._data_seen = False
         return True
 
     # --- what Home shows, and Stop there ------------------------------------------------
@@ -490,6 +582,8 @@ class Companion:
             self.write_status()
         except Exception as exc:  # only to look at: never a reason to stop
             log.warning("Could not write the progress (%s: %s)", type(exc).__name__, exc)
+        if self._data_down:  # before anything is asked or changed
+            raise _Abort()
 
     def _show_waits(self, busy: str = "") -> None:
         """``busy``: the recipe in hand does not wait for this step any more."""
@@ -634,6 +728,8 @@ class Companion:
             except Exception as exc:
                 if isinstance(exc, _Abort):
                     raise
+                if self._own_trouble(exc):
+                    continue
                 log.exception("Adding the other measurements to %r failed", name)  # a bug: not again and again
                 self.state.measured(rid)
 
@@ -722,7 +818,9 @@ class Companion:
             done, result = self._try_measures(name, work)
         except _Abort:
             raise
-        except Exception:
+        except Exception as exc:
+            if self._own_trouble(exc):
+                return
             log.exception("Looking at the measurements in %r failed", name)  # a bug: not again and again
             done, result = True, None
         if done and self._older[rid][0] == upd:
@@ -767,8 +865,7 @@ class Companion:
             log.info("The other measurements for %r wait for the next cycle: %s", name, exc)
             return False, None
         except VerifyError as exc:
-            self.state.stop_writes(str(exc), self.now())
-            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            self._stop_writes(exc)
             return True, None
         except HttpError as exc:
             if exc.kind in (NETWORK, TIMEOUT, AUTH):
@@ -813,6 +910,8 @@ class Companion:
             except Exception as exc:
                 if isinstance(exc, _Abort):
                     raise
+                if self._own_trouble(exc):
+                    continue
                 log.exception("Looking at the name of %r failed", name)  # a bug: not again and again
             self.state.titled(rid)
 
@@ -869,8 +968,7 @@ class Companion:
             log.info("The new title for %r waits for your OK: %s", name, exc)
             return False
         except VerifyError as exc:
-            self.state.stop_writes(str(exc), self.now())
-            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            self._stop_writes(exc)
             return False
         except HttpError as exc:
             if exc.kind in (NETWORK, TIMEOUT, AUTH):
@@ -910,7 +1008,7 @@ class Companion:
         if self.config.dry_run or self._halt() or any(p.level == HARD for p in self.problems.values()):
             return
         for rid, name in self.state.to_author.items():
-            if rid in self.state.to_title or self._title_must_wait(rid):
+            if rid in self.state.to_title or self._title_must_wait(rid) or self._put_off(rid):
                 continue
             self._working(rid, name, 0, 1)
             try:
@@ -919,6 +1017,8 @@ class Companion:
             except Exception as exc:
                 if isinstance(exc, _Abort):
                     raise
+                if self._own_trouble(exc, rid):
+                    return
                 log.exception("Looking up the author of %r failed", name)  # a bug: not again and again
                 self.state.authored(rid)
             return  # one a cycle
@@ -935,7 +1035,7 @@ class Companion:
                 log.info("No author for %r: %s", name, answer.get("why") or "the page does not say who wrote it")
                 return True
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
-                if self.state.writes_stopped or author.kept_before(self.store, rid):  # while Mealie read the page
+                if WRITES_STOPPED in self.problems or self.state.writes_stopped or author.kept_before(self.store, rid):  # while Mealie read the page
                     return False
                 result = author.apply(self.client, self.store, recipe, answer["found"], now=self.now)
         except LeftAlone:
@@ -944,8 +1044,7 @@ class Companion:
             log.info("The author of %r waits for the next cycle: %s", name, exc)
             return False
         except VerifyError as exc:
-            self.state.stop_writes(str(exc), self.now())
-            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            self._stop_writes(exc)
             return True
         except HttpError as exc:
             if exc.kind in (NETWORK, TIMEOUT, AUTH):
@@ -983,14 +1082,18 @@ class Companion:
         if self.ai_down_since is not None and self._ai_next_try and now < self._ai_next_try:
             self._ai_while_down(now)
             return
-        work = list(self.state.ai_waiting.items()) + list(self.state.ai_catch_up.items())
+        work = [(rid, entry) for rid, entry in (*self.state.ai_waiting.items(), *self.state.ai_catch_up.items()) if not self._put_off(rid)]
         done = 0
         for rid, entry in work:
             if done >= AI_PER_CYCLE or self._halt() or ai_pause.current(self.data_dir, self.now()):
                 break
             self._working(rid, entry.get("name") or rid, done, min(len(work), AI_PER_CYCLE))
-            if not self._ai_one(rid, entry, now):
-                break  # the AI is down: the rest wait too
+            try:
+                if not self._ai_one(rid, entry, now):
+                    break  # the AI is down: the rest wait too
+            except Exception as exc:
+                if isinstance(exc, _Abort) or not self._own_trouble(exc, rid):
+                    raise
             done += 1
         report["ai"] = done
         if self.ai_down_since is not None:
@@ -1092,6 +1195,8 @@ class Companion:
             if isinstance(exc, AiBadReply):
                 self._ai_unusable(recipe, "clearer steps", exc)
         except Exception as exc:  # a bug: never stop the loop for one recipe
+            if own_trouble(exc):
+                raise
             log.exception("AI pass for %r failed", name)
             self._ai_answered(now)
             self.state.ai_finish(rid, upd)
@@ -1152,7 +1257,9 @@ class Companion:
                 log.info("Step names for %r: %s", name, exc)
                 if isinstance(exc, AiBadReply):
                     self._ai_unusable(recipe, "step names", exc)
-            except Exception:  # a bug: never stop the loop for one recipe
+            except Exception as exc:  # a bug: never stop the loop for one recipe
+                if own_trouble(exc):
+                    raise
                 log.exception("Step names for %r failed", name)
             else:
                 self.totals["nameSuggestions"] += 1
@@ -1202,7 +1309,7 @@ class Companion:
             return
         def due(saved: dict) -> bool:
             rid = saved.get("recipeId")
-            return bool(saved.get("remake")) and not self.state.ai_queued(rid) and not self._easy_must_wait(rid)
+            return bool(saved.get("remake")) and not self._put_off(rid) and not self.state.ai_queued(rid) and not self._easy_must_wait(rid)
 
         waiting, done = self.easy.waiting(), 0
         total = min(AI_PER_CYCLE, sum(map(due, waiting)))
@@ -1232,6 +1339,8 @@ class Companion:
                 self._ai_failed(str(exc), now)
                 return
             except Exception as exc:  # the AI's version did not pass, or a bug: not again and again
+                if self._own_trouble(exc, rid):
+                    continue
                 log.info("Easy to follow version of %r could not be made again: %s", saved.get("name"), exc)
                 self.easy.save({**{k: v for k, v in saved.items() if k != "remake"}, "remakeFailed": True})
             self._ai_answered(now)
@@ -1257,7 +1366,9 @@ class Companion:
                 log.info("Easy to follow version of %r: %s", name, exc)
                 if isinstance(exc, AiBadReply):
                     self._ai_unusable(recipe, "the easy version", exc)
-            except Exception:  # a bug: never stop the loop for one recipe
+            except Exception as exc:  # a bug: never stop the loop for one recipe
+                if own_trouble(exc):
+                    raise
                 log.exception("The easy version of %r failed", name)
             else:
                 self.totals["easySuggestions"] += 1
@@ -1303,7 +1414,7 @@ class Companion:
                 self.easy.set_pair(rid, pair)
             try:
                 stamps = [listed.get(rid), listed.get(pair["copyId"])]
-                if self._sync_due(rid, pair, stamps, now):
+                if not self._put_off(rid) and self._sync_due(rid, pair, stamps, now):
                     todo.append((rid, pair, stamps))
                     self._sync_wait[rid] = (pair.get("names") or ["A recipe"])[0]
             except Exception:  # a bug: never stop the loop for one pair
@@ -1321,7 +1432,8 @@ class Companion:
                 log.warning("Could not compare a recipe and its easy copy: %s", exc)
             except _Abort:
                 raise
-            except Exception:  # a bug: never stop the loop for one pair
+            except Exception as exc:  # a bug: never stop the loop for one pair
+                self._own_trouble(exc, rid)
                 log.exception("Comparing a recipe and its easy copy failed")
             if not (self._ai_away(now) and (self.easy.pair(rid) or {}).get("checked") == pair.get("checked")):
                 del self._sync_wait[rid]  # (else it needs the AI: looked at again when that is back)
@@ -1465,8 +1577,7 @@ class Companion:
                 easy_sync.try_again(self.easy, self.sync, item["key"])
             return None
         except VerifyError as exc:
-            self.state.stop_writes(str(exc), self.now())
-            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            self._stop_writes(exc)
             return "Something went wrong while writing, and Companion has stopped changing recipes."
         except HttpError as exc:
             if exc.kind in (NETWORK, TIMEOUT, AUTH):
@@ -1502,8 +1613,7 @@ class Companion:
             log.info("The new steps for %r wait for your OK: %s", name, exc)
             return None
         except VerifyError as exc:
-            self.state.stop_writes(str(exc), self.now())
-            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            self._stop_writes(exc)
             return None
         except HttpError as exc:
             if exc.kind in (NETWORK, TIMEOUT, AUTH):
@@ -1567,8 +1677,7 @@ class Companion:
         except (Busy, EditedMeanwhile) as exc:
             raise _TryLater(str(exc)) from None
         except VerifyError as exc:
-            self.state.stop_writes(str(exc), self.now())
-            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            self._stop_writes(exc)
             raise _TryLater("writing stopped") from None
         except HttpError as exc:
             if exc.kind in (NETWORK, TIMEOUT, AUTH):
@@ -1640,6 +1749,10 @@ class Companion:
                 log.info("Tag clean-up of %r waits: %s", s.get("name"), exc)
                 self._tidy_wait[rid] = s.get("name") or s["slug"]
                 return True
+            except OSError as exc:
+                if not self._own_trouble(exc):
+                    raise
+                continue  # again at the next look
             if after is before:
                 self._tidy_left_alone.add((rid, upd))
                 continue
@@ -1782,8 +1895,7 @@ class Companion:
         except EditedMeanwhile as exc:
             raise _TryLater(str(exc)) from None
         except VerifyError as exc:
-            self.state.stop_writes(str(exc), self.now())
-            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            self._stop_writes(exc)
             raise _TryLater("writing stopped") from None
         except HttpError as exc:
             if exc.kind in (NETWORK, TIMEOUT, AUTH):
@@ -1919,7 +2031,8 @@ class Companion:
                 self.state.save()
                 log.warning("Cutoff changed on request: recipes created after %s", wanted or "the start (all)")
             cutoff_request.unlink(missing_ok=True)
-        stopped = self.state.writes_stopped  # set here, or by a command; cleared by resume
+        self._save_stop()
+        stopped = {"reason": self._stop_unsaved} if self._stop_unsaved else self.state.writes_stopped  # set here, or by a command; cleared by resume
         if stopped:
             self._raise(WRITES_STOPPED, HARD, self._stopped_message(stopped.get("reason", "?")))
         elif WRITES_STOPPED in self.problems:
@@ -2043,8 +2156,7 @@ class Companion:
             self._observed.pop(rid, None)
         except VerifyError as exc:
             report["errors"] += 1
-            self.state.stop_writes(str(exc), self.now())
-            self._raise(WRITES_STOPPED, HARD, self._stopped_message(str(exc)))
+            self._stop_writes(exc)
         except HttpError as exc:
             if isinstance(exc, SaveFailed):
                 self._foods_left.setdefault(rid, set()).update(exc.foods)
@@ -2061,8 +2173,11 @@ class Companion:
                 report["errors"] += 1
                 self._failed(summary, name, str(exc))
         except Exception as exc:  # a bug or an unexpected recipe: never stop the loop for it
-            log.exception("Processing %r failed", name)
             report["errors"] += 1
+            if self._own_trouble(exc):
+                log.warning("%r waits: %s", name, exc)
+                return
+            log.exception("Processing %r failed", name)
             self._failed(summary, name, f"{type(exc).__name__}: {exc}")
         else:
             self._failures.pop(rid, None)
@@ -2108,6 +2223,7 @@ class Companion:
 
     def _done(self, rid: str, updated_at: str) -> None:
         self.state.mark_seen(rid, updated_at)
+        self.state.remove_skip(rid)  # also when a person did it with ``process``
         self._observed.pop(rid, None)
         self._unread.pop(rid, None)
 
@@ -2352,6 +2468,13 @@ class Companion:
             write_status(self.data_dir / STATUS_FILE, self.status())
         except OSError as exc:
             log.error("Cannot write %s: %s", self.data_dir / STATUS_FILE, exc)
+            self._data_trouble(exc)
+            try:
+                health.unsaved[self.data_dir / STATUS_FILE] = self.status()
+            except Exception as again:
+                log.error("Cannot tell Home how it is (%s: %s)", type(again).__name__, again)
+        except Exception:  # a bug or a damaged file: the health check notices that the file gets old
+            log.exception("Cannot write %s", self.data_dir / STATUS_FILE)
 
 
 def _parse_iso(value: str | None) -> datetime | None:

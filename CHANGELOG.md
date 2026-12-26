@@ -7,6 +7,12 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Fixed
+- **A full disk no longer makes Companion skip new recipes.** Three checks on a full disk, or with a data folder it could not write, and a new recipe was skipped until someone edited it, while Home said "All good". Now recipes wait and
+  lose no try, nothing is changed in Mealie, Home, `status`, the health check and an alert say what is wrong, and it goes on by itself when there is room. The AI is not asked again and again for an answer that can't be kept.
+  For recipes that an older version skipped this way: `process <recipe-slug>` (README, "When the disk is full").
+- **The service goes on after any error in a check:** it logs it, counts the check as failed and looks again at the next one. Before, two damaged things at once could end it.
+- When Mealie's answer is not what was sent and the disk is full at that moment, writing now stops too. A `writes-stopped.json` without a reason in it, or empty, counts as stopped.
+- A recipe that was skipped and then done with `process` goes off the list of skipped ones.
 - **An undo on a full disk is no longer forgotten.** When Mealie had taken the undo and Companion could not note it, the next undo said that someone had edited the recipe. Now it sees that the recipe is
   already as it was before, says so and notes it. Mealie's answer is checked too when the note fails.
 - **A damaged line in the history costs only that line.** A line that was cut off (power, full disk) made the whole History page, `history` and `undo` stop working, and the next line was lost with it.

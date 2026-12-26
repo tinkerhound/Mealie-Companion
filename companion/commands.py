@@ -16,7 +16,7 @@ from . import __version__, ai_pause, background, mealie_backup, release
 from .catalog import Catalog
 from .cleanup_feature import SuggestionStore
 from .config import Config
-from .health import evaluate, read_status
+from .health import evaluate, status_now
 from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED
 from .log import get_logger
@@ -379,7 +379,7 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
     print(f"  AI tags:    {tags_status(config)}", file=out)
 
     print("\nService", file=out)
-    service = read_status(Path(config.data_dir) / STATUS_FILE)
+    service = status_now(Path(config.data_dir) / STATUS_FILE)
     healthy, reasons = evaluate(service, utc_now())
     print(f"  Running:    {'yes' if service_running(config.data_dir) else 'no'}", file=out)
     print(f"  Health:     {'healthy' if healthy else 'UNHEALTHY'}", file=out)
