@@ -1,7 +1,7 @@
 # Tests each new release of Mealie with Companion: a real Mealie, new and empty, thrown away afterwards. No secrets, no server of a user.
 #   every day      -> the newest release, unless there is a result for it. The result is one issue.
 #   by hand        -> the same, or the version you give (also when it was tested before)
-#   push           -> only when the test itself changes: the newest release and the newest tested one. Makes no issue.
+#   push           -> when Companion's code or the test itself changes: the newest release and the newest tested one. Makes no issue.
 # GitHub only starts the first two from the default branch (main), while the code is on dev: so they check out dev.
 # What is decided is in tests/mealie_release.py, what is tested in tests/real_mealie.py.
 name: Test Mealie release
@@ -19,6 +19,7 @@ on:
     branches: [dev, feature/mealie-release-test]
     paths:
       - .github/workflows/mealie-release.yml
+      - companion/**
       - tests/real_mealie.py
       - tests/real_merge.py
       - tests/mealie_release.py

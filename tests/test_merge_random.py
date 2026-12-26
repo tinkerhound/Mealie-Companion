@@ -63,9 +63,10 @@ class RandomTests(MergeCase):
                 self.fake.really_merge(first, second)
                 others = [x for x in self.fake.foods + self.fake.units if x is not second]
                 if others and r.random() < 0.3:
-                    return r.choice(others).update(aliases=[{"name": "odd"}])
+                    other = r.choice(others)
+                    return other.update(aliases=[*(other.get("aliases") or []), {"name": "odd"}])  # never what it was: that would be no fault
                 if r.random() < 0.3:
-                    return self.fake.recipes[slug].update(rating=5)
+                    return self.fake.recipes[slug].update(rating=4 if self.fake.recipes[slug].get("rating") == 5 else 5)
                 lines = self.fake.recipes[slug]["recipeIngredient"]
                 lines.pop() if lines and r.random() < 0.5 else lines.append(self.line(note="odd"))
             self.fake.merge_does = bad
