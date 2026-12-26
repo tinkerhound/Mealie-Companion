@@ -504,6 +504,9 @@ def _step_lines(n: int, was: dict, step: dict) -> list[str]:
                 before, after = [x[1] for x in was[kind]], [x[1] for x in step[kind]]
                 if before == after:  # the words around them did
                     before, after = [f"“{was['text']}”"], [f"“{step['text']}”"]
+            elif kind == "temps" and any(easy._is_preheat(x["text"]) and not easy.only_preheat(x["text"]) for x in (was, step)) \
+                    and easy._is_preheat(was["text"]) != easy._is_preheat(step["text"]):  # it heats the oven and does something else: a temperature alone does not say that
+                before, after = [f"“{was['text']}”"], [f"“{step['text']}”"]
             out.append(f"Step {n + 1}: {', '.join(before) or 'nothing'} -> {', '.join(after) or 'nothing'}")
     if change := _warning_change(was["text"], step["text"]):
         out.append(f"Step {n + 1}: the warning changed: {change}")

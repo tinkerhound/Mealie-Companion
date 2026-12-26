@@ -127,6 +127,12 @@ class PlacesTest(SyncTest):
                 for n, new, after in edits:
                     self.assertEqual(self.goes_over(comp, n, new), after)
 
+    def test_the_card_says_what_a_step_does_beside_heating_the_oven(self):
+        old, new = "Mix the dough.", "Preheat the oven to 350°F and mix the dough well."
+        self.assertEqual(said(old, new), [f"Step 1: “{old}” -> “{new}”"])
+        self.assertEqual(said(new, old), [f"Step 1: “{new}” -> “{old}”"])
+        self.assertEqual(said("Bake at 350°F.", "Bake at 375°F."), ["Step 1: 350°F -> 375°F"])
+
     def test_a_wait_before_it_goes_in_the_oven_changes_the_oven_line(self):
         mix, bake = "Mix the dough.", "Bake at 350°F for 20 minutes."
         for whole in ("Chill for 1 hour before placing it in the oven at 350°F for 20 minutes.", "Rest the dough for 30 minutes before you bake it at 350°F for 20 minutes."):
