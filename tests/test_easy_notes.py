@@ -103,6 +103,23 @@ class WholeRecipeTest(unittest.TestCase):
         self.assertEqual(self.line(CAKE, total="1 hour 32 minutes"), "Whole recipe: about 1 hour 30 minutes, hands-on about 20 minutes")
         self.assertEqual(self.line(CAKE, None, "about 1 hour and 30 min"), "Whole recipe: about 1 hour 30 minutes")
 
+    def test_what_goes_on_at_the_same_time_counts_once(self):
+        def total(*steps, known):
+            return self.line(list(steps), Times(0, known, known, False)).removeprefix("Whole recipe: about ").split(", hands-on")[0]
+        rest, roast = "Let the dough rest for 30 minutes.", "Roast the chicken for 45 minutes."
+        self.assertEqual(total(rest, "Simmer the filling for 20 minutes while the dough rests.", "Bake for 20 minutes.", known=30), "50 minutes")
+        self.assertEqual(total(roast, "Cook the rice for 20 minutes while the chicken roasts.", "Simmer the gravy for 10 minutes.", known=45), "55 minutes")
+        self.assertEqual(total("Bake for 30 minutes.", "Cook the sauce for 20 minutes in the meantime.", known=30), "30 minutes")
+        self.assertEqual(total("Bake for 30 minutes.", "Make the sauce meanwhile, simmering 20 minutes.", known=30), "30 minutes")
+        self.assertEqual(total("Bake for 30 minutes.", "Cook the sauce for 40 minutes in the meantime.", "Rest 10 minutes.", known=40), "50 minutes")
+        self.assertEqual(total(roast, "Rest it for 10 minutes.", "Cook the rice for 20 minutes while the chicken rests.", known=45), "1 hour 5 minutes")
+        self.assertEqual(total(rest, "Knead for 5 minutes while the oven heats.", known=30), "35 minutes")  # nothing with a time goes on
+        self.assertEqual(total(rest, "Bake for 20 minutes, and meanwhile make the sauce.", known=30), "50 minutes")
+        for steps in ((roast, "Rest it for 10 minutes.", "Cook the rice for 20 minutes while the chicken roasts."), (roast, "Cook the rice for 20 minutes while it cools."),
+                      ("Let rise for 1 hour.", "While preheating the oven for 30 minutes, shape the loaf.", "Bake 40 minutes."),
+                      (rest, "Bake the base and meanwhile simmer the sauce for 20 minutes.")):  # during which?
+            self.assertEqual(total(*steps, known=60), "", steps)
+
     def test_never_less_than_the_times_in_the_steps(self):
         def total(*steps, known=1, hands_on=0):
             return self.line(list(steps), Times(hands_on, known, known, False)).removeprefix("Whole recipe: about ").split(", hands-on")[0]

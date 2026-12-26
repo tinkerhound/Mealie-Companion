@@ -129,13 +129,56 @@ def _stored(s: str) -> bool:
     return bool(timing._KEEPING.search(re.sub(r"\bkeep\b", " ", s, flags=re.I) if timing._WAITING.search(s) or timing._WORKING.search(s) else s))
 
 
+_SMALL = set("the a an your it its they them this that these those is are be being in on of for to at and still".split())
+
+
+def _stem(word: str) -> str:
+    return re.sub(r"(.)\1$", r"\1", re.sub(r"(?:ing|ed|es|e|s)$", "", word))  # rises, rising, rise
+
+
+def _goes_on(clause: str, rows: list[str], sides: list[str]) -> bool | None:
+    """Whether "while ..." is about the timed sentence before (``rows[-1]``). False: about something that has no time. None: not certain."""
+    words = [w for w in re.findall(r"[a-z]+", clause.lower()) if w not in _SMALL]
+    does = {_stem(w) for w in words if timing._WAITING.search(w) or timing._WORKING.search(w)}
+    things = {_stem(w) for w in words} - does
+
+    def said(s: str) -> set[str]:
+        return {_stem(w) for w in re.findall(r"[a-z]+", s.lower())}
+    if not rows or "oven" in things and re.search(r"\bheat|\bpreheat|\bpre-heat", clause, re.I):
+        return False
+    last = said(rows[-1])
+    if does & last and (things <= last or not re.search(r"\b(?:the|your)\s+\w", rows[-1], re.I)) and not any(things & said(x) for x in sides):
+        return True
+    return None if not things or any((does | things) & said(x) for x in rows + sides) else False
+
+
+def _at_the_same_time(s: str, rows: list[str], sides: list[str]) -> bool | None:
+    """Whether the time in this sentence runs during the one before. None: not certain."""
+    word = timing._PARALLEL.search(s)
+    if not word:
+        return False
+    if _BESIDE.match(s) or not re.search(r"\w", s[word.end():]):  # "Meanwhile, ...", "... in the meantime."
+        return True
+    time = timing._DURATION.search(s)
+    timed_first = bool(time and time.start() < word.start())
+    if word.group(0).lower() == "while":
+        goes_on = _goes_on(re.split(r"[,.;]", s[word.end():])[0], rows, sides)
+        return goes_on if timed_first or not goes_on else None
+    if timed_first:  # "Bake for 30 minutes and meanwhile make the sauce."
+        return False
+    return None if word.group(0).lower() == "at the same time" or re.search(r"(?:[,;]|\band)\s*$", s[:word.start()], re.I) else True
+
+
 def _longest_row(recipe: dict) -> float:
     """The times in the steps one after the other, in minutes, each at the upper end of its range. What goes on at the same time counts
     only for what it lasts longer than the step before. -1: not certain ("5 minutes a batch", "20 minutes per pound", "simmer for up to 40 minutes",
     "simmer for 20 minutes while the rice cooks for 10 minutes")."""
     total = before = beside = 0.0
+    rows, sides = [], []  # the sentences with a time: one after the other, and beside those
     for step in recipe.get("recipeInstructions") or []:
         for s in re.split(r"(?<=[.!?;])\s+|\n", step.get("text") or ""):
+            if re.match(r"\W*while\s+\w+ing\b[^,]*\d", s, re.I) and timing.durations(s):
+                return -1  # "While preheating the oven for 30 minutes, shape the loaf.": during what is before?
             s = _WHILE_DOING.sub(" ", s)
             found = timing.step_times_top(s)
             if timing.durations(s) and _PER.search(s):
@@ -154,7 +197,10 @@ def _longest_row(recipe: dict) -> float:
             minutes = [m * (2 if _SIDES.match(after) else 1) for m, after in found]
             if timing._PARALLEL.search(s) and (len(minutes) > 1 or re.match(r"\W*while\b[^,]*\d", s, re.I)):
                 return -1  # which of them go on together?
-            if _BESIDE.match(s):
+            if (same := _at_the_same_time(s, rows, sides)) is None:
+                return -1
+            (sides if same else rows).append(s)
+            if same:
                 more = max(0.0, beside + sum(minutes) - before)
                 if more and beside:
                     return -1

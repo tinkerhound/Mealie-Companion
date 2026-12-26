@@ -765,6 +765,7 @@ _NO_OVEN = re.compile(
 
 
 _IN_OVEN = re.compile(r"\b(?:in|into|to)\s+(?:(?:the|an?|your|hot|preheated|\d+\s*[°º]\s*[FC]?)\s+)*oven\b(?![- ]?(?:safe|proof))|\b(?:bak|roast)(?:ing|ed)\s+(?:it\s+|them\s+)?at\s+\d", re.I)
+_BEFORE_BAKE = re.compile(r"\bbefore\s+(?:you\s+|we\s+|they\s+|it\s+|is\s+|are\s+)*(?:bake[sd]?|roast(?:s|ed)?)\b[^.;,]*?\bat\s+\d", re.I)  # "rest 30 minutes before you bake it at 400°F"
 _ROAST = re.compile(r"(^|[.,;:!?(]\s*|\b(?:and|then|or|now|finally|\w+ly)\s+|\bto\s+(?=roast\s+(?:for|until|at|\w+ly|\d)))?\broast\b", re.I)
 
 
@@ -774,11 +775,11 @@ def _oven_words(text: str) -> str:
 
 
 def _oven_use(text: str) -> re.Match | None:
-    """Where the text uses the oven: "bake", "baking at 350°F", "put it in the oven", but not "let it rise in the oven"."""
+    """Where the text uses the oven: "bake", "baking at 350°F", "put it in the oven", "chill before it goes in the oven", but not "let it rise in the oven"."""
     if _BAKES.search(_oven_words(text)):
         return next((m for m in _BAKES.finditer(text) if _BAKES.search(_oven_words(text[:m.end()]))), None)
-    found = _IN_OVEN.search(_DUTCH.sub("big pot   ", text))
-    return None if found and "oven" in found.group(0).lower() and (wait := _WAITS.search(text)) and wait.start() < found.start() and not re.search(r"[,.;]|\bthen\b|\band\b", text[wait.start():found.start()]) else found
+    found = _IN_OVEN.search(_DUTCH.sub("big pot   ", text)) or _BEFORE_BAKE.search(text)
+    return None if found and "oven" in found.group(0).lower() and (wait := _WAITS.search(text)) and wait.start() < found.start() and not re.search(r"[,.;]|\b(?:then|and|before)\b", text[wait.start():found.start()]) else found
 
 
 def long_wait(text: str) -> bool:

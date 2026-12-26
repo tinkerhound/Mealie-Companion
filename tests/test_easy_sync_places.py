@@ -127,6 +127,15 @@ class PlacesTest(SyncTest):
                 for n, new, after in edits:
                     self.assertEqual(self.goes_over(comp, n, new), after)
 
+    def test_a_wait_before_it_goes_in_the_oven_changes_the_oven_line(self):
+        mix, bake = "Mix the dough.", "Bake at 350°F for 20 minutes."
+        for whole in ("Chill for 1 hour before placing it in the oven at 350°F for 20 minutes.", "Rest the dough for 30 minutes before you bake it at 350°F for 20 minutes."):
+            with self.subTest(whole):
+                self.setUp()
+                self.addCleanup(self.doCleanups)
+                comp = self.really_made([mix, bake], {1: [mix], 2: [bake]})
+                self.assertEqual(self.goes_over(comp, 1, whole), [mix, "Preheat the oven to 350°F only shortly before you need it.", whole])
+
     def test_a_person_s_words_in_the_oven_line_do_not_go_without_a_word(self):
         comp = self.really_made(["Mix the dough.", "Bake at 350°F for 20 minutes."], {1: ["Mix the dough."], 2: ["Bake at 350°F for 20 minutes."]})
         self.set_step(self.copied(), 0, "Preheat the oven to 350°F with my stone inside.")

@@ -158,10 +158,13 @@ class OvenLineTest(unittest.TestCase):
         for step in ("Let the rolls rise for 45 minutes, then bake at 350°F for 20 minutes.", "After chilling overnight, bake at 350°F for 20 minutes.",
                      "After 1 hour in the fridge, bake at 350°F for 20 minutes.", "Chill for 1 hour, then slice, place on a sheet, and bake at 350°F for 10 minutes.",
                      "Let the dough rise for 1 hour, brush with egg, and bake at 350°F.", "Chill for 1 hour before baking at 350°F for 20 minutes.",
+                     "Chill for 1 hour before placing it in the oven at 350°F for 20 minutes.", "Refrigerate them overnight before they go into the oven at 350°F.",
+                     "Marinate the ribs overnight before cooking in the oven at 350°F for 3 hours.", "Let rise 1 hour before sliding into a 350°F oven.",
+                     "Rest the dough for 30 minutes before you bake it at 350°F for 20 minutes.",
                      "Once the dough has doubled, bake at 350°F for 25 minutes.", "Let the roast stand for 1 hour, brush with oil, then roast at 350°F."):
             self.assertEqual(self.oven(["Mix.", step], ["Mix."], [step]), ["Mix.", soon, step])
         plain = "Preheat the oven to 350°F."
-        for step in ("Give the rolls 20 minutes to bake at 350°F.", "Rest for 5 minutes, then bake at 350°F for 20 minutes.", "Bake at 350°F for 1 hour, then chill overnight."):
+        for step in ("Give the rolls 20 minutes to bake at 350°F.", "Rest for 5 minutes, then bake at 350°F for 20 minutes.", "Rest 10 minutes before you bake it at 350°F.", "Place in the oven at 350°F for 1 hour before serving.", "Bake at 350°F for 1 hour, then chill overnight."):
             self.assertEqual(self.oven(["Mix.", step], ["Mix."], [step]), [plain, "Mix.", step])
         wait, step = "Let the dough rise until doubled.", "Once the dough has doubled, bake at 350°F for 25 minutes."  # the wait has its own line
         self.assertEqual(self.oven([wait, step], [wait], [step]), [wait, plain, step])
