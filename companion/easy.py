@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import easy_notes, easy_prep, easy_words
+from . import easy_notes, easy_prep, easy_words, nots, step_links
 from .ai import AiBadReply, AiClient
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .httpclient import NOT_FOUND, HttpError
@@ -642,6 +642,11 @@ def step_problems(step_text: str, ingredients: list[dict], actions: list[str], s
     lost = checks.numbers(step_text) - checks.numbers(new)
     if lost:
         problems.append("numbers lost: " + ", ".join(checks._show(n) for n in sorted(lost)))
+    if added := nots.compare(step_text, "\n".join(actions))[1]:
+        problems.append(f"the step does not say this \"not\": {', '.join(added[:2])[:160]}")
+    before, after = nots.warning_words(step_text), nots.warning_words(new)
+    if before != after:
+        problems.append(f"a warning was {'lost' if before - after else 'added'}: {', '.join(sorted(before ^ after))}")
     wrong = step_order(step_text, ingredients, actions)[0]
     if wrong:
         problems.append("the order changed: " + ", ".join(wrong[:2]) + ". Keep the order of the step")
@@ -1074,15 +1079,10 @@ def build_steps(original: dict, items: list[dict], target: dict) -> list[dict]:
             new[last]["text"] = "\n\n".join([new[last]["text"], *extras])
         if not here:
             continue
-        for ref in step.get("ingredientReferences") or []:
-            if ref.get("referenceId") not in lines:
-                continue
-            new_id, line = lines[ref["referenceId"]]
-            food = line.get("food") or {}
-            names = [x for x in (food.get("name"), food.get("pluralName")) if x] or checks._food_guesses([line])
-            named = [k for k in here if any(checks._mentions(_SAME_PREFIX.sub("", items[k]["text"]), x) for x in names)]
-            for k in named or here[:1]:
-                new[k]["ingredientReferences"].append({"referenceId": new_id})
+        linked = [ref["referenceId"] for ref in step.get("ingredientReferences") or [] if ref.get("referenceId") in lines]
+        for ref, spots in step_links.places([_SAME_PREFIX.sub("", items[k]["text"]) for k in here], original.get("recipeIngredient") or [], linked).items():
+            for k in spots:
+                new[here[k]]["ingredientReferences"].append({"referenceId": lines[ref][0]})
         duration = step.get("durationSeconds")
         timed = [k for k in here if _times(items[k]["text"])]
         exact = [k for k in timed if duration and any(low <= float(duration) <= high

@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import easy, easy_notes, easy_prep, easy_words, step_times
+from . import easy, easy_notes, easy_prep, easy_words, nots, step_times
 from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .easy_values import (UNIT_WORDS, UNITS, Value, amounts_said, astray, beside, clause, differ, in_order, is_size, left, mismatch, of_another, other_thing, placed, same_thing, same, shuffled, subject, things,
@@ -1706,6 +1706,9 @@ def plan_to_copy(ai: AiClient | None, base: dict, now: dict, original: dict, tar
         if joined:
             raise CleanupRefused("Steps change places, and a step of the copy belongs to more than one of the original")
     uids = {n: uid for uid, n in number_now.items()}
+    warned = [n for n in remade if made[n] and any(warnings_of(x) or nots.read(x)[0] or nots.warning_words(x) for x in (new[n - 1]["text"], *(i["text"] for i in made[n])))]
+    if warned:
+        unsure = unsure or f"Step {warned[0]} has a warning, and the AI wrote that step again."
     plan = {"origin": [[uids.get(n, n), k] for _, n, k in result], "came": came, "link": link, "model": model,
             "ownLost": own_lost, "unsure": unsure, "order": order,
             "touched": {"steps": _touched(current, [s for s, _, _ in result]),

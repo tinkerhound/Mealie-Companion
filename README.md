@@ -685,7 +685,7 @@ The AI **suggests** clearer, better-ordered steps; nothing changes until you app
 With `CLEANUP=true`, the service asks for a suggestion on each new recipe after parsing
 it; `show` lists the ones waiting for you. Without it, use `suggest` by hand.
 A suggestion is thrown away if it invents or changes an amount, time or temperature, drops
-an ingredient, loses a "not" or "without", swaps times or temperatures, makes a food-safety claim, or
+an ingredient, loses a "not" or "without" or puts it with something else ("Do not stir. Add the milk." into "Stir. Do not add the milk."), swaps times or temperatures, makes a food-safety claim, or
 can't keep step titles, ingredient links and timers. A change that copies an amount from the ingredient list into a
 step ("add 1 cup sugar" or "add a handful of sugar" for "add the sugar") is left out, and that step stays as it was: step text does not scale when you change
 the servings in Mealie. The Waiting page says so. Foods that end up together with other foods than
@@ -752,6 +752,10 @@ A second copy of a recipe where every step is one thing to do, for reading while
 - "Preheat the oven", "Take out: ..." and the "Prepare" section are put together by Companion. Lines such as "Chop the
   onion." come from the ingredient lines. The oven line never comes later than the recipe says, and there is none when
   the recipe has its own way ("30 minutes before the rise is over, heat the pot in the oven").
+- A step that says "do not", "never", "without" and the like where the recipe does not, or no longer where it does, is refused. This is
+  read in English only, and strictly: a good answer in quite other words can be refused too.
+- An ingredient linked to a step goes under the line of the copy where it is used first, and again under "the rest of the butter".
+  If no line surely says it, the copy shows it under none of them; it stays in the ingredient list.
 - A warning with two parts ("Do not put water on an oil fire; cover it with a lid.") stays whole, in the recipe's words.
 - **Only for recipes in English for now.** Other recipes get no easy version: the page says so when you ask for one, and
   older or new recipes in another language are skipped.
@@ -799,7 +803,8 @@ A second copy of a recipe where every step is one thing to do, for reading while
   Companion's own changes don't. A change to a way of preparing alone ("chop" to "slice") is wording too, so make it in
   both yourself.
 - A warning is a sentence with words such as "do not", "never", "careful", "hot", "burn", "gloves", "allergy",
-  "contains", "at least" or "must" (also the German ones). `auto` always asks about it. A warning changed in the copy
+  "contains", "at least" or "must" (also the German ones). `auto` always asks about it,
+  also when the warning stayed the same but the AI has to write that step again (there "without" and "avoid" count too). A warning changed in the copy
   you put into the original by hand. The list is short: a warning in other words is not noticed.
 - `ask` (the default): the change shows on the Waiting page ("Flour: 2 cups -> 3 cups") with what the other recipe would
   look like. Press **Approve** or **Leave them different**. `off`: nothing.
