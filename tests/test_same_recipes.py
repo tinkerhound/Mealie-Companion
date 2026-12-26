@@ -123,7 +123,8 @@ class CompareTests(unittest.TestCase):
     def test_exactly_the_same_only_when_nothing_but_the_spelling_and_order_differs(self):
         rest = ["1 onion", "2 cups rice", "3 carrots", "1 tsp salt", "2 bay leaves"]
         for a, b in (("1-1/2 cups flour", "1½ cup flour"), ("2 and 1/2 cups milk", "2.5 cups milk"), ("1 T sugar", "1 tablespoon sugar"), ("2 x 400 g tins tomatoes", "2 × 400g cans tomatoes"),
-                     ("Crème fraîche", "creme fraiche"), ("1,000 g flour", "1000 g flour"), ("one egg", "1 egg"), ("a pinch of nutmeg", "1 pinch nutmeg")):
+                     ("Crème fraîche", "creme fraiche"), (".5 tsp cayenne", "1/2 tsp cayenne"), (",5 dl cream", "0.5 dl cream"), ("1 (.25 oz) packet yeast", "1 (0.25 oz) packet yeast"), ("1 can tomatoes,400 g", "1 can tomatoes, 400 g"),
+                     ("1,000 g flour", "1000 g flour"), ("one egg", "1 egg"), ("a pinch of nutmeg", "1 pinch nutmeg")):
             got = one(item("Ann's dinner", [*rest, a]), item("Monday", [b, *rest]))
             self.assertEqual((got["level"], got["why"], got["copy"]), (LIKELY, "Exactly the same ingredients.", True), a)
         for text, part in (("1 cup butter, softened", (1, "cup", "butter", "softened")), ("1 (28 oz) can tomatoes", (1, "can", "tomatoes", "28 oz")), ("2 large eggs", (2, None, "eggs", "large")),
@@ -134,7 +135,8 @@ class CompareTests(unittest.TestCase):
                      ("2 lb skinless, boneless chicken breasts", "2 lb skinless, boneless chicken thighs"), ("1 cup cheese, cheddar", "1 cup cheese, feta"), ("2-3 cloves garlic", "2 cloves garlic"),
                      ("1 cup chocolate milk", "1 cup milk chocolate"), ("1 cup oil or 2 cups lard", "1 cup lard or 2 cups oil"), ("1.000 g flour", "1 g flour"), ("two cups milk", "three cups milk"),
                      ("one 1/2-inch piece ginger", "1 1/2-inch piece ginger"), ("1 cup 2% milk", "1 cup 1% milk"), ("2 eggs", "2 eggs, separated"), ("1/0 cup oil", "0/1 cup oil"),
-                     ("1 cup nuts (toasted), 1 cup figs", "1 cup nuts, 1 cup figs (toasted)"), ("1 cup flour + 2 tbsp", "1 cup flour - 2 tbsp"), ("5 dates", "5 dates (2 eggs)")):
+                     ("1 cup nuts (toasted), 1 cup figs", "1 cup nuts, 1 cup figs (toasted)"), ("1 cup flour + 2 tbsp", "1 cup flour - 2 tbsp"), ("5 dates", "5 dates (2 eggs)"),
+                     (".5 tsp cayenne", "5 tsp cayenne"), ("1 (.25 oz) packet yeast", "1 (25 oz) packet yeast"), (",5 dl cream", "5 dl cream"), ("approx.5 tsp cayenne", "approx 5 tsp cayenne"), ("1-.5 cup oil", "1-5 cup oil")):
             got = one(item("Stew", [*rest, a]), item("Stew (1)", [*rest, b])) or one(item("Stew", [*rest, a]), item("Stew", [*rest, b], rid="b"))
             self.assertNotIn("xactly", got["why"], a)
             self.assertFalse(got["copy"], a)

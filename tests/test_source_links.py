@@ -538,8 +538,8 @@ class PageTests(WebTest):
         self.sites.names = {}
 
         def last_one(sock):
+            self.sites.names = {}  # before the answer: Companion may already look for the next one
             sock.sendall(OK)
-            self.sites.names = {}
         self.sites.add("s0.example.com/x", last_one)
         self.assertEqual(self.rows(self.look(b)), {})
         self.assertEqual(self.unsure(b), {"Soup 1": links_page.NO_PROOF, "Soup 2": links_page.NO_PROOF})

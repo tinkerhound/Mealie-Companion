@@ -54,6 +54,7 @@ _ALSO_PATH = re.compile(r"(?<=[^/])/+(?:amp|print)/*$", re.I)
 _ANY_PAGE = re.compile(r"(?:view|show|page|index|default|recipes?|read|details?|item|app|r)?(?:\.\w{2,5})?", re.I)  # the end of a path that does not say which recipe
 
 _NUMBER = re.compile(rf"(?:(\d+)\s+)?(\d+) ?/ ?(\d+)|(?:(\d+)\s*)?([{FRACTIONS}])|(\d+(?:[.,]\d+)*)")
+_NO_ZERO = re.compile(r"(?<!\d)\.(?=\d)|(?<![^\W_]),(?=\d)")  # ".5 tsp", ",5 dl", but not "tomatoes,400 g"
 _BRACKET = re.compile(r"\(([^()]*)\)")
 _MEASURES = set("cup tbsp tsp g kg ml l oz lb".split())  # the others, like a can, can have any size
 _NOT_FOOD = set(UNITS) | DETAIL_WORDS | NUMBER_WORDS | set("of to about approximately roughly plus more x skinless boneless".split())
@@ -110,7 +111,8 @@ def page_key(recipe: dict) -> str:
 
 
 def _even(text: str) -> str:
-    """With its numbers and spoons written in one way: "1-1/2 T" as "1 1/2 tbsp"."""
+    """With its numbers and spoons written in one way: "1-1/2 T" as "1 1/2 tbsp", ".5" as "0.5"."""
+    text = _NO_ZERO.sub("0.", text)
     return re.sub(r"(?<![^\W\d_])(?<!['’])([Tt])(?![\w'’-])", lambda m: _SPOONS[m[1]], spoken(text).replace("×", "x"))
 
 
