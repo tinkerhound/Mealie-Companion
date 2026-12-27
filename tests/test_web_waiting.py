@@ -875,6 +875,16 @@ class WaitingTests(WebTest):
         self.assertEqual(self.facts(r), before)  # links, amounts and temperatures too
         self.assertIn("not waiting any more", self.send(b, yes))
 
+    def test_steps_for_real_while_only_the_steps_are_in_a_dry_run(self):
+        b = self.start(DRY_RUN="false", DRY_RUN_PARTS="steps")
+        r = self.linked_wait()
+        page = html.unescape(b.get("/waiting").text)
+        self.assertIn("Still in a dry run: Clearer steps and step names.", page)
+        self.assertIn("nothing was changed", html.unescape(self.click(b, "approve", "Butter Cookies")))
+        self.assertEqual(self.writes(), [])
+        self.assertIn("Butter Cookies has the new steps.", self.send(b, self.for_real(b)[1]))
+        self.assertEqual(self.live(r)["recipeInstructions"][0]["text"], "Mix the butter and salt together.")
+
     def test_steps_for_real_without_what_was_switched_off(self):
         b = self.start(DRY_RUN="true", AI_TAG="")
         r = self.linked_wait()

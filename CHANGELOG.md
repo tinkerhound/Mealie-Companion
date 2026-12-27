@@ -14,6 +14,11 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   Copies you have already stay as they are.
 - **Only recipes with one tag** (`ONLY_TAG`, under Advanced options, empty = all as before): Companion by itself then only works on recipes
   that have this tag, handy to try it on a few. The others wait and lose nothing. Home says when it is on.
+- **Only recipes of some people** (`ONLY_USERS`, under Advanced options, nobody = all as before): tick Mealie users, and Companion by itself
+  only works on recipes they added. The others wait and lose nothing. With `ONLY_TAG` too, a recipe needs both.
+- **Keep some parts in a dry run** (`DRY_RUN_PARTS`, under Advanced options, none = all as before): with the dry run off, the parts you tick, such as
+  tags or clearer steps, still only show what they would do.
+- **What the AI can hold** (`AI_CONTEXT`, Settings, AI, Advanced options): the context size for an Ollama server. 0, the default, is as before.
 - **Messages to more than one place:** `NOTIFY_URL` takes up to 5 addresses with a space between them, such as ntfy and a webhook. `test-notify` says for each one if it works.
   With `problems=` or `news=` right before an address, only that kind goes there.
 - **A list of addresses for other services** in the README (Discord, Telegram, Gotify, Pushover, Matrix, Slack, email, Home Assistant), and a script

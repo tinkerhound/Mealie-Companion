@@ -84,6 +84,7 @@ class FakeMealie:
                      "admin": False, "groupId": self.group_id, "groupSlug": "home", "householdId": self.household_id,
                      "tokens": [{"name": "secret-token-name"}]}
         self.people: list[dict] = []  # {"user", "password", "wrong", "sso"}: see add_person
+        self.plain_lists = False  # the group's people as a plain list, as another Mealie version may give it
         self.tokens: dict[str, dict] = {}  # session and API tokens made here -> the user
         self.api_tokens: dict[int, tuple[str, str]] = {}  # id -> (token, name)
         self.backups: list[dict] = []
@@ -366,6 +367,9 @@ class FakeMealie:
 
         if method == "GET" and path == "/api/users/self":
             return 200, copy.deepcopy(user)
+        if method == "GET" and path == "/api/groups/members":
+            some = [{k: p[k] for k in ("id", "username", "fullName")} for p in {p["id"]: p for p in (self.user, *(p["user"] for p in self.people))}.values()]
+            return 200, some if self.plain_lists else self._page(some, q)
         if method == "POST" and path == "/api/auth/refresh":  # the old one keeps working until its end, as in Mealie
             fresh = f"session-{new_id()}"
             self.tokens[fresh] = user

@@ -84,7 +84,8 @@ class MealieClient:
     def __init__(self, base_url: str, token: str, *, timeout: float = 30, retries: int = 3,
                  backoff: float = 2.0, sleep: Callable[[float], None] | None = None, leave_alone: str = ""):
         self.leave_alone = leave_alone  # LEAVE_ALONE_TAG: writer.apply_change refuses recipes with it
-        self.outside: Callable[[dict], bool] | None = None  # ONLY_TAG: only the service sets it, not what a person presses
+        self.outside: Callable[[dict], bool] | None = None  # ONLY_TAG, ONLY_USERS: only the service sets it, not what a person presses
+        self.dry_features: frozenset[str] = frozenset()  # DRY_RUN_PARTS: also only for the service
         self.http = JsonClient(base_url, {"Authorization": f"Bearer {token}"},
                                timeout=timeout, retries=retries, backoff=backoff, sleep=sleep)
 
@@ -111,6 +112,13 @@ class MealieClient:
 
     def delete_api_token(self, token_id: int) -> None:
         self.http.request("DELETE", f"/api/users/api-tokens/{path_part(str(token_id))}", retry=False)
+
+    def list_people(self) -> list[dict[str, str]]:
+        """Everyone in this Mealie group: id and name. Any signed-in user may ask. A plain list or in pages, by version."""
+        path, what = "/api/groups/members", "list of people"
+        data = self.http.request("GET", path, params={"perPage": PAGE_SIZE, "page": 1}, total=LIST_WAITS * self.http.timeout)
+        items = data if isinstance(data, list) else self._pages(path, {"perPage": PAGE_SIZE}, ("id",), what)
+        return [{"id": str(_check(p, dict, ("id",), what)["id"]).lower(), "name": str(p.get("fullName") or p.get("username") or "?")} for p in items]
 
     # --- backups (admins only) ------------------------------------------------------
 

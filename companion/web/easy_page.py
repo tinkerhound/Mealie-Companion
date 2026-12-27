@@ -16,7 +16,7 @@ from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from ..mealie import MealieClient
 from ..store import utc_now
 from ..tagsettings import name_key
-from ..writer import has_tag, is_left_alone
+from ..writer import is_left_alone, not_chosen
 from .jobs import Job
 
 JOB = "easy"  # one recipe, or one batch of older ones
@@ -68,7 +68,7 @@ def older(config: Config, client: MealieClient, store: easy.EasyStore) -> list[d
     tag = name_key(config.easy_tag)  # a copy made by hand from a copy has the tag too
     return [r for r in client.iter_recipes()
             if r["id"] not in done and not is_left_alone(r, config.leave_alone_tag)
-            and (not config.only_tag or has_tag(r, config.only_tag))
+            and not not_chosen(r, config)
             and not any(name_key(t.get("name") or "") == tag for t in r.get("tags") or [])]
 
 

@@ -51,6 +51,16 @@ def _nobody_writes(command: Callable[..., int]) -> Callable[..., int]:
     return alone
 
 
+def _part(name: str) -> Callable[[Callable[..., int]], Callable[..., int]]:
+    """The command belongs to this part of DRY_RUN_PARTS: in a dry run when that is."""
+    def of_part(command: Callable[..., int]) -> Callable[..., int]:
+        @functools.wraps(command)
+        def run(config: Config, *args, **how) -> int:
+            return command(config.part(name), *args, **how)
+        return run
+    return of_part
+
+
 def client_for(config: Config) -> MealieClient:
     return MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
 
@@ -91,6 +101,7 @@ def dry_run(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     return OK
 
 
+@_part("ingredients")
 def process(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, *,
             for_real: bool = False) -> int:
     """``for_real``: write this one recipe, also while DRY_RUN is on."""
@@ -126,6 +137,7 @@ def process(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     return OK
 
 
+@_part("measurements")
 def measure_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, *, for_real: bool = False) -> int:
     """Add the other measurements to one recipe, also an older one or one that had them before."""
     settings = MeasureSettings.of(config)
@@ -650,6 +662,7 @@ def show_cmd(config: Config, slug: str | None, out: TextIO, client: MealieClient
     return OK
 
 
+@_part("steps")
 def apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
     from .cleanup_feature import CleanupRefused, SuggestionStore, apply_suggestion
     client = client or client_for(config)
@@ -1093,6 +1106,7 @@ def easy_sync_cmd(config: Config, slug: str | None, out: TextIO, client: MealieC
     return OK
 
 
+@_part("easy")
 def easy_sync_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, *,
                         to: str | None = None, number: int | None = None) -> int:
     from . import easy, easy_sync
@@ -1159,6 +1173,7 @@ def easy_show_cmd(config: Config, slug: str, out: TextIO, client: MealieClient |
     return OK
 
 
+@_part("easy")
 def easy_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None, *,
                    replace: bool = False) -> int:
     from . import easy
@@ -1262,6 +1277,7 @@ def names_show_cmd(config: Config, slug: str | None, out: TextIO, client: Mealie
     return OK
 
 
+@_part("steps")
 def names_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
     from . import step_names
     from .cleanup_feature import CleanupRefused
@@ -1342,6 +1358,7 @@ def titles_check_cmd(config: Config, slug: str | None, out: TextIO, client: Meal
     return OK
 
 
+@_part("titles")
 def titles_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
     """Also for older recipes, which the service does not look at."""
     from . import titles
@@ -1423,6 +1440,7 @@ def tags_show_cmd(config: Config, slug: str | None, out: TextIO, client: MealieC
     return OK
 
 
+@_part("tags")
 def tags_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | None = None) -> int:
     from .tagging import TagsRefused, TagSuggestionStore, apply_suggestion, remember_auto_names
     client = client or client_for(config)
@@ -1479,6 +1497,7 @@ def tags_reject_cmd(config: Config, slug: str, out: TextIO, client: MealieClient
     return OK
 
 
+@_part("tags")
 def tags_approve_cmd(config: Config, name: str | None, out: TextIO, client: MealieClient | None = None) -> int:
     """Approve a new name the AI asked for, or the delete of an unused tag (no name: list both)."""
     from .tag_cleanup import describe_deletes, find_deletes
@@ -1572,6 +1591,7 @@ def _tidy_refused(config: Config, settings, out: TextIO) -> bool:
     return False
 
 
+@_part("tags")
 def tags_tidy_cmd(config: Config, slug: str | None, apply: bool, out: TextIO,
                   client: MealieClient | None = None) -> int:
     """Show what tag clean-up would change (one recipe, or all), or do it with ``apply``."""
@@ -1679,6 +1699,7 @@ def tags_tidy_cmd(config: Config, slug: str | None, apply: bool, out: TextIO,
     return ERROR if counts["failed"] else OK
 
 
+@_part("tags")
 def tags_delete_cmd(config: Config, ids: list[str] | None, out: TextIO, client: MealieClient | None = None) -> int:
     """Delete unused tags the owner approved (None: all that wait). Each is checked again first."""
     from .tag_cleanup import approve_deletes

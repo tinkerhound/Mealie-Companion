@@ -55,12 +55,25 @@ class LeftAlone(EditedMeanwhile):
 
 
 class OnlyTag(EditedMeanwhile):
-    """ONLY_TAG is set and the recipe does not have that tag now: the service does nothing to it, and forgets nothing either."""
+    """ONLY_TAG or ONLY_USERS is set and the recipe is not one of those now: the service does nothing to it, and forgets nothing either."""
+
+
+class DryPart(EditedMeanwhile):
+    """This part stays in a dry run (DRY_RUN_PARTS). The last look for the service, which does not get this far."""
 
 
 def has_tag(recipe: dict, tag: str) -> bool:
     from .tagsettings import name_key
     return bool(tag) and any(name_key(t.get("name") or "") == name_key(tag) for t in recipe.get("tags") or [])
+
+
+def not_chosen(recipe: dict, config: Any) -> str:
+    """ONLY_TAG and ONLY_USERS: why Companion by itself does nothing to this recipe, or "". With both set it needs both."""
+    if config.only_tag and not has_tag(recipe, config.only_tag):
+        return f"it does not have the tag “{config.only_tag}”"
+    if config.only_users and str(recipe.get("userId") or "").lower() not in config.only_users.split(", "):
+        return "nobody you chose under “Only recipes added by” added it"
+    return ""
 
 
 def is_left_alone(recipe: dict, tag: str) -> bool:
@@ -71,7 +84,7 @@ def refuse_left_alone(client: MealieClient, recipe: dict) -> None:
     if is_left_alone(recipe, client.leave_alone):
         raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} has the tag {client.leave_alone!r}, so Companion leaves it alone")
     if client.outside and client.outside(recipe):
-        raise OnlyTag(f"{recipe.get('name') or recipe['slug']!r} does not have the tag of ONLY_TAG, so Companion does nothing to it by itself")
+        raise OnlyTag(f"{recipe.get('name') or recipe['slug']!r} is not one of the recipes chosen with ONLY_TAG or ONLY_USERS, so Companion does nothing to it by itself")
 
 
 class PhotoUnclear(Exception):
@@ -360,6 +373,8 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
     _check_tag(client, base, feature, note)
     if dry_run:
         return WriteResult({**copy.deepcopy(base), **copy.deepcopy(body)}, body, None, dry_run=True)
+    if feature in client.dry_features:
+        raise DryPart(f"{base['name']!r} was not changed: this part of Companion is in a dry run")
 
     _note_lost_undo(store, base, now)  # after this write the recipe can't tell any more
     snapshot = {

@@ -30,7 +30,12 @@
 {% if dry_run %}
 <div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Nothing is changed in Mealie yet.{% if preview and preview.count %} Companion would change {{ preview.text }}: have a look first.{% endif %}</div>{% if preview and preview.count %}<a class="b p" href="{{ url_for('dry_run_page') }}">See the dry run</a>{% endif %}{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a>{% endif %}</div>
 {% endif %}
-{% if only_tag %}
+{% if dry_parts %}
+<div class="card tint row"><div class="grow"><span class="strong">Still in a dry run: {{ dry_parts }}.</span> Companion only shows what it would do there.</div>{% if preview and preview.count %}<a class="b" href="{{ url_for('dry_run_page') }}">See the dry run</a>{% endif %}{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN_PARTS">Open settings</a>{% endif %}</div>
+{% endif %}
+{% if only_people %}
+<div class="card row"><div class="grow"><span class="strong">Only recipes {% if only_tag %}with the tag “{{ only_tag }}” {% endif %}added by the people you chose.</span> Companion does nothing to the others by itself. They wait until you choose them too, or everyone.</div>{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#ONLY_USERS">Open settings</a>{% endif %}</div>
+{% elif only_tag %}
 <div class="card row"><div class="grow"><span class="strong">Only recipes with the tag “{{ only_tag }}”.</span> Companion does nothing to the others by itself. They wait until they get the tag, or until this setting is empty again.</div>{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#ONLY_TAG">Open settings</a>{% endif %}</div>
 {% endif %}
 {% if update %}

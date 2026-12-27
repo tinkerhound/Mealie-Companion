@@ -65,6 +65,10 @@ APPROVE_ALL_MODES = ("off", "unused-tags", "everything")
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
+# DRY_RUN_PARTS: what can stay in a dry run on its own, and the features (as in the snapshots) that belong to it.
+DRY_PARTS = {"ingredients": ("parse",), "measurements": ("measure",), "steps": ("cleanup", "names"), "titles": ("titles",), "tags": ("tags", "tidy"),
+             "easy": ("easy", "easy-sync"), "author": ("author",)}
+
 BACKUP_MODES = ("off", "daily", "weekly")
 
 # Groups, in the order they are shown.
@@ -92,7 +96,7 @@ class ConfigError(Exception):
 class Option:
     key: str  # the name in settings.yml, in Docker and in every message
     group: str
-    kind: str  # int, float, bool, choice, text, url, time, proxies
+    kind: str  # int, float, bool, choice, text, url, time, proxies, servers, users, parts
     default: Any
     label: str
     help: str
@@ -299,6 +303,10 @@ OPTIONS: tuple[Option, ...] = (
            "In tokens, thinking included. 0 = Companion's own limit for each question (600 to 4096). More helps an AI that thinks long before it "
            "answers; it must fit in what the model can hold. An answer that is cut off is asked once more with twice the room.",
            minimum=0, maximum=100_000, unit="tokens"),
+    Option("AI_CONTEXT", AI, "int", 0, "What the AI can hold (Ollama)",
+           "In tokens: the question and the answer together. Only for an Ollama server; others are asked as before. 0 = what the server has itself. "
+           "Too small and long recipes don't fit, too big and the model needs more memory or gets slow.",
+           minimum=0, maximum=1_000_000, unit="tokens"),
     Option("AI_EXTRA", AI, "text", "", "Extra AI settings",
            "For what only some AI services know: one JSON object that goes along with every question, for example "
            '{"reasoning_effort": "none"} (no long thinking first). Not for the model, the question, or the form and length of '
@@ -354,6 +362,11 @@ OPTIONS: tuple[Option, ...] = (
            "people who are signed in now.", minimum=0, maximum=30, unit="days"),
 
     Option("DRY_RUN", ADVANCED, "bool", True, "Dry run", "Show what would change, but change nothing in Mealie. Only Undo still works for real."),
+    Option("DRY_RUN_PARTS", ADVANCED, "parts", "", "Keep in a dry run",
+           "Only counts while the dry run is off: the parts named here, with commas between them, still only show what they would do. ingredients = "
+           "amounts, units and foods, new foods too; measurements = the other measurements and step times; steps = clearer steps and step names; "
+           "tags = the AI's tags and tidying; easy = easy copies and keeping them the same; author = what the recipe's page says. Empty = none.",
+           choices=tuple(DRY_PARTS), empty_is_off=True),
     Option("LEAVE_ALONE_TAG", ADVANCED, "text", "", "Leave recipes alone",
            "The name of a tag, for example Hands off. Companion never changes a recipe that has this tag in Mealie: no "
            "parsing, no tags, no clearer steps. Only Undo still works. Empty = no such tag.", empty_is_off=True),
@@ -361,6 +374,10 @@ OPTIONS: tuple[Option, ...] = (
            "The name of a tag, for example Try this. While it is set, Companion by itself only works on recipes that have this tag in "
            "Mealie: handy to try it on a few. The others wait and are done when they get the tag, or when this is empty again. What you "
            "press for one recipe still works. “Leave recipes alone” goes first. Empty = all recipes.", empty_is_off=True),
+    Option("ONLY_USERS", ADVANCED, "users", "", "Only recipes added by",
+           "The ids of Mealie users, with commas: choose them by name on the settings page. While it is set, Companion by itself only works "
+           "on recipes these people added. The others wait. With ONLY_TAG too, a recipe needs both. What you press for one recipe still "
+           "works. “Leave recipes alone” goes first. Empty = everyone's recipes.", empty_is_off=True),
     Option("UNDO_DAYS", ADVANCED, "int", 30, "Undo is possible for",
            "Days. After that the old version of the recipe is thrown away: the change stays in the history, but can't "
            "be undone any more. 0 = keep it forever. More than 180 is a lot of old recipes to keep.", minimum=0,
@@ -416,6 +433,7 @@ def quoted(text: str) -> str:
     return _ESCAPE.sub(lambda m: f"\\u{ord(m[0]):04x}", json.dumps(text, ensure_ascii=False))
 
 
+_USER_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 CANT_SEND = "it has a character in it that can't be sent (such as € or a curly quote), so the AI can't be asked. Copy the key again"
 
 
@@ -490,6 +508,16 @@ def check(o: Option, raw: str | None) -> Any:
     if o.kind == "servers":
         hosts, types = notify_servers(raw, o.key)
         return ", ".join([*sorted(h if p is None else f"{h}:{p}" for h, p in hosts), *sorted(f"{t}://" for t in types)])
+    if o.kind == "parts":
+        names = {p.strip().lower() for p in raw.split(",") if p.strip()}
+        if not names <= set(o.choices):
+            raise ValueError(f"{o.key} can have {', '.join(o.choices)}, with commas between them, got {raw!r}")
+        return ", ".join(c for c in o.choices if c in names)
+    if o.kind == "users":
+        ids = {p.strip().lower() for p in raw.split(",") if p.strip()}
+        if not all(_USER_ID.fullmatch(i) for i in ids):
+            raise ValueError(f"{o.key} must be ids of Mealie users, with commas between them. Choose the people on the settings page")
+        return ", ".join(sorted(ids))
     if o.key == "AI_EXTRA":
         return clean_extra(raw, o.key)
     if o.key == "TITLE_REMOVE_WORDS":
@@ -580,4 +608,4 @@ def as_text(value: Any) -> str:
 def as_yaml(o: Option, value: Any) -> str:
     """The same for a YAML line; text is quoted."""
     text = as_text(value)
-    return quoted(text) if o.kind in ("text", "url", "time", "proxies", "servers") else text
+    return quoted(text) if o.kind in ("text", "url", "time", "proxies", "servers", "users", "parts") else text

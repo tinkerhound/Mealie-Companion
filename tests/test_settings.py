@@ -64,7 +64,7 @@ class RegistryTests(SettingsTest):
                 self.assertTrue(o.label and o.help)
                 self.assertEqual(check(o, as_text(o.default)) if o.default != "" else "", o.default)
                 self.assertEqual(check(o, None), o.default)
-                self.assertEqual(bool(o.choices), o.kind == "choice")
+                self.assertEqual(bool(o.choices), o.kind in ("choice", "parts"))
 
     def test_every_config_field_has_an_option(self):
         config = load_config(self.env)
@@ -281,7 +281,8 @@ class SaveTests(SettingsTest):
                 "time": ["0", ":", "08", "23", "5", "\u0663", "59"], "bool": ["TRUE", "yes", "On", "0"], "choice": [],
                 "url": ["http://", "HTTPS://", "h.test", ":80", "/", "/v1", "/api", "/chat/completions", "\u00c9", "[::1]", "@", "%20", ";", "\\"],
                 "proxies": ["10.0.0.7", "/8", "/0", ",", " ", "::1", "fe80::1%x", "::ffff:1.2.3.4", "/64", "010.1.1.1"],
-                "servers": ["NTFY.test", ":080", ":8080", ",", " ", "Matrix://", "http://", "/", "\u212a", "a-b"]}
+                "servers": ["NTFY.test", ":080", ":8080", ",", " ", "Matrix://", "http://", "/", "\u212a", "a-b"],
+                "users": ["0A1b2c3d-0000-4000-8000-000000000001", "0a1b2c3d-0000-4000-8000-000000000002", ",", ", ", " ", "x"]}
         texts = {"TITLE_REMOVE_WORDS": ["Easy", " ", ",", "\u00df", "SS", "  x", "\t", "\u00a0", "Best "],
                  "AI_EXTRA": ['"a"', ":", "{", "}", "[", "]", ",", "1", "1.50", "-0.0", "1e5", "1E22", '"\u00e9"', '"\\ud83d\\ude00"', '"\\u00e9"', "true",
                               '{"a":', '{"b":[1,2,', "3]}", '{"c":"' + "\u00e9" * 300 + '"}', "1" * 400, " ", '{"d":[' + "1," * 700 + "1]}", '{"k": 0.1}', "12345678901234567890"]}

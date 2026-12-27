@@ -163,7 +163,7 @@ def _plan_settings(p: Plan, data_dir: Path, config: Config, saved: Mapping[str, 
         return
     p.lines[SETTINGS] = [in_words(o, config.value(o.key), new.value(o.key)) for o in OPTIONS
                          if config.value(o.key) != new.value(o.key)]
-    p.settings, p.dry_run_off = changes, config.dry_run and not new.dry_run
+    p.settings, p.dry_run_off = changes, not set(config.dry_parts) <= set(new.dry_parts)
 
 
 def _plan_tags(p: Plan, data_dir: Path, saved: Mapping[str, Any]) -> None:

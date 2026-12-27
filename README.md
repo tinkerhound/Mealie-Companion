@@ -109,6 +109,16 @@ While the dry run is on, Companion does all its work on new recipes but writes n
 - When you turn the dry run off, Companion says how many recipes it starts with, and which.
 - An undo does not take new foods out of Mealie. Delete those in Mealie if you don't want them.
 
+**Only some parts in a dry run:** with the dry run off, `DRY_RUN_PARTS` (Settings, General, Advanced options, “Keep in a dry run”) names the parts
+that still only show what they would do: `ingredients`, `measurements`, `steps` (step names too), `titles`, `tags` (tidying and deleting unused ones
+too), `easy` (easy copies and handing on changes) and `author` (what the recipe's page says). It can only make Companion do less: with `DRY_RUN` on, everything stays in the dry
+run whatever is in here. For such a part all is as in the full dry run: Approve and the commands (they then say that `DRY_RUN` is on) only show what would
+happen, “Do this one for real” works where the full dry run has it, and Undo always works. Good to know:
+- While only the ingredients are in it, new recipes are not read for real, and their measurements wait. The AI's steps, titles and tags go on.
+- Measurements in it show nothing while the ingredients are not: they wait, and are done when you take them out of the dry run. The page Older recipes leaves them out.
+- Not on the list, because only a person starts them: photos, what is missing, merging foods, and undo. `AI_DURING_DRY_RUN` is only about the full dry run.
+- Taking a part out asks if you are sure first.
+
 ### Older recipes, 10 at a time
 Companion leaves recipes from before its first start alone. On the page **Older recipes** (linked on Home and on the Dry run
 page; it needs the right to change settings) you can do them in groups of 10: the ingredients, the other measurements and step times, by
@@ -300,6 +310,11 @@ tags of their original), the dry run, and the pages Older recipes and Easy to fo
 when they get the tag or the setting is empty again. It does not make Companion do older recipes that it would not do otherwise. Tags
 that are on no recipe are not deleted without asking meanwhile. What you press or approve for one recipe still works, and so do the
 commands. `LEAVE_ALONE_TAG` goes first when a recipe has both. Empty (the default) = all recipes.
+
+**Only for some people:** `ONLY_USERS` (Settings, General, Advanced options) does the same with who added the recipe to Mealie: tick the
+people there. In `settings.yml` it holds their ids in Mealie, so a new name changes nothing. With `ONLY_TAG` too, a recipe needs both. A recipe
+that does not say who added it is left alone meanwhile. Someone who is gone from Mealie stays on the list as "no longer in Mealie" until you
+untick them. An easy copy goes by its original. Nobody ticked (the default) = everyone's recipes.
 
 **Only stop the questions:** press **Leave as is** on a card of the Waiting page. Everything that waits for that recipe is
 put away, and Companion asks and changes nothing more by itself: no clearer steps, step names, titles, tags, easy copies or other
@@ -641,6 +656,12 @@ here. Other ways to switch thinking on, such as in `chat_template_kwargs`, stay 
 
 `AI_MAX_TOKENS` (same place) is the room for one answer, in tokens, thinking included. 0, the default, leaves it to Companion: 600 to 4096, depending
 on the question. Give it more when a model that thinks long gets cut off; question and answer together must fit in what the model can hold (its context).
+
+`AI_CONTEXT` (same place) is for an **Ollama** server: how much the model can hold, in tokens, question and answer together (Ollama's `num_ctx`), for
+example 16384. Ollama's OpenAI-style address has no place for it, so Companion then asks the same Ollama at its own address (`/api/chat`), with the same
+form, checks and limits. 0, the default, leaves it to the server and changes nothing. More needs more memory, and Ollama loads the model again when the
+number changes. Keep the AI address as it is, with `/v1` at the end: Companion looks once whether an Ollama answers there. For any other server
+it is not used, and the settings page says so. When it is full, the answer counts as cut off. From `AI_EXTRA`, `reasoning_effort` becomes Ollama's `think`, and what you put in `options` goes along.
 
 **When the AI is asleep or unreachable**, parsing goes on and only the AI work waits. The
 container stays healthy. `AI_UNAVAILABLE` says what a new recipe does:

@@ -47,6 +47,9 @@ KINDS = {STEPS: ("Steps", "step suggestion", "step suggestions"),
          NEW_TAG: ("New names", "new name", "new names"), DELETE_TAG: ("Unused tags", "unused tag", "unused tags")}
 
 
+PART = {STEPS: "steps", NAMES: "steps", TITLES: "titles", EASY: "easy", EASY_SYNC: "easy", TAGS: "tags", NEW_TAG: "tags", DELETE_TAG: "tags"}  # of DRY_RUN_PARTS
+
+
 class CantDo(Exception):
     """Something for the person to read; the item still waits."""
 
@@ -242,7 +245,9 @@ def _changing(config: Config) -> Iterator[None]:
 def approve(config: Config, client: MealieClient, item_id: str, seen: str, chosen: list[str] | None = None) -> dict:
     """Do it, and say what happened: {"text", "lines", "bad"}. ``chosen``: the tags to add, the changes of the
     steps or the step names to make, or for a new name the ids of the recipes that get it; None = all. Raises CantDo or HttpError."""
-    kind, data_dir, dry = item_id.partition(":")[0], config.data_dir, config.dry_run
+    kind = item_id.partition(":")[0]
+    config = config.part(PART[kind]) if kind in PART else config
+    data_dir, dry = config.data_dir, config.dry_run
     if why := server.confirm(data_dir, client):
         raise CantDo(why, stop=True)
     if kind == EASY_SYNC:
@@ -546,6 +551,7 @@ def _not_done(n: int) -> str:
 def approve_all(config: Config, client: MealieClient, items: list[tuple[str, str]], step: Callable[[], None],
                 trouble: Callable[[HttpError], str], stopped: Callable[[], bool] = lambda: False) -> dict:
     """Approve these (id, mark) one by one; what goes wrong is listed and still waits. ``stopped``: asked before each one."""
+    config = config.part(PART[items[0][0].partition(":")[0]])
     if items[0][0].startswith(DELETE_TAG):  # one look at Mealie for all of them
         with _changing(config):
             for item_id, seen in items:

@@ -11,6 +11,8 @@ Used only when the AI is on (``AI_BASE_URL`` and ``AI_MODEL`` set). Rules:
   stops. The reply goes through the same check.
 - **A cut-off reply is thrown away** (``finish_reason`` is ``length``), never repaired. It is asked
   once more, with twice the room and without "thinking" (which counts towards the limit).
+- **With ``AI_CONTEXT``, an Ollama server** is asked at its own address, ``/api/chat``: the OpenAI-style one has no place for the size
+  of the context (``num_ctx``). ``_native`` and ``_as_openai`` translate, and everything else here stays the same.
 - **One request at a time**, across the whole process. So one answer has a time limit as a whole (``AI_TIMEOUT_SECONDS``),
   however slowly it comes in: every other question waits for it.
 - **No retries here.** An asleep or unreachable AI raises ``AiUnavailable``: the caller
@@ -45,6 +47,8 @@ _THINKING = {"reasoning", "reasoningeffort", "thinking"}  # one setting, three w
 LIST_SECONDS, LIST_BYTES = 15, 5_000_000  # for the list of models, all together
 ANSWER_BYTES = 20_000_000  # of one answer, with its thinking
 _known_ways: dict[tuple[str, str], str] = {}  # (address, model) -> what it accepted
+_ollama: dict[str, bool] = {}  # address -> is it an Ollama? Looked up once, only with AI_CONTEXT
+_SAMPLING = {"temperature", "top_p", "top_k", "min_p", "seed", "stop", "frequency_penalty", "presence_penalty", "repeat_penalty"}  # in Ollama's "options"
 # An error about the setting itself, not about an answer that came out wrong.
 _FORMAT_REFUSED = re.compile(
     r"response[_ ]?format|json[_ ](?:schema|object|mode)|structured[_ ]?output"
@@ -58,6 +62,12 @@ _FORMAT_FAILED = re.compile(r"json_validate_failed|failed_generation", re.I)
 def way_of(base_url: str, model: str) -> str:
     """How this model is asked for its answers, in words; "" while nothing was asked yet."""
     return WAYS.get(_known_ways.get((base_url.rstrip("/"), model), ""), "")
+
+
+def is_ollama(base_url: str) -> bool | None:
+    """For AI_CONTEXT; None while nobody looked."""
+    base_url = base_url.rstrip("/")
+    return _ollama.get(base_url) if base_url.endswith("/v1") else False
 
 
 DATA_RULE = (
@@ -123,14 +133,16 @@ class AiReply:
 
 class AiClient:
     def __init__(self, base_url: str, model: str, api_key: str = "", *, timeout: float = 180,
-                 http: JsonClient | None = None, extra: dict | None = None, room: int = 0):
+                 http: JsonClient | None = None, extra: dict | None = None, room: int = 0, context: int = 0):
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._key = api_key
         self.model = model
         self.timeout = timeout
         self.extra = extra or {}  # the owner's own settings for each question (AI_EXTRA)
         self.room = room  # tokens for one answer (AI_MAX_TOKENS); 0 = what each question asks for
+        self.context = context  # tokens the model can hold (AI_CONTEXT), only for Ollama; 0 = the server's own
         self.http = http or JsonClient(base_url, headers, timeout=timeout, retries=0)
+        self._own = JsonClient(self.http.base_url.removesuffix("/v1"), headers, timeout=timeout, retries=0)  # Ollama's own address
         self._roomy = False  # answers were cut off before, and more room without thinking helped
 
     @classmethod
@@ -139,7 +151,7 @@ class AiClient:
         if not config.ai_on:
             return None
         return cls(config.ai_base_url, config.ai_model, config.ai_api_key, timeout=config.ai_timeout_seconds,
-                   extra=json.loads(config.ai_extra or "{}"), room=config.ai_max_tokens)
+                   extra=json.loads(config.ai_extra or "{}"), room=config.ai_max_tokens, context=config.ai_context)
 
     def __repr__(self) -> str:  # the http client holds the key
         return f"AiClient({self.http.base_url!r}, {self.model!r})"
@@ -211,11 +223,14 @@ class AiClient:
     def _post(self, body: dict, form: dict) -> Any:
         """Ask in the best way this server accepts. Only an error about that way itself leads to the next one."""
         where, ways = (self.http.base_url, self.model), list(WAYS)
+        native = bool(self.context) and self._is_ollama()
         for way in ways[ways.index(_known_ways.get(where, SCHEMA)):]:
             try:
+                client, path, sent = self.http, "/chat/completions", _asked(body, form, way)
+                if native:
+                    client, path, sent = self._own, "/api/chat", _native(sent, self.context)
                 with _ONE_AT_A_TIME:
-                    answer = self.http.request("POST", "/chat/completions", body=_asked(body, form, way), retry=False,
-                                               total=self.timeout, limit=ANSWER_BYTES)
+                    answer = client.request("POST", path, body=sent, retry=False, total=self.timeout, limit=ANSWER_BYTES)
             except HttpError as exc:
                 if way == WORDS or not _refuses_format(exc):
                     raise _unavailable(exc, extra=bool(self.extra), question=True) from None
@@ -224,8 +239,28 @@ class AiClient:
             if _known_ways.get(where) != way:
                 _known_ways[where] = way
                 log.info("The AI is asked %s", WAYS[way])
-            return answer
+            return _as_openai(answer, self.context) if native else answer
         raise AssertionError("unreachable")
+
+    def _is_ollama(self) -> bool:
+        """Only Ollama has its version there. An answer is remembered until Companion stops; no answer is not."""
+        where = self.http.base_url
+        if (known := is_ollama(where)) is not None:
+            return known
+        sure = True
+        try:
+            with _ONE_AT_A_TIME:
+                found = self._own.request("GET", "/api/version", total=min(self.timeout, LIST_SECONDS), limit=LIST_BYTES)
+        except HttpError as exc:
+            if exc.status is None and exc.kind not in (BAD_RESPONSE, TOO_BIG, TIMEOUT):
+                raise _unavailable(exc) from None  # nobody there
+            found, sure = None, exc.kind != TIMEOUT and (exc.status is None or exc.status < 500 and exc.status != 429)
+        yes = isinstance(found, dict) and set(found) == {"version"} and isinstance(found["version"], str)
+        if sure:
+            _ollama[where] = yes
+            log.info("The AI server is an Ollama: AI_CONTEXT=%d is used", self.context) if yes else log.warning(
+                "AI_CONTEXT is not used: the AI server is not an Ollama. Set it in that server itself")
+        return yes
 
     def _read(self, answer: Any, schema: dict) -> AiReply:
         try:
@@ -255,6 +290,35 @@ def _asked(body: dict, form: dict, way: str) -> dict:
     told = f"{system['content']}\n\nThe JSON schema of your reply:\n{json.dumps(form['schema'], ensure_ascii=False)}"
     out = {**body, "messages": [{**system, "content": told}, *rest]}
     return {**out, "response_format": {"type": "json_object"}} if way == JSON_ONLY else out
+
+
+def _native(body: dict, context: int) -> dict:
+    """The same request in the words of Ollama's own /api/chat."""
+    out, options, given = {}, {}, {}
+    for key, value in body.items():
+        name = key.lower()  # Ollama reads names without looking at capitals
+        if name in _SAMPLING:
+            options[name] = value
+        elif name == "options" and isinstance(value, dict):
+            given = value  # the owner's own, from AI_EXTRA
+        elif name not in ("options", "max_tokens", "response_format", "reasoning", "reasoning_effort"):
+            out[key] = value
+    effort = body.get("reasoning_effort") or (body["reasoning"].get("effort") if isinstance(body.get("reasoning"), dict) else None)
+    if effort:
+        out = {**{k: v for k, v in out.items() if k.lower() != "think"}, "think": False if effort == "none" else effort}
+    form = body.get("response_format")
+    if form:
+        out["format"] = form["json_schema"]["schema"] if form["type"] == "json_schema" else "json"
+    return {**out, "options": {**options, **given, "num_ctx": context, "num_predict": body["max_tokens"]}}
+
+
+def _as_openai(answer: Any, context: int) -> Any:
+    """Ollama's own answer as the other address gives it. A full context counts as cut off: Ollama leaves out what does not fit, without a word."""
+    if not isinstance(answer, dict) or answer.get("done") is not True or not isinstance(answer.get("message"), dict):
+        return answer
+    used = [n for n in (answer.get("prompt_eval_count"), answer.get("eval_count")) if isinstance(n, int)]
+    cut = answer.get("done_reason") == "length" or sum(used) >= context
+    return {"model": answer.get("model"), "choices": [{"message": answer["message"], "finish_reason": "length" if cut else "stop"}]}
 
 
 def _refuses_format(exc: HttpError) -> bool:

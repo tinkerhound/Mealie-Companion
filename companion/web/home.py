@@ -12,6 +12,7 @@ from ..config import Config
 from ..health import (ADDRESS, HARD, SOFT, TOKEN, UNREACHABLE, evaluate, parse_time, status_now)
 from ..history import ActivityLog, Change, latest_changes, when
 from ..log import get_logger
+from ..plain_words import shown
 from ..state import STATUS_FILE, State
 from ..store import WRITTEN, Renames
 from ..waiting import list_waiting
@@ -97,8 +98,10 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
                      for p in problems if p.get("code") != TOKEN],  # that one has its own card
         "connect": TOKEN in codes,
         "dry_run": config.dry_run,
+        "dry_parts": "" if config.dry_run or not config.dry_run_parts else shown("DRY_RUN_PARTS", config.dry_run_parts),
         "only_tag": config.only_tag,
-        "preview": preview_page.safe_summary(config) if config.dry_run else None,
+        "only_people": bool(config.only_users),
+        "preview": preview_page.safe_summary(config) if "ingredients" in config.dry_parts else None,
         "cards": [_mealie_card(status, codes), ai_card,
                   {"title": "Notifications", "slug": "notifications", "word": "On" if config.notify_url else "Off",
                    "tone": "ok" if config.notify_url else "", "note": ""}],

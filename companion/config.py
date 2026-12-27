@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
@@ -27,7 +27,7 @@ from . import settings as files
 from .ai_extra import holds
 from .history import ADMIN, SETTINGS_CHANGED, ActivityLog, note_change
 from .plain_words import shown
-from .options import (ADMIN_GROUPS, ADMIN_KEYS, AI_UNAVAILABLE_MODES, BY_KEY, FILE_KEYS, LOG_LEVELS, NOTIFY_EVENTS, NOTIFY_GROUPINGS,  # noqa: F401
+from .options import (ADMIN_GROUPS, ADMIN_KEYS, AI_UNAVAILABLE_MODES, BY_KEY, DRY_PARTS, FILE_KEYS, LOG_LEVELS, NOTIFY_EVENTS, NOTIFY_GROUPINGS,  # noqa: F401
                       NOTIFY_LEVELS, NOTIFY_SWITCHES, OPTIONS, PARSERS, SECRET_KEYS, TAG_CLEANUP_MODES,
                       ConfigError, Option, as_text, can_be_sent, check, default, unseen)
 from .people import SETTINGS
@@ -66,6 +66,7 @@ class Config:
     done_tag: str = default("DONE_TAG")
     backfill: bool = default("BACKFILL")
     dry_run: bool = default("DRY_RUN")
+    dry_run_parts: str = default("DRY_RUN_PARTS")
     notify_url: str = field(default="", repr=False)
     data_dir: Path = Path("/data")
     log_level: str = default("LOG_LEVEL")
@@ -76,6 +77,7 @@ class Config:
     ai_key_source: str = ""
     ai_timeout_seconds: int = default("AI_TIMEOUT_SECONDS")
     ai_max_tokens: int = default("AI_MAX_TOKENS")
+    ai_context: int = default("AI_CONTEXT")
     ai_extra: str = default("AI_EXTRA")
     ai_tag: str = default("AI_TAG")
     ai_unavailable: str = default("AI_UNAVAILABLE")
@@ -106,6 +108,7 @@ class Config:
     approve_all: str = default("APPROVE_ALL")
     leave_alone_tag: str = default("LEAVE_ALONE_TAG")
     only_tag: str = default("ONLY_TAG")
+    only_users: str = default("ONLY_USERS")
     undo_days: int = default("UNDO_DAYS")
     keep_author: bool = default("KEEP_AUTHOR")
     update_check: bool = default("UPDATE_CHECK")
@@ -167,6 +170,23 @@ class Config:
         return (self.ai_tag, self.review_tag, self.leave_alone_tag) + ((self.easy_tag,) if self.easy else ()) + ((self.only_tag,) if self.only_tag else ()) + ((self.done_tag,) if self.done_tag else ())
 
     @property
+    def dry_parts(self) -> tuple[str, ...]:
+        """The parts that only show what they would do: all of them in a dry run, else those of DRY_RUN_PARTS."""
+        return tuple(p for p in DRY_PARTS if self.dry_run or p in self.dry_run_parts.split(", "))
+
+    def part(self, name: str) -> "Config":
+        """These settings for one part of DRY_PARTS: ``dry_run`` says whether that part is in a dry run. What a person starts for ingredients
+        does the measurements in one go: those are left out while only they are in one."""
+        dry = self.dry_parts
+        off = {"measure_steps": False, "measure_lines": "off", "measure_note": False, "step_times": False}
+        return replace(self, dry_run=name in dry, **(off if name == "ingredients" and name not in dry and "measurements" in dry else {}))
+
+    @property
+    def only_some(self) -> bool:
+        """True when Companion by itself works on only some recipes: ``writer.not_chosen`` says which not."""
+        return bool(self.only_tag or self.only_users)
+
+    @property
     def ai_on(self) -> bool:
         """True when an AI endpoint is set up (AI_BASE_URL and AI_MODEL)."""
         return bool(self.ai_base_url and self.ai_model)
@@ -214,6 +234,7 @@ class Config:
             "DONE_TAG": self.done_tag or "(off)",
             "BACKFILL": str(self.backfill).lower(),
             "DRY_RUN": str(self.dry_run).lower(),
+            "DRY_RUN_PARTS": self.dry_run_parts or "(none)",
             "NOTIFY_URL": notify,
             "DATA_DIR": str(self.data_dir),
             "LOG_LEVEL": self.log_level,
@@ -222,6 +243,7 @@ class Config:
                            if self.ai_api_key else "(none)"),
             "AI_TIMEOUT_SECONDS": str(self.ai_timeout_seconds),
             "AI_MAX_TOKENS": str(self.ai_max_tokens),
+            "AI_CONTEXT": str(self.ai_context) if self.ai_context else "0 (the server's own)",
             "AI_EXTRA": self.ai_extra or "(none)",
             "CLEANUP": str(self.cleanup).lower(),
             "CLEANUP_LEVEL": self.cleanup_level,
@@ -274,6 +296,7 @@ class Config:
             "UNDO_DAYS": str(self.undo_days) if self.undo_days else "0 (forever)",
             "LEAVE_ALONE_TAG": self.leave_alone_tag or "(off)",
             "ONLY_TAG": self.only_tag or "(off)",
+            "ONLY_USERS": self.only_users or "(everyone)",
             "KEEP_AUTHOR": str(self.keep_author).lower(),
             "UPDATE_CHECK": str(self.update_check).lower(),
             "RECIPES_PER_CHECK": str(self.recipes_per_check),
@@ -392,6 +415,10 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
             problems.append(f"DONE_TAG must be a tag of its own: it is the same as {same[0]}")
     if 0 < (v.get("AI_MAX_TOKENS") or 0) < 200:
         problems.append("AI_MAX_TOKENS must be 0 (Companion's own limits) or at least 200: no answer fits in less")
+    if 0 < (v.get("AI_CONTEXT") or 0) < 2048:
+        problems.append("AI_CONTEXT must be 0 (what the server has itself) or at least 2048: no question fits in less")
+    elif v.get("AI_CONTEXT") and v["AI_CONTEXT"] <= (v.get("AI_MAX_TOKENS") or 0):
+        problems.append("AI_CONTEXT must be more than AI_MAX_TOKENS: the question has to fit in it too")
     if len(ai_key) >= 8 and holds(v["AI_EXTRA"], ai_key):
         problems.append("AI_EXTRA must not hold the AI key: it is shown on the page")
 
