@@ -9,6 +9,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
+from companion import ai_foods
 from companion.as_is import AsIsStore
 from companion.config import load_saved, save_changes
 from companion.health import HARD
@@ -19,6 +20,7 @@ from companion.state import stop_writes, write_lock, writes_stopped
 from companion.store import SnapshotStore, read_json, write_json
 from companion.web import older_page
 from companion.writer import MARKERS, VerifyError
+from tests.fake_ai import FakeAI
 from tests.test_loop import Recorder
 from tests.test_web import NOW, WebTest
 
@@ -97,6 +99,25 @@ class OlderTests(WebTest):
         page = self.text(b)
         self.assertIn("No older recipe is left that is not on the Dry run list", page)
         self.assertNotIn('href="/older-recipes"', b.get("/").text)  # Home does not keep asking
+
+    def test_a_food_chosen_by_the_ai(self):
+        """AI_FOODS, through the page: the dry run shows it and does not ask again; without a dry run it is written."""
+        ai_foods._silent.clear()
+        reply = json.dumps({"lines": [{"line": 1, "food": 1, "sure": True}]})
+        with FakeAI() as ai:
+            b = self.start(older=1, AI_FOODS="true", AI_BASE_URL=ai.url, AI_MODEL="fake-model")
+            self.fake.add_food("lavender")
+            slug = self.old[0]
+            self.live(slug)["recipeIngredient"][0]["note"] = "1 cup dry lavender buds"
+            ai.replies = [reply] * 2
+            self.press(b, "look")
+            self.assertIn("food chosen by the AI", self.previews()[slug]["lines"][0]["result"])
+            self.assertEqual((self.live(slug)["recipeIngredient"][0]["food"], len(ai.requests)), (None, 1))
+            PreviewStore(self.data).clear()
+            save_changes(self.data, {"DRY_RUN": "false"})
+            self.do_next(b)
+            line = self.live(slug)["recipeIngredient"][0]
+            self.assertEqual((line["food"]["name"], line["note"], len(ai.requests)), ("lavender", "dry, buds", 2))
 
     def test_the_service_keeps_them_and_does_not_do_them(self):
         b = self.start(older=2, new=1)

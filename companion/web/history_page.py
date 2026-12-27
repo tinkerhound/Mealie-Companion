@@ -97,6 +97,10 @@ def _titles(snap: dict) -> list[str]:
     return [f"Was: {old.get('name')}", f"Now: {sent['name']}"] if "name" in sent else []
 
 
+def _ai_foods(snap: dict) -> list[str]:
+    return [f"Food chosen by the AI: {x['food']}, for “{x['name']}”" for x in snap.get("aiFoods") or []]
+
+
 def _look(c: Change, most: int = SHOWN_LINES) -> list[str]:
     """Which lines need a look, so nobody has to search for them."""
     if not c.look or c.status in (FAILED, UNDONE):
@@ -134,7 +138,7 @@ def _full_row(c: Change, snap: dict, link: Callable[[str], str], buttons: set[st
 
 
 def _whole_row(c: Change, snap: dict, row: dict[str, Any]) -> dict[str, Any]:
-    return {**row, "lines": _titles(snap) + _servings(snap) + _own_times(snap) + (_author(snap) if c.feature == author.FEATURE else []) + (_photo(snap) if c.feature == photo.FEATURE else []) + (page_data.lines(snap) if c.feature == page_data.FEATURE else []) + row["lines"],
+    return {**row, "lines": _titles(snap) + _servings(snap) + _own_times(snap) + (_author(snap) if c.feature == author.FEATURE else []) + (_photo(snap) if c.feature == photo.FEATURE else []) + (page_data.lines(snap) if c.feature == page_data.FEATURE else []) + _ai_foods(snap) + row["lines"],
             "parts": before_after(c, snap)}
 
 

@@ -271,11 +271,22 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 | `CREATE_FOODS` | `false` | Add foods Mealie does not know yet. Needs "User can manage group data"; without it the name stays in the note, and Home says so |
 | `NEW_FOODS_PER_RECIPE` | `20` | With `CREATE_FOODS`: so many new foods at most from one recipe. Lines above it stay as text and get the review tag. 0 = no limit |
 | `NEW_FOODS_PER_DAY` | `100` | The same for all recipes together in 24 hours. 0 = no limit |
+| `AI_FOODS` | `false` | Let the AI pick a food that is already in Mealie when Companion finds none. See below. Needs the AI |
 | `BACKFILL` | `false` | Also work on recipes that were in Mealie before Companion. That can be your whole library: look at the dry run first |
 
 With `CREATE_FOODS` on, Companion does not add a food whose name looks like a piece of a line: with an amount or brackets in it, only a unit, a
 part of a sentence, very long, or with a word about preparing it ("crushed cookies"). Names of products such as "crushed tomatoes" and "hot sauce"
 are fine. Such a line keeps its amount and unit, and the name stays in the note, as with `CREATE_FOODS` off. The dry run says why. The page [New foods](#new-foods) shows what was added.
+
+**Foods chosen by the AI** (`AI_FOODS`): with "lavender" in Mealie, "1 tbsp dry lavender buds" becomes 1 tablespoon lavender, with "dry, buds" in the note.
+- Companion makes a short list of foods whose whole name is in the line, and the AI only says which one, or none. It never writes text and never makes a food.
+- Companion's own rules come first and last. Where a word may make it another product, the AI is not even asked: coconut milk is not milk, and dried
+  cranberries are not cranberries. Nor about the second food of a line ("oil or butter"). If the AI is not sure, the line is done as without it.
+- With `CREATE_FOODS` on, a food the AI finds goes before making a new one.
+- The dry run and the history say "food chosen by the AI", and the recipe gets the `AI_TAG`. **Do this one for real** writes the food you saw: the AI is not asked again.
+- Parsing goes on without the AI while it is paused, busy with something else, or silent (then it is left alone for 5 minutes). Such a recipe is **not** done
+  again by itself when the AI is back; `process <recipe-slug>` does its lines that are still text. In a dry run it follows `AI_DURING_DRY_RUN`.
+- With many new recipes and a slow AI, a check stops after about 10 minutes and the other recipes come in the next one.
 
 ### Leave a recipe alone
 Set `LEAVE_ALONE_TAG` (Settings, General) to the name of a tag, for example `Hands off`, and put that tag on a recipe
@@ -644,8 +655,8 @@ With `AI_CATCH_UP=true` (default), a recipe that went on without the AI gets its
 once the AI is back. Alerts (if `NOTIFY_URL` is set): one when a recipe has waited 30
 minutes, and one when the AI is back. Nothing is sent for a short outage.
 
-**`AI enhanced` tag:** a recipe gets this tag when an AI change is written to it (today:
-an applied clean-up). Recipes the AI did not change get no tag. Rename it with `AI_TAG`,
+**`AI enhanced` tag:** a recipe gets this tag when an AI change is written to it (such as
+an applied clean-up, or a food chosen by the AI). Recipes the AI did not change get no tag. Rename it with `AI_TAG`,
 or set `AI_TAG` empty for no tag. `undo` removes the tag again.
 
 ### If the AI runs on a PC

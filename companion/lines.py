@@ -146,6 +146,8 @@ class Decision:
     parsed: dict | None = field(default=None, repr=False)
     review: bool = False  # accepted, but the recipe still gets the review tag (an amount was chosen)
     no_food: str = ""  # why the line got no food. Nothing is wrong with the line, so no review tag
+    unknown_food: str = ""  # the name in the line that is no food in Mealie; what AI_FOODS may ask about
+    ai_food: dict | None = None  # the food was chosen by the AI (``ai_foods``)
 
 
 # --- choosing lines ------------------------------------------------------------------
@@ -345,7 +347,21 @@ def _wrong_type(result: object) -> str | None:
     return None
 
 
-def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Rules) -> Decision:
+def _longer_name(text: str, names: list[str], lost: tuple[str, ...]) -> str:
+    """"pure vanilla extract", when the food is vanilla extract and only "pure", right in front of it, would be lost. Else ""."""
+    for name in names:
+        if m := re.search(r"((?:[^\W\d_][\w'’-]*\s+)+)(" + re.escape(name.strip()) + r")(?!\w)", text, re.IGNORECASE):
+            words = m.group(1).split()
+            n = len(words)
+            while n and set(normalize(words[n - 1]).split()) <= set(lost):
+                n -= 1
+            if set(normalize(" ".join(words[n:])).split()) == set(lost):
+                return " ".join([*words[n:], m.group(2)])
+    return ""
+
+
+def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Rules, *, known: tuple[dict, str] | None = None) -> Decision:
+    """``known``: the food for ``Decision.unknown_food``, which these rules do not find, and the words that go to the note."""
     text = pick.sent
     d = Decision(pick.index, REJECTED, "", text=pick.text, parsed=result if isinstance(result, dict) else {})
     if wrong := _wrong_type(result):
@@ -402,7 +418,10 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
     parsed_food = ing.get("food")
     if parsed_food:
         food_id = parsed_food.get("id")
-        if food_id:
+        if known:
+            food, taken = known
+            note = _join_note(taken, note)
+        elif food_id:
             food = catalog.foods.get(food_id)
             if food is None:
                 d.reason = f"food {parsed_food.get('name')!r} has an id Mealie did not list"
@@ -416,6 +435,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
             if food is not None:
                 note = _join_note(taken, note)
             elif name:
+                d.unknown_food = name
                 plain, taken = _without_details(name)  # a new food gets the plain name too
                 problem = _new_food_problem(plain or name, text, conf.get("food"))
                 food_conf = conf.get("food")
@@ -463,6 +483,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
                 problem = f"{lost!r} in the line would be lost"
         if problem:
             d.reason, d.review = problem, False
+            d.unknown_food = _longer_name(text, names, result_.lost_words) if food and not result_.problem else ""
             return d
 
     if note_food:

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable, TextIO
 
 from . import server
-from . import __version__, ai_pause, background, mealie_backup, release
+from . import __version__, ai_foods, ai_pause, background, mealie_backup, release
 from .catalog import Catalog
 from .cleanup_feature import SuggestionStore
 from .config import Config
@@ -57,7 +57,8 @@ def client_for(config: Config) -> MealieClient:
 
 def settings_for(config: Config, *, dry_run: bool | None = None, parser: str | None = None) -> ParseSettings:
     return ParseSettings(parser=parser or config.parser, rules=rules_of(config),
-                         review_tag=config.review_tag, done_tag=config.done_tag, dry_run=config.dry_run if dry_run is None else dry_run)
+                         review_tag=config.review_tag, done_tag=config.done_tag, dry_run=config.dry_run if dry_run is None else dry_run,
+                         ai_foods=config.ai_foods and config.ai_on, ai_tag=config.ai_tag)
 
 
 def _catalog(client: MealieClient) -> Catalog:
@@ -75,7 +76,8 @@ def dry_run(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     client = client or client_for(config)
     recipe = client.get_recipe(slug)
     catalog = _catalog(client)
-    outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, catalog, settings_for(config, dry_run=True), force=True)
+    chosen = ai_foods.choose(config, client, recipe, catalog, utc_now(), force=True)
+    outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, catalog, settings_for(config, dry_run=True), force=True, chosen=chosen)
     _header(recipe, out)
     print("Dry run: nothing is changed in Mealie.", file=out)
     _print_outcome(outcome, out, dry_run=True)
@@ -98,11 +100,13 @@ def process(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     if stopped and not dry:
         print(f"Refused: writing is stopped ({stopped.get('reason')}). Run resume first.", file=out)
         return REFUSED
+    # Before the lock, because the AI can take long. What does not fit any more after an edit in between is not used.
+    chosen = ai_foods.choose(config, client, client.get_recipe(slug), _catalog(client), utc_now(), force=True) if config.ai_foods else None
     try:
         with write_lock(config.data_dir, timeout=LOCK_WAIT):
             recipe = client.get_recipe(slug)
             outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, _catalog(client),
-                                     settings_for(config, dry_run=dry), force=True)
+                                     settings_for(config, dry_run=dry), force=True, chosen=chosen)
     except Busy as exc:
         print(f"Refused: {exc}. Try again in a minute.", file=out)
         return REFUSED

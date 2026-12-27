@@ -12,6 +12,7 @@ from typing import Callable
 
 from .catalog import Catalog
 from .config import Config
+from .food_fit import use
 from .httpclient import FORBIDDEN, HttpError
 from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingredients, decide_lines,
                     limit_new_foods, needs_review, select_lines)
@@ -41,6 +42,8 @@ class ParseSettings:
     review_tag: str = "Needs review"
     dry_run: bool = False
     done_tag: str = field(default="", repr=False)  # not in repr: it does not change what there is to do for a recipe
+    ai_foods: bool = field(default=False, repr=False)  # only so that a change of the setting counts; ``ai_foods.choose`` asks
+    ai_tag: str = field(default="", repr=False)
 
 
 @dataclass
@@ -83,9 +86,10 @@ def is_locked_for(client_user: dict | None, recipe: dict) -> bool:
 
 def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, catalog: Catalog,
                    settings: ParseSettings, *, force: bool = False, leave: frozenset[int] = frozenset(),
-                   now: Callable[[], datetime] = utc_now) -> ParseOutcome:
+                   chosen: list[dict] | None = None, now: Callable[[], datetime] = utc_now) -> ParseOutcome:
     """Parse and save one recipe (as read by ``client.get_recipe``). ``leave``: the lines (from 0) that a person
-    wants to keep as text; ``build_ingredients`` makes sure that they stay exactly as they are."""
+    wants to keep as text; ``build_ingredients`` makes sure that they stay exactly as they are. ``chosen``: the foods
+    from ``ai_foods.choose``; the AI is never asked here."""
     name = recipe.get("name") or recipe["slug"]
     if is_marked(recipe) and not force:
         return ParseOutcome(name, ALREADY_DONE)
@@ -101,6 +105,8 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
     parsed = client.parse_ingredients([p.sent for p in picks], settings.parser)
     foods, began = NewFoods(store.root.parent), now()
     decisions = decide_lines(picks, parsed, old_lines, catalog, settings.rules)
+    if chosen:
+        decisions = use(chosen, decisions, picks, parsed, old_lines, catalog, settings.rules)
     # Before ``leave``: a line that is left out must not make room for another one than the person saw.
     decisions = limit_new_foods(decisions, catalog, settings.rules, foods.made_in_a_day(began) if settings.rules.foods_per_day else 0)
     decisions = [Decision(d.index, UNCHANGED, "you left it as text", text=d.text) if d.index in leave else d for d in decisions]
@@ -160,9 +166,19 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
         else:
             changes["tags"] = with_tag(changes.get("tags") or recipe.get("tags") or [], done)
 
+    by_ai = [d.ai_food for d in decisions if d.ai_food]
+    if by_ai and settings.ai_tag:  # no reason not to save it either
+        try:
+            ai_tag = _own_tag(client, settings.ai_tag, settings)
+        except HttpError as exc:
+            log.warning("Could not get the tag of AI_TAG (%s); saving %r without it", exc, name)
+        else:
+            changes["tags"] = with_tag(changes.get("tags") or recipe.get("tags") or [], ai_tag)
+
     try:
         write = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=settings.dry_run,
-                             note={"createdFoods": sorted(made), "needsLook": _needs_look(decisions, failed)}, now=now)
+                             note={"createdFoods": sorted(made), "needsLook": _needs_look(decisions, failed),
+                                   **({"aiFoods": [{"name": c["name"], "food": c["food"]} for c in by_ai]} if by_ai else {})}, now=now)
     except HttpError as exc:
         if made:
             raise SaveFailed(exc, sorted(made)) from exc
