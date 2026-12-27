@@ -9,6 +9,7 @@ from companion.config import save_changes
 from companion.health import HARD
 from companion.httpclient import HttpError
 from companion.loop import Companion
+from companion.mealie import MealieClient
 from companion.preview import MAX_RECIPES, PreviewStore
 from companion.state import stop_writes, writes_stopped
 from companion.store import write_json
@@ -172,6 +173,22 @@ class DryRunPageTests(WebTest):
         self.assertEqual([e["slug"] for e in self.loop.previews.all()], [second])  # it does not come back
         self.assertIn("Ingredients parsed", b.get("/history").text)
         self.assertIn("not on this list any more", self.press(b, do="real", **which))  # pressed twice
+
+    def test_the_done_tag(self):
+        b = self.start(DONE_TAG="Parsed <b>")
+        slug, second = self.recipe(), self.recipe("Bran Loaf")
+        self.loop.cycle()
+        page = b.get("/dry-run").text
+        self.assertIn("Recipes whose ingredients are done also get the tag “Parsed &lt;b&gt;”.", page)
+        self.assertFalse(any(t["name"].startswith("Parsed") for t in self.fake.tags))
+        b.post("/dry-run", data={"do": "ask", **self.button(page)})
+        self.assertIn("It has the tag “Parsed <b>”.", self.press(b, do="real", **self.button(page)))
+        done = [s for s in (slug, second) if self.marked(s)]
+        self.assertEqual([[t["name"] for t in self.fake.recipes[s]["tags"]] for s in done], [["Parsed <b>"]])
+        with mock.patch.object(MealieClient, "list_tags", side_effect=HttpError("forbidden", "no", status=403)):  # then it has no tag
+            after = self.press(b, do="real", **self.button(b.get("/dry-run").text))
+        self.assertIn("is changed in Mealie now", after)
+        self.assertNotIn("It has the tag", after)
 
     def test_two_recipes_with_the_same_new_food(self):
         b = self.start(CREATE_FOODS="true")

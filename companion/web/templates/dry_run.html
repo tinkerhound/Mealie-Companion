@@ -31,6 +31,7 @@
 <div class="card">{% if view.count %}<p><span class="strong">{{ view.text }} would change.</span>{% if view.review %} {{ view.review }} of them {{ 'has' if view.review == 1 else 'have' }} something for you to check.{% endif %}</p>{% endif %}
 {% if view.older %}<p><span class="strong">{{ view.older }} older recipe{{ 's are' if view.older != 1 else ' is' }} on this list because someone asked.</span> Companion never changes older ones by itself, not even when the dry run is off.</p>{% endif %}
 {% if view.foods %}<p>New foods for Mealie: {{ view.foods }}.</p>{% endif %}
+{% if view.done_tag %}<p>Recipes whose ingredients are done also get the tag “{{ view.done_tag }}”.</p>{% endif %}
 <ol class="next"><li>Open “Show every line” and see if it looks right.</li><li>Do one recipe for real, and look at it in Mealie. You can undo it.</li><li>Happy? Then turn the dry run off{% if "settings" in can %} in <a href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Settings, General</a>{% endif %}.</li></ol></div>
 <p class="soft sm">Amounts are shown as fractions, such as 1/4. Mealie stores that as 0.25 and shows 1/4 too, unless fractions are off for the unit.</p>
 <div class="card list">

@@ -20,7 +20,7 @@ from ..measure_feature import MeasureSettings, steps_wait
 from ..preview import Changed, PreviewStore, do_for_real, mark
 from ..state import STATUS_FILE, State
 from ..store import Renames
-from ..writer import LeftAlone
+from ..writer import LeftAlone, has_tag
 from .waiting_page import CantDo, _changing, refuse_stopped
 
 log = get_logger("web")
@@ -77,7 +77,7 @@ def build(config: Config, *, shown: int, at: Callable[[str], str], link: Callabl
     entries = _entries(config)
     renamed = Renames(config.data_dir).all()  # a new title since gives a new address
     return {"rows": [card({**e, "slug": Renames.now_at(renamed, e["recipeId"], e["slug"])}, at, link)
-                     for e in entries[:shown]], "total": len(entries), "left": max(0, len(entries) - shown),
+                     for e in entries[:shown]], "total": len(entries), "left": max(0, len(entries) - shown), "done_tag": config.done_tag,
             **{k: v for k, v in summary(config).items() if k in ("count", "text", "foods", "review", "older")}}
 
 
@@ -190,6 +190,8 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str, ch
     lines = []
     if outcome.review and config.review_tag:
         lines.append(f"It got the tag “{config.review_tag}”.")
+    if outcome.write and has_tag(outcome.write.recipe, config.done_tag):  # not when Mealie did not let Companion make it
+        lines.append(f"It has the tag “{config.done_tag}”.")
     if outcome.created_foods:
         lines.append(f"New foods in Mealie: {', '.join(outcome.created_foods)}.")
     if outcome.failed_foods:
