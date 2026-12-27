@@ -646,6 +646,12 @@ here. Other ways to switch thinking on, such as in `chat_template_kwargs`, stay 
 `AI_MAX_TOKENS` (same place) is the room for one answer, in tokens, thinking included. 0, the default, leaves it to Companion: 600 to 4096, depending
 on the question. Give it more when a model that thinks long gets cut off; question and answer together must fit in what the model can hold (its context).
 
+`AI_CONTEXT` (same place) is for an **Ollama** server: how much the model can hold, in tokens, question and answer together (Ollama's `num_ctx`), for
+example 16384. Ollama's OpenAI-style address has no place for it, so Companion then asks the same Ollama at its own address (`/api/chat`), with the same
+form, checks and limits. 0, the default, leaves it to the server and changes nothing. More needs more memory, and Ollama loads the model again when the
+number changes. Keep the AI address as it is, with `/v1` at the end: Companion looks once whether an Ollama answers there. For any other server
+it is not used, and the settings page says so. When it is full, the answer counts as cut off. From `AI_EXTRA`, `reasoning_effort` becomes Ollama's `think`, and what you put in `options` goes along.
+
 **When the AI is asleep or unreachable**, parsing goes on and only the AI work waits. The
 container stays healthy. `AI_UNAVAILABLE` says what a new recipe does:
 

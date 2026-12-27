@@ -28,6 +28,8 @@ class FakeAI:
         self.model_list: tuple | None = None  # (status, body[, headers]) instead of the usual list of models
         self.looks: list[str | None] = []  # the Authorization of each request for the list
         self.delay = delay
+        self.version: tuple | None = None  # (status, body) of /api/version: an Ollama, which also has its own /api/chat
+        self.counts: dict = {}  # more in the answers of /api/chat, such as eval_count
         self.replies: list = []
         self.down = False  # True: every chat request gets 503, like an AI that is not up
         self.requests: list[dict] = []
@@ -82,6 +84,8 @@ class FakeAI:
                     self.send(*fake.model_list)
                 elif self.path == "/v1/models":
                     self.send(200, {"object": "list", "data": [{"id": m} for m in fake.models]})
+                elif self.path == "/api/version" and fake.version:
+                    self.send(*fake.version)
                 else:
                     self.send(404, {"error": "not found"})
 
@@ -96,7 +100,8 @@ class FakeAI:
                 try:
                     if not self.authorised():
                         return
-                    if self.path != "/v1/chat/completions":
+                    native = bool(fake.version) and self.path == "/api/chat"
+                    if self.path != "/v1/chat/completions" and not native:
                         self.send(404, {"error": "not found"})
                         return
                     if fake.down:
@@ -110,6 +115,9 @@ class FakeAI:
                         reply = (200, chat(reply))
                     elif isinstance(reply, dict):
                         reply = (200, reply)
+                    if native and "choices" in reply[1]:
+                        [choice] = reply[1]["choices"]
+                        reply = (reply[0], {"model": reply[1]["model"], "message": choice["message"], "done": True, "done_reason": choice["finish_reason"], **fake.counts})
                     self.send(*reply)
                 finally:
                     with fake._lock:

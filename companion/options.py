@@ -300,6 +300,10 @@ OPTIONS: tuple[Option, ...] = (
            "In tokens, thinking included. 0 = Companion's own limit for each question (600 to 4096). More helps an AI that thinks long before it "
            "answers; it must fit in what the model can hold. An answer that is cut off is asked once more with twice the room.",
            minimum=0, maximum=100_000, unit="tokens"),
+    Option("AI_CONTEXT", AI, "int", 0, "What the AI can hold (Ollama)",
+           "In tokens: the question and the answer together. Only for an Ollama server; others are asked as before. 0 = what the server has itself. "
+           "Too small and long recipes don't fit, too big and the model needs more memory or gets slow.",
+           minimum=0, maximum=1_000_000, unit="tokens"),
     Option("AI_EXTRA", AI, "text", "", "Extra AI settings",
            "For what only some AI services know: one JSON object that goes along with every question, for example "
            '{"reasoning_effort": "none"} (no long thinking first). Not for the model, the question, or the form and length of '

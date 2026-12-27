@@ -16,6 +16,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   only works on recipes they added. The others wait and lose nothing. With `ONLY_TAG` too, a recipe needs both.
 - **Keep some parts in a dry run** (`DRY_RUN_PARTS`, under Advanced options, none = all as before): with the dry run off, the parts you tick, such as
   tags or clearer steps, still only show what they would do.
+- **What the AI can hold** (`AI_CONTEXT`, Settings, AI, Advanced options): the context size for an Ollama server. 0, the default, is as before.
 - **Messages to more than one place:** `NOTIFY_URL` takes up to 5 addresses with a space between them, such as ntfy and a webhook. `test-notify` says for each one if it works.
   With `problems=` or `news=` right before an address, only that kind goes there.
 - **A link to the recipe** in household messages about one recipe, when a public or home address of Mealie is set. With ntfy a tap on the message opens it.

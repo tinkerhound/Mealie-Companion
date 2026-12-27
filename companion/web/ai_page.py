@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from typing import Any, Callable, Mapping
 
-from ..ai import AiClient, AiUnavailable, way_of
+from ..ai import AiClient, AiUnavailable, is_ollama, way_of
 from ..config import Config, save_changes
 from ..options import ConfigError
 from ..store import Busy
@@ -17,9 +17,15 @@ _LOOKING = threading.Lock()  # one list at a time: a slow server never keeps mor
 
 
 def notes(config: Config) -> dict[str, tuple[str, bool]]:
-    """Under the model: how it is asked for its answers, once that is known."""
+    """Under the model: how it is asked for its answers, once that is known. Under AI_CONTEXT: whether it is used."""
     way = way_of(config.ai_base_url, config.ai_model) if config.ai_on else ""
-    return {"AI_MODEL": (f"“{config.ai_model}” is asked for answers {way}.", False)} if way else {}
+    out = {"AI_MODEL": (f"“{config.ai_model}” is asked for answers {way}.", False)} if way else {}
+    if config.ai_on and config.ai_context:
+        found = is_ollama(config.ai_base_url)
+        out["AI_CONTEXT"] = (("This is an Ollama server, so this is used.", False) if found else
+                             ("Companion looks at its next question whether this is an Ollama server. For another one this is not used.", False) if found is None else
+                             ("This AI address is not an Ollama server that ends in /v1, so this is not used. Set it in that server itself.", True))
+    return out
 
 
 def models(config: Config, typed: Mapping[str, str], key: Mapping[str, str], make_ai: Callable[[Config], AiClient | None]) -> dict[str, Any]:

@@ -76,6 +76,7 @@ class Config:
     ai_key_source: str = ""
     ai_timeout_seconds: int = default("AI_TIMEOUT_SECONDS")
     ai_max_tokens: int = default("AI_MAX_TOKENS")
+    ai_context: int = default("AI_CONTEXT")
     ai_extra: str = default("AI_EXTRA")
     ai_tag: str = default("AI_TAG")
     ai_unavailable: str = default("AI_UNAVAILABLE")
@@ -240,6 +241,7 @@ class Config:
                            if self.ai_api_key else "(none)"),
             "AI_TIMEOUT_SECONDS": str(self.ai_timeout_seconds),
             "AI_MAX_TOKENS": str(self.ai_max_tokens),
+            "AI_CONTEXT": str(self.ai_context) if self.ai_context else "0 (the server's own)",
             "AI_EXTRA": self.ai_extra or "(none)",
             "CLEANUP": str(self.cleanup).lower(),
             "CLEANUP_LEVEL": self.cleanup_level,
@@ -411,6 +413,10 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
             problems.append(f"DONE_TAG must be a tag of its own: it is the same as {same[0]}")
     if 0 < (v.get("AI_MAX_TOKENS") or 0) < 200:
         problems.append("AI_MAX_TOKENS must be 0 (Companion's own limits) or at least 200: no answer fits in less")
+    if 0 < (v.get("AI_CONTEXT") or 0) < 2048:
+        problems.append("AI_CONTEXT must be 0 (what the server has itself) or at least 2048: no question fits in less")
+    elif v.get("AI_CONTEXT") and v["AI_CONTEXT"] <= (v.get("AI_MAX_TOKENS") or 0):
+        problems.append("AI_CONTEXT must be more than AI_MAX_TOKENS: the question has to fit in it too")
     if len(ai_key) >= 8 and holds(v["AI_EXTRA"], ai_key):
         problems.append("AI_EXTRA must not hold the AI key: it is shown on the page")
 
