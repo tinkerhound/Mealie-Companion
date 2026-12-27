@@ -1077,7 +1077,7 @@ class Companion:
             self.state.ai_finish(rid, after["updatedAt"])
         self._note("processed", name, f"{name} is now called {after['name']} (undo with: undo {after['slug']})")
         self._tell(PROCESSED, after, f"{name} is now called {after['name']}. You can undo that under History.")
-        self._slugs[name] = after["slug"]  # what was noted under the old name is at the new address
+        self._moved(name, recipe["slug"], after["slug"])
         return True
 
     # --- who wrote it (no AI) -------------------------------------------------------------
@@ -2407,6 +2407,11 @@ class Companion:
     def _remember(self, name: str, slug: str) -> None:
         """For _recipe_link: goes with every _note. Two recipes with one name: no link."""
         self._slugs[name] = slug if self._slugs.get(name, slug) == slug else ""
+
+    def _moved(self, name: str, old: str, new: str) -> None:
+        """What was noted under the old title is at the new address. Not when another recipe had that title too."""
+        if self._slugs.get(name, old) == old:
+            self._slugs[name] = new
 
     def _recipe_link(self, recipes: Iterable[str]) -> str:
         """The page in Mealie, for a message about one recipe. Only with an address that is meant for people (MEALIE_LINK or

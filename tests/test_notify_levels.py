@@ -178,6 +178,9 @@ class LoopNotifyTest(unittest.TestCase):
         self.assertEqual(links, [""])  # about two
         comp._tell("processed", {"name": "Pie", "slug": "pie"}, "x"), comp._tell("processed", {"name": "Pie", "slug": "pie-1"}, "x")
         self.assertEqual((comp._recipe_link(["Pie"]), comp._recipe_link(["Plain Cake"]), comp._recipe_link([])), ("", "", ""))
+        comp._tell("processed", {"name": "PIE!!", "slug": "pie-2"}, "x")
+        comp._moved("PIE!!", "pie-2", "pie-3"), comp._moved("Pie", "pie", "pie-4")  # a new title in the same check
+        self.assertEqual((comp._recipe_link(["PIE!!"]), comp._recipe_link(["Pie"])), (f"{out}/g/home/r/pie-3", ""))
 
     def test_the_link_when_a_recipe_is_skipped(self):
         got = []
