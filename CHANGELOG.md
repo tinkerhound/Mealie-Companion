@@ -25,6 +25,11 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Download the history as a file** (History page, at the bottom): as CSV for a spreadsheet, or as JSON with the steps and ingredients before and after. It follows the filter and the search, and shows each person only what the page shows them.
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
+### Changed
+- **Easier to set up, with all settings in one place:** the Unraid template and `compose.yaml` only have the port, the data folder and the user that owns it (for Compose also the time zone).
+  Everything else is on the web page. Compose uses the ready-made image and needs no `.env` file any more. The settings you have stay as they are.
+  A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
+
 ### Fixed
 - **Only recipes with one tag:** a recipe that gets the tag while Companion is stopped no longer counts as having waited for the AI all that time, and the other recipes keep their own waiting time. `status` counts only the recipes that really wait for the AI.
 - **Downloading a long history** takes far less memory: about 4 MB in place of 90 for 3000 changes. The file is the same.

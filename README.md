@@ -27,9 +27,9 @@ by hand. Recipes it isn't sure about get a **Needs review** tag instead of a gue
    [backups of Mealie](#backups-of-mealie) does it have to be an admin), and a tag called
    `Needs review`. (Only if Companion should add missing foods (`CREATE_FOODS`) or make tags itself, turn on
    "User can manage group data" for that user. Then it makes the review tag too.)
-2. Copy `env.example` to `.env` (nothing in it is required), then:
+2. Put [`compose.yaml`](compose.yaml) in an empty folder and start it there. Nothing has to be filled in:
    ```bash
-   docker compose up -d --build
+   docker compose up -d
    ```
 3. Open `http://<your server>:9926` and type the setup code from the log
    (`docker logs mealie-companion`).
@@ -38,12 +38,13 @@ by hand. Recipes it isn't sure about get a **Needs review** tag instead of a gue
 
 Companion starts in a dry run: nothing is written to Mealie until you turn it off (Settings, General, or
 `DRY_RUN: false` in `settings.yml`). Without a `DRY_RUN` setting it counts as on. See [Dry run](#dry-run-look-first).
-To set it up without the page, fill in `MEALIE_URL` and `MEALIE_TOKEN` in `.env`.
+All settings are on the web page. To set Companion up without it, see [`env.example`](env.example).
 
 **Unraid:** download the template, then pick it under Docker > Add Container:
 ```bash
 curl -o /boot/config/plugins/dockerMan/templates-user/my-mealie-companion.xml https://raw.githubusercontent.com/tinkerhound/Mealie-Companion/dev/unraid/mealie-companion.xml
 ```
+The template asks only for the port, the data folder and the user that owns it. Everything else is on Companion's web page.
 A Community Applications listing is planned.
 
 ### Give Mealie a fixed address
