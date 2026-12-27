@@ -89,7 +89,7 @@ from .store import WRITTEN, SnapshotStore, cant_write, own_trouble, read_json, u
 from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
 from . import ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
-from .waiting import TagQueue
+from .waiting import EASY, NAMES, STEPS, TAGS, TagQueue
 
 log = get_logger("loop")
 
@@ -886,6 +886,7 @@ class Companion:
             self.state.mark_seen(rid, new)
         if self.state.ai_done_at(rid) == old:
             self.state.ai_finish(rid, new)
+        self.state.ai_failed_follow(rid, old, new)
 
     def _try_measures(self, name: str, work: Callable[[], WriteResult | None]) -> tuple[bool, WriteResult | None]:
         """(done with it, what was written). Not done: try again at the next cycle."""
@@ -1160,6 +1161,7 @@ class Companion:
             self.state.named(rid)
             self.state.eased(rid)
             if self._ai_stage_on:
+                self.state.asked_again(rid)
                 self.state.ai_wait(rid, name=name, now=self.now())
             if self.config.titles_on:
                 self.state.title_later(rid, name)
@@ -1172,11 +1174,14 @@ class Companion:
         answered = self._ai_pass(rid, entry, now)
         if not before and rid in self.as_is.all():  # someone left it as it is while the AI was busy with it
             self.as_is.put_away(rid)
+        if not self.state.ai_queued(rid) and rid not in self.state.to_name and rid not in self.state.to_ease:
+            self.state.asked_done(rid)
         return answered
 
     def _ai_pass(self, rid: str, entry: dict, now: datetime) -> bool:
         name = entry.get("name") or rid
-        self.state.ai_worked(rid)  # until this pass says otherwise
+        if rid not in self.state.to_name and rid not in self.state.to_ease:  # else it goes on with the pass before
+            self.state.ai_worked(rid)  # until this pass says otherwise
         try:
             recipe = self.client.get_recipe(rid)
         except HttpError as exc:
@@ -1224,8 +1229,7 @@ class Companion:
         except (CleanupRefused, SuggestionRejected, AiBadReply) as exc:
             # NoChange is a CleanupRefused. Logged by suggest; no retry for this version.
             log.info("AI pass for %r: %s", name, exc)
-            if isinstance(exc, AiBadReply):
-                self._ai_unusable(recipe, "clearer steps", exc)
+            self._no_idea(recipe, STEPS, "clearer steps", exc)
         except Exception as exc:  # a bug: never stop the loop for one recipe
             if own_trouble(exc):
                 raise
@@ -1287,8 +1291,7 @@ class Companion:
                 return False
             except (CleanupRefused, AiBadReply) as exc:
                 log.info("Step names for %r: %s", name, exc)
-                if isinstance(exc, AiBadReply):
-                    self._ai_unusable(recipe, "step names", exc)
+                self._no_idea(recipe, NAMES, "step names", exc)
             except Exception as exc:  # a bug: never stop the loop for one recipe
                 if own_trouble(exc):
                     raise
@@ -1398,8 +1401,7 @@ class Companion:
                 return False
             except (CleanupRefused, SuggestionRejected, AiBadReply) as exc:
                 log.info("Easy to follow version of %r: %s", name, exc)
-                if isinstance(exc, AiBadReply):
-                    self._ai_unusable(recipe, "the easy version", exc)
+                self._no_idea(recipe, EASY, "the easy version", exc)
             except Exception as exc:  # a bug: never stop the loop for one recipe
                 if own_trouble(exc):
                     raise
@@ -1887,7 +1889,7 @@ class Companion:
             return None
         except AiBadReply as exc:
             log.info("AI tags for %r: %s", name, exc)
-            self._ai_unusable(recipe, "tags", exc)
+            self._no_idea(recipe, TAGS, "tags", exc)
             return recipe
         easy_notes.remember(self.data_dir, recipe, picks.times)
         if self.as_is.holds(recipe):  # since the AI was asked
@@ -1954,9 +1956,22 @@ class Companion:
         self._note("tags", name, f"{tags} for {name}: only with your OK (see it with: tags show {recipe['slug']})")
         self._tell(TAGS_WAIT, recipe, f"Tags for {name} wait for your OK: {tags}.")
 
-    def _ai_unusable(self, recipe: dict, what: str, exc: AiBadReply) -> None:
+    def _no_idea(self, recipe: dict, kind: str, what: str, exc: Exception) -> None:
+        """The AI answered and nothing waits for an OK. Said when the answer was unusable, and always when someone had asked again."""
+        said = None
+        if self.state.was_asked_again(recipe["id"]):
+            if isinstance(exc, SuggestionRejected):
+                why = "; ".join(exc.problems[:2])
+                text = f"The AI was asked again for {what}, but its new idea was not used, because Companion's checks found a mistake in it{f': {why}' if why else ''}."
+            elif isinstance(exc, AiBadReply):
+                text = f"The AI was asked again for {what}, but its answer could not be used."
+            else:
+                text = f"The AI was asked again for {what} and has nothing new to suggest."
+            said = {kind: text}
+        elif not isinstance(exc, AiBadReply):
+            return
         self.state.ai_failed(recipe["id"], name=recipe.get("name") or recipe["slug"], slug=recipe["slug"],
-                             updated_at=recipe["updatedAt"], reason=f"{what}: {exc}", now=self.now())
+                             updated_at=recipe["updatedAt"], reason=f"{what}: {exc}", now=self.now(), said=said)
 
     def _ai_failed(self, error: str, now: datetime) -> None:
         if self.ai_down_since is None:
@@ -2125,7 +2140,7 @@ class Companion:
         self._listed, self._new = listed if self.config.backfill else {}, set(listed)
         self._note_versions(listed)
         self.state.keep_skips(set(listed))
-        self.state.keep_ai_failed(listed)
+        self.state.keep_ai_failed(listed, self.now())
         self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
         if self.config.dry_run and created_after is None:  # also the ones that were put there as older
             self._save_preview(lambda p: p.keep(listed, older=True))

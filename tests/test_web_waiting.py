@@ -22,6 +22,7 @@ from companion.loop import Companion
 from companion.history import DELETE_REJECTED, NAME_APPROVED, NAME_REJECTED, TAG_DELETED, ActivityLog, recipe_changes
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, SETTINGS, person_mark
 from companion.state import stop_writes, write_lock, writes_stopped
+from companion.state import State
 from companion.store import SnapshotStore, write_json
 from companion.tag_cleanup import look_for_unused
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
@@ -421,6 +422,24 @@ class WaitingTests(WebTest):
         b.raw_post("/waiting", form | {"do": "ask"})  # the same button again
         self.assertIn("is not left as it is any more", b.get("/waiting").text)
         self.assertEqual([r["method"] for r in self.fake.requests if r["method"] in ("PATCH", "PUT", "DELETE")], [])
+
+    def test_the_pages_say_that_the_new_idea_was_not_used(self):
+        b, r = self.start(), self.recipe()
+        state = State.load(self.data)
+        said = {"steps": "Its new idea was not used: <b>.", "easy": "No easy one."}
+        state.ai_failed(r["id"], name=r["name"], slug=r["slug"], updated_at=r["updatedAt"], reason="clearer steps: no", now=NOW, said=said)
+        state.save()
+        for page in ("/", "/waiting", "/waiting?kind=steps"):
+            self.assertIn("Its new idea was not used: &lt;b&gt;.", b.get(page).text, page)
+        self.assertIn("To ask again: companion suggest butter-cookies", b.get("/").text)
+        self.assertNotIn("No easy one.", b.get("/waiting?kind=steps").text)
+        self.assertNotIn("not used", b.get("/waiting?kind=tags").text)
+        self.ai.replies = [json.dumps(GOOD)]
+        suggest(AiClient.from_config(self.config), SuggestionStore(self.data), r)  # there is one now
+        for page in ("/", "/waiting"):
+            text = b.get(page).text
+            self.assertNotIn("Its new idea", text, page)
+            self.assertIn("No easy one.", text, page)
 
     def test_leave_as_is_refusals(self):
         b = self.start(DRY_RUN="false")

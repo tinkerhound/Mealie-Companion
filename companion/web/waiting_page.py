@@ -23,7 +23,7 @@ from ..config import Config
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
 from ..state import stop_writes, write_lock, writes_stopped
-from ..store import Busy, SnapshotStore, utc_now
+from ..store import Busy, Renames, SnapshotStore, utc_now
 from ..tag_cleanup import approve_deletes, reject_deletes
 from ..tag_names import NameRefused, approve_name, reject_name
 from ..tagging import (NothingToAdd, Picks, TagsOutdated, TagsRefused, TagSuggestionStore,
@@ -86,6 +86,12 @@ def saved_item(data_dir: Path, item_id: str) -> dict | None:
     return TagQueue(data_dir).deletes().get(key) if kind == DELETE_TAG else None
 
 
+def not_used(entry: dict, waiting: Iterable[str], kinds: tuple[str, ...]) -> str:
+    """What came of "Ask again" when it gave no idea (``State.ai_failed``), as far as this person may see it and nothing waits instead."""
+    there = set(waiting)
+    return " ".join(text for kind, text in entry["said"].items() if kind in kinds and f"{kind}:{entry['id']}" not in there)
+
+
 def mark(saved: dict) -> str:
     """Stands for what the person saw, to notice that it changed before they clicked."""
     seen = {k: v for k, v in saved.items() if k not in ("lastAt", "told")}
@@ -99,9 +105,11 @@ def mark_all(data_dir: Path, items: Iterable[Item]) -> str:
 
 
 def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: set, at: Callable[[str], str],
-          link: Callable[[str], str], first: str = "", versions: dict[str, str] | None = None, kinds: tuple[str, ...] = tuple(KINDS)) -> dict[str, Any]:
+          link: Callable[[str], str], first: str = "", versions: dict[str, str] | None = None, kinds: tuple[str, ...] = tuple(KINDS),
+          no_idea: Iterable[dict] = ()) -> dict[str, Any]:
     """Everything the template needs. ``kind``: "" for all; ``first``: the item to put on top;
-    ``kinds``: what this person may see; ``versions``: recipe id -> the newest updatedAt Companion knows."""
+    ``kinds``: what this person may see; ``versions``: recipe id -> the newest updatedAt Companion knows;
+    ``no_idea``: ``State.ai_failed_list``."""
     items = [i for i in list_waiting(data_dir) if i.kind in kinds]
     counts = {k: sum(i.kind == k for i in items) for k in kinds}
     wanted = sorted((i for i in items if not kind or i.kind == kind), key=lambda i: i.id != first)
@@ -112,12 +120,16 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
             cards.append({**_card(item, saved, link), "at": at(item.since), "seen": mark(saved),
                           "outdated": (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions or {})})
     as_is = AsIsStore(data_dir).all() if STEPS in kinds else {}
+    slugs, there = Renames(data_dir).all(), [i.id for i in items]
+    unused = [{"name": x["name"], "text": text, "at": at(x["at"]), "link": link(Renames.now_at(slugs, x["id"], x["slug"]))}
+              for x in sorted(no_idea, key=lambda x: x["at"], reverse=True)
+              if x.get("said") and x["id"] not in as_is and (text := not_used(x, there, tuple(k for k in kinds if kind in ("", k))))]
     bulk = [k for k in kinds if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
     return {"filters": [{"kind": "", "word": "All", "count": len(items)},
                         *({"kind": k, "word": KINDS[k][0], "count": counts[k]} for k in kinds)],
             "as_is": [{"id": rid, "name": x["name"], "link": link(x["slug"]), "at": at(x["at"])}
                       for rid, x in sorted(as_is.items(), key=lambda kv: kv[1]["at"], reverse=True)],
-            "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
+            "unused": unused, "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
             "bulk": [{"kind": k, "text": _all_text(k, counts[k])} for k in bulk]}
 
 
@@ -450,7 +462,8 @@ def ask_again(config: Config, recipe_id: str) -> dict:
         raise CantDo("Companion is busy. Try again in a minute.") from None
     if name is None:
         raise CantDo("That recipe is not left as it is any more.")
-    return {"text": f"Companion looks at {name} again at its next check. New ideas for it show up here.", "lines": [],
+    return {"text": f"Companion looks at {name} again at its next check. New ideas for it show up here, and if a new one "
+                    "can't be used, this page says why.", "lines": [],
             "bad": False}
 
 

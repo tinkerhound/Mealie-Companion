@@ -733,8 +733,9 @@ def create_app(site: Site) -> Flask:
         mealie, group = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
         now, again = site.now(), site.jobs.of("again")
         try:
+            known = State.load(site.data_dir)
             view = waiting_page.build(
-                site.data_dir, config, kind=kind, shown=shown, outdated=site.outdated, versions=State.load(site.data_dir).versions(), kinds=kinds, first=again.about["id"] if again else "",
+                site.data_dir, config, kind=kind, shown=shown, outdated=site.outdated, versions=known.versions(), kinds=kinds, no_idea=known.ai_failed_list if config.ai_on else (), first=again.about["id"] if again else "",
                 at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                 link=lambda slug: home.recipe_link(mealie, group, slug))
         except Exception as exc:  # any shape of damage in a file

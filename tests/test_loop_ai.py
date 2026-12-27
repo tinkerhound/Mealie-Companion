@@ -170,7 +170,7 @@ class AiStageTest(unittest.TestCase):
     def test_home_says_how_to_ask_again(self):
         state = State.load(self.data)
         for n, (what, command) in enumerate((("clearer steps", "suggest"), ("step names", "names suggest"),
-                                             ("tags", "tags suggest"))):
+                                             ("tags", "tags suggest"), ("the easy version", "easy suggest"))):
             state.ai_failed(f"id{n}", name="Pie", slug="pie", updated_at="", reason=f"{what}: no", now=utc_now())
             [mine] = [x for x in _left_over(state)[1] if x["id"] == f"id{n}"]
             self.assertEqual(mine["again"], f"{command} pie")

@@ -5,16 +5,19 @@ import io
 import json
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 from companion import easy, easy_sync, step_names, titles
 from companion import tagsettings as ts
-from companion.ai import AiClient
+from companion.ai import AiClient, AiUnavailable
 from companion.as_is import FILE, AsIsStore, content
 from companion.cleanup_feature import SuggestionStore, suggest
 from companion.config import Config
 from companion.loop import Companion
 from companion.mealie import MealieClient
+from companion.state import State
 from companion.store import SnapshotStore, read_json, utc_now, write_json
 from companion.tagging import TagSuggestionStore
 from companion.waiting import TagQueue, list_waiting
@@ -174,6 +177,77 @@ class AsIsTest(unittest.TestCase):
         self.cycle(comp), self.cycle(comp)
         self.assertEqual(self.chats(), asked + 1)
         self.assertEqual([i.kind for i in list_waiting(self.data)], ["steps"])
+
+    # --- asked again, and the new idea is not used ---
+
+    LOST = {**GOOD, "steps": [{**s, "text": s["text"].replace("12", "15")} for s in GOOD["steps"]]}
+
+    def asked_again(self, *replies, **changes):
+        comp, r, asked = self.waiting_steps(**changes)
+        self.store.ask_again(r["id"])
+        self.ai.replies += [x if isinstance(x, str) else json.dumps(x) for x in replies]
+        self.cycle(comp)
+        return comp, r, asked
+
+    def said(self):
+        return [x.get("said") for x in State.load(self.data).ai_failed_list]
+
+    def test_a_refused_new_idea_is_said_once_and_not_asked_for_again(self):
+        for dry in (True, False):
+            with self.subTest(dry):
+                self.setUp()
+                comp, r, asked = self.asked_again(self.LOST, dry_run=dry)
+                [said] = self.said()
+                self.assertRegex(said["steps"], "asked again for clearer steps, but its new idea was not used, because Companion's checks found a mistake in it: .*15")
+                before = self.fake.count("PATCH")
+                self.cycle(comp), self.cycle(comp)
+                self.assertEqual((self.chats(), self.said(), self.fake.count("PATCH")), (asked + 1, [said], before))
+                again = self.companion(dry_run=dry)
+                self.cycle(again)
+                self.assertEqual((self.chats(), self.said()), (asked + 1, [said]))
+                self.edit(r["slug"], name="Pie")  # changed by a person: over
+                self.ai.replies.append(json.dumps(GOOD))
+                self.cycle(again), self.cycle(again)
+                self.assertEqual(self.said(), [])
+
+    def test_no_new_idea_and_an_unusable_answer_are_said_too(self):
+        same = {"steps": [{"text": t, "from": [n]} for n, t in enumerate(STEPS, 1)], "additions": []}
+        self.asked_again(same)
+        self.assertIn("has nothing new to suggest", self.said()[0]["steps"])
+        self.setUp()
+        self.asked_again("not json")
+        self.assertIn("could not be used", self.said()[0]["steps"])
+
+    def test_the_ai_is_away_first(self):
+        comp, r, asked = self.waiting_steps()
+        self.store.ask_again(r["id"])
+        ask = comp.ai.ask
+        comp.ai.ask = mock.Mock(side_effect=AiUnavailable("away"))
+        self.cycle(comp)
+        self.assertEqual(self.said(), [])
+        self.assertTrue(State.load(self.data).was_asked_again(r["id"]))
+        comp.ai.ask = ask
+        self.ai.replies.append(json.dumps(self.LOST))
+        self.cycle(comp, 3600)
+        self.assertIn("was not used", self.said()[0]["steps"])
+        self.assertFalse(State.load(self.data).was_asked_again(r["id"]))
+
+    def test_a_refused_idea_that_nobody_asked_again_for_is_not_said(self):
+        comp = self.companion()
+        comp.cycle()
+        self.recipe()
+        self.ai.replies.append(json.dumps(self.LOST))
+        self.cycle(comp)
+        self.assertEqual((self.chats(), self.said()), (1, []))
+
+    def test_what_is_said_stays_after_companions_own_write_and_goes_after_a_week(self):
+        state, now = State.load(self.data), self.clock()
+        state.ai_failed("x", name="Pie", slug="pie", updated_at="1", reason="clearer steps: no", now=now, said={"steps": "No."})
+        state.ai_failed_follow("x", "1", "2")
+        state.keep_ai_failed({"x": "2"}, now + timedelta(days=6))
+        self.assertEqual(len(state.ai_failed_list), 1)
+        state.keep_ai_failed({"x": "2"}, now + timedelta(days=8))
+        self.assertEqual(state.ai_failed_list, [])
 
     def test_an_earlier_rejection_stays_after_ask_again(self):
         r = self.recipe()

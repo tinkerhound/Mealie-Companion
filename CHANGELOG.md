@@ -12,6 +12,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **A line that gets no food now says why** in the dry run and in the reports, such as “making new foods is off” or “its name has “buds” in it, a part of a plant”. Before, only some cases said so. Which foods are made, and the amounts, are as before.
 - **A recipe whose web import found no steps** has one step that says “Could not detect instructions”. Companion no longer suggests that as the step's name, and Clean-up and Easy to follow leave such a recipe alone.
   A step that is just one of the ingredient lines gets no name either.
+- **"Ask again" always gets an answer:** when Companion's checks refused the AI's new idea, or the AI had none, nothing appeared and nothing was said. Now Waiting and Home say that the new idea was not used and why.
+  It goes away when the recipe changes, when a new idea waits, or after a week.
 - **Easy copies keep how far something goes:** "cool completely" could become "cool". An answer that loses "completely", "fully", "thoroughly" or "all the way" is asked again, and then the recipe's own words are used.
   Other words for the same are fine ("until cold", "until dissolved"). Copies made before stay as they are.
 - **Undo after Companion was stopped in the middle of a change:** when Mealie had saved that change and the same kind of change was made again later, Undo said there was nothing to undo. It now goes all the way back.

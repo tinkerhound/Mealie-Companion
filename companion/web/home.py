@@ -16,7 +16,7 @@ from ..store import WRITTEN, Renames
 from ..waiting import list_waiting
 from . import preview_page
 from .history_page import change_row, event_row, newest_first, undo_ids
-from .waiting_page import how_many
+from .waiting_page import how_many, not_used
 
 log = get_logger("web")
 
@@ -85,9 +85,10 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
                       ai_down=ai_card["tone"] == "bad", paused=paused if ai_card["word"] == PAUSED else None)),
         "skipped": [{"name": s["name"], "reason": s["reason"], "at": day_and_time(s["at"], now, tz)}
                     for s in skipped[:SHOWN_SKIPPED]],
-        "ai_failed": [{"name": s["name"], "reason": s["reason"], "slug": Renames.now_at(renamed, s["id"], s["slug"]),
+        "ai_failed": [{"name": s["name"], "said": said, "reason": s["reason"], "again": f"{s['again'].removesuffix(s['slug'])}{Renames.now_at(renamed, s['id'], s['slug'])}",
                        "at": day_and_time(s["at"], now, tz)}
-                      for s in ai_failed if f"steps:{s['id']}" not in {i.id for i in waiting or ()}
+                      for s in ai_failed if ((said := not_used(s, (i.id for i in waiting or ()), kinds)) if s.get("said") else
+                                             f"steps:{s['id']}" not in {i.id for i in waiting or ()} and not (said := ""))
                       ][:SHOWN_SKIPPED] if config.ai_on else [],
         "skipped_more": max(len(skipped) - SHOWN_SKIPPED, 0),
         "problems": [{"text": p.get("message") or p.get("code") or "?", "bad": p.get("level") in (HARD, SOFT)}
@@ -131,7 +132,7 @@ def _stopped_head(stopped: background.Stopped | None, now: datetime, tz, head: d
     return {**head, "title": title, "text": said + head["text"], "tone": "start"}
 
 
-ASK_AGAIN = {"step names": "names suggest", "tags": "tags suggest"}  # the start of the reason -> the command
+ASK_AGAIN = {"step names": "names suggest", "tags": "tags suggest", "the easy version": "easy suggest"}  # the start of the reason -> the command
 
 
 def _left_over(state: State) -> tuple[list[dict], list[dict]]:

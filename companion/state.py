@@ -31,7 +31,8 @@ WRITE_LOCK_FILE = "write.lock"  # held while a recipe is being changed (service 
 CUTOFF_REQUEST_FILE = "set-cutoff.json"  # left by set-cutoff while the service runs
 STOP_FILE = "writes-stopped.json"  # present while writing is stopped; resume deletes it
 STATE_VERSION = 1
-_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure", "names", "titles", "easy", "older", "authors", "newest")
+_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure", "names", "titles", "easy", "older", "authors", "newest", "asked")
+SAID_FOR = timedelta(days=7)  # how long the pages say that a new idea was not used
 
 # Files that show the data folder has been used before.
 # (Not the lock file: it is created before the state is read.)
@@ -355,20 +356,43 @@ class State:
             self.data["aiDone"][recipe_id] = updated_at
         self._dirty = True
 
-    def ai_failed(self, recipe_id: str, *, name: str, slug: str, updated_at: str, reason: str, now: datetime) -> None:
-        """The AI answered, but nothing could be done with it. Home shows it until the recipe changes."""
+    def ai_failed(self, recipe_id: str, *, name: str, slug: str, updated_at: str, reason: str, now: datetime,
+                  said: dict[str, str] | None = None) -> None:
+        """The AI answered, but nothing could be done with it. Home shows it until the recipe changes. ``said``: someone had pressed
+        "Ask again", and this is what the pages tell them ({kind of idea: sentence}), for a week at most."""
+        said = {**self.data["aiFailed"].get(recipe_id, {}).get("said", {}), **(said or {})}
         self.data["aiFailed"][recipe_id] = {"name": name, "slug": slug, "updatedAt": updated_at, "reason": reason,
-                                            "at": iso(now)}
+                                            "at": iso(now), **({"said": said} if said else {})}
         self._dirty = True
 
     def ai_worked(self, recipe_id: str) -> None:
         if self.data["aiFailed"].pop(recipe_id, None) is not None:
             self._dirty = True
 
-    def keep_ai_failed(self, versions: dict[str, str]) -> None:
+    def ai_failed_follow(self, recipe_id: str, before: str, after: str) -> None:
+        """Companion itself changed the recipe: what is said about it stays."""
+        entry = self.data["aiFailed"].get(recipe_id)
+        if entry and entry.get("said") and entry.get("updatedAt") == before:
+            entry["updatedAt"] = after
+            self._dirty = True
+
+    # --- recipes that someone pressed "Ask again" for: what comes of it is said on the pages ---
+
+    def asked_again(self, recipe_id: str) -> None:
+        self.data["asked"][recipe_id] = True
+        self._dirty = True
+
+    def was_asked_again(self, recipe_id: str) -> bool:
+        return recipe_id in self.data["asked"]
+
+    def asked_done(self, recipe_id: str) -> None:
+        if self.data["asked"].pop(recipe_id, None) is not None:
+            self._dirty = True
+
+    def keep_ai_failed(self, versions: dict[str, str], now: datetime) -> None:
         """``versions``: id -> updatedAt of the recipes there are now. Forget the others and the edited ones."""
         for rid, entry in list(self.data["aiFailed"].items()):
-            if versions.get(rid) != entry.get("updatedAt"):
+            if versions.get(rid) != entry.get("updatedAt") or entry.get("said") and entry["at"] < iso(now - SAID_FOR):
                 self.ai_worked(rid)
 
     @property

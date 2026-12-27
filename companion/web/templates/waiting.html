@@ -46,6 +46,9 @@
 {% endif %}
 {% for b in view.bulk %}<form class="row end bulk" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="all" value="{{ b.kind }}"><button class="b" name="do" value="all">{{ b.text }}</button></form>
 {% endfor %}
+{% if view.unused %}<div class="card list">
+{% for u in view.unused %}<div role="status"><span class="pill">AI</span> <span class="strong">{{ recipe(u) }}</span><div class="sm">{{ u.text }}</div><div class="soft sm">{{ u.at }} · The recipe stays as it is.</div></div>
+{% endfor %}</div>{% endif %}
 {% for w in view.cards %}
 <form class="card wait" method="post" action="{{ here }}">{# the first button is what Enter in a checkbox presses: nothing #}<button hidden disabled></button>{{ hidden(w) }}
 <div class="row top"><h2 class="grow">{% if w.kind == 'steps' %}Clearer steps for {{ recipe(w) }}{% elif w.kind == 'names' %}Step names for {{ recipe(w) }}{% elif w.kind == 'titles' %}New title for {{ recipe(w) }}{% elif w.kind == 'easy' %}Easy to follow version of {{ recipe(w) }}{% elif w.kind == 'easy-sync' %}A change for {{ recipe(w) }} and its easy copy{% elif w.kind == 'tags' %}Tags for {{ recipe(w) }}{% elif w.kind == 'new-tag' %}New {{ w.what }}: {{ w.name }}{% else %}Delete the {{ w.what }} {{ w.name }}{% endif %}</h2><span class="soft sm">{{ w.at }}</span></div>
