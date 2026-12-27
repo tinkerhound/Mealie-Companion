@@ -75,6 +75,7 @@ def new_id() -> str:
 
 class FakeMealie:
     def __init__(self, version: str = "v3.33.0"):
+        self.hung_up = 0  # answers that dripped until the client had enough
         self.version = version
         self.token = TOKEN
         self.group_id = new_id()
@@ -253,6 +254,21 @@ class FakeMealie:
                                    self.headers.get("Authorization"), body)
                     self.close_connection = True
                     self.connection.shutdown(2)
+                    return
+                if fault == "drip":  # done, but the answer comes in a byte now and then, without an end
+                    with fake._lock:
+                        fake.route(self.command, parts.path, parse_qs(parts.query),
+                                   self.headers.get("Authorization"), body)
+                    self.close_connection = True
+                    self.send_response(200)
+                    self.send_header("Content-Length", "9999")
+                    self.end_headers()
+                    try:
+                        for _ in range(200):
+                            self.wfile.write(b" ")
+                            time.sleep(0.05)
+                    except OSError:  # the other side hung up
+                        fake.hung_up += 1
                     return
                 if fault is not None:
                     if fault == "drop":

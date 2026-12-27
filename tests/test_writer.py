@@ -16,6 +16,7 @@ from companion.store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore
 from companion.writer import (MARKERS, AlreadyUndone, EditedMeanwhile, EditedSince, NotNoted, UndoRefused, VerifyError, apply_change, take_back_undo, undo,
                               verify_answer)
 from tests.fake_mealie import TOKEN, FakeMealie
+from tests.test_mealie_client import in_a_hurry
 
 MARK = MARKERS["parse"]
 
@@ -241,6 +242,21 @@ class EndToEnd(unittest.TestCase):
         recipe = next(r for r in self.fake.recipes.values() if r["name"] == "Mine")
         [(_, snap)] = self.store.history(recipe["id"])
         self.assertEqual(snap["status"], PENDING)
+
+    def test_save_with_an_answer_that_never_ends_is_not_sent_twice(self):
+        in_a_hurry(self.client, "PATCH")
+        slug = self.add("Dripping", ["2 cups flour"])
+        self.fake.fail_next("PATCH", "/api/recipes/", "drip")
+        self.assertEqual(self.run_parse(slug).outcome, "done")
+        [(_, snap)] = self.store.history(self.fake.recipes[slug]["id"])
+        self.assertEqual((snap["status"], self.fake.count("PATCH")), (WRITTEN, 1))
+
+    def test_a_new_food_with_an_answer_that_never_ends_is_not_asked_twice(self):
+        in_a_hurry(self.client, "POST")
+        slug = self.add("Dripping food", ["2 cups lavender"])
+        self.fake.fail_next("POST", "/api/foods", "drip")
+        out = self.run_parse(slug, rules=Rules(create_foods=True))
+        self.assertEqual((out.failed_foods, self.fake.count("POST", "/api/foods")), (["lavender"], 1))
 
     def test_thirds_are_what_mealie_keeps(self):
 

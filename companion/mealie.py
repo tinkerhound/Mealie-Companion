@@ -20,6 +20,8 @@ PAGE_SIZE = 100
 BACKUP_TIMEOUT = 600  # a full backup of a large server takes minutes
 MERGE_TIMEOUT = 120  # a food in very many recipes
 SCRAPE_TIMEOUT = 90  # Mealie tries a slow web site a few times before it gives up
+FETCH_TOTAL = 35 * 60  # a whole backup file; backup_check stops after 30 minutes itself, unless the answer stalls in a way it can't see
+LIST_WAITS = 10  # one page of a list may take this many times the client's timeout
 
 
 def _check(data: Any, kind: type, keys: tuple[str, ...], what: str) -> Any:
@@ -129,7 +131,7 @@ class MealieClient:
         """Read a backup file; ``take`` gets the open answer. Mealie gives a token for it, which is good for 30 minutes."""
         data = _check(self.http.request("GET", f"/api/admin/backups/{path_part(name)}"), dict, ("fileToken",), "backup token")
         _check(data["fileToken"], str, (), "backup token")
-        return self.http.fetch("/api/utils/download", take, params={"token": data["fileToken"]})
+        return self.http.fetch("/api/utils/download", take, params={"token": data["fileToken"]}, total=FETCH_TOTAL)
 
     def delete_backup(self, name: str) -> None:
         self.http.request("DELETE", f"/api/admin/backups/{path_part(name)}", retry=False)
@@ -306,7 +308,7 @@ class MealieClient:
     def _pages(self, path: str, params: dict, keys: tuple[str, ...], what: str) -> Iterator[dict]:
         page = 1
         while True:
-            data = self.http.request("GET", path, params={**params, "page": page})
+            data = self.http.request("GET", path, params={**params, "page": page}, total=LIST_WAITS * self.http.timeout)
             _check(data, dict, ("items", "total_pages"), what)
             _check(data["items"], list, (), f"{what} items")
             for item in data["items"]:

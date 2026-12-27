@@ -748,6 +748,8 @@ class EasyTest(test_loop_ai.AiStageTest):
             self.apply(comp, r)
         with self.assertRaises(easy.CopyUnfinished):
             self.apply(comp, r)
+        with self.assertRaises(easy.CopyUnfinished):  # waiting for a dripping answer took 2 of these minutes
+            self.apply(comp, r, now=lambda: utc_now() + timedelta(minutes=3))
         later = lambda: utc_now() + timedelta(minutes=5)
         self.apply(comp, r, now=later)
         self.the_copy()

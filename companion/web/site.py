@@ -1150,7 +1150,7 @@ class Site:
     def _mealie_trouble(exc: HttpError) -> str:
         """In words, without the server's own text (it could repeat what was typed)."""
         if exc.kind == TIMEOUT:
-            return "Mealie does not answer. Is it running?"
+            return "Mealie did not answer in time. Is it running, or very busy? Try again in a minute."
         if exc.kind == NETWORK:
             return "Companion can't reach Mealie. Is it running, and is the address right?"
         return f"Mealie gave an answer Companion did not expect ({exc.status or exc.kind}). Try again in a minute."

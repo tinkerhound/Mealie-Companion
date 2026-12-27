@@ -16,6 +16,9 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   It goes away when the recipe changes, when a new idea waits, or after a week.
 - **Easy copies keep how far something goes:** "cool completely" could become "cool". An answer that loses "completely", "fully", "thoroughly" or "all the way" is asked again, and then the recipe's own words are used.
   Other words for the same are fine ("until cold", "until dissolved"). Copies made before stay as they are.
+- **A Mealie that answers without an end can no longer keep Companion waiting for ever.** Every request to Mealie now has a limit for the whole answer: 2 minutes for most, 5 for each page of a list, 3 to 3½ for photos, web pages and merging,
+  11½ for making a backup and 35 for fetching one to check it. Before, each byte that came in started the wait again. Companion hangs up, says so in the log and on the page, and tries again later. A change that was sent may have been saved all the
+  same: Companion reads the recipe first, and never asks twice for a new food, a merge or a copy.
 - **Undo after Companion was stopped in the middle of a change:** when Mealie had saved that change and the same kind of change was made again later, Undo said there was nothing to undo. It now goes all the way back.
 - Small ones: a notification server that answers very slowly holds Companion up for 15 seconds at most; `eval` with a list file that is not there says so.
 - **A daily summary set for just before midnight** (23:59) was skipped on most days, because the next look came after midnight. It now comes up to two hours late. A clock that was wrong for a while no longer gives a second summary on the same day.

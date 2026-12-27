@@ -1,5 +1,7 @@
 import socket
+import time
 import unittest
+from unittest import mock
 
 from companion import httpclient as h
 from companion.mealie import MealieClient
@@ -211,6 +213,80 @@ class Secrets(ClientTestCase):
             client.current_user()
         except h.HttpError as exc:
             self.assertNotIn("super-secret", str(exc))
+
+
+def in_a_hurry(client, *methods, total=0.4):
+    """Requests with these methods get so little time as a whole."""
+    real = client.http._in_time
+    client.http._in_time = lambda method, *args, **how: real(method, *args, **{**how, **({"total": total} if method in methods else {})})
+    return client
+
+
+class Dripping(ClientTestCase):
+    """A server that sends a byte now and then: no single wait is long, but the answer never ends."""
+
+    def test_a_read_ends_and_is_tried_again(self):
+        in_a_hurry(self.client, "GET")
+        self.fake.fail_next("GET", "/api/app/about", "drip")
+        start = time.monotonic()
+        with self.assertLogs("companion", "WARNING") as logs:
+            self.assertEqual(self.client.about()["version"], "v3.33.0")
+        self.assertLess(time.monotonic() - start, 3)
+        self.assertIn("no whole answer within 0.4 s", logs.output[0])
+        self.assertEqual(self.sleeps, [2.0])
+
+    def test_what_makes_something_is_asked_once(self):
+        client = in_a_hurry(self.client, "POST", "PUT", "DELETE")
+        self.fake.user["admin"] = True
+        self.fake.add_recipe("Cake", ["1 egg"])
+        egg, eggs = self.fake.add_food("egg"), self.fake.add_food("eggs")
+        for method, path, call in (("POST", "/api/foods", lambda: client.create_food("basil")),
+                                   ("POST", "/api/organizers/tags", lambda: client.create_tag("x")),
+                                   ("POST", "/api/recipes/cake/duplicate", lambda: client.duplicate_recipe("cake", "Cake 2")),
+                                   ("PUT", "/api/foods/merge", lambda: client.merge_items("food", eggs["id"], egg["id"])),
+                                   ("DELETE", "/api/recipes/cake", lambda: client.delete_recipe("cake")),
+                                   ("POST", "/api/admin/backups", client.create_backup)):
+            with self.subTest(path):
+                self.fake.fail_next(method, path, "drip")
+                exc = self.assertKind(h.TIMEOUT, call)
+                self.assertIsNone(exc.status)  # so every caller takes it for "may have been done"
+                self.assertEqual(self.fake.count(method, path), 1)
+        self.assertEqual(self.sleeps, [])
+
+    def test_files(self):
+        self.fake.fail_next("GET", "/api/media", "drip")
+        with self.assertRaises(h.HttpError) as ctx:
+            self.client.http.download("/api/media/x.webp", limit=100_000, total=0.4)
+        self.assertEqual(ctx.exception.kind, h.TIMEOUT)
+        self.fake.fail_next("GET", "/api/utils/download", "drip")
+        with self.assertRaises(h.HttpError) as ctx:
+            self.client.http.fetch("/api/utils/download", lambda answer: answer.read(), params={"token": "secret"}, total=0.4)
+        self.assertEqual(ctx.exception.kind, h.TIMEOUT)
+        self.assertNotIn("secret", str(ctx.exception))
+        for _ in range(100):
+            if self.fake.hung_up == 2:
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.fake.hung_up, 2)  # nothing goes on behind it
+
+    def test_how_long(self):
+        """Always longer than the longest single wait, so that nothing that is only slow is cut off."""
+        client, totals = MealieClient("http://mealie.invalid", TOKEN, retries=0), []
+
+        class Asked(Exception):
+            pass
+
+        def join(thread, seconds=None):
+            totals.append(seconds)
+            raise Asked()
+
+        with mock.patch.object(h.threading.Thread, "start"), mock.patch.object(h.threading.Thread, "join", join):
+            for call in (client.about, lambda: client.patch_recipe("a", {"name": "b"}), lambda: client.parse_ingredients(["1 egg"], "openai"),
+                         lambda: client.scrape_page("https://example.com"), lambda: client.add_photo("a", "https://example.com/a.jpg"),
+                         lambda: client.merge_items("food", "a", "b"), client.create_backup, client.list_foods):
+                with self.assertRaises(Asked):
+                    call()
+        self.assertEqual(totals, [120, 120, 210, 180, 180, 210, 690, 300])
 
 
 if __name__ == "__main__":

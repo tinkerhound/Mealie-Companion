@@ -19,6 +19,7 @@ WEBP = "image/webp"
 EMPTY = (b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', "image/svg+xml")
 KEEP, RETRY_AFTER = 300, 60  # seconds; the second when Mealie gave no good answer
 TIMEOUT_S = 3
+TOTAL_S = 30  # for a whole picture
 MAX_BYTES, MAX_TOTAL = 5 * 1024 * 1024, 20 * 1024 * 1024
 _ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
@@ -52,7 +53,7 @@ class Pictures:
         url, path = key
         http = JsonClient(url, {"Accept": WEBP}, timeout=TIMEOUT_S, retries=0)
         try:
-            data = http.download(path, limit=MAX_BYTES)
+            data = http.download(path, limit=MAX_BYTES, total=TOTAL_S)
         except HttpError as exc:
             if exc.kind == NOT_FOUND:
                 return self.clock() + KEEP, None

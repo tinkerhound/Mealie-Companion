@@ -8,8 +8,9 @@
   new address. A redirect is reported so the user can fix the base URL instead.
 - What a server says back can repeat the token or key we sent: it is taken out of every error,
   before the text is cut.
-- ``timeout`` is for each wait on its own. A server that sends a byte now and then can take for
-  ever, so a request someone is waiting for has a ``total`` too.
+- ``timeout`` is for each wait on its own. A server that sends a byte now and then could take for
+  ever, so every request has a ``total`` too: its longest wait and 3 times the client's ``timeout``, if the
+  caller names none. After that it is a TIMEOUT like any other: what was asked may have been done all the same.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from __future__ import annotations
 import http.client
 import json
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -89,7 +91,7 @@ def _kind_for_status(status: int) -> str:
     return CLIENT
 
 
-def _keep(base: type, line: list, until: float) -> urllib.request.BaseHandler:
+def _keep(base: type, line: list, until: float, **more: Any) -> urllib.request.BaseHandler:
     """urllib's handler, which also puts its connection in ``line``, and sends nothing when ``until`` is over."""
     class Keeping(base):
         def do_open(self, http_class, req, **how):
@@ -106,7 +108,7 @@ def _keep(base: type, line: list, until: float) -> urllib.request.BaseHandler:
                 line.append(Kept(*args, **more))
                 return line[-1]
             return super().do_open(connection, req, **how)
-    return Keeping()
+    return Keeping(**more)
 
 
 def _read(resp: Any, limit: int, until: float) -> bytes:
@@ -141,7 +143,10 @@ class JsonClient:
         self.backoff = backoff
         self.max_delay = max_delay
         self.sleep = sleep or pause
-        self._opener = urllib.request.build_opener(_NoRedirect)
+        self._tls = None  # made once: reading the certificates takes a while
+        if self.base_url.lower().startswith("https:"):
+            self._tls = ssl.create_default_context()
+            self._tls.set_alpn_protocols(["http/1.1"])
         self._secrets = self.headers.get("Authorization", "").split()[-1:]
 
     def __repr__(self) -> str:  # headers hold the token
@@ -158,7 +163,7 @@ class JsonClient:
         ``before_retry`` is called right before each new try. It may raise to give up, or return
         an answer (not None) to use instead of trying again.
         ``form`` is sent as a web form instead of JSON (Mealie's sign-in wants that).
-        ``total``: seconds for the whole request, however slowly the answer comes in. ``limit``: its most bytes.
+        ``total``: seconds for one try as a whole, however slowly the answer comes in. ``limit``: its most bytes.
         """
         method = method.upper()
         if retry is None:
@@ -180,29 +185,25 @@ class JsonClient:
                     return answer
         raise AssertionError("unreachable")
 
-    def download(self, path: str, *, limit: int) -> bytes:
+    def download(self, path: str, *, limit: int, total: float | None = None) -> bytes:
         """A file as it is, tried once. More than ``limit`` bytes is an error."""
-        raw = self._send("GET", path, None, None, self.timeout, limit=limit)
+        raw = self._in_time("GET", path, None, None, self.timeout, total=total, limit=limit)
         if len(raw) > limit:
             raise HttpError(BAD_RESPONSE, f"the file is bigger than {limit} bytes", method="GET", path=path)
         return raw
 
-    def fetch(self, path: str, take: Callable[[Any], Any], *, params: Mapping[str, Any] | None = None) -> Any:
-        """A big file, tried once: ``take`` gets the open answer and reads it bit by bit. What ``take`` raises comes through,
-        except network errors. ``params`` may hold a secret, so nothing the server says about it goes into the error."""
+    def fetch(self, path: str, take: Callable[[Any], Any], *, params: Mapping[str, Any] | None = None, total: float) -> Any:
+        """A big file, tried once: ``take`` gets the open answer and reads it bit by bit, in a thread of its own. What ``take`` raises comes
+        through, except network errors. ``params`` may hold a secret, so nothing the server says about it goes into the error."""
         try:
-            return self._send("GET", path, params, None, self.timeout, take=take)
+            return self._in_time("GET", path, params, None, self.timeout, total=total, take=take)
         except HttpError as exc:
             raise HttpError(exc.kind, f"HTTP {exc.status}" if exc.status else "no whole answer", status=exc.status,
                             method="GET", path=path) from None
 
     def _once(self, method: str, path: str, params, body, timeout: float, form=None, total: float | None = None,
               limit: int | None = None) -> Any:
-        if total:
-            raw = self._in_time(total, lambda **how: self._send(method, path, params, body, min(timeout, total), form, limit=limit, **how),
-                                method, path)
-        else:
-            raw = self._send(method, path, params, body, timeout, form, limit=limit)
+        raw = self._in_time(method, path, params, body, timeout, form, total=total, limit=limit)
         if limit is not None and len(raw) > limit:
             raise HttpError(TOO_BIG, f"the answer is bigger than {limit} bytes", method=method, path=path)
         if not raw.strip():
@@ -212,14 +213,15 @@ class JsonClient:
         except (ValueError, RecursionError):
             raise HttpError(BAD_RESPONSE, f"answer is not JSON: {self._short(raw, 120)}", method=method, path=path) from None
 
-    def _in_time(self, total: float, send: Callable[..., bytes], method: str, path: str) -> bytes:
-        """``send``, or a TIMEOUT after ``total`` seconds: then the connection is hung up, so that nothing goes on behind it."""
+    def _in_time(self, method: str, path: str, params, body, timeout: float, form=None, *, total: float | None, **how) -> Any:
+        """``_send``, or a TIMEOUT after ``total`` seconds: then the connection is hung up, so that nothing goes on behind it."""
+        total = total or timeout + 3 * self.timeout
         line: list[http.client.HTTPConnection] = []
-        out: list[tuple[bytes | None, BaseException | None]] = []
+        out: list[tuple[Any, BaseException | None]] = []
 
         def work() -> None:
             try:
-                out.append((send(line=line, until=time.monotonic() + total), None))
+                out.append((self._send(method, path, params, body, min(timeout, total), form, line=line, until=time.monotonic() + total, **how), None))
             except BaseException as exc:  # raised again below
                 out.append((None, exc))
 
@@ -246,8 +248,8 @@ class JsonClient:
         text = text.strip().replace("\n", " ")
         return text if len(text) <= limit else text[:limit] + "..."
 
-    def _send(self, method: str, path: str, params, body, timeout: float, form=None, *, limit: int | None = None,
-              take: Callable[[Any], Any] | None = None, line: list | None = None, until: float | None = None) -> Any:
+    def _send(self, method: str, path: str, params, body, timeout: float, form=None, *, line: list, until: float,
+              limit: int | None = None, take: Callable[[Any], Any] | None = None) -> Any:
         """The answer's body; with ``limit`` at most one byte more than that; with ``take`` what that makes of the answer.
         ``line`` and ``until`` are for ``_in_time``."""
         url = self.base_url + path
@@ -266,8 +268,8 @@ class JsonClient:
         def fail(kind: str, message: str, **kw) -> HttpError:
             return HttpError(kind, hide(message, self._secrets), method=method, path=path, **kw)
 
-        opener = self._opener if line is None else urllib.request.build_opener(
-            _NoRedirect, _keep(urllib.request.HTTPHandler, line, until), _keep(urllib.request.HTTPSHandler, line, until))
+        opener = urllib.request.build_opener(_NoRedirect, _keep(urllib.request.HTTPHandler, line, until),
+                                             _keep(urllib.request.HTTPSHandler, line, until, context=self._tls))
         try:
             try:
                 answer = opener.open(req, timeout=timeout)
@@ -278,14 +280,12 @@ class JsonClient:
             with answer as resp:
                 if take:
                     return take(resp)
-                if until is not None:
-                    return _read(resp, sys.maxsize if limit is None else limit, until)
-                return resp.read() if limit is None else resp.read(limit + 1)
+                return _read(resp, sys.maxsize if limit is None else limit, until)
         except urllib.error.HTTPError as exc:
             status = exc.code
             kind = _kind_for_status(status)
             try:
-                detail = self._short((exc.read(MAX_ERROR + 1) if until is None else _read(exc, MAX_ERROR, until)) or b"")
+                detail = self._short(_read(exc, MAX_ERROR, until))
             except Exception:  # body unreadable; the status is enough
                 detail = ""
             exc.close()

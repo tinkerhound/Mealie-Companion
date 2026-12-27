@@ -1367,7 +1367,7 @@ def follow_own_write(data_dir: Path, before: dict, after: dict) -> None:
 # --- suggestions and pairs on disk ----------------------------------------------------------------------
 
 
-LATE = timedelta(minutes=2)  # a duplicate that was not answered may still appear for this long
+LATE = timedelta(minutes=4)  # a duplicate that was not answered may still appear for this long; waiting for that answer can take 2 of them
 FORGET_MAKING = timedelta(days=7)  # after this the note about an unfinished copy stops counting
 
 
