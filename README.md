@@ -1181,6 +1181,10 @@ Set `NOTIFY_URL` to get messages: ntfy (`ntfys://ntfy.sh/your-topic`), a webhook
 (`https://...`), or any [Apprise](https://github.com/caronc/apprise) URL.
 Several places at once: put the addresses behind each other with a space between them, at most 5. A message counts as sent when it arrived at
 one of them; where it did not arrive is in the log. `test-notify` tries each one and says which work.
+Problems to one place and news to a quieter one: put `problems=` or `news=` right before an address, for example
+`problems=ntfys://ntfy.sh/loud-topic news=ntfys://ntfy.sh/quiet-topic`. Problems are errors, warnings and "resolved"; news is what waits
+for you, activity and the summary. One message with both goes to problems. An address with nothing before it gets everything, and
+`NOTIFY_LEVEL` still decides what is sent at all.
 A message about one recipe has a link to it in Mealie, when Companion knows an address for people (`MEALIE_LINK` or `MEALIE_LINK_HOME`).
 Errors (wrong token, Mealie down for a while, self-test failing, writing stopped) always go
 out, with a message when they are fixed. `NOTIFY_LEVEL` adds more:

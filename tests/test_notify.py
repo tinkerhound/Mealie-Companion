@@ -171,6 +171,30 @@ class NotifyTest(unittest.TestCase):
         self.assertIn("address 1 (http)", str(ctx.exception))
         self.assertNotIn("secret", str(ctx.exception))
 
+    def test_problems_to_one_place_and_news_to_another(self):
+        base = f"http://127.0.0.1:{self.cap.server.server_port}"
+        split = make_notifiers(f"problems={base}/loud NEWS={base}/quiet {base}/all")
+        for level, there in (("hard", "/loud"), ("soft", "/loud"), ("warning", "/loud"), ("resolved", "/loud"),
+                             ("review", "/quiet"), ("activity", "/quiet"), ("summary", "/quiet")):
+            self.cap.requests.clear()
+            split.send("T", "M", level)
+            self.assertEqual(sorted(r["path"] for r in self.cap.requests), sorted(["/all", there]), level)
+        self.assertEqual([name for name, _ in split.each], ["address 1 (http, problems)", "address 2 (http, news)", "address 3 (http)"])
+        self.assertEqual(split.secrets, ["loud", "quiet"])  # "all" is too short to hide
+        self.cap.requests.clear()
+        one = make_notifiers(f"problems={base}/loud")
+        one.send("T", "M", "activity")  # for nobody: no failure
+        self.assertEqual(self.cap.requests, [])
+        self.cap.status = 500
+        with self.assertRaises(NotifyError):
+            one.send("T", "M", "hard")
+        with self.assertRaises(NotifyError):  # the one for news does not count as "arrived somewhere"
+            make_notifiers(f"problems={base}/loud news={base}/quiet").send("T", "M", "hard")
+        for text in ("errors=https://a.test/secret", "https://a.test/x errors=https://a.test/secret", "problems=news=https://a.test/secret"):
+            with self.assertRaisesRegex(ValueError, "only problems= or news=") as ctx:
+                make_notifiers(text)
+            self.assertNotIn("secret", str(ctx.exception))
+
     def test_which_addresses_are_refused(self):
         self.assertIsNone(make_notifiers("  "))
         self.assertIsInstance(make_notifiers("https://a.test/x"), WebhookNotifier)

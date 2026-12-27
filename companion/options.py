@@ -309,7 +309,8 @@ OPTIONS: tuple[Option, ...] = (
            "Also make AI suggestions while DRY_RUN is on. They change nothing in Mealie."),
 
     Option("NOTIFY_URL", NOTIFICATIONS, "text", "", "Where to send messages",
-           "ntfy, a webhook or any Apprise address. Example: ntfys://ntfy.sh/your-topic. Several (at most 5): with a space between them.", secret=True),
+           "ntfy, a webhook or any Apprise address. Example: ntfys://ntfy.sh/your-topic. Several (at most 5): with a space between them. "
+           "problems= or news= right before an address: only that kind goes there.", secret=True),
     Option("NOTIFY_LEVEL", NOTIFICATIONS, "choice", "warnings", "What to send",
            "Each level adds to the one before: problems, warnings, review (something waits for you), "
            "activity (everything).", choices=NOTIFY_LEVELS),

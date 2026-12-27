@@ -186,7 +186,7 @@ class Config:
         """Values that must never be logged."""
         from .notify import addresses
         urls = addresses(self.notify_url)
-        return [s for s in (self.token, self.notify_url, *(urls if len(urls) > 1 else ()), self.ai_api_key) if s]
+        return [s for s in (self.token, self.notify_url, *(url for url in urls if url != self.notify_url), self.ai_api_key) if s]
 
     def summary(self) -> dict[str, str]:
         """Safe description for the startup log and the `config` command."""

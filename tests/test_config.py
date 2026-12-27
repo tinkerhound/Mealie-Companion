@@ -191,6 +191,9 @@ class SecretTests(unittest.TestCase):
         self.assertEqual(c.summary()["NOTIFY_URL"], "ntfys://***, https://*** (hidden)")
         self.assertIn("https://hook.test/second-topic", c.secrets())
         self.assertNotIn("topic", repr(c))
+        c = load_config({**BASE, "NOTIFY_URL": "problems=ntfys://ntfy.sh/first-topic"})
+        self.assertEqual(c.summary()["NOTIFY_URL"], "ntfys://*** (hidden)")
+        self.assertIn("ntfys://ntfy.sh/first-topic", c.secrets())
 
     def test_errors_do_not_contain_token(self):
         p = problems({**BASE, "MEALIE_TOKEN": TOKEN + " extra"})

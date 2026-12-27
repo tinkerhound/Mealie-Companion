@@ -14,7 +14,8 @@ Built in, no extra library:
 Any other scheme (``discord://``, ``mailto://``, ``tgram://`` ...) is handed to Apprise,
 which the Docker image includes.
 
-``NOTIFY_URL`` can hold several addresses with a space between them (``make_notifiers``). People's own addresses are always one.
+``NOTIFY_URL`` can hold several addresses with a space between them (``make_notifiers``). ``problems=`` or
+``news=`` right before one: only that kind goes there. People's own addresses are always one, for everything.
 
 The URL, its topic and any token are secrets: they are added to the log masking, and send
 errors are logged without the address.
@@ -34,6 +35,7 @@ from .log import get_logger, route_library_logger
 
 log = get_logger("notify")
 MAX_ADDRESSES = 5
+NEWS = ("review", "activity", "summary")  # the levels of news=; every other one is a problem, or that it is over
 NTFY_PRIORITY = {"hard": 5, "soft": 4, "warning": 3, "resolved": 3, "review": 3, "activity": 2, "summary": 2}
 NTFY_TAGS = {"hard": ["rotating_light"], "soft": ["warning"], "warning": ["warning"],
              "resolved": ["white_check_mark"], "review": ["mag"], "activity": ["spoon"],
@@ -160,20 +162,30 @@ def make_notifier(url: str, timeout: float = 15):
     return AppriseNotifier(url)
 
 
+def targets(text: str) -> list[tuple[str, str]]:
+    """(what for, address) for each one in NOTIFY_URL; "" = everything. Only a space with a new address behind it separates two:
+    some have a space in them."""
+    parts = re.split(r"\s+(?=(?:(?:problems|news)=)?[a-z][a-z0-9+.-]*://)", text.strip(), flags=re.I) if text.strip() else []
+    found = [re.match(r"(?:(problems|news)=)?(.*)", part, re.I | re.S) for part in parts]
+    return [((m[1] or "").lower(), m[2]) for m in found]
+
+
 def addresses(text: str) -> list[str]:
-    """The addresses in NOTIFY_URL. Only a space with a new address behind it separates two: some have a space in them."""
-    return re.split(r"\s+(?=[A-Za-z][A-Za-z0-9+.-]*://)", text.strip()) if text.strip() else []
+    """Only the addresses in NOTIFY_URL."""
+    return [url for _, url in targets(text)]
 
 
 class SeveralNotifiers:
     """One message to every address, all at once, so that a slow one holds up no other. It counts as sent when it arrived anywhere:
-    trying again would give the others the same message twice. What did not arrive is in the log."""
+    trying again would give the others the same message twice. What did not arrive is in the log.
 
-    def __init__(self, urls: list[str], timeout: float = 15):
-        self.each = []
-        for n, url in enumerate(urls, 1):
+    An address for one kind only gets no others. A message that no address is for is one nobody asked for, so it is not a failure."""
+
+    def __init__(self, wanted: list[tuple[str, str]], timeout: float = 15):
+        self.each, self.kinds = [], [kind for kind, _ in wanted]
+        for n, (kind, url) in enumerate(wanted, 1):
             try:
-                self.each.append((f"address {n} ({urlsplit(url).scheme.lower()})", make_notifier(url, timeout)))
+                self.each.append((f"address {n} ({urlsplit(url).scheme.lower()}{f', {kind}' if kind else ''})", make_notifier(url, timeout)))
             except ValueError as exc:
                 raise ValueError(f"address {n}: {exc}") from None
         self.secrets = [s for _, notifier in self.each for s in notifier.secrets]
@@ -188,10 +200,14 @@ class SeveralNotifiers:
                 return type(exc).__name__
             return ""
 
-        with ThreadPoolExecutor(len(self.each)) as pool:
-            said = list(pool.map(one, [notifier for _, notifier in self.each]))
-        failed = [f"{name}: {why}" for (name, _), why in zip(self.each, said) if why]
-        if len(failed) == len(self.each):
+        this = "news" if level in NEWS else "problems"
+        to = [each for each, kind in zip(self.each, self.kinds) if kind in ("", this)]
+        if not to:
+            return
+        with ThreadPoolExecutor(len(to)) as pool:
+            said = list(pool.map(one, [notifier for _, notifier in to]))
+        failed = [f"{name}: {why}" for (name, _), why in zip(to, said) if why]
+        if len(failed) == len(to):
             raise NotifyError("; ".join(failed))
         if failed:
             log.warning("A message did not arrive everywhere: %s", "; ".join(failed))
@@ -199,9 +215,11 @@ class SeveralNotifiers:
 
 def make_notifiers(text: str, timeout: float = 15):
     """For NOTIFY_URL, with one or more addresses. None when it is empty. Raises ValueError when one of them cannot work."""
-    urls = addresses(text)
+    wanted, urls = targets(text), addresses(text)
     if len(urls) > MAX_ADDRESSES:
         raise ValueError(f"at most {MAX_ADDRESSES} addresses, with a space between them")
+    if any(re.search(r"(^|\s)\w+=[a-z][a-z0-9+.-]*://", url, re.I) for url in urls):
+        raise ValueError("only problems= or news= can be right before an address")
     if len(set(urls)) < len(urls):
         raise ValueError("the same address is in it twice")
-    return SeveralNotifiers(urls, timeout) if len(urls) > 1 else make_notifier(urls[0] if urls else "", timeout)
+    return SeveralNotifiers(wanted, timeout) if len(urls) > 1 or any(kind for kind, _ in wanted) else make_notifier(urls[0] if urls else "", timeout)
