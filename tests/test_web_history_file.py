@@ -100,9 +100,21 @@ class HistoryFileTests(PeopleWeb):
         self.allow(SETTINGS)
         self.assertEqual(len(self.rows(self.robin)), 2)
 
-    def test_a_damaged_history_says_so(self):
+    def test_a_cell_with_lines_runs_nothing_either(self):
         b = self.start()
-        self.snapshot("r1", "Lemon Orzo", sent={"recipeInstructions": 5})
-        r = b.get("/history/file")
-        self.assertEqual(r.status_code, 500)
-        self.assertIn("The history can&#39;t be read", r.text)
+        self.snapshot("r1", "Soup;x\n=1+1\r\n@y", NOW, "tags", sent={"tags": [{"name": "a"}]})
+        self.assertNotRegex(self.rows(b)[0]["Recipe"], r"[\r\n][=+\-@]")
+
+    def test_one_damaged_change_does_not_hide_the_others(self):
+        b = self.start()
+        self.snapshot("r1", "Lemon Orzo", NOW - timedelta(hours=1))
+        for n, sent in enumerate(({"recipeInstructions": 5}, {"recipeIngredient": ["x"]}, {"notes": 3}, {"recipeServings": "many"})):
+            self.snapshot(f"d{n}", f"Damaged {n}", NOW - timedelta(minutes=n), sent=sent)
+        rows = self.rows(b)
+        self.assertEqual([x["Recipe"] for x in rows], ["Damaged 0", "Damaged 1", "Damaged 2", "Damaged 3", "Lemon Orzo"])
+        self.assertTrue(all("its file is damaged" in x["Details"] for x in rows[:4]), rows)
+        self.assertEqual(len(json.loads(b.get("/history/file?type=json").get_data())), 5)
+        page = b.get("/history")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Lemon Orzo", page.text)
+        self.assertEqual(page.text.count("its file is damaged"), 4)

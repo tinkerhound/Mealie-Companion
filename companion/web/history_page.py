@@ -20,6 +20,7 @@ from ..config import Config
 from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, browse_each, by_words, change_and_snapshot,
                        describe_event, undoable, when)
 from ..httpclient import NOT_FOUND, HttpError
+from ..log import get_logger
 from ..mealie import MealieClient
 from ..measure_feature import as_read
 from ..report import describe_line
@@ -29,6 +30,7 @@ from ..tag_cleanup import deleted_names
 from ..writer import EditedMeanwhile, EditedSince, NotNoted, NotTheLatest, UndoRefused, VerifyError, take_back_undo, undo
 from .waiting_page import LOCK_WAIT, SHOWN, CantDo
 
+log = get_logger("web")
 OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and people
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -37,6 +39,7 @@ FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
 SHOWN_LINES = 5
+DAMAGED = "Companion can't read what changed here: its file is damaged."
 # what an undo puts back, in this order
 PARTS = {"name": "title", "recipeServings": "servings", "prepTime": "prep time", "performTime": "cook time", "recipeIngredient": "ingredients", "recipeInstructions": "steps", "notes": "notes", "recipeCategory": "categories", "tags": "tags", "nutrition": "nutrition values"}
 
@@ -119,8 +122,17 @@ def undo_ids(data_dir: Path, changes: list[Change]) -> set[str]:
 
 
 def _full_row(c: Change, snap: dict, link: Callable[[str], str], buttons: set[str], lines: int = SHOWN_LINES) -> dict[str, Any]:
-    """A change's row with everything that its snapshot says."""
-    row = change_row(c, link, buttons, lines)
+    """A change's row with everything that its snapshot says. One damaged file must not hide all the others."""
+    try:
+        return _whole_row(c, snap, change_row(c, link, buttons, lines))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        log.warning("This file of the history is damaged: %s", c.id)
+        words = what(c) if isinstance(c.feature, str) and isinstance(c.undoes, str) else ""
+        return {"id": c.id, "title": str(c.name or c.slug or "?"), "what": words, "added": (), "removed": (), "link": "", "state": "", "undo": False,
+                "back": False, "lines": [DAMAGED], "by": "", "parts": []}
+
+
+def _whole_row(c: Change, snap: dict, row: dict[str, Any]) -> dict[str, Any]:
     return {**row, "lines": _titles(snap) + _servings(snap) + _own_times(snap) + (_author(snap) if c.feature == author.FEATURE else []) + (_photo(snap) if c.feature == photo.FEATURE else []) + (page_data.lines(snap) if c.feature == page_data.FEATURE else []) + row["lines"],
             "parts": before_after(c, snap)}
 
@@ -188,7 +200,7 @@ def as_file(data_dir: Path, form: str, *, kind: str, find: str, at: Callable[[st
 def _cell(value: str | list[str]) -> str:
     """With a ' in front, a spreadsheet shows the text and runs nothing."""
     text = " | ".join(value) if isinstance(value, list) else str(value)
-    text = re.sub(r"([;\t] *)(?=[=+\-@\uff1d\uff0b\uff0d\uff20])", r"\1'", text)  # where a spreadsheet splits on ";", that is a new cell
+    text = re.sub(r"([;\t\r\n] *)(?=[=+\-@\uff1d\uff0b\uff0d\uff20])", r"\1'", text)  # where a spreadsheet splits on ";", that is a new cell or row
     return f"'{text}" if text.startswith(FORMULA) else text
 
 
