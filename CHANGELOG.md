@@ -14,6 +14,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   that have this tag, handy to try it on a few. The others wait and lose nothing. Home says when it is on.
 - **Messages to more than one place:** `NOTIFY_URL` takes up to 5 addresses with a space between them, such as ntfy and a webhook. `test-notify` says for each one if it works.
   With `problems=` or `news=` right before an address, only that kind goes there.
+- **A list of addresses for other services** in the README (Discord, Telegram, Gotify, Pushover, Matrix, Slack, email, Home Assistant), and a script
+  for Unraid's own notifications. Checked with a stand-in, not with real accounts.
 - **A link to the recipe** in household messages about one recipe, when a public or home address of Mealie is set. With ntfy a tap on the message opens it.
 - **A tag for what is done** (`DONE_TAG`, empty = none): each recipe whose ingredients Companion does from now on gets it, so that you can find them in Mealie.
 - **Room for one AI answer** (`AI_MAX_TOKENS`, Settings, AI, Advanced options): for a model that thinks long and gets cut off. 0, the default, is as before.
@@ -31,6 +33,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
+- **Messages through Apprise:** a long one now goes in parts (Discord, Telegram and Pushover refused or lost it), a `<` in a recipe's name
+  no longer breaks Telegram or email, and errors and warnings are marked as such where the service shows it.
 - **Only recipes with one tag:** a recipe that gets the tag while Companion is stopped no longer counts as having waited for the AI all that time, and the other recipes keep their own waiting time. `status` counts only the recipes that really wait for the AI.
 - **Downloading a long history** takes far less memory: about 4 MB in place of 90 for 3000 changes. The file is the same.
 - **Deleting an unused tag:** a tag that got another name in Mealie while it waited for your OK is not deleted on the old yes. If the new name is one to delete too, Companion asks again.

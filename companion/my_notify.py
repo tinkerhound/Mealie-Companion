@@ -126,7 +126,7 @@ _KNOWN = {
 SERVICES = tuple(name for name, _ in _KNOWN.values())
 _NAMES = {scheme: name for scheme, (name, _) in _KNOWN.items()} | {
     "ntfys": "ntfy", "http": "Webhook", "https": "Webhook", "gotify": "Gotify", "gotifys": "Gotify", "mailto": "Email",
-    "mailtos": "Email"}
+    "mailtos": "Email", "matrix": "Matrix", "matrixs": "Matrix", "hassio": "Home Assistant", "hassios": "Home Assistant"}
 # On a server an admin added: types whose address is that server and nothing else.
 _ON_A_SERVER = ("ntfy", "ntfys", "http", "https", "gotify", "gotifys")
 _SECURE = ("ntfys", "https", "gotifys")

@@ -138,13 +138,21 @@ class AppriseNotifier:
             raise ValueError(f"NOTIFY_URL uses {urlsplit(url).scheme}://, which needs Apprise. It is in the "
                              "Docker image; outside it, install apprise or use ntfy:// or a https:// webhook") from None
         route_library_logger("apprise")  # its messages may hold the URL: mask them too
-        self._apprise = apprise.Apprise()
+        self._lib, self._apprise = apprise, apprise.Apprise()
         if not self._apprise.add(url):
             raise ValueError("Apprise does not accept this NOTIFY_URL (check its format)")
+        if "overflow=" not in url.lower():  # services refuse a message over their limit: send it in parts
+            for service in self._apprise:
+                service.overflow_mode = apprise.OverflowMode.SPLIT
         self.secrets: list[str] = []
 
     def send(self, title: str, message: str, level: str, link: str = "") -> None:
-        if not self._apprise.notify(title=title, body=f"{message}\n{link}" if link else message):
+        lib = self._lib
+        kind = {"hard": lib.NotifyType.FAILURE, "soft": lib.NotifyType.WARNING, "warning": lib.NotifyType.WARNING,
+                "resolved": lib.NotifyType.SUCCESS}.get(level, lib.NotifyType.INFO)
+        # TEXT: Telegram and email read HTML, so a "<" in a recipe's name would be refused or swallowed.
+        if not self._apprise.notify(title=title, body=f"{message}\n{link}" if link else message,
+                                    body_format=lib.NotifyFormat.TEXT, notify_type=kind):
             raise NotifyError("Apprise could not deliver it (see Apprise's message above)")
 
 

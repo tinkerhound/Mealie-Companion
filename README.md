@@ -1215,6 +1215,40 @@ default) or one per recipe (`per-recipe`). `NOTIFY_SUMMARY=true` sends a daily s
 sets; UTC if it is unset). On ntfy, errors are urgent, warnings and review normal, activity
 and the summary low priority.
 
+### Which address
+Put one of these in `NOTIFY_URL` (Settings, Notifications). Words in capitals are yours to fill in. These are checked with a stand-in on
+the same computer (what would be sent, and to where), **not with a real account**: run `test-notify` once you have set yours.
+
+| Service | Address | Where to get the parts |
+|---|---|---|
+| Discord | `discord://WEBHOOK_ID/WEBHOOK_TOKEN` | Channel settings, Integrations, Webhooks. The two parts at the end of the webhook's address |
+| Telegram | `tgram://BOT_TOKEN/CHAT_ID` | The token from @BotFather. Send your bot a message, then open `https://api.telegram.org/botBOT_TOKEN/getUpdates` for the chat id |
+| Gotify | `gotifys://HOST/APP_TOKEN` (`gotify://` for http) | Gotify, Apps, Create application |
+| Pushover | `pover://USER_KEY@APP_TOKEN` | Your user key on pushover.net, and an application you create there |
+| Matrix | `matrixs://USER:PASSWORD@HOST/%23ROOM` (`matrix://` for http) | An account for the messages and its room. `%23` stands for `#` |
+| Slack | `slack://A/B/C` | Create an incoming webhook: the three parts after `/services/` |
+| Email | `mailtos://USER:PASSWORD@DOMAIN?to=YOU@example.com` | For Gmail an app password. Another server: add `&smtp=HOST` |
+| Home Assistant | `hassio://HOST:8123/TOKEN` (`hassios://` for https) | Your profile, Security, Long-lived access tokens |
+
+A message that is too long for a service (Discord 2000 letters, Telegram 4096, Pushover 1024) is sent in parts. To have it cut off
+instead, put `?overflow=truncate` behind the address (the link at the end is then lost).
+
+**Unraid's own notifications:** Unraid takes them only from the server itself, so no address works for it. A script for the User Scripts
+plugin (schedule `*/10 * * * *`) says when Companion is not healthy, and when it is again. It covers problems only, not recipes that wait:
+```bash
+#!/bin/bash
+state=$(docker inspect --format '{{.State.Health.Status}}' mealie-companion 2>/dev/null || echo missing)
+seen=/tmp/mealie-companion.health
+before=$(cat "$seen" 2>/dev/null || echo healthy)
+notify=/usr/local/emhttp/webGui/scripts/notify
+case "$state" in
+  healthy) [ "$before" = healthy ] || "$notify" -s "Mealie Companion" -d "Working again" -i normal ;;
+  starting) exit 0 ;;
+  *) [ "$before" != healthy ] || "$notify" -s "Mealie Companion" -d "Not healthy: see its log or Home" -i warning ;;
+esac
+echo "$state" > "$seen"
+```
+
 ### Messages for each person
 Everyone with access to Companion can also get messages on their own phone: open the menu under
 your name and choose **My notifications**. "Set up ntfy for me" makes a secret name for the free
