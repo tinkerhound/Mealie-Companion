@@ -88,7 +88,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_ma
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, cant_write, own_trouble, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, OnlyTag, VerifyError, WriteResult, has_tag, is_left_alone, name_taken, refuse_left_alone
-from . import ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
+from . import ai_foods, ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import EASY, NAMES, STEPS, TAGS, TagQueue
 
@@ -99,6 +99,7 @@ WRITE_LOCK_WAIT = 30  # seconds to wait for a command (process, undo) to finish
 SYNC_TOLD = 3  # changes between a recipe and its easy copy told one by one; more at once are one message
 SELF_TEST_LINE = "2 cups flour"
 FORGET_PER_CYCLE = 200  # old undo data to clear in one cycle
+AI_FOODS_SECONDS = 600  # after so long with AI_FOODS, the other new recipes go in the next cycle
 AI_PER_CYCLE = 3  # AI replies take seconds to minutes; keep each cycle short
 AI_RETRY_EVERY = timedelta(minutes=10)  # while the AI is down, try it again this often
 AI_ALERT_AFTER = timedelta(minutes=30)  # alert once a recipe has waited this long
@@ -139,7 +140,8 @@ def run_self_test(client: MealieClient, parser: str) -> str | None:
 def _parse_settings(config: Config) -> ParseSettings:
     return ParseSettings(parser=config.parser,
                          rules=rules_of(config),
-                         review_tag=config.review_tag, done_tag=config.done_tag, dry_run=config.dry_run)
+                         review_tag=config.review_tag, done_tag=config.done_tag, dry_run=config.dry_run,
+                         ai_foods=config.ai_foods and config.ai_on, ai_tag=config.ai_tag)
 
 
 def _ai_settings(config: Config) -> tuple:
@@ -751,13 +753,20 @@ class Companion:
             return
 
         catalog = Catalog(self._call(self.client.list_foods), self._call(self.client.list_units))
+        began = time.monotonic()
         for done, summary in enumerate(ready[:self.config.recipes_per_check]):
+            if self.config.ai_foods and time.monotonic() - began > AI_FOODS_SECONDS:
+                log.info("The other new recipes wait for the next cycle: choosing foods with the AI took long")
+                break
             if self._halt() or WRITES_STOPPED in self.problems:
                 break
             self._working(summary["id"], summary.get("name") or summary["slug"], done, min(len(ready), self.config.recipes_per_check))
+            chosen = self._foods_by_ai(summary, catalog)  # first: it can take long, and pages wait for the lock
+            if chosen and self._halt():
+                break
             try:
                 with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
-                    self._process_one(summary, catalog, report)
+                    self._process_one(summary, catalog, report, chosen)
             except Busy as exc:
                 log.info("Waiting for the next cycle: %s", exc)
                 break
@@ -2255,7 +2264,22 @@ class Companion:
 
     # --- processing one recipe --------------------------------------------------------
 
-    def _process_one(self, summary: dict, catalog: Catalog, report: dict) -> None:
+    def _foods_by_ai(self, summary: dict, catalog: Catalog) -> list[dict]:
+        """AI_FOODS. Never a reason to stop: ``_process_one`` looks at everything again and says what is wrong."""
+        if not self.settings.ai_foods or self._ai_away(self.now()):
+            return []
+        try:
+            recipe = self.client.get_recipe(summary["id"])
+            if recipe["updatedAt"] != summary["updatedAt"] or self._is_copy(recipe, True) or self._locked_for_us(recipe):
+                return []
+            return ai_foods.choose(self.config, self.client, recipe, catalog, self.now())
+        except HttpError:
+            return []
+        except Exception as exc:  # a bug, or a recipe with another shape than expected
+            log.warning("Could not ask the AI about the foods of %r (%s)", summary.get("name"), type(exc).__name__)
+            return []
+
+    def _process_one(self, summary: dict, catalog: Catalog, report: dict, chosen: list[dict] | None = None) -> None:
         rid, upd, name = summary["id"], summary["updatedAt"], summary.get("name") or summary["slug"]
         try:
             recipe = self.client.get_recipe(rid)
@@ -2279,7 +2303,7 @@ class Companion:
             if self._locked_for_us(recipe):
                 self._skip(rid, name, upd, "locked by its owner; Companion's user may not edit it")
                 return
-            outcome = process_recipe(self.client, self.store, recipe, catalog, self.settings, now=self.now)
+            outcome = process_recipe(self.client, self.store, recipe, catalog, self.settings, chosen=chosen, now=self.now)
         except EditedMeanwhile as exc:
             log.info("%s", exc)
             self._observed.pop(rid, None)

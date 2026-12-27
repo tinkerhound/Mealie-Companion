@@ -47,10 +47,12 @@ def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime, measures: list[
               "result": describe(d)}
              for d in all_decisions(outcome)]
     counts = outcome.counts()
+    by_ai = [d.ai_food for d in outcome.decisions if d.ai_food]
     return {"recipeId": recipe["id"], "slug": recipe["slug"], "name": outcome.recipe_name,
             "updatedAt": recipe["updatedAt"], "at": iso(now), "lines": lines, "linked": counts[ACCEPTED],
             "asText": counts[REJECTED], "of": len(outcome.decisions), "foods": outcome.created_foods,
-            "review": review_reason(outcome) if outcome.review else "", **({"measures": measures} if measures else {})}
+            "review": review_reason(outcome) if outcome.review else "", **({"measures": measures} if measures else {}),
+            **({"aiFoods": by_ai} if by_ai else {})}
 
 
 def mark(entry: dict) -> str:
@@ -139,8 +141,9 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
             "Older recipes, next 10, finds it again" if entry.get("older") else "Companion looks at it again by itself"))
     moment = now()  # one for both rounds: the limit of new foods in 24 hours must have the same room in the second
     now = lambda: moment
-    dry = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=True, done_tag=settings.done_tag)
-    again = process_recipe(client, store, recipe, catalog, dry, now=now)
+    dry = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=True, done_tag=settings.done_tag, ai_tag=settings.ai_tag)
+    chosen = entry.get("aiFoods")  # the AI is not asked again: it could say something else
+    again = process_recipe(client, store, recipe, catalog, dry, chosen=chosen, now=now)
     measures = measures_of(recipe, again, measure, catalog.units)
     if again.outcome != DONE and not measures:
         previews.remove(recipe_id)
@@ -149,8 +152,8 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
     if mark(fresh) != seen:
         previews.save({**fresh, "older": True} if entry.get("older") else fresh)
         raise Changed("the result would be different now. Please look at it again")
-    real = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=False, done_tag=settings.done_tag)
-    outcome = process_recipe(client, store, recipe, catalog, real, leave=leave, now=now)
+    real = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=False, done_tag=settings.done_tag, ai_tag=settings.ai_tag)
+    outcome = process_recipe(client, store, recipe, catalog, real, leave=leave, chosen=chosen, now=now)
     after_real(data_dir, recipe, outcome)
     suggestions = SuggestionStore(data_dir)
     # With new steps waiting for an OK it comes after those: the loop does it, as for any other recipe.

@@ -174,6 +174,9 @@ OPTIONS: tuple[Option, ...] = (
     Option("NEW_FOODS_PER_DAY", PARSING, "int", 100, "New foods in 24 hours, at most",
            "With Create missing foods. The lines above this limit stay as text and the recipe gets the review tag. 0 = no limit.",
            minimum=0, maximum=10000, unit="foods"),
+    Option("AI_FOODS", PARSING, "bool", False, "Let the AI find the food",
+           "For a food name that Mealie does not have like that, such as dry lavender buds: the AI may pick a food that is in Mealie already "
+           "(lavender), and the other words go in the note. It never makes a food. Needs the AI; without it this does nothing."),
     Option("BACKFILL", PARSING, "bool", False, "Include older recipes",
            "Also work on recipes that were in Mealie before Companion."),
 

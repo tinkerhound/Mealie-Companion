@@ -78,6 +78,7 @@ def build(config: Config, *, shown: int, at: Callable[[str], str], link: Callabl
     renamed = Renames(config.data_dir).all()  # a new title since gives a new address
     return {"rows": [card({**e, "slug": Renames.now_at(renamed, e["recipeId"], e["slug"])}, at, link)
                      for e in entries[:shown]], "total": len(entries), "left": max(0, len(entries) - shown), "done_tag": config.done_tag,
+            "ai_tag": config.ai_tag if any(e.get("aiFoods") for e in entries) else "",
             **{k: v for k, v in summary(config).items() if k in ("count", "text", "foods", "review", "older")}}
 
 

@@ -127,6 +127,8 @@ HELP = {
                             "0 = no limit.",
     "NEW_FOODS_PER_DAY": "The same for all recipes together. With a Mealie that has no foods yet and many recipes to do, you may want "
                          "more. 0 = no limit.",
+    "AI_FOODS": "For a line such as “dry lavender buds”: the AI may pick a food that Mealie has already (lavender), and the other words go in the "
+                "note. It never makes a food. If the AI is not sure or does not answer, the line is done without it. Needs the AI (Settings, AI).",
     "CLEANUP_LEVEL": "",
     "TITLE_REMOVE_WORDS": "With commas, for example: Recipe, Easy, The Best. Empty = names stay. Mealie makes a new web "
                           "address from a new name, so old links and bookmarks to that recipe stop working.",

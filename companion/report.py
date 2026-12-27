@@ -27,7 +27,7 @@ def describe_line(line: dict | None, new_food: str | None = None) -> str:
 def describe(d: Decision) -> str:
     """What becomes of a line, or why nothing does."""
     text = describe_line(d.line, d.create_food) if d.status == ACCEPTED else d.reason
-    return text + (f"  ({d.no_food})" if d.no_food else "")
+    return text + (f"  ({d.no_food})" if d.no_food else "") + ("  (food chosen by the AI)" if d.ai_food else "")
 
 
 def all_decisions(outcome: ParseOutcome) -> list[Decision]:

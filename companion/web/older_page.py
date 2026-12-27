@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from .. import easy, measure_feature, server
+from .. import ai_foods, easy, measure_feature, server
 from ..as_is import AsIsStore
 from ..catalog import Catalog
 from ..cleanup_feature import SuggestionStore
@@ -49,7 +49,7 @@ ONLY_LATER = "its {} wait until you have said yes or no to its new steps, on the
 
 def work_mark(config: Config) -> str:
     """With other settings a recipe that was fine can have something to do."""
-    return _hash([settings_for(config, dry_run=False), MeasureSettings.of(config)])
+    return _hash([settings_for(config, dry_run=False), MeasureSettings.of(config), *(["AI_FOODS"] if config.ai_foods and config.ai_on else [])])
 
 
 def settings_mark(config: Config) -> str:
@@ -193,7 +193,8 @@ def look(config: Config, client: MealieClient, job: Job, same: Callable[[], bool
         for recipe in _next(config, client, job, book, todo, catalog.units, now(), lines):
             if config.dry_run:
                 try:
-                    outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, catalog, settings_for(config, dry_run=True), now=now)
+                    chosen = ai_foods.choose(config, client, recipe, catalog, now())
+                    outcome = process_recipe(client, SnapshotStore(config.data_dir), recipe, catalog, settings_for(config, dry_run=True), chosen=chosen, now=now)
                 except HttpError as exc:
                     if exc.kind in (NETWORK, TIMEOUT, AUTH):
                         raise
@@ -246,10 +247,13 @@ def change(config: Config, client: MealieClient, job: Job, items: list[dict], sa
                 raise CantDo("the settings were changed in the meantime", stop=True)
             if why := problem_first(config):
                 raise CantDo(why, stop=True)
+            chosen = _foods_by_ai(config, client, item, catalog, user, now)  # before the lock: it can take long
+            if not same():
+                raise CantDo("the settings were changed in the meantime", stop=True)
             with _changing(config):
                 if server.question(config.data_dir) or server.fresh_mark(config.data_dir) != fresh:
                     raise CantDo("Companion was connected to another Mealie in the meantime", stop=True)
-                _one(config, client, item, catalog, user, book, changed, look_at, said, trouble, now)
+                _one(config, client, item, catalog, user, book, changed, look_at, said, trouble, now, chosen)
         except CantDo as exc:
             if exc.stop:
                 ended, bad = f" It stopped at {item['name']}: {exc}{'' if str(exc).endswith(('.', '?')) else '.'}", True
@@ -276,8 +280,22 @@ def change(config: Config, client: MealieClient, job: Job, items: list[dict], sa
         book.save()
 
 
+def _foods_by_ai(config: Config, client: MealieClient, item: dict, catalog: Catalog, user: dict, now: Callable[[], datetime]) -> list[dict]:
+    """AI_FOODS, for a recipe that ``_one`` will not refuse. ``_one`` looks at it again and says what is wrong."""
+    if not config.ai_foods:
+        return []
+    try:
+        recipe = client.get_recipe(item["id"])
+    except HttpError:
+        return []
+    if recipe["updatedAt"] != item["updatedAt"] or _outside(config, recipe) or AsIsStore(config.data_dir).holds(recipe) or is_locked_for(user, recipe):
+        return []
+    return ai_foods.choose(config, client, recipe, catalog, now())
+
+
 def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, user: dict, book: Book, changed: dict[str, str],
-         look_at: list[str], said: list[str], trouble: Callable[[HttpError], str], now: Callable[[], datetime]) -> None:
+         look_at: list[str], said: list[str], trouble: Callable[[HttpError], str], now: Callable[[], datetime],
+         chosen: list[dict] | None = None) -> None:
     """One recipe, as the service does a new one. The caller holds the write lock. What was written goes in ``changed`` at once,
     so that it is said whatever happens after that; ``said``: what to say about this one."""
     rid, measure = item["id"], MeasureSettings.of(config)
@@ -294,7 +312,7 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
         if is_locked_for(client_user=user, recipe=recipe):
             book.later[rid] = recipe["updatedAt"]
             return said.append("not changed, because its owner locked it.")
-        outcome = process_recipe(client, store, recipe, catalog, settings_for(config, dry_run=False), now=now)
+        outcome = process_recipe(client, store, recipe, catalog, settings_for(config, dry_run=False), chosen=chosen, now=now)
         if outcome.outcome == DONE:
             written = outcome.write.recipe
             changed[rid] = item["name"]

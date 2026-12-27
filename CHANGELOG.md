@@ -7,6 +7,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **Let the AI find the food** (`AI_FOODS`, Settings, Ingredients, off): for a food name that Mealie does not have like that, the AI may pick one that is there
+  already. "dry lavender buds" becomes lavender, with "dry, buds" in the note. It never makes a food, the dry run marks such lines, and undo takes it back.
 - **Clearer times in new Easy to follow copies:** "25 minutes until golden" gets a comma: "25 minutes, until golden". Above the first step that has
   a time and such a sign stands "Check both before you go on: the time, and what comes after “until”". `EASY_CHECK=false` leaves that line out.
   Copies you have already stay as they are.
