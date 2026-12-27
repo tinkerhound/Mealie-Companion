@@ -155,6 +155,30 @@ class LoopNotifyTest(unittest.TestCase):
         self.assertEqual(self.notes.titles(), ["Mealie Companion: Plain Cake", "Mealie Companion: Range Cake"])
         self.assertEqual([lvl for _, _, lvl in self.notes.sent], ["activity", "review"])
 
+    def test_a_message_about_one_recipe_has_a_link_to_it(self):
+        links = []
+
+        class WithLink(Recorder):
+            def send(self, title, message, level, link=""):
+                links.append(link)
+
+        self.notes = WithLink()
+        out, home = "https://recipes.test", "http://10.0.0.9:9925"
+        for use, public, near, want in (("public", out, home, out), ("auto", out, home, out), ("home", out, home, home), ("public", "", home, home),
+                                        ("home", out, "", out), ("public", "", "", "")):  # never the address only Companion knows
+            links.clear()
+            comp = self.companion(notify_level="activity", notify_grouping="per-recipe", mealie_link=public, mealie_link_home=near, mealie_link_use=use)
+            comp.cycle()
+            r = self.fake.add_recipe(f"Cake {use} {bool(public)} {bool(near)}", ["2 cups flour"])
+            comp.cycle()
+            self.assertEqual(links, [f"{want}/g/home/r/{r['slug']}" if want else ""])
+        links.clear()
+        comp = self.companion(notify_level="activity", mealie_link=out)
+        self.two_recipes(comp)
+        self.assertEqual(links, [""])  # about two
+        comp._tell("processed", {"name": "Pie", "slug": "pie"}, "x"), comp._tell("processed", {"name": "Pie", "slug": "pie-1"}, "x")
+        self.assertEqual((comp._recipe_link(["Pie"]), comp._recipe_link(["Plain Cake"]), comp._recipe_link([])), ("", "", ""))
+
     def test_review_switch_on_below_its_level(self):
         self.two_recipes(self.companion(notify_switches=switches(review="on")))
         self.assertEqual(len(self.notes.sent), 1)

@@ -58,7 +58,8 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
+from urllib.parse import quote
 
 from . import TESTED_MEALIE_VERSIONS, __version__, release
 from .catalog import Catalog, normalize
@@ -243,6 +244,7 @@ class Companion:
         self.tz = tz or container_tz()  # for NOTIFY_SUMMARY_TIME
         self.backups = mealie_backup.Scheduler(self.data_dir, now, self.tz, run=backup_run)
         self._notes: list[tuple[str, str, str]] = []  # (event, recipe name, line), sent after the cycle
+        self._slugs: dict[str, str] = {}  # recipe name -> slug, of what _notes is about
         self.people = Courier(self.data_dir, now=self.now, tz=self.tz)  # messages to each person's own address
         self._ai_trouble: Problem | None = None  # for people's own messages: recipes wait for the AI
         self._unused_told: set[str] = set()
@@ -1075,6 +1077,7 @@ class Companion:
             self.state.ai_finish(rid, after["updatedAt"])
         self._note("processed", name, f"{name} is now called {after['name']} (undo with: undo {after['slug']})")
         self._tell(PROCESSED, after, f"{name} is now called {after['name']}. You can undo that under History.")
+        self._slugs[name] = after["slug"]  # what was noted under the old name is at the new address
         return True
 
     # --- who wrote it (no AI) -------------------------------------------------------------
@@ -2395,7 +2398,17 @@ class Companion:
 
     def _tell(self, event: str, recipe: dict, line: str) -> None:
         """The same for people's own messages: in words for the web page, not for the commands."""
+        name = recipe.get("name") or recipe["slug"]  # for _recipe_link; two recipes with one name: no link
+        self._slugs[name] = recipe["slug"] if self._slugs.get(name, recipe["slug"]) == recipe["slug"] else ""
         self.people.note(event, line, recipe=recipe.get("name") or recipe["slug"], owner=recipe.get("userId") or "")
+
+    def _recipe_link(self, recipes: Iterable[str]) -> str:
+        """The page in Mealie, for a message about one recipe. Only with an address that is meant for people (MEALIE_LINK or
+        MEALIE_LINK_HOME): Companion's own way to Mealie often means nothing to a phone."""
+        c, names, group = self.config, list(recipes), (self.user or {}).get("groupSlug") or ""
+        base = (c.mealie_link_home or c.mealie_link) if c.mealie_link_use == "home" else (c.mealie_link or c.mealie_link_home)
+        slug = self._slugs.get(names[0]) if len(names) == 1 else None
+        return f"{base}/g/{quote(group, safe='')}/r/{quote(slug, safe='')}" if base and group and slug else ""
 
     def _note_parse(self, outcome, recipe: dict) -> None:
         dry = self.config.dry_run
@@ -2422,8 +2435,11 @@ class Companion:
 
     def _send_notes(self) -> None:
         notes, self._notes = self._notes, []
-        if not notes:
-            return
+        if notes:
+            self._send_grouped(notes)
+        self._slugs.clear()
+
+    def _send_grouped(self, notes: list[tuple[str, str, str]]) -> None:
         dry = " (dry run, nothing changed)" if self.config.dry_run else ""
         groups: dict[str, list[tuple[str, str]]] = {}
         for event, recipe, line in notes:
@@ -2436,12 +2452,13 @@ class Companion:
 
         if self.config.notify_grouping == "per-recipe":
             for recipe, items in groups.items():
-                self.alerts.send(f"Mealie Companion: {recipe}{dry}", "\n".join(l for _, l in items), level(items))
+                self.alerts.send(f"Mealie Companion: {recipe}{dry}", "\n".join(l for _, l in items), level(items),
+                                 self._recipe_link([recipe]))
         else:
             items = [x for group in groups.values() for x in group]
             n = len(groups)
             self.alerts.send(f"Mealie Companion: {n} recipe{'s' if n != 1 else ''}{dry}",
-                             "\n".join(l for _, l in items), level(items))
+                             "\n".join(l for _, l in items), level(items), self._recipe_link(groups))
 
     def _maybe_summary(self, now: datetime) -> None:
         """NOTIFY_SUMMARY: once a day at NOTIFY_SUMMARY_TIME (local time)."""

@@ -191,15 +191,15 @@ class Alerts:
             return True
         return self._send(title, message, level)
 
-    def send(self, title: str, message: str, level: str) -> bool:
+    def send(self, title: str, message: str, level: str, link: str = "") -> bool:
         """Send without the event check (the caller decided). False if sending failed."""
-        return self._send(title, message, level)
+        return self._send(title, message, level, link)
 
-    def _send(self, title: str, message: str, level: str) -> bool:
+    def _send(self, title: str, message: str, level: str, link: str = "") -> bool:
         if self.notifier is None:
             return True  # nothing configured: the log line is the alert
         try:
-            self.notifier.send(title, message, level)
+            self.notifier.send(title, message, level, **({"link": link} if link else {}))
         except Exception as exc:  # never let an alert failure stop the service
             self.log.warning("Could not send the alert %r: %s", title, exc)
             return False
