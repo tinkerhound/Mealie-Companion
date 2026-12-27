@@ -7,7 +7,7 @@ from companion.line_check import numbers
 from companion.lines import (ACCEPTED, REJECTED, SKIPPED, UNCHANGED, BuildError, Decision, Pick, Rules,
                              build_ingredients, choose_range_amount, decide_line, decide_lines, is_range,
                              needs_parsing, parsed_line_text, range_amounts,
-                             needs_review, select_lines)
+                             needs_review, select_lines, _find_known_food)
 
 
 def uid():
@@ -259,6 +259,13 @@ class DecideTests(unittest.TestCase):
                 self.assertIsNone(d.create_food)
         low = decide("2 cups blackberries", result(2, CUP, {"name": "blackberries"}, food_conf=0.5), rules)
         self.assertIsNone(low.create_food)
+
+    def test_leaves_that_are_a_food_themselves(self):
+        catalog = Catalog([food("curry"), food("grapes"), BASIL], [])
+        for name in ("curry leaves", "fresh curry leaves", "grape leaves"):
+            with self.subTest(name=name):
+                self.assertEqual(_find_known_food(name, f"10 {name}", catalog), (None, ""))
+        self.assertEqual(_find_known_food("basil leaves", "10 basil leaves", catalog), (BASIL, "leaves"))
 
     def test_detail_word_links_to_existing_food(self):
         water, oregano, banana, pepper, onion = (food("water"), food("Oregano"), food("banana", "bananas"),
