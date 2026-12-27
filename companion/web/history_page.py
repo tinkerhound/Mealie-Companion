@@ -6,6 +6,9 @@ change someone clicked is still the one that can be undone, and puts the outcome
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -13,7 +16,7 @@ from typing import Any, Callable
 from .. import author, own_times, page_data, photo, server, step_times
 from ..cleanup_feature import ingredient_line
 from ..config import Config
-from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, by_words, change_and_snapshot,
+from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, browse_each, by_words, change_and_snapshot,
                        describe_event, undoable, when)
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
@@ -56,12 +59,12 @@ def what(c: Change) -> str:
     return _first_big(words)
 
 
-def change_row(c: Change, link: Callable[[str], str], undo_ids: set[str]) -> dict[str, Any]:
+def change_row(c: Change, link: Callable[[str], str], undo_ids: set[str], lines: int = SHOWN_LINES) -> dict[str, Any]:
     done = c.status != FAILED  # a failed change put nothing on and took nothing off
     return {"id": c.id, "title": c.name or c.slug or "?", "what": what(c), "added": c.added if done else (),
             "removed": c.removed if done else (), "link": link(c.slug),
             "state": _first_big(STATUS_WORDS.get(c.status, "")), "undo": c.id in undo_ids,
-            "back": c.feature == "undo", "lines": _look(c), "by": by_words(c.by, c.who)}
+            "back": c.feature == "undo", "lines": _look(c, lines), "by": by_words(c.by, c.who)}
 
 
 def _servings(snap: dict) -> list[str]:
@@ -89,12 +92,12 @@ def _titles(snap: dict) -> list[str]:
     return [f"Was: {old.get('name')}", f"Now: {sent['name']}"] if "name" in sent else []
 
 
-def _look(c: Change) -> list[str]:
+def _look(c: Change, most: int = SHOWN_LINES) -> list[str]:
     """Which lines need a look, so nobody has to search for them."""
     if not c.look or c.status in (FAILED, UNDONE):
         return []
-    more = len(c.look) - SHOWN_LINES
-    return [f"Needs a look: {text}" for text in c.look[:SHOWN_LINES]] + ([f"And {more} more."] if more > 0 else [])
+    more = len(c.look) - most
+    return [f"Needs a look: {text}" for text in c.look[:most]] + ([f"And {more} more."] if more > 0 else [])
 
 
 def event_row(e: dict) -> dict[str, Any]:
@@ -114,18 +117,28 @@ def undo_ids(data_dir: Path, changes: list[Change]) -> set[str]:
     return set().union(*(undoable(data_dir, rid) for rid in {c.id.partition("/")[0] for c in changes}))
 
 
+def _full_row(c: Change, snap: dict, link: Callable[[str], str], buttons: set[str], lines: int = SHOWN_LINES) -> dict[str, Any]:
+    """A change's row with everything that its snapshot says."""
+    row = change_row(c, link, buttons, lines)
+    return {**row, "lines": _titles(snap) + _servings(snap) + _own_times(snap) + (_author(snap) if c.feature == author.FEATURE else []) + (_photo(snap) if c.feature == photo.FEATURE else []) + (page_data.lines(snap) if c.feature == page_data.FEATURE else []) + row["lines"],
+            "parts": before_after(c, snap)}
+
+
+def _events(data_dir: Path, kind: str, find: str, sees: Callable[[dict], bool], limit: int) -> list[dict]:
+    if kind not in ("", OTHER, OWN):
+        return []
+    return ActivityLog(data_dir).recent(limit=limit, want=lambda e: (
+        (not kind or (e.get("kind") in OWN_KINDS) == (kind == OWN)) and sees(e) and _event_has(e, find)))
+
+
 def build(data_dir: Path, *, kind: str, find: str, shown: int, at: Callable[[str], str],
           link: Callable[[str], str], may_undo: bool = True, sees: Callable[[dict], bool] = lambda e: True) -> dict[str, Any]:
     """Everything the template needs. One more than ``shown`` is looked for, to know if there is more.
     ``sees``: whether this person may read an event."""
     changes = [] if kind in (OTHER, OWN) else browse(data_dir, features=FILTERS[kind][1], find=find, limit=shown + 1)
-    events = []
-    if kind in ("", OTHER, OWN):
-        events = ActivityLog(data_dir).recent(limit=shown + 1, want=lambda e: (
-            (not kind or (e.get("kind") in OWN_KINDS) == (kind == OWN)) and sees(e) and _event_has(e, find)))
+    events = _events(data_dir, kind, find, sees, shown + 1)
     buttons = undo_ids(data_dir, [c for c, _ in changes]) if may_undo else set()
-    rows = newest_first([(c.at, {**(row := change_row(c, link, buttons)), "lines": _titles(snap) + _servings(snap) + _own_times(snap) + (_author(snap) if c.feature == author.FEATURE else []) + (_photo(snap) if c.feature == photo.FEATURE else []) + (page_data.lines(snap) if c.feature == page_data.FEATURE else []) + row["lines"],
-                                  "parts": before_after(c, snap)}) for c, snap in changes]
+    rows = newest_first([(c.at, _full_row(c, snap, link, buttons)) for c, snap in changes]
                         + [(e.get("at", ""), event_row(e)) for e in events])
     return {"filters": [{"kind": k, "word": word} for k, (word, _) in FILTERS.items()],
             "rows": [{**row, "at": at(t)} for t, row in rows[:shown]], "more": len(rows) > shown}
@@ -133,6 +146,48 @@ def build(data_dir: Path, *, kind: str, find: str, shown: int, at: Callable[[str
 
 def _event_has(e: dict, find: str) -> bool:
     return find.casefold() in f"{describe_event(e)}\n{e.get('who') or ''}".casefold()
+
+
+# --- as a file ------------------------------------------------------------------------------------
+
+# the columns of the spreadsheet: (the heading, the name in the JSON file)
+COLUMNS = (("When", "when"), ("Recipe", "recipe"), ("What", "what"), ("Details", "details"), ("Put on", "added"),
+           ("Taken off", "removed"), ("State", "state"), ("By", "by"))
+# A cell that starts with one of these can be run as a formula when a spreadsheet opens the file.
+FORMULA = ("=", "+", "-", "@", "\t", "\r", "\n", "\uff1d", "\uff0b", "\uff0d", "\uff20")
+
+
+def as_file(data_dir: Path, form: str, *, kind: str, find: str, at: Callable[[str], str],
+            sees: Callable[[dict], bool]) -> str:
+    """Every row the page has for this filter and search, not only those on screen, as "csv" or "json".
+    Only the JSON file has the lines before and after. Reads only."""
+    full = form == "json"
+    changes = () if kind in (OTHER, OWN) else browse_each(data_dir, features=FILTERS[kind][1], find=find)
+    rows = []
+    for c, snap in changes:
+        row = _full_row(c, snap, lambda slug: "", set(), len(c.look))
+        rows.append((c.at, {"recipe": row["title"], "what": row["what"], "details": row["lines"], "added": list(row["added"]),
+                            "removed": list(row["removed"]), "state": row["state"], "by": row["by"],
+                            **({"before_after": row["parts"]} if full else {})}))
+    for e in _events(data_dir, kind, find, sees, 10 ** 9):
+        row = event_row(e)
+        rows.append((e.get("at", ""), {"recipe": "", "what": row["title"], "details": [str(x) for x in row["lines"]],
+                                       "added": [], "removed": [], "state": "", "by": row["by"]}))
+    out = [{"when": at(t), **row} for t, row in newest_first(rows)]
+    if full:
+        return json.dumps(out, ensure_ascii=False, indent=1)
+    text = io.StringIO()
+    text.write("\ufeff")  # or Excel reads accents wrong
+    sheet = csv.writer(text, quoting=csv.QUOTE_ALL)
+    sheet.writerow([heading for heading, _ in COLUMNS])
+    sheet.writerows([_cell(row[name]) for _, name in COLUMNS] for row in out)
+    return text.getvalue()
+
+
+def _cell(value: str | list[str]) -> str:
+    """With a ' in front, a spreadsheet shows the text and runs nothing."""
+    text = " | ".join(value) if isinstance(value, list) else str(value)
+    return f"'{text}" if text.startswith(FORMULA) else text
 
 
 def before_after(c: Change, snap: dict) -> list[dict[str, Any]]:

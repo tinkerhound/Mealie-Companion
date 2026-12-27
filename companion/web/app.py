@@ -14,7 +14,7 @@ from werkzeug.exceptions import HTTPException
 
 from .. import access_keys as keys, actor, backup, easy, mealie_backup, merge, server
 from ..config import ConfigError, SettingsChanged
-from ..history import may_read
+from ..history import may_read, show_time
 from ..httpclient import HttpError
 from ..log import get_logger
 from ..mealie import MealieClient
@@ -42,7 +42,7 @@ YEAR = 365 * 24 * 3600
 SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
-NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
+NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "history_file": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
          "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
@@ -830,6 +830,21 @@ def create_app(site: Site) -> Flask:
         return render_template("history.html", title="History", view=view, ask=ask, note=note, kind=kind, find=find,
                                shown=shown, place=place, more={**place, "show": shown + waiting_page.SHOWN},
                                find_max=history_page.FIND_MAX, dry_run=config.dry_run), status
+
+    @app.get("/history/file")
+    def history_file():
+        """What the History page holds for this filter and search, as a file."""
+        kind, find = kind_and_shown(history_page.FILTERS)[0], request.args.get("find", "").strip()[:history_page.FIND_MAX]
+        form = "json" if request.args.get("type") == "json" else "csv"
+        try:
+            text = history_page.as_file(site.data_dir, form, kind=kind, find=find,
+                                        at=lambda t: show_time(t, site.tz or timezone.utc), sees=may_read_event)
+        except Exception as exc:  # any shape of damage in a file
+            log.error("The history can't be written to a file", exc_info=exc)
+            return message("No file", "The history can't be read. The log says more.", 500)
+        name = f"companion-history-{site.now().astimezone(site.tz or timezone.utc):%Y-%m-%d}.{form}"
+        return Response(text.encode("utf-8", "replace"), content_type="application/json" if form == "json" else "text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     # --- my notifications -------------------------------------------------------------------------
 

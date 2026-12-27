@@ -43,6 +43,8 @@
 {% for c in view.rows %}{{ parts.change(c, fields) }}{% endfor %}
 </div>
 {% if view.more %}<p class="mid"><a class="b" href="{{ url_for('history', **more) }}">Show more</a></p>{% endif %}
+<p class="mid soft sm">{{ 'Everything that matches' if find or kind else 'The whole history' }} as a file, also what is not shown yet:</p>
+<p class="mid"><a class="b" href="{{ url_for('history_file', kind=kind or none, find=find or none) }}" download>Download for a spreadsheet (CSV)</a> <a class="b" href="{{ url_for('history_file', kind=kind or none, find=find or none, type='json') }}" download>Download as JSON</a></p>
 {% else %}
 <div class="card soft">{% if find or kind %}Nothing found. <a href="{{ url_for('history') }}">Show everything</a>{% else %}Companion has not changed anything yet.{% endif %}</div>
 {% endif %}

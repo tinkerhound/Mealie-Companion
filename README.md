@@ -1109,6 +1109,10 @@ command (changes from before this was stored say nothing). Filter by kind, or fi
 - **Companion** in the filters shows changes to the settings, the tag list and people, with who made them. People only
   see what they may change themselves; changes to people, messages and the web page are for admins. Secrets are never
   in it. Settings changed by hand in the file show too; changes by hand in `tags.yml` don't.
+- **Download as a file**, at the bottom: every entry that matches the filter and the search, also those not on screen.
+  **CSV** opens in a spreadsheet; **JSON** has the steps and ingredients before and after too. It needs the same
+  permission as the page, holds no passwords or tokens, and changes nothing. It does hold the names of your recipes and
+  of who did what, so share it with care. Text that a spreadsheet would run as a formula gets a `'` in front.
 
 Or use the commands, which do the same:
 ```bash

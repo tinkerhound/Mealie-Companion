@@ -19,8 +19,9 @@ import json
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
+from itertools import islice
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
 from . import actor
 from .log import get_logger
@@ -231,12 +232,14 @@ def browse(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "",
     ``find``: only with this text in the recipe's name or address, in a tag put on or taken off, or in
     the name of who did it.
     The file names hold the time and the feature, so without ``find`` only what is shown is read."""
-    out: list[tuple[Change, dict]] = []
+    return list(islice(browse_each(data_dir, features=features, find=find), limit))
+
+
+def browse_each(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "") -> Iterator[tuple[Change, dict]]:
+    """The same, one at a time: going through all of them never holds every snapshot at once."""
     wanted = find.casefold()
     slugs = Renames(data_dir).all()
     for path in sorted(SnapshotStore(data_dir).root.glob("*/*.json"), key=lambda p: p.name, reverse=True):
-        if len(out) >= limit:
-            break
         if features and _feature_of(path.name) not in features:
             continue
         try:
@@ -246,8 +249,7 @@ def browse(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "",
             continue
         if change and (not wanted or any(wanted in text.casefold() for text in (
                 change.name, change.slug, change.who, *change.added, *change.removed))):
-            out.append((change, snap))
-    return out
+            yield change, snap
 
 
 def undoable(data_dir: Path, recipe_id: str) -> set[str]:
@@ -415,5 +417,5 @@ def change_and_snapshot(data_dir: Path, change_id: str) -> tuple[Change, dict]:
     return _change(Path(change_id), snap, slugs=Renames(data_dir).all()), snap
 
 
-__all__ = ["ActivityLog", "Change", "browse", "change_and_snapshot", "recipe_changes", "snapshot", "undoable", "timeline", "describe_change", "describe_event", "by_words",
+__all__ = ["ActivityLog", "Change", "browse", "browse_each", "change_and_snapshot", "recipe_changes", "snapshot", "undoable", "timeline", "describe_change", "describe_event", "by_words",
            "show_time", "KINDS", "PENDING", "UNDONE", "WRITTEN"]
