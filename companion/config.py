@@ -73,6 +73,7 @@ class Config:
     ai_api_key: str = field(default="", repr=False)
     ai_key_source: str = ""
     ai_timeout_seconds: int = default("AI_TIMEOUT_SECONDS")
+    ai_max_tokens: int = default("AI_MAX_TOKENS")
     ai_extra: str = default("AI_EXTRA")
     ai_tag: str = default("AI_TAG")
     ai_unavailable: str = default("AI_UNAVAILABLE")
@@ -212,6 +213,7 @@ class Config:
             "AI_API_KEY": (f"set, from {self.ai_key_source}" + ("" if can_be_sent(self.ai_api_key) else ", but it can't be used")
                            if self.ai_api_key else "(none)"),
             "AI_TIMEOUT_SECONDS": str(self.ai_timeout_seconds),
+            "AI_MAX_TOKENS": str(self.ai_max_tokens),
             "AI_EXTRA": self.ai_extra or "(none)",
             "CLEANUP": str(self.cleanup).lower(),
             "CLEANUP_LEVEL": self.cleanup_level,
@@ -373,6 +375,8 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
     if v["STALE_SECONDS"] <= v["POLL_SECONDS"] and not bad & {"STALE_SECONDS", "POLL_SECONDS"}:
         problems.append(f"STALE_SECONDS ({v['STALE_SECONDS']}) must be longer than POLL_SECONDS ({v['POLL_SECONDS']})")
 
+    if 0 < (v.get("AI_MAX_TOKENS") or 0) < 200:
+        problems.append("AI_MAX_TOKENS must be 0 (Companion's own limits) or at least 200: no answer fits in less")
     if len(ai_key) >= 8 and holds(v["AI_EXTRA"], ai_key):
         problems.append("AI_EXTRA must not hold the AI key: it is shown on the page")
 

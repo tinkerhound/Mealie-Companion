@@ -123,12 +123,13 @@ class AiReply:
 
 class AiClient:
     def __init__(self, base_url: str, model: str, api_key: str = "", *, timeout: float = 180,
-                 http: JsonClient | None = None, extra: dict | None = None):
+                 http: JsonClient | None = None, extra: dict | None = None, room: int = 0):
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._key = api_key
         self.model = model
         self.timeout = timeout
         self.extra = extra or {}  # the owner's own settings for each question (AI_EXTRA)
+        self.room = room  # tokens for one answer (AI_MAX_TOKENS); 0 = what each question asks for
         self.http = http or JsonClient(base_url, headers, timeout=timeout, retries=0)
         self._roomy = False  # answers were cut off before, and more room without thinking helped
 
@@ -138,7 +139,7 @@ class AiClient:
         if not config.ai_on:
             return None
         return cls(config.ai_base_url, config.ai_model, config.ai_api_key, timeout=config.ai_timeout_seconds,
-                   extra=json.loads(config.ai_extra or "{}"))
+                   extra=json.loads(config.ai_extra or "{}"), room=config.ai_max_tokens)
 
     def __repr__(self) -> str:  # the http client holds the key
         return f"AiClient({self.http.base_url!r}, {self.model!r})"
@@ -177,6 +178,7 @@ class AiClient:
         sent as JSON. ``schema`` is a JSON schema for the reply object; ``accept`` a looser one that is
         good enough, for parts that can be missing or wrong without spoiling the rest.
         """
+        max_tokens = self.room or max_tokens
         body = {
             "temperature": 0,
             **self.extra,  # first, so that it can't replace anything below

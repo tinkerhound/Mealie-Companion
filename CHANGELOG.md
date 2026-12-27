@@ -9,6 +9,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 ### Added
 - **Only recipes with one tag** (`ONLY_TAG`, under Advanced options, empty = all as before): Companion by itself then only works on recipes
   that have this tag, handy to try it on a few. The others wait and lose nothing. Home says when it is on.
+- **Room for one AI answer** (`AI_MAX_TOKENS`, Settings, AI, Advanced options): for a model that thinks long and gets cut off. 0, the default, is as before.
 - **Three limits can be changed** under Advanced options: recipes handled per check (25), tries before a recipe is skipped (3) and how often
   the parser is tested (every 60 minutes, or more often).
 - **Download the history as a file** (History page, at the bottom): as CSV for a spreadsheet, or as JSON with the steps and ingredients before and after. It follows the filter and the search, and shows each person only what the page shows them.

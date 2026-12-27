@@ -626,6 +626,9 @@ If an answer was cut off, Companion asks once more without thinking: with `reaso
 here. Other ways to switch thinking on, such as in `chat_template_kwargs`, stay as you wrote them. In `settings.yml` it needs quotes around it:
 `AI_EXTRA: '{"reasoning_effort": "none"}'`.
 
+`AI_MAX_TOKENS` (same place) is the room for one answer, in tokens, thinking included. 0, the default, leaves it to Companion: 600 to 4096, depending
+on the question. Give it more when a model that thinks long gets cut off; question and answer together must fit in what the model can hold (its context).
+
 **When the AI is asleep or unreachable**, parsing goes on and only the AI work waits. The
 container stays healthy. `AI_UNAVAILABLE` says what a new recipe does:
 

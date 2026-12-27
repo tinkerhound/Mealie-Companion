@@ -293,6 +293,19 @@ class ExtraSettingsTests(unittest.TestCase):
         self.assertEqual((second["reasoning_effort"], second["think"], second["max_tokens"]), ("none", False, 200))
         self.assertEqual(second["model"], "m")
 
+    def test_the_room_for_one_answer(self):
+        for text, first, second in (("", 100, 200), ("0", 100, 200), ("8000", 8000, 16000), ("200", 200, 400)):
+            with self.subTest(text=text), FakeAI() as fake:
+                ai = AiClient.from_config(load_config({**self.AI, "AI_BASE_URL": fake.url, "AI_MAX_TOKENS": text}))
+                fake.replies += [chat("", "length"), '{"tags": []}']
+                ai.ask("t", {}, SCHEMA, max_tokens=100)
+                self.assertEqual([r["body"]["max_tokens"] for r in fake.requests], [first, second])
+        for text in ("1", "199", "-1", "100001", "many", "1.5"):
+            with self.subTest(text=text), self.assertRaises(ConfigError) as ctx:
+                load_config({**self.AI, "AI_MAX_TOKENS": text})
+            self.assertEqual(len(ctx.exception.problems), 1)
+            self.assertIn("AI_MAX_TOKENS", ctx.exception.problems[0])
+
     def test_once_more_without_thinking_drops_the_other_way_to_write_it(self):
         with FakeAI() as fake:
             fake.replies += [chat("", "length"), '{"tags": []}', '{"tags": []}']

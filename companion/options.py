@@ -285,6 +285,10 @@ OPTIONS: tuple[Option, ...] = (
     Option("AI_API_KEY", AI, "text", "", "AI key", "Only if your AI server asks for one.", secret=True),
     Option("AI_TIMEOUT_SECONDS", AI, "int", 180, "Longest AI answer",
            "Seconds for one whole answer, loading the model included.", minimum=10),
+    Option("AI_MAX_TOKENS", AI, "int", 0, "Room for one AI answer",
+           "In tokens, thinking included. 0 = Companion's own limit for each question (600 to 4096). More helps an AI that thinks long before it "
+           "answers; it must fit in what the model can hold. An answer that is cut off is asked once more with twice the room.",
+           minimum=0, maximum=100_000, unit="tokens"),
     Option("AI_EXTRA", AI, "text", "", "Extra AI settings",
            "For what only some AI services know: one JSON object that goes along with every question, for example "
            '{"reasoning_effort": "none"} (no long thinking first). Not for the model, the question, or the form and length of '
