@@ -119,6 +119,15 @@ def is_cleaned(recipe: dict) -> bool:
     return MARKERS[FEATURE] in (recipe.get("extras") or {})
 
 
+# What Mealie's web import writes as the only step when a page gives it none.
+_STAND_INS = ("could not detect instructions", "no instructions found")
+
+
+def has_step(text: str) -> bool:
+    """False for an empty step and for Mealie's stand-in: there is nothing to work on."""
+    return " ".join(text.split()).strip(" .").casefold() not in ("", *_STAND_INS)
+
+
 # --- what the AI sees --------------------------------------------------------------------
 
 
@@ -249,7 +258,7 @@ def make_suggestion(ai: AiClient, recipe: dict, *, level: str = "normal", links:
                     now: Callable[[], datetime] = utc_now) -> Suggestion:
     """Ask the AI and check the answer. Raises SuggestionRejected, AiBadReply or AiUnavailable."""
     steps = recipe.get("recipeInstructions") or []
-    if not steps:
+    if not any(has_step(s.get("text") or "") for s in steps):
         raise CleanupRefused(f"{recipe.get('name')!r} has no steps to clean up")
     reply = ai.ask(TASKS[level], request_data(recipe), SUGGESTION_SCHEMA, schema_name="recipe_steps",
                    max_tokens=MAX_REPLY_TOKENS, accept=ACCEPTED_SCHEMA)

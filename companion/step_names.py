@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from .ai import AiBadReply, AiClient
-from .cleanup_feature import CleanupRefused, Outdated
+from .cleanup_feature import CleanupRefused, Outdated, has_step
 from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, check_rows, read_checked, utc_now, write_json
@@ -175,10 +175,21 @@ def is_named(recipe: dict) -> bool:
     return MARKERS[FEATURE] in (recipe.get("extras") or {})
 
 
+def no_steps(recipe: dict) -> set[int]:
+    """The numbers of the "steps" that are none: empty, Mealie's stand-in, or one of the ingredient lines."""
+    def plain(text) -> str:
+        return " ".join(_norm(text).split()).strip(" .-•*")
+
+    lines = {plain(i.get(key)) for i in recipe.get("recipeIngredient") or [] for key in ("originalText", "display")}
+    return {n for n, s in enumerate(recipe.get("recipeInstructions") or [], 1)
+            if not has_step(s.get("text") or "") or plain(s.get("text")) in lines}
+
+
 def targets(recipe: dict, mode: str) -> list[int]:
     """The numbers of the steps that may get a name."""
+    skip = no_steps(recipe)
     return [n for n, s in enumerate(recipe.get("recipeInstructions") or [], 1)
-            if (s.get("text") or "").strip() and (mode == "all" or is_generic(s.get("summary") or ""))]
+            if n not in skip and (mode == "all" or is_generic(s.get("summary") or ""))]
 
 
 def wants_sections(recipe: dict, sections: bool) -> bool:
@@ -197,7 +208,8 @@ def request_data(recipe: dict, mode: str) -> dict:
                       for n, s in enumerate(recipe.get("recipeInstructions") or [], 1)]}
 
 
-def check_names(steps: list[dict], rows: list, mode: str, recipe_name: str = "") -> tuple[dict[str, str], list[str]]:
+def check_names(steps: list[dict], rows: list, mode: str, recipe_name: str = "",
+                skip: set[int] = frozenset()) -> tuple[dict[str, str], list[str]]:
     """({step number as text: name}, why the others were left out)."""
     names: dict[str, str] = {}
     dropped: list[str] = []
@@ -210,7 +222,9 @@ def check_names(steps: list[dict], rows: list, mode: str, recipe_name: str = "")
             dropped.append(f"“{name[:MAX_CHARS]}”: there is no step {n}")
             continue
         now = (steps[n - 1].get("summary") or "").strip()
-        if n in seen:
+        if n in skip:
+            problem = "it is not a step of the recipe"
+        elif n in seen:
             problem = "the step already has a suggestion"
         elif mode != "all" and not is_generic(now):
             problem = "the step already has a name"
@@ -324,7 +338,7 @@ def suggest(ai: AiClient, store: NameSuggestionStore, recipe: dict, *, mode: str
     except AiBadReply as exc:
         store.log({**base, "problems": [str(exc)]}, "bad-reply", now())
         raise
-    names, dropped = check_names(steps, reply.data.get("names"), mode, name or "")
+    names, dropped = check_names(steps, reply.data.get("names"), mode, name or "", no_steps(recipe))
     parts, why = check_sections(steps, reply.data.get("sections")) if ask else ({}, "")
     if why:
         dropped.append(f"Section titles: {why}")

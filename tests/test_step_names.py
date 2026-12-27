@@ -4,8 +4,9 @@ import io
 import json
 import unittest
 
-from companion import commands, step_names
-from companion.cleanup_feature import Outdated, SuggestionStore, apply_suggestion, reject_suggestion, suggest
+from companion import commands, easy, step_names
+from companion.cleanup_feature import (CleanupRefused, Outdated, SuggestionStore, apply_suggestion, make_suggestion,
+                                       reject_suggestion, suggest)
 from companion.step_names import NameSuggestionStore, NothingToName, check_names, check_sections, is_generic
 from companion.store import SnapshotStore
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
@@ -42,6 +43,25 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(names, {"1": "Baking", "2": "Mixture"})
         self.assertEqual(len(dropped), 8, dropped)
         self.assertIn("does not say “simmer”", dropped[0])
+
+    def test_mealies_stand_in_and_an_ingredient_line_are_no_steps(self):
+        line = {"originalText": "1 cup sugar", "display": "1 cup sugar", "note": ""}
+        recipe = {"id": "a" * 8, "name": "Cake", "recipeIngredient": [line],
+                  "recipeInstructions": steps("Could not detect instructions", "1 cup  Sugar.")}
+        for mode in ("missing", "all"):
+            self.assertEqual(step_names.targets(recipe, mode), [])
+            self.assertFalse(step_names.something_to_name(recipe, mode, True))
+        reply = [{"step": 1, "name": "Detect instructions"}, {"step": 2, "name": "Sugar"}]
+        self.assertEqual(check_names(recipe["recipeInstructions"], reply, "all", "Cake", {1, 2})[0], {})
+        recipe["recipeInstructions"] = steps("Could not detect instructions.", "Add the sugar.")
+        self.assertEqual(step_names.targets(recipe, "missing"), [2])
+
+    def test_the_other_step_features_have_nothing_to_do_with_the_stand_in(self):
+        recipe = {"id": "a" * 8, "slug": "cake", "name": "Cake", "recipeInstructions": steps("Could not detect instructions")}
+        with self.assertRaisesRegex(CleanupRefused, "has no steps"):  # before the AI (None) is asked
+            make_suggestion(None, recipe)
+        with self.assertRaisesRegex(easy.NothingToEase, "has no steps"):
+            easy.suggest(None, None, recipe)
 
     def test_other_languages_and_accents(self):
         s = steps("Den Teig im Ofen backen.", "Émincer les oignons.")

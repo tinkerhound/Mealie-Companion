@@ -26,7 +26,7 @@ from typing import Callable
 from . import cleanup_checks as checks
 from . import easy_notes, easy_prep, easy_words, nots, step_links
 from .ai import AiBadReply, AiClient
-from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
+from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, has_step, ingredient_line
 from .httpclient import NOT_FOUND, HttpError
 from .log import get_logger
 from .mealie import MealieClient
@@ -1555,7 +1555,7 @@ def suggest(ai: AiClient, store: EasyStore, recipe: dict, *, style: str = "stand
     """Ask the AI, check, save. Raises NothingToEase, SuggestionRejected, AiBadReply or AiUnavailable."""
     name = recipe.get("name") or recipe.get("slug")
     steps = recipe.get("recipeInstructions") or []
-    if not any(plain_step(s.get("text") or "")[0].strip() for s in steps):
+    if not any(has_step(plain_step(s.get("text") or "")[0]) for s in steps):
         raise NothingToEase(f"{name!r} has no steps")
     if len(steps) > MAX_STEPS:  # remembered, so that "older recipes" moves on
         store.log({"recipeId": recipe["id"], "problems": ["too long"]}, "failed", now())
