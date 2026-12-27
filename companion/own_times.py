@@ -45,11 +45,23 @@ _ANYWHERE = {PREP: re.compile(rf"\b{_PREP}\s+times?\b{_GIVES}", re.I), COOK: re.
 _BARE = {PREP: re.compile(rf"\b{_PREP}\s*[:=]\s*(?=\W*\d)", re.I), COOK: re.compile(rf"\b{_COOK}\s*[:=]\s*(?=\W*\d)", re.I)}
 # The next words go on about the time: "Prep time: 15 minutes. Plus overnight", "Cook time: 10 minutes" and then "for the sauce"
 _GOES_ON = re.compile(r"[a-z\d(+&¼½¾]|(?i:plus|and|or|then|overnight|per|each|to|extra|additional)\b")
-# Words further on that can take it back, or say what it is about: "For the frosting only.", "Update: I now do 45 minutes."
-_TAKES_BACK = re.compile(r"^(?:for|that|this|these|those|it|which|not|but|edit)\b|\b(?:only|just|update[ds]?|actually|original(?:ly)?)\b|\d", re.I)
+# Words further on that can take it back, or say what it is about: "For the frosting only.", "Update: I now do 45 minutes.", "It takes me longer."
+_TAKES_BACK = re.compile(r"^(?:for(?!\s+more\b)|that|which|not|but|edit|only|just)\b|^(?:this|these|those|it|they|we|i)\b.*\b(?:for|only|just|means?|meant|says?)\b|\bonly\W*$|"
+                         r"\b(?:update[ds]?|actually|times?|takes?|took|longer|shorter|really|extra|(?<!for )more|double|twice|half|minutes?|mins?|hours?|hrs?)\b|\d\s*(?:m|h|mins?|minutes?|hrs?|hours?)\b|"
+                         r"\d\s*(?:[.!,;)]|$)", re.I)
+# A part of a recipe. A short line with one in it ("Now the frosting.") says what the times are about, unless the recipe is one itself.
+_PART = re.compile(r"\b(?:frosting|icing|glaze|ganache|buttercream|streusel|crumble|topping|filling|sauce|gravy|dressing|vinaigrette|marinade|brine|rub|dough|batter|crust|pastry|"
+                   r"base|layer|sponge|starter|poolish|custard|curd|syrup|caramel|compote|jam|drizzle|meringue|broth|stock|salsa|pesto|garnish|dip)s?\b", re.I)
+_SHORT = 6  # words
+_SERVE = re.compile(r"(?:serve|top|enjoy|pair|goes)\b", re.I)  # "Serve with the sauce." says nothing about a time
 _SENTENCE = re.compile(r"[.!?][\"'”’)]*$")
 # What stands in front makes the times those of something else, or of another way to make it.
 _NEUTRAL = re.compile(r"(?:recipe|cooking|the)?\s*(?:times?|timings?|notes?|info(?:rmation)?|details?|facts|summary|at a glance|overview|description)\s*:?", re.I)
+# Lines without a full stop that are not the name of a part: who it is from, what others think of it, a diet
+_ABOUT = re.compile(r"(?:(?i:recipe\s+|adapted\s+)?(?i:by|from)(?:\s*:\s*\S.*|(?:\s+[A-Z][\w.'’-]*){2,4})|(?i:.*\b\d+\s*(?:reviews?|ratings?|votes?))|"
+                    r"(?i:(?:(?:vegan|vegetarian|(?:gluten|dairy|nut|egg|sugar)[\s-]free|low[\s-]carb|keto|paleo|and|&)[\s,.!]*)+))")
+_SIZE = re.compile(r"\b(?:mini|small|large|big|giant|single|not|no|for|day|part|step|version)\b|\d")
+_EMOJI = re.compile("[\u2300-\u23ff\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff\ufe0f\u200d]+")
 _OTHER_WAY = re.compile(r"\b(?:version|variation|variant|alternative(?:ly)?|instead|option(?:al)?|if|double|triple|half|batch|reheat(?:ing)?|leftovers?|frozen|ahead|"
                         r"air[\s-]?fry(?:er|ing)?|instant pot|pressure cook(?:er|ing)?|multi[\s-]?cooker|slow[\s-]?cook(?:er|ing)?|crock[\s-]?pot|microwave|sous[\s-]?vide|"
                         r"grill|smoker)\b|^for the\b", re.I)
@@ -76,7 +88,8 @@ def _minutes(text: str) -> int | None:
 
 def _plain(text: str) -> str:
     """Without its marks. A heading, and a line that is bold as a whole, gets a "#" in front, so that it is still seen as one."""
-    text = re.sub(r"</?(?:strong|b)(?:\s[^<>]*)?>", "**", html.unescape(text), flags=re.I)
+    text = re.sub(r"[ •]+$", "", _EMOJI.sub(" • ", html.unescape(text)), flags=re.M)
+    text = re.sub(r"</?(?:strong|b)(?:\s[^<>]*)?>", "**", text, flags=re.I)
     text = re.sub(r"<h\d[^<>]*>", "\n# ", text, flags=re.I)
     text = re.sub(r"<br\s*/?>|</?(?:p|li|div|h\d|tr|ul|ol)(?:\s[^<>]*)?>", "\n", text, flags=re.I)
     text = re.sub(r"^\s*(?:\*\*|__)([^*_\n\d]+)(?:\*\*|__)\s*$", r"# \1", text, flags=re.M)
@@ -92,7 +105,13 @@ def _texts(recipe: dict) -> list[tuple[str, str, bool]]:
     for s in recipe.get("recipeInstructions") or []:
         section = s.get("title") or section  # Mealie has a section's title on its first step only
         out.append((" ".join(filter(None, (section, s.get("summary")))), s.get("text") or "", True))
-    return [(_plain(title).strip(), _plain(text), step) for title, text, step in out]
+    return [(_plain(title).strip(" •"), _plain(text), step) for title, text, step in out]
+
+
+def _of_a_part(text: str, name: str) -> bool:
+    """It names a part that is not what the recipe makes: a "Pizza Dough" may speak of its dough, a "Cake with Frosting" not of its frosting."""
+    own = "" if re.search(r"\b(?:with|and|in)\b|&", name, re.I) else name.casefold()
+    return any(m[0].casefold().rstrip("s") not in own for m in _PART.finditer(text))
 
 
 def _heading(line: str, name: str) -> bool:
@@ -100,6 +119,12 @@ def _heading(line: str, name: str) -> bool:
     bare = line.strip("# ")
     if _NEUTRAL.fullmatch(bare) or bare.rstrip(".:! ").casefold() == name.strip().casefold():
         return False
+    if _of_a_part(bare, name):
+        return line.startswith("#") or len(bare.split()) <= _SHORT or not _SENTENCE.search(bare)
+    said, own = (" ".join(re.findall(r"\w+", x.casefold())) for x in (bare, name))
+    front, _, _ = said.removesuffix(" recipe").rpartition(own)
+    if _ABOUT.fullmatch(bare) or own and f" {said}".removesuffix(" recipe").endswith(f" {own}") and len(front.split()) <= 2 and not _SIZE.search(front):
+        return False  # "Easy Chocolate Cake", "Chocolate Cake Recipe"
     return line.startswith("#") or not _SENTENCE.search(bare) or bare.endswith(".") and len(bare.split()) <= 2
 
 
@@ -118,7 +143,7 @@ def _read(field: str, title: str, text: str, step: bool, name: str) -> tuple[lis
         before = [x for x, fact in zip(lines[:n], facts) if not fact]
         others = {m[0].lower() for x in before for m in _OTHER_WAY.finditer(x)}
         goes_on = n + 1 < len(lines) and not facts[n + 1] and _GOES_ON.match(lines[n + 1])
-        goes_on = goes_on or any(_TAKES_BACK.search(x) for x, fact in zip(lines[n + 1:], facts[n + 1:]) if not fact)
+        goes_on = goes_on or any(_TAKES_BACK.search(x) or _of_a_part(x, name) and len(x.split()) <= _SHORT and not _SERVE.match(x) for x, fact in zip(lines[n + 1:], facts[n + 1:]) if not fact)
         if not facts[n] or goes_on or any(_heading(x, name) for x in before) or any(o not in name.lower() for o in others):
             continue
         for piece in pieces[n]:
@@ -129,10 +154,11 @@ def _read(field: str, title: str, text: str, step: bool, name: str) -> tuple[lis
 
 def stated(recipe: dict, field: str) -> tuple[str, str] | None:
     """(the time as Mealie's own import writes it, the recipe's words), or None when it says none, or not for certain."""
-    found, places = [], 0
+    found, places, name, part = [], 0, recipe.get("name") or "", False
     for title, text, step in _texts(recipe):
-        says, some = _read(field, title, text, step, recipe.get("name") or "")
-        found, places = found + says, places + some
+        says, some = _read(field, title, text, step, name)
+        found, places = found + ([] if part else says), places + some
+        part = part or step and _of_a_part(text, name)  # "Make the frosting." and then a step "Prep time: 10 minutes"
     if len({minutes for minutes, _ in found}) != 1 or len(found) != places:
         return None
     total = durations(recipe.get("totalTime") or "")

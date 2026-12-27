@@ -41,7 +41,7 @@ from .waiting_page import CantDo, _changing
 log = get_logger("web")
 JOB = "missing"
 FILE = "whats-missing.json"
-RULE = 2  # one more when something else counts as missing: then every recipe is read again
+RULE = 3  # one more when something else counts as missing: then every recipe is read again
 LINES = "lines"
 TIMES = "times"  # only when the recipe says one itself: many have no cook time because nothing is cooked
 KINDS = {"servings": "No servings", "photo": "No photo", "category": "No category", LINES: "Lines that are only text", TIMES: "Times to fill in"}

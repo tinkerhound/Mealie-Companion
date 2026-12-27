@@ -65,6 +65,29 @@ class StatedTests(unittest.TestCase):
                       [step("Mix.", title="Cake"), step("Beat.", title="Frosting"), step("Prep time: 10 minutes.")]):
             self.assertEqual(both(recipe(recipeInstructions=steps)), (None, None), steps)
 
+    def test_a_part_named_in_a_sentence(self):
+        prep = "Prep time: 10 minutes"
+        for text in (f"Here is the frosting.\n{prep}", f"This is for the frosting.\n{prep}", f"Now the frosting.\n{prep}", f"Frosting!\n{prep}", f"Chocolate Cake Frosting\n{prep}",
+                     f"{prep}\nApplies to the frosting.", f"{prep}\nThe frosting.", f"{prep}. Frosting.", f"{prep}\nThese are for one layer.", f"{prep}\nIt takes me 25 minutes.",
+                     f"{prep}\nIt takes me longer.", f"{prep}\nDouble that in winter.", f"{prep}\nIt is really twenty.",
+                     f"{prep}\nMore if you are new to it.", f"Chocolate Cake Pops\n{prep}", f"Mini chocolate cake\n{prep}", f"By Machine\n{prep}", f"From Scratch\n{prep}", f"Easy\n{prep}"):
+            self.assertEqual(both(recipe(text, name="Chocolate Cake")), (None, None), text)
+        for steps in ([step("Make the frosting."), step(prep)], [step("Frosting"), step(prep)]):
+            self.assertEqual(both(recipe(name="Chocolate Cake", recipeInstructions=steps)), (None, None), steps)
+        self.assertEqual(both(recipe(f"Now the frosting.\n{prep}", name="Cake with Frosting")), (None, None))
+        self.assertEqual(both(recipe(f"This is our dough.\n{prep}", name="Pizza Dough")), ("10 minutes", None))
+
+    def test_an_ordinary_description_around_it(self):
+        facts = "Prep time: 15 minutes\nCook time: 30 minutes"
+        for line in ("This cake is moist and rich.", "These freeze well.", "It's the best chocolate cake ever.", "Bake in a 9x13 pan.", "Store in the fridge for up to 3 days.",
+                     "For more recipes visit my blog.", "You only need one bowl.", "Our original family recipe.", "Serve with warm caramel sauce."):
+            self.assertEqual(both(recipe(f"{facts}\n\n{line}", name="Chocolate Cake")), ("15 minutes", "30 minutes"), line)
+        for line in ("Moist chocolate cake", "Easy Chocolate Cake", "Chocolate Cake Recipe", "By Jane Doe", "From: AllRecipes", "\u2605\u2605\u2605\u2605\u2605 4.9 from 120 reviews",
+                     "Vegan, gluten-free."):
+            self.assertEqual(both(recipe(f"{line}\n{facts}", name="Chocolate Cake")), ("15 minutes", "30 minutes"), line)
+        for text in ("\u23f2\ufe0f Prep time: 15 minutes\n\U0001f373 Cook time: 30 minutes", "\u23f2\ufe0f Prep time: 15 minutes \U0001f373 Cook time: 30 minutes"):
+            self.assertEqual(both(recipe(text)), ("15 minutes", "30 minutes"), text)
+
     def test_two_statements_have_to_agree(self):
         for more in ("Cook time: 20 minutes", "Cook time: 30-40 minutes", "Air fryer cook time: 12 minutes", "The cook time is 45 minutes", "Cook: 20 minutes"):
             self.assertEqual(both(recipe("Prep time: 5 minutes\nCook time: 30 minutes", notes=[{"title": "", "text": more}])), ("5 minutes", None), more)
