@@ -134,7 +134,7 @@ nothing and asks the AI nothing, so it also works in a dry run.
   minutes | Cook: 1 hour 10 minutes" in the description, a note, or a step with nothing else in it. Each time has its own button, and a time that
   is there is never changed. A step that says "Bake for 25 minutes" is not the recipe's cook time. There is no button for a range, "about", "overnight"
   or "plus chilling", when the recipe gives that time in two ways, when it is longer than the total time, or when it may be about something else
-  (an air fryer version, the sauce). Recipes without a time that don't say it themselves are not listed: many need no cooking.
+  (an air fryer version, or a part such as the sauce or the frosting). Recipes without a time that don't say it themselves are not listed: many need no cooking.
 - **Photo:** for a recipe without a photo, **Look up the photo** has Mealie visit the recipe's source page once. When that page names a photo in
   its recipe data, you get a link to look at it there, and **Add this photo** has Mealie fetch exactly that picture. Companion downloads
   nothing from that site itself. One recipe at a time, and never over a photo that is there. Undo on the History page removes the photo, but only while it is still

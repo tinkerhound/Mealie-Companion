@@ -31,7 +31,7 @@ class StatedTests(unittest.TestCase):
             "Prep time: 15 minutes\nWe love it.\n\nPrep time: 15 min": ("15 minutes", None), "Cook time: 24 hours": (None, "24 hours"),
         }.items():
             self.assertEqual(both(recipe(text)), want, text)
-        self.assertEqual(stated(recipe("Nice. Prep time: 15 min | Cook time: 1 hour"), PREP), ("15 minutes", "Prep time: 15 min"))
+        self.assertEqual(stated(recipe("Nice soup, this. Prep time: 15 min | Cook time: 1 hour"), PREP), ("15 minutes", "Prep time: 15 min"))
 
     def test_not_a_statement_or_not_one_time(self):
         for text in ("", None, "Bake for 25 minutes.", "Cook 25 minutes", "Cook for 1 hour", "Prep the pan: 10 minutes", "Prep time: 10-15 minutes", "Cook time: 10 to 15 minutes",
@@ -49,6 +49,21 @@ class StatedTests(unittest.TestCase):
                      "Prep time / cook time: 20 minutes", "Reduce the cook time 10 minutes", "Cook time: 10 minutes\nfor the sauce", "Cook time: 10 minutes. Baking time: 25 minutes"):
             self.assertEqual(both(recipe(text)), (None, None), text)
         self.assertEqual(both(recipe("Slow cooker soup. Cook time: 6 hours", name="Slow Cooker Soup")), (None, "6 hours"))
+
+    def test_the_time_of_a_part(self):
+        for text in ("**Frosting**\n\nPrep time: 10 minutes", "Frosting\nPrep time: 10 minutes", "FROSTING\nPrep time: 10 minutes", "Frosting\n- Prep time: 10 minutes",
+                     "<h3>Frosting</h3><p>Prep time: 10 minutes</p>", "<p><strong>Buttercream</strong></p><p>Prep time: 10 minutes</p>", "Lovely cake.<h3>Frosting.</h3>Prep time: 10 minutes",
+                     "**Frosting**\nPrep time: 10 minutes\nCook time: 5 minutes", "Starter\nPrep time: 5 minutes\n\nMain\nCook time: 40 minutes", "Oven\nCook time: 40 minutes",
+                     "Stovetop\nCook time: 20 minutes", "Day 1\nPrep time: 30 minutes", "__The frosting we like.__\nPrep time: 10 minutes", "Frosting. Prep time: 10 minutes",
+                     "Prep time: 10 minutes\nFor the frosting only.", "Prep time: 10 minutes\nThat is just the frosting.", "Prep time: 10 minutes. We mean the frosting only.",
+                     "Cook time: 1 hour\nUpdate: I now do 45 minutes.", "Cook time: 20 minutes\nThe original says that, but give it 40."):
+            self.assertEqual(both(recipe(text, name="Chocolate Cake")), (None, None), text)
+        for text in ("# Chocolate cake\nPrep time: 10 minutes", "**Chocolate Cake**\nPrep time: 10 minutes", "<h3>Details</h3><p>Prep time: 10 minutes</p>", "**Prep time: 10 minutes**",
+                     "The best cake there is.\nPrep time: 10 minutes\nServe with cream."):
+            self.assertEqual(both(recipe(text, name="Chocolate Cake")), ("10 minutes", None), text)
+        for steps in ([step("Beat the butter.", title="For the frosting"), step("Prep time: 10 minutes")],
+                      [step("Mix.", title="Cake"), step("Beat.", title="Frosting"), step("Prep time: 10 minutes.")]):
+            self.assertEqual(both(recipe(recipeInstructions=steps)), (None, None), steps)
 
     def test_two_statements_have_to_agree(self):
         for more in ("Cook time: 20 minutes", "Cook time: 30-40 minutes", "Air fryer cook time: 12 minutes", "The cook time is 45 minutes", "Cook: 20 minutes"):

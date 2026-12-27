@@ -45,6 +45,9 @@ _ANYWHERE = {PREP: re.compile(rf"\b{_PREP}\s+times?\b{_GIVES}", re.I), COOK: re.
 _BARE = {PREP: re.compile(rf"\b{_PREP}\s*[:=]\s*(?=\W*\d)", re.I), COOK: re.compile(rf"\b{_COOK}\s*[:=]\s*(?=\W*\d)", re.I)}
 # The next words go on about the time: "Prep time: 15 minutes. Plus overnight", "Cook time: 10 minutes" and then "for the sauce"
 _GOES_ON = re.compile(r"[a-z\d(+&¼½¾]|(?i:plus|and|or|then|overnight|per|each|to|extra|additional)\b")
+# Words further on that can take it back, or say what it is about: "For the frosting only.", "Update: I now do 45 minutes."
+_TAKES_BACK = re.compile(r"^(?:for|that|this|these|those|it|which|not|but|edit)\b|\b(?:only|just|update[ds]?|actually|original(?:ly)?)\b|\d", re.I)
+_SENTENCE = re.compile(r"[.!?][\"'”’)]*$")
 # What stands in front makes the times those of something else, or of another way to make it.
 _NEUTRAL = re.compile(r"(?:recipe|cooking|the)?\s*(?:times?|timings?|notes?|info(?:rmation)?|details?|facts|summary|at a glance|overview|description)\s*:?", re.I)
 _OTHER_WAY = re.compile(r"\b(?:version|variation|variant|alternative(?:ly)?|instead|option(?:al)?|if|double|triple|half|batch|reheat(?:ing)?|leftovers?|frozen|ahead|"
@@ -72,7 +75,11 @@ def _minutes(text: str) -> int | None:
 
 
 def _plain(text: str) -> str:
-    text = re.sub(r"<br\s*/?>|</(?:p|li|div|h\d|tr|ul|ol)>", "\n", html.unescape(text), flags=re.I)
+    """Without its marks. A heading, and a line that is bold as a whole, gets a "#" in front, so that it is still seen as one."""
+    text = re.sub(r"</?(?:strong|b)(?:\s[^<>]*)?>", "**", html.unescape(text), flags=re.I)
+    text = re.sub(r"<h\d[^<>]*>", "\n# ", text, flags=re.I)
+    text = re.sub(r"<br\s*/?>|</?(?:p|li|div|h\d|tr|ul|ol)(?:\s[^<>]*)?>", "\n", text, flags=re.I)
+    text = re.sub(r"^\s*(?:\*\*|__)([^*_\n\d]+)(?:\*\*|__)\s*$", r"# \1", text, flags=re.M)
     text = re.sub(r"</?[a-z][^<>]*>|\*+|_{2,}", "", text, flags=re.I).replace("⁄", "/")
     return re.sub(r"[^\S\n]+", " ", text)
 
@@ -81,12 +88,19 @@ def _texts(recipe: dict) -> list[tuple[str, str, bool]]:
     """(heading, text, whether it is a step)"""
     out = [("", recipe.get("description") or "", False)]
     out += [((n or {}).get("title") or "", (n or {}).get("text") or "", False) for n in recipe.get("notes") or []]
-    out += [(" ".join(filter(None, (s.get("title"), s.get("summary")))), s.get("text") or "", True) for s in recipe.get("recipeInstructions") or []]
+    section = ""
+    for s in recipe.get("recipeInstructions") or []:
+        section = s.get("title") or section  # Mealie has a section's title on its first step only
+        out.append((" ".join(filter(None, (section, s.get("summary")))), s.get("text") or "", True))
     return [(_plain(title).strip(), _plain(text), step) for title, text, step in out]
 
 
-def _heading(line: str) -> bool:
-    return (line.endswith(":") or line.startswith("#")) and not _NEUTRAL.fullmatch(line.strip("# "))
+def _heading(line: str, name: str) -> bool:
+    """It may be the name of a part ("Frosting", "Day 1"): what is not a sentence counts as one, and so does "Frosting."."""
+    bare = line.strip("# ")
+    if _NEUTRAL.fullmatch(bare) or bare.rstrip(".:! ").casefold() == name.strip().casefold():
+        return False
+    return line.startswith("#") or not _SENTENCE.search(bare) or bare.endswith(".") and len(bare.split()) <= 2
 
 
 def _read(field: str, title: str, text: str, step: bool, name: str) -> tuple[list[tuple[int, str]], int]:
@@ -104,7 +118,8 @@ def _read(field: str, title: str, text: str, step: bool, name: str) -> tuple[lis
         before = [x for x, fact in zip(lines[:n], facts) if not fact]
         others = {m[0].lower() for x in before for m in _OTHER_WAY.finditer(x)}
         goes_on = n + 1 < len(lines) and not facts[n + 1] and _GOES_ON.match(lines[n + 1])
-        if not facts[n] or goes_on or any(map(_heading, before)) or any(o not in name.lower() for o in others):
+        goes_on = goes_on or any(_TAKES_BACK.search(x) for x, fact in zip(lines[n + 1:], facts[n + 1:]) if not fact)
+        if not facts[n] or goes_on or any(_heading(x, name) for x in before) or any(o not in name.lower() for o in others):
             continue
         for piece in pieces[n]:
             if (m := _SAYS[field].match(piece)) and (minutes := _minutes(piece[m.end():])):
