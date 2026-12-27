@@ -394,7 +394,7 @@ def _misfit(tag: str, courses: set[str], recipe: dict, settings: TagSettings) ->
 
 
 # HTML, Markdown or an address. A single sign is fine: "Under <30 Min", "BBQ [Smoker]".
-_CODE = re.compile(r"</?[a-z][^<>]*>|\*\*|`|\]\(|://|\bwww\.", re.I)
+_CODE = re.compile(r"<[a-z/!?]|\*\*|__|`|\]\s*[\[(:]|^#+\s|://|\bwww\.|\w\.[a-z]{2,}/|\b(javascript|mailto|data):", re.I)
 
 
 def _new_name_problem(name: str, kind: str, settings: TagSettings, title_key: str, on_recipe: set[str]) -> str:

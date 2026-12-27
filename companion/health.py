@@ -182,14 +182,14 @@ class Alerts:
                 changed = True
         return changed
 
-    def event(self, title: str, message: str, kind: str, level: str = WARNING) -> bool:
+    def event(self, title: str, message: str, kind: str, level: str = WARNING, link: str = "") -> bool:
         """A one-off message (not a lasting problem), if ``kind`` is switched on.
 
         True if it was sent, or not wanted (nothing to retry); False if sending failed.
         """
         if not self.allowed(kind):
             return True
-        return self._send(title, message, level)
+        return self._send(title, message, level, link)
 
     def send(self, title: str, message: str, level: str, link: str = "") -> bool:
         """Send without the event check (the caller decided). False if sending failed."""

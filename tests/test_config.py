@@ -107,8 +107,9 @@ class ConfigTests(unittest.TestCase):
         config = load_config({**BASE, "DONE_TAG": " Parsed ", "LEAVE_ALONE_TAG": "Hands off"})
         self.assertEqual(config.done_tag, "Parsed")
         self.assertIn("Parsed", config.own_tags)  # never tidied away, never picked by the AI
-        with self.assertRaisesRegex(ConfigError, "DONE_TAG and LEAVE_ALONE_TAG are the same tag"):
-            load_config({**BASE, "DONE_TAG": "hands off", "LEAVE_ALONE_TAG": "Hands off"})
+        for key in ("LEAVE_ALONE_TAG", "ONLY_TAG", "REVIEW_TAG", "AI_TAG", "EASY_TAG"):  # Mealie's tags are compared as loosely
+            with self.assertRaisesRegex(ConfigError, f"DONE_TAG must be a tag of its own: it is the same as {key}"):
+                load_config({**BASE, "DONE_TAG": "hands off", key: "Hands-Off"})
 
     def test_review_tag_empty_disables(self):
         self.assertEqual(load_config({**BASE, "REVIEW_TAG": ""}).review_tag, "")

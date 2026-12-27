@@ -179,6 +179,24 @@ class LoopNotifyTest(unittest.TestCase):
         comp._tell("processed", {"name": "Pie", "slug": "pie"}, "x"), comp._tell("processed", {"name": "Pie", "slug": "pie-1"}, "x")
         self.assertEqual((comp._recipe_link(["Pie"]), comp._recipe_link(["Plain Cake"]), comp._recipe_link([])), ("", "", ""))
 
+    def test_the_link_when_a_recipe_is_skipped(self):
+        got = []
+
+        class WithLink(Recorder):
+            def send(self, title, message, level, link=""):
+                got.append((title, link))
+
+        self.notes = WithLink()
+        comp = self.companion(notify_level="activity", notify_grouping="per-recipe", mealie_link="https://recipes.test", attempts_per_recipe=1)
+        comp._tell("processed", {"name": "Soup", "slug": "soup"}, "x"), comp._note("processed", "Soup", "Parsed Soup")
+        comp._skip("r2", "Soup", "2026-12-13", "Mealie refused the edit", {"slug": "soup-two"})  # another one with the same name
+        comp._skip("r3", "Stew", "2026-12-13", "Mealie refused the edit", {"slug": "stew"})
+        comp.user = {"groupSlug": "home"}
+        comp._send_notes()
+        comp._failed({"id": "r4", "slug": "pie", "updatedAt": "2026-12-13"}, "Pie", "odd answer")
+        self.assertEqual(got, [("Mealie Companion: Soup", ""), ("Mealie Companion: Stew", "https://recipes.test/g/home/r/stew"),
+                               ("Mealie Companion: recipe skipped", "https://recipes.test/g/home/r/pie")])
+
     def test_review_switch_on_below_its_level(self):
         self.two_recipes(self.companion(notify_switches=switches(review="on")))
         self.assertEqual(len(self.notes.sent), 1)

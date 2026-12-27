@@ -1686,6 +1686,7 @@ class Companion:
         name, said = item["name"], easy_sync.changes_text(item)
         what = f"{said}. Companion put this on {done['targetName']}"
         self._note("processed", name, f"{what} (undo with: undo {done['targetSlug']})")
+        self._remember(name, done["targetSlug"])
         self.people.note(PROCESSED, f"{what}. You can undo that under History.", recipe=done["targetName"])
         return None
 
@@ -2362,6 +2363,7 @@ class Companion:
             reason += f"; new foods made for it stay in Mealie: {', '.join(sorted(foods))}"
         if summary is not None:
             self._note("skipped", name, f"Skipped {name}: {reason}")
+            self._remember(name, summary.get("slug") or "")
             self.people.note(SKIPPED, f"{name} was skipped. Companion tries again when someone edits the recipe.",
                              title="recipe skipped", recipe=name, owner=summary.get("userId") or "",
                              level=WARNING, details=f"({reason})")
@@ -2380,9 +2382,10 @@ class Companion:
         self.totals["failed"] += 1
         if attempts >= self.config.attempts_per_recipe:
             self._skip(rid, name, upd, f"failed {attempts} time{'' if attempts == 1 else 's'}; last error: {error}")
+            self._remember(name, summary.get("slug") or "")
             self.alerts.event("Mealie Companion: recipe skipped",
                               f"{name!r} was skipped after {attempts} failed attempt{'' if attempts == 1 else 's'} ({error}). "
-                              "It is tried again if the recipe is edited.", "skipped")
+                              "It is tried again if the recipe is edited.", "skipped", link=self._recipe_link([name]))
             self.people.note(SKIPPED, f"{name} was skipped after {attempts} {'try' if attempts == 1 else 'tries'}. Companion tries again when someone edits "
                              "the recipe.", title="recipe skipped", recipe=name, owner=summary.get("userId") or "",
                              level=WARNING, details=f"({error})")
@@ -2398,9 +2401,12 @@ class Companion:
 
     def _tell(self, event: str, recipe: dict, line: str) -> None:
         """The same for people's own messages: in words for the web page, not for the commands."""
-        name = recipe.get("name") or recipe["slug"]  # for _recipe_link; two recipes with one name: no link
-        self._slugs[name] = recipe["slug"] if self._slugs.get(name, recipe["slug"]) == recipe["slug"] else ""
+        self._remember(recipe.get("name") or recipe["slug"], recipe["slug"])
         self.people.note(event, line, recipe=recipe.get("name") or recipe["slug"], owner=recipe.get("userId") or "")
+
+    def _remember(self, name: str, slug: str) -> None:
+        """For _recipe_link: goes with every _note. Two recipes with one name: no link."""
+        self._slugs[name] = slug if self._slugs.get(name, slug) == slug else ""
 
     def _recipe_link(self, recipes: Iterable[str]) -> str:
         """The page in Mealie, for a message about one recipe. Only with an address that is meant for people (MEALIE_LINK or

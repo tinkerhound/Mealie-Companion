@@ -190,8 +190,9 @@ class NotifyTest(unittest.TestCase):
             one.send("T", "M", "hard")
         with self.assertRaises(NotifyError):  # the one for news does not count as "arrived somewhere"
             make_notifiers(f"problems={base}/loud news={base}/quiet").send("T", "M", "hard")
-        for text in ("errors=https://a.test/secret", "https://a.test/x errors=https://a.test/secret", "problems=news=https://a.test/secret"):
-            with self.assertRaisesRegex(ValueError, "only problems= or news=") as ctx:
+        for text in ("errors=https://a.test/secret", "https://a.test/x errors=https://a.test/secret", "problems=news=https://a.test/secret",
+                     "problems= https://a.test/secret", "https://a.test/secret news=", "https://a.test/secret problems= https://a.test/x", "news="):
+            with self.assertRaisesRegex(ValueError, "only problems= or news= can be before") as ctx:
                 make_notifiers(text)
             self.assertNotIn("secret", str(ctx.exception))
 
@@ -200,6 +201,7 @@ class NotifyTest(unittest.TestCase):
         self.assertIsInstance(make_notifiers("https://a.test/x"), WebhookNotifier)
         self.assertEqual(addresses("mailto://a:b@c.test?name=My App https://x/y"), ["mailto://a:b@c.test?name=My App", "https://x/y"])
         for text, why in (("https://a.test/x https://a.test/x", "twice"), (" ".join(f"https://a.test/{n}" for n in range(6)), "at most 5"),
+                          ("ntfys://secret, ntfys://b", "no comma"),
                           ("https://a.test/x ntfys://a/secret/c", "address 2: ")):
             with self.assertRaises(ValueError) as ctx:
                 make_notifiers(text)

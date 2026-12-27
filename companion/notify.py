@@ -218,8 +218,10 @@ def make_notifiers(text: str, timeout: float = 15):
     wanted, urls = targets(text), addresses(text)
     if len(urls) > MAX_ADDRESSES:
         raise ValueError(f"at most {MAX_ADDRESSES} addresses, with a space between them")
-    if any(re.search(r"(^|\s)\w+=[a-z][a-z0-9+.-]*://", url, re.I) for url in urls):
-        raise ValueError("only problems= or news= can be right before an address")
+    if any(not url or re.search(r"(^|\s)(problems|news)=|(^|\s)\w+=[a-z][a-z0-9+.-]*://", url, re.I) for url in urls):
+        raise ValueError("only problems= or news= can be before an address, with no space between them")
+    if any(url.endswith(",") for url in urls[:-1]):
+        raise ValueError("only a space goes between two addresses, no comma")
     if len(set(urls)) < len(urls):
         raise ValueError("the same address is in it twice")
     return SeveralNotifiers(wanted, timeout) if len(urls) > 1 or any(kind for kind, _ in wanted) else make_notifier(urls[0] if urls else "", timeout)

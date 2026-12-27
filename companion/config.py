@@ -379,8 +379,11 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
     if v["STALE_SECONDS"] <= v["POLL_SECONDS"] and not bad & {"STALE_SECONDS", "POLL_SECONDS"}:
         problems.append(f"STALE_SECONDS ({v['STALE_SECONDS']}) must be longer than POLL_SECONDS ({v['POLL_SECONDS']})")
 
-    if v["DONE_TAG"] and v["DONE_TAG"].casefold() == v["LEAVE_ALONE_TAG"].casefold():
-        problems.append("DONE_TAG and LEAVE_ALONE_TAG are the same tag: Companion would never touch a recipe again after its ingredients")
+    if v["DONE_TAG"]:  # as LEAVE_ALONE_TAG, for one, a recipe would never be touched again after its ingredients
+        from .tagsettings import name_key
+        same = [key for key in ("LEAVE_ALONE_TAG", "ONLY_TAG", "REVIEW_TAG", "AI_TAG", "EASY_TAG") if name_key(v[key] or "") == name_key(v["DONE_TAG"])]
+        if same:
+            problems.append(f"DONE_TAG must be a tag of its own: it is the same as {same[0]}")
     if 0 < (v.get("AI_MAX_TOKENS") or 0) < 200:
         problems.append("AI_MAX_TOKENS must be 0 (Companion's own limits) or at least 200: no answer fits in less")
     if len(ai_key) >= 8 and holds(v["AI_EXTRA"], ai_key):
