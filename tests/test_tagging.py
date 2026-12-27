@@ -344,7 +344,7 @@ class Commands(unittest.TestCase):
         self.assertIn("gin-fizz: Gin Fizz (Drink, Cocktail, Alcoholic)", out)
         code, out = self.cli("tags", "apply", self.slug, DRY_RUN="true")
         self.assertEqual(code, 0, out)
-        self.assertIn("DRY_RUN is on", out)
+        self.assertIn("Dry run is on", out)
         self.assertEqual(self.fake.count("PATCH"), 0)
         code, out = self.cli("tags", "apply", self.slug)
         self.assertEqual(code, 0, out)

@@ -76,7 +76,7 @@ class Cmds(Base):
         q.want_delete({"id": "t2", "name": "Lump"}, reason="on your remove list")
         out = self.cli("waiting", DRY_RUN="true")[1]
         self.assertIn("tags approve --deletes", out)
-        self.assertIn("DRY_RUN is on", out)
+        self.assertIn("Dry run is on", out)
 
     # --- history ---------------------------------------------------------------------
 

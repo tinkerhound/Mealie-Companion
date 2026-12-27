@@ -42,7 +42,7 @@ SCHEMA = {
 def choose(config: Config, client: MealieClient, recipe: dict, catalog: Catalog, now: datetime, *, force: bool = False) -> list[dict]:
     """The foods that the AI chose for this recipe, for ``process_recipe``. Never raises for the AI or for Mealie: then there are none.
     May take as long as one answer of the AI, so not while the write lock is held. ``force``: also when its ingredients were done before."""
-    if not config.ai_foods or not config.ai_on or config.dry_run and not config.ai_during_dry_run:
+    if not config.ai_foods or not config.ai_on:
         return []
     if is_marked(recipe) and not force or MARKERS["easy"] in (recipe.get("extras") or {}) or is_left_alone(recipe, config.leave_alone_tag):
         return []
@@ -51,7 +51,7 @@ def choose(config: Config, client: MealieClient, recipe: dict, catalog: Catalog,
         if before := _shown(config.data_dir, recipe):
             return before
         picks, _ = select_lines(recipe["recipeIngredient"])
-        if not picks or not _may_ask(config, now):
+        if not picks or "ingredients" in config.dry_parts and not config.ai_during_dry_run or not _may_ask(config, now):
             return []
         parsed = client.parse_ingredients([p.sent for p in picks], config.parser)
         decisions = decide_lines(picks, parsed, recipe["recipeIngredient"], catalog, rules_of(config))

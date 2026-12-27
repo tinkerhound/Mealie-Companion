@@ -118,7 +118,10 @@ class MealieClient:
         path, what = "/api/groups/members", "list of people"
         data = self.http.request("GET", path, params={"perPage": PAGE_SIZE, "page": 1}, total=LIST_WAITS * self.http.timeout)
         items = data if isinstance(data, list) else self._pages(path, {"perPage": PAGE_SIZE}, ("id",), what)
-        return [{"id": str(_check(p, dict, ("id",), what)["id"]).lower(), "name": str(p.get("fullName") or p.get("username") or "?")} for p in items]
+        items = list(items)
+        names = [str(_check(p, dict, ("id",), what).get("fullName") or p.get("username") or "?") for p in items]
+        return [{"id": str(p["id"]).lower(), "name": f"{name} ({p['username']})" if names.count(name) > 1 and p.get("username") else name}
+                for p, name in zip(items, names)]
 
     # --- backups (admins only) ------------------------------------------------------
 

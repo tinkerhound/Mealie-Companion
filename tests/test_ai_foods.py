@@ -182,6 +182,8 @@ class AiFoodsTests(WebTest):
             self.assertEqual(ask(now=NOW + timedelta(hours=1)), [])
         save_changes(self.data, {"AI_DURING_DRY_RUN": "false"})
         self.assertEqual(ask(load_saved(self.data), NOW + timedelta(hours=1)), [])
+        save_changes(self.data, {"DRY_RUN": "false", "DRY_RUN_PARTS": "ingredients"})
+        self.assertEqual(ask(load_saved(self.data), NOW + timedelta(hours=1)), [])
         self.assertEqual(self.ai.requests, [])
         self.ai.replies = [answer((1, 1, True))]
         self.assertEqual([c["food"] for c in ask(now=NOW + timedelta(hours=1))], ["lavender"])

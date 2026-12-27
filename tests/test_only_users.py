@@ -3,6 +3,7 @@
 import dataclasses
 import html
 import unittest
+from unittest import mock
 
 from companion.commands import settings_for
 from companion.config import load_config
@@ -82,6 +83,8 @@ class Service(unittest.TestCase):
     def test_the_list_of_people(self):
         for self.fake.plain_lists in (False, True):
             self.assertEqual([p["name"] for p in self.client.list_people()], ["Companion", "Robin"])
+        with mock.patch.object(self.client.http, "request", return_value=[{"id": n, "fullName": "Sam", "username": n} for n in ("a", "b")]):
+            self.assertEqual([p["name"] for p in self.client.list_people()], ["Sam (a)", "Sam (b)"])
         self.fake.fail_next("GET", "/api/groups/members", 500)
         with self.assertRaises(HttpError):
             self.client.list_people()

@@ -73,7 +73,7 @@ class CliTest(unittest.TestCase):
     def test_process_respects_dry_run_setting(self):
         code, out = self.cli("process", self.slug, DRY_RUN="true")
         self.assertEqual(code, 0)
-        self.assertIn("DRY_RUN is on", out)
+        self.assertIn("Dry run is on", out)
         self.assertEqual(self.fake.count("PATCH"), 0)
 
     def test_undo_on_a_full_disk_says_so_and_the_next_one_finds_it(self):
@@ -103,7 +103,7 @@ class CliTest(unittest.TestCase):
     def test_process_one_for_real_in_a_dry_run(self):
         code, out = self.cli("process", self.slug, "--for-real", DRY_RUN="true")
         self.assertEqual(code, 0, out)
-        self.assertNotIn("DRY_RUN is on", out)
+        self.assertNotIn("Dry run is on", out)
         self.assertIn("Undo with", out)
         self.assertIn(MARK, self.fake.recipes[self.slug]["extras"])
 

@@ -195,7 +195,7 @@ class CleanupCommandTests(unittest.TestCase):
         self.cli("suggest", self.slug)
         code, out = self.cli("apply", self.slug, DRY_RUN="true")
         self.assertEqual(code, 0, out)
-        self.assertIn("DRY_RUN is on", out)
+        self.assertIn("Dry run is on", out)
         self.assertEqual(self.fake.count("PATCH"), 0)
         self.assertIn(self.slug, self.cli("show")[1])
 

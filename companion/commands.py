@@ -129,7 +129,7 @@ def process(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     after_real(config.data_dir, recipe, outcome)
     _header(recipe, out)
     if dry:
-        print("DRY_RUN is on: nothing is changed in Mealie. To write only this recipe: "
+        print("Dry run is on: nothing is changed in Mealie. To write only this recipe: "
               f"process {recipe['slug']} --for-real", file=out)
     _print_outcome(outcome, out, dry_run=dry)
     if outcome.write and outcome.write.snapshot:
@@ -173,7 +173,7 @@ def measure_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
         return OK
     for text in todo.said:
         print(f"  {text}", file=out)
-    print("DRY_RUN is on: nothing is changed in Mealie. To write only this recipe: "
+    print("Dry run is on: nothing is changed in Mealie. To write only this recipe: "
           f"measure {recipe['slug']} --for-real" if dry else f"Saved. Undo with: undo {recipe['slug']}", file=out)
     _print_doubts(todo.doubts, out)
     return OK
@@ -405,7 +405,8 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
         print(f"  Last good cycle: {service.get('lastGoodCycle') or 'none yet'}", file=out)
         if stopped := background.stopped(config.data_dir):
             print(f"  Background: stopped on the web page{f' by {stopped.by}' if stopped.by else ''} (Continue is on Home)", file=out)
-        print(f"  Dry run:    {'yes (nothing is changed in Mealie)' if service.get('dryRun') else 'no'}", file=out)
+        parts = f"only for {service['dryRunParts']}" if service.get("dryRunParts") else "no"
+        print(f"  Dry run:    {'yes (nothing is changed in Mealie)' if service.get('dryRun') else parts}", file=out)
         ai = service.get("ai") or {}
         if (ai.get("stage") or "").startswith("paused"):
             print(f"  AI stage:   {ai['stage']}", file=out)
@@ -468,7 +469,7 @@ def waiting_cmd(config: Config, out: TextIO) -> int:
     if sum(i.kind == DELETE_TAG for i in items) > 1:
         print("\nDelete all the unused tags at once: tags approve --deletes", file=out)
     if config.dry_run:
-        print("\nDRY_RUN is on: saying yes only shows what would happen.", file=out)
+        print("\nDry run is on: saying yes only shows what would happen.", file=out)
     return OK
 
 
@@ -691,7 +692,7 @@ def apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | Non
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
         return ERROR
     if config.dry_run:
-        print(f"DRY_RUN is on: nothing is changed in Mealie. {recipe['name']!r} would get "
+        print(f"Dry run is on: nothing is changed in Mealie. {recipe['name']!r} would get "
               f"{len(result.body['recipeInstructions'])} new steps. The suggestion is kept.", file=out)
         return OK
     tagged = f" and the tag {config.ai_tag!r}" if config.ai_tag else ""
@@ -1137,7 +1138,7 @@ def easy_sync_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieCl
     if not done["way"]:
         print("Done: Companion goes on from how the two are now.", file=out)
     elif config.dry_run:
-        print(f"DRY_RUN is on: nothing is changed in Mealie. {done['targetName']!r} would get the change.", file=out)
+        print(f"Dry run is on: nothing is changed in Mealie. {done['targetName']!r} would get the change.", file=out)
     else:
         print(f"{done['targetName']!r} has the change. Undo with: undo {done['targetSlug']}", file=out)
     return OK
@@ -1201,7 +1202,7 @@ def easy_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient 
         return ERROR
     if done.dry_run:
         what = f"the steps of {done.name!r} would be replaced" if done.replaced else f"{done.name!r} would be made"
-        print(f"DRY_RUN is on: nothing is changed in Mealie. {what}, with {done.steps} steps. The suggestion is kept.",
+        print(f"Dry run is on: nothing is changed in Mealie. {what}, with {done.steps} steps. The suggestion is kept.",
               file=out)
         return OK
     print(f"{'Replaced the steps of' if done.replaced else 'Made'} {done.name!r}. The original is unchanged. "
@@ -1307,7 +1308,7 @@ def names_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
         return ERROR
     if config.dry_run:
-        print(f"DRY_RUN is on: nothing is changed in Mealie. {recipe['name']!r} would get the step names. "
+        print(f"Dry run is on: nothing is changed in Mealie. {recipe['name']!r} would get the step names. "
               "The suggestion is kept.", file=out)
         return OK
     print(f"Applied: {recipe['name']} has the new step names. Undo with: undo {recipe['slug']}", file=out)
@@ -1396,7 +1397,7 @@ def titles_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClien
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; `undo {slug}` restores it.", file=out)
         return ERROR
     if config.dry_run:
-        print(f"DRY_RUN is on: nothing is changed in Mealie. {name!r} would be called {saved['newName']!r}.", file=out)
+        print(f"Dry run is on: nothing is changed in Mealie. {name!r} would be called {saved['newName']!r}.", file=out)
         return OK
     print(f"Applied: {name} is now called {saved['newName']}. Undo with: undo {result.recipe['slug']}", file=out)
     return OK
@@ -1476,7 +1477,7 @@ def tags_apply_cmd(config: Config, slug: str, out: TextIO, client: MealieClient 
         return ERROR
     names = ", ".join(picks.categories + picks.tags + [a["name"] for a in picks.auto])
     if config.dry_run:
-        print(f"DRY_RUN is on: nothing is changed in Mealie. {recipe['name']!r} would get: {names}. "
+        print(f"Dry run is on: nothing is changed in Mealie. {recipe['name']!r} would get: {names}. "
               "The suggestion is kept.", file=out)
         return OK
     tagged = f" and the tag {config.ai_tag!r}" if config.ai_tag else ""
@@ -1538,14 +1539,14 @@ def tags_approve_cmd(config: Config, name: str | None, out: TextIO, client: Meal
         print(f"PROBLEM: {exc}\nWriting is now stopped. Check the recipe; undo restores it.", file=out)
         return ERROR
     if config.dry_run:
-        print(f"DRY_RUN is on: nothing is changed (not tags.yml, not Mealie). Approving the {r.kind} {r.name!r} "
+        print(f"Dry run is on: nothing is changed (not tags.yml, not Mealie). Approving the {r.kind} {r.name!r} "
               "would:", file=out)
     else:
         print(f"Approved the {r.kind} {r.name!r}.", file=out)
     if r.added_to_list:
         where = "categories" if r.kind == "category" else f"the '{APPROVED_GROUP_NAME}' tag group"
         print(f"  {'Add it' if config.dry_run else 'Added it'} to {where} in tags.yml", file=out)
-    for label, items in (("Written to (undo works)", r.written), ("Added to the waiting tag suggestion of", r.suggested),
+    for label, items in (("Write to" if config.dry_run else "Written to (undo works)", r.written), ("Added to the waiting tag suggestion of", r.suggested),
                          ("Skipped", r.skipped), ("FAILED (still waiting; approve again to retry)", r.failed)):
         if items:
             print(f"  {label}: " + "; ".join(items), file=out)
@@ -1664,7 +1665,7 @@ def tags_tidy_cmd(config: Config, slug: str | None, apply: bool, out: TextIO,
     elif write:
         print(f"\nTidied {n}. Undo one with: undo <slug>.{failed}", file=out)
     elif apply:
-        print(f"\nDRY_RUN is on: nothing is changed in Mealie. {n} would be tidied.", file=out)
+        print(f"\nDry run is on: nothing is changed in Mealie. {n} would be tidied.", file=out)
     else:
         print(f"\nNothing is changed yet: {n} would be tidied. Do it with: tags tidy"
               + (f" {slug}" if slug else "") + " --apply", file=out)
@@ -1723,7 +1724,7 @@ def tags_delete_cmd(config: Config, ids: list[str] | None, out: TextIO, client: 
         print(f"Refused: {exc}. Try again in a minute.", file=out)
         return REFUSED
     if config.dry_run:
-        print("DRY_RUN is on: nothing is deleted.", file=out)
+        print("Dry run is on: nothing is deleted.", file=out)
     for label, items in (("Would delete" if config.dry_run else "Deleted from Mealie", r.deleted),
                          ("Skipped", r.skipped), ("FAILED (still waiting)", r.failed)):
         if items:

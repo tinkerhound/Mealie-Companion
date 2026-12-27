@@ -160,7 +160,7 @@ class NameCommands(unittest.TestCase):
         self.assertIn("Brunch Drinks (tag), wanted by: Gin Fizz", out)
         code, out = self.cli("tags", "approve", "Brunch", "Drinks", DRY_RUN="true")  # words without quotes
         self.assertEqual(code, 0, out)
-        self.assertIn("DRY_RUN is on", out)
+        self.assertIn("Dry run is on", out)
         self.assertEqual(self.fake.count("PATCH"), 0)
         code, out = self.cli("tags", "approve", "brunch drinks")
         self.assertEqual(code, 0, out)

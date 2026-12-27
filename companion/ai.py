@@ -232,6 +232,8 @@ class AiClient:
                 with _ONE_AT_A_TIME:
                     answer = client.request("POST", path, body=sent, retry=False, total=self.timeout, limit=ANSWER_BYTES)
             except HttpError as exc:
+                if native and exc.status == 404:  # no such model, or another server lives there now: look again next time
+                    _ollama.pop(self.http.base_url, None)
                 if way == WORDS or not _refuses_format(exc):
                     raise _unavailable(exc, extra=bool(self.extra), question=True) from None
                 log.info("The AI server refuses to be asked %s: %s", WAYS[way].partition(" (")[0], server_error(exc.detail))
@@ -254,8 +256,10 @@ class AiClient:
         except HttpError as exc:
             if exc.status is None and exc.kind not in (BAD_RESPONSE, TOO_BIG, TIMEOUT):
                 raise _unavailable(exc) from None  # nobody there
-            found, sure = None, exc.kind != TIMEOUT and (exc.status is None or exc.status < 500 and exc.status != 429)
+            found, sure = None, exc.kind != TIMEOUT and (exc.status is None or exc.status < 500 and exc.status not in (401, 403, 429))
         yes = isinstance(found, dict) and set(found) == {"version"} and isinstance(found["version"], str)
+        if not sure:
+            log.warning("AI_CONTEXT is not used for this question: the AI server did not say if it is an Ollama")
         if sure:
             _ollama[where] = yes
             log.info("The AI server is an Ollama: AI_CONTEXT=%d is used", self.context) if yes else log.warning(

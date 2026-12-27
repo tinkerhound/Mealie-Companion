@@ -2606,6 +2606,7 @@ class Companion:
             "mealieVersion": self.mealie_version,
             "parser": self.config.parser,
             "dryRun": self.config.dry_run,
+            "dryRunParts": self.config.dry_run_parts,
             "backfill": self.config.backfill,
             "cutoff": self.state.cutoff if self.state.usable else None,
             "selfTest": self.self_test,

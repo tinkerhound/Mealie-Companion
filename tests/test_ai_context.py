@@ -2,10 +2,12 @@
 
 import json
 import unittest
+from unittest import mock
 
 from companion import ai as ai_mod
 from companion.ai import AiBadReply, AiClient, AiCutOff, AiUnavailable, is_ollama
 from companion.config import ConfigError, load_config
+from companion.httpclient import HttpError
 from tests.fake_ai import KEY, FakeAI, chat
 from tests.test_ai import BASE, SCHEMA, free_port
 from tests.test_web import WebTest
@@ -89,7 +91,7 @@ class Context(unittest.TestCase):
         self.assertIn("The JSON schema of your reply", self.sent()[1][1]["messages"][0]["content"])
 
     def test_another_server_is_asked_as_before(self):
-        for version in (None, (200, {"version": "1", "name": "other"}), (200, {"version": 3}), (200, ["x"]), (200, b"<html>"), (401, {})):
+        for version in (None, (200, {"version": "1", "name": "other"}), (200, {"version": 3}), (200, ["x"]), (200, b"<html>"), (404, {})):
             self.fake.version, self.fake.requests, self.fake.looks = version, [], []
             ai_mod._ollama.clear()
             ai = self.client()
@@ -97,6 +99,15 @@ class Context(unittest.TestCase):
             self.assertEqual([p for p, _ in self.sent()], ["/v1/chat/completions"] * 2, version)
             self.assertNotIn("options", self.sent()[0][1])
             self.assertEqual((len(self.fake.looks), is_ollama(self.fake.url)), (1, False), version)
+
+    def test_a_refused_key_or_another_server_later(self):
+        self.fake.version = (401, {})
+        self.ask(self.client())
+        self.assertIsNone(is_ollama(self.fake.url))
+        ai_mod._ollama[self.fake.url.rstrip("/")] = True
+        with mock.patch.object(ai_mod, "_native", side_effect=HttpError("http", "gone", status=404)), self.assertRaises(AiUnavailable):
+            self.ask(self.client())
+        self.assertIsNone(is_ollama(self.fake.url))
 
     def test_no_answer_is_not_remembered(self):
         self.fake.version = (503, {})
