@@ -84,6 +84,7 @@ class MealieClient:
     def __init__(self, base_url: str, token: str, *, timeout: float = 30, retries: int = 3,
                  backoff: float = 2.0, sleep: Callable[[float], None] | None = None, leave_alone: str = ""):
         self.leave_alone = leave_alone  # LEAVE_ALONE_TAG: writer.apply_change refuses recipes with it
+        self.outside: Callable[[dict], bool] | None = None  # ONLY_TAG: only the service sets it, not what a person presses
         self.http = JsonClient(base_url, {"Authorization": f"Bearer {token}"},
                                timeout=timeout, retries=retries, backoff=backoff, sleep=sleep)
 

@@ -7,10 +7,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
-- **Three limits can be changed** under Advanced options: recipes handled per check (25), tries before a recipe is skipped (3) and how often
-  the parser is tested (every 60 minutes, or more often).
-
-### Added
+- **Only recipes with one tag** (`ONLY_TAG`, under Advanced options, empty = all as before): Companion by itself then only works on recipes
+  that have this tag, handy to try it on a few. The others wait and lose nothing. Home says when it is on.
 - **Three limits can be changed** under Advanced options: recipes handled per check (25), tries before a recipe is skipped (3) and how often
   the parser is tested (every 60 minutes, or more often).
 - **Download the history as a file** (History page, at the bottom): as CSV for a spreadsheet, or as JSON with the steps and ingredients before and after. It follows the filter and the search, and shows each person only what the page shows them.

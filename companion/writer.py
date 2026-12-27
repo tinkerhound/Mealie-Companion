@@ -54,14 +54,24 @@ class LeftAlone(EditedMeanwhile):
     EditedMeanwhile, because someone may put the tag on while Companion is at work."""
 
 
-def is_left_alone(recipe: dict, tag: str) -> bool:
+class OnlyTag(EditedMeanwhile):
+    """ONLY_TAG is set and the recipe does not have that tag now: the service does nothing to it, and forgets nothing either."""
+
+
+def has_tag(recipe: dict, tag: str) -> bool:
     from .tagsettings import name_key
     return bool(tag) and any(name_key(t.get("name") or "") == name_key(tag) for t in recipe.get("tags") or [])
+
+
+def is_left_alone(recipe: dict, tag: str) -> bool:
+    return has_tag(recipe, tag)
 
 
 def refuse_left_alone(client: MealieClient, recipe: dict) -> None:
     if is_left_alone(recipe, client.leave_alone):
         raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} has the tag {client.leave_alone!r}, so Companion leaves it alone")
+    if client.outside and client.outside(recipe):
+        raise OnlyTag(f"{recipe.get('name') or recipe['slug']!r} does not have the tag of ONLY_TAG, so Companion does nothing to it by itself")
 
 
 class PhotoUnclear(Exception):

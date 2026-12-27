@@ -281,6 +281,13 @@ in Mealie. Companion then never changes it: no parsing, no tags, no clearer step
 Approve or runs a command. Only Undo still works. Take the tag off and the recipe counts as any other again. Empty
 (the default) = no such tag.
 
+**Try Companion on a few recipes first:** set `ONLY_TAG` (Settings, Running, Advanced options) to the name of a tag. While it is
+set, Companion by itself only works on recipes with that tag: new ones, the AI, measurements, titles, authors, tags, easy copies (by the
+tags of their original), the dry run, and the pages Older recipes and Easy to follow. The others are not marked as done: they wait, and go on
+when they get the tag or the setting is empty again. It does not make Companion do older recipes that it would not do otherwise. Tags
+that are on no recipe are not deleted without asking meanwhile. What you press or approve for one recipe still works, and so do the
+commands. `LEAVE_ALONE_TAG` goes first when a recipe has both. Empty (the default) = all recipes.
+
 **Only stop the questions:** press **Leave as is** on a card of the Waiting page. Everything that waits for that recipe is
 put away, and Companion asks and changes nothing more by itself: no clearer steps, step names, titles, tags, easy copies or other
 measurements. The page Older recipes passes it over too. New ingredients are still read, Undo works, and you can still ask for one of these things yourself. It ends

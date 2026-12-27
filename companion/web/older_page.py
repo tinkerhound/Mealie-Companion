@@ -34,7 +34,7 @@ from ..parse_feature import DONE, NOTHING_TO_DO, ParseOutcome, SaveFailed, is_lo
 from ..preview import MAX_RECIPES, PreviewStore, after_real, entry_of, measures_of
 from ..state import State
 from ..store import SnapshotStore, read_checked, write_json
-from ..writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone
+from ..writer import EditedMeanwhile, LeftAlone, VerifyError, has_tag, is_left_alone
 from .jobs import Job
 from .preview_page import problem_first, recipes as count_of
 from .waiting_page import CantDo, _changing
@@ -54,7 +54,7 @@ def work_mark(config: Config) -> str:
 
 def settings_mark(config: Config) -> str:
     """Everything that decides what happens to a recipe here."""
-    return _hash([work_mark(config), config.dry_run, config.backfill, config.mealie_url, config.leave_alone_tag])
+    return _hash([work_mark(config), config.dry_run, config.backfill, config.mealie_url, config.leave_alone_tag, config.only_tag])
 
 
 def _hash(what: Any) -> str:
@@ -63,14 +63,19 @@ def _hash(what: Any) -> str:
 
 class Book:
     def __init__(self, config: Config):
-        self.path, self.work = Path(config.data_dir) / FILE, work_mark(config)
+        self.path, self.work, self.only = Path(config.data_dir) / FILE, work_mark(config), config.only_tag
         data = read_checked(self.path) or {}
         same = data.get("work") == self.work
         self.done, self.later = ({**data[k]} if same and isinstance(data.get(k), dict) else {} for k in ("done", "later"))
-        self.left = data.get("left") if same and isinstance(data.get("left"), int) else None
+        self.left = data.get("left") if same and isinstance(data.get("left"), int) and (data.get("only") or "") == self.only else None
 
     def save(self) -> None:
-        write_json(self.path, {"work": self.work, "done": self.done, "later": self.later, "left": self.left})
+        write_json(self.path, {"work": self.work, "done": self.done, "later": self.later, "left": self.left, **({"only": self.only} if self.only else {})})
+
+
+def _outside(config: Config, recipe: dict) -> bool:
+    """ONLY_TAG: which older recipes are done is Companion's choice, so only those with the tag."""
+    return bool(config.only_tag) and not has_tag(recipe, config.only_tag)
 
 
 def why_not(config: Config) -> str:
@@ -103,7 +108,7 @@ def wanted(config: Config, client: MealieClient, book: Book) -> list[dict]:
         previews.keep({r["id"]: r["updatedAt"] for r in everything}, older=True)
         # (the others are from when the service still did them: it takes those off itself)
         listed = {e["recipeId"]: e["updatedAt"] for e in _on_list(previews) if e.get("older")}
-    left = [r for r in everything if r["id"] not in skip and not is_left_alone(r, config.leave_alone_tag)
+    left = [r for r in everything if r["id"] not in skip and not is_left_alone(r, config.leave_alone_tag) and not _outside(config, r)
             and r["updatedAt"] not in (book.done.get(r["id"]), listed.get(r["id"]))]
     return sorted(left, key=lambda r: book.later.get(r["id"]) == r["updatedAt"])
 
@@ -141,7 +146,7 @@ def _next(config: Config, client: MealieClient, job: Job, book: Book, todo: list
                 book.later[rid] = upd
                 lines.append(f"{name}: Mealie could not give this recipe.")
             continue
-        if recipe["updatedAt"] != upd or is_left_alone(recipe, config.leave_alone_tag):
+        if recipe["updatedAt"] != upd or is_left_alone(recipe, config.leave_alone_tag) or _outside(config, recipe):
             continue
         measures = measures_of(recipe, ParseOutcome(name, NOTHING_TO_DO), measure, units)
         reads = not is_marked(recipe) and bool(select_lines(recipe["recipeIngredient"])[0])
@@ -282,6 +287,8 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
         recipe = client.get_recipe(rid)
         if recipe["updatedAt"] != item["updatedAt"]:
             return said.append("not changed, because someone edited it in the meantime.")
+        if _outside(config, recipe):
+            return said.append(f"not changed, because it does not have the tag “{config.only_tag}”.")
         if AsIsStore(config.data_dir).holds(recipe):
             return said.append("not changed, because someone chose “Leave as is” for it.")
         if is_locked_for(client_user=user, recipe=recipe):

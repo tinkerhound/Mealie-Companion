@@ -270,6 +270,15 @@ class OlderTests(WebTest):
         self.press(b, "look")
         self.assertEqual(self.fake.count("GET", f"/api/recipes/{self.live(names['Done'])['id']}"), reads)  # known now
 
+    def test_only_tag(self):
+        b = self.start(older=2, DRY_RUN="false", ONLY_TAG="Try this")
+        self.live(self.old[1])["tags"] = [self.fake.add_tag("Try this")]
+        self.assertIn("Only recipes with the tag “Try this”", self.text(b, "/"))
+        page = self.press(b, "look")
+        self.assertIn("Change this recipe?", page)
+        self.press(b, "change", seen=self.seen(page))
+        self.assertEqual(self.marked(*self.old), [False, True])
+
     def test_left_as_it_is(self):
         b = self.start(older=3, DRY_RUN="false")
         left = AsIsStore(self.data)

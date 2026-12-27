@@ -342,6 +342,10 @@ OPTIONS: tuple[Option, ...] = (
     Option("LEAVE_ALONE_TAG", ADVANCED, "text", "", "Leave recipes alone",
            "The name of a tag, for example Hands off. Companion never changes a recipe that has this tag in Mealie: no "
            "parsing, no tags, no clearer steps. Only Undo still works. Empty = no such tag.", empty_is_off=True),
+    Option("ONLY_TAG", ADVANCED, "text", "", "Only recipes with this tag",
+           "The name of a tag, for example Try this. While it is set, Companion by itself only works on recipes that have this tag in "
+           "Mealie: handy to try it on a few. The others wait and are done when they get the tag, or when this is empty again. What you "
+           "press for one recipe still works. “Leave recipes alone” goes first. Empty = all recipes.", empty_is_off=True),
     Option("UNDO_DAYS", ADVANCED, "int", 30, "Undo is possible for",
            "Days. After that the old version of the recipe is thrown away: the change stays in the history, but can't "
            "be undone any more. 0 = keep it forever. More than 180 is a lot of old recipes to keep.", minimum=0,

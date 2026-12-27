@@ -261,6 +261,10 @@ class State:
             self.data["seen"][recipe_id] = updated_at
             self._dirty = True
 
+    def forget_seen(self, recipe_id: str) -> None:
+        if self.data["seen"].pop(recipe_id, None) is not None:
+            self._dirty = True
+
     # --- the newest version Companion has read, for the "Outdated" mark ({id: updatedAt}) ---
 
     def note_versions(self, wanted: set[str], found: dict[str, str]) -> None:

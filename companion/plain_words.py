@@ -170,6 +170,9 @@ HELP = {
     "DRY_RUN": "On = Companion only shows what it would do. Nothing in Mealie changes, except when you press Undo or do "
                "one recipe for real.",
     "LEAVE_ALONE_TAG": "The name of a tag, for example Hands off. Companion never touches a recipe that has it.",
+    "ONLY_TAG": "The name of a tag. While it is set, Companion by itself only works on recipes that have it: handy to try it on a few. "
+                "The others wait. An easy copy goes by the tags of its original. Older recipes still need a press on their page. "
+                "Empty = all recipes.",
     "KEEP_AUTHOR": "Mealie visits the web page of each new recipe once more, and Companion keeps the name, links and email address the "
                    "author published there. You see them on the page “From the recipe's page”, not in Mealie. "
                    "Companion itself never visits the site for this, so now and then a name is missing that you can still look up there.",

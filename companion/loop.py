@@ -86,7 +86,7 @@ from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe, rules_of
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, cant_write, own_trouble, read_json, utc_now
-from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, is_left_alone, name_taken, refuse_left_alone
+from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, has_tag, is_left_alone, name_taken, refuse_left_alone
 from . import ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import EASY, NAMES, STEPS, TAGS, TagQueue
@@ -195,6 +195,9 @@ class Companion:
         self._observed: dict[str, tuple[str, datetime]] = {}  # id -> (updatedAt, first seen)
         self._failures: dict[str, tuple[str, int]] = {}  # id -> (updatedAt, attempts)
         self._data_seen = False  # trouble with Companion's own files since the last whole check
+        self._outside: set[str] = set()  # ONLY_TAG: the ids of the recipes without that tag, as Mealie's list said at this check
+        self._inside_copies: set[str] = set()  # and of the easy copies whose original has it
+        self._pressed: set[str] = set()  # someone pressed "Ask again" for these: done all the same
         self._later: dict[str, datetime] = {}  # id -> not before: the file for it can't be used, and the AI is not asked for nothing
         self._easy_off = False  # which recipes have an easy copy can't be read now
         self._easy_known: set[str] = set()  # the ids of the copies and their originals when it last could
@@ -333,7 +336,39 @@ class Companion:
             self._later[rid] = self.now() + AI_RETRY_EVERY
         return True
 
+    def _look_at_only_tag(self, now: datetime) -> None:
+        """ONLY_TAG: which recipes the service passes over at this check. They keep their place in every list, so that they go on when
+        they get the tag or the setting is empty again."""
+        before, s, outside, inside_copies = self._outside, self.state, set(), set()
+        self.client.outside = self._is_outside if self.config.only_tag else None
+        if self.config.only_tag:
+            recipes = self._call(lambda: list(self.client.iter_recipes()))
+            inside = {r["id"] for r in recipes if has_tag(r, self.config.only_tag)}
+            try:
+                copies = {p["copyId"]: rid for rid, p in self.easy.pairs().items()}
+            except OSError:  # (then nothing is done to copies anyway)
+                copies = {}
+            inside_copies = {copy for copy, rid in copies.items() if rid in inside}
+            outside = {r["id"] for r in recipes if (copies.get(r["id"]) or r["id"]) not in inside}
+            self._pressed = {rid for rid in self._pressed if s.ai_queued(rid) or any(
+                rid in todo for todo in (s.to_name, s.to_ease, s.to_title, s.to_measure))}
+        self._outside, self._inside_copies = outside, inside_copies
+        if any(rid not in self._outside for rid in before & set(s.ai_waiting)):
+            s.ai_wait_from(now)  # the time it was passed over is not time the AI was away
+
+    def _passed_over(self, rid: str) -> bool:
+        return rid in self._outside and rid not in self._pressed and not self.state.was_asked_again(rid)
+
+    def _is_outside(self, recipe: dict) -> bool:
+        """The last look, just before a write: by the tags that are on the recipe now."""
+        rid = recipe["id"]
+        if rid in self._pressed or self.state.was_asked_again(rid) or rid in self._inside_copies:
+            return False
+        return not has_tag(recipe, self.config.only_tag) or self._is_copy(recipe, unsure=True)
+
     def _put_off(self, rid: str) -> bool:
+        if self._passed_over(rid):
+            return True
         if self._later.get(rid, self.now()) <= self.now():
             self._later.pop(rid, None)
         return rid in self._later
@@ -559,6 +594,7 @@ class Companion:
         self._check_stopped(now)
         if not self.state.has_cutoff:
             self._choose_cutoff(now)
+        self._look_at_only_tag(now)
         if self._next_self_test is None or now >= self._next_self_test:
             self._run_self_test(now)
 
@@ -651,7 +687,7 @@ class Companion:
         if c.keep_author and not c.dry_run:
             rows[background.AUTHORS] = s.to_author
         rows[background.SYNC], rows[background.TAGS] = dict(self._sync_wait), dict(self._tidy_wait)
-        return {step: {rid: name for rid, name in names.items() if rid not in self._vanished} for step, names in rows.items()}
+        return {step: {rid: name for rid, name in names.items() if rid not in self._vanished and not self._passed_over(rid)} for step, names in rows.items()}
 
     def _backup_stage(self) -> None:
         """MEALIE_BACKUP: the work itself runs in its own thread."""
@@ -734,7 +770,7 @@ class Companion:
     def _measure_now(self, rid: str) -> bool:
         """Not while the AI still has to look at its steps, or new ones wait for an OK."""
         for_ai = self._ai_stage_on and self.config.cleanup and self.measure.in_steps and rid in self.state.ai_waiting
-        return not for_ai and not measure_feature.steps_wait(self.suggestions, rid, self.measure)
+        return not self._passed_over(rid) and not for_ai and not measure_feature.steps_wait(self.suggestions, rid, self.measure)
 
     @_step(background.MEASURES)
     def _measure_stage(self) -> None:
@@ -794,7 +830,7 @@ class Companion:
             except (OSError, ValueError) as exc:
                 log.warning("Could not look for edited older recipes (%s)", type(exc).__name__)
         def due(rid: str, first: datetime) -> bool:
-            return (now - first).total_seconds() >= self.config.settle_seconds and not measure_feature.steps_wait(self.suggestions, rid, self.measure)
+            return not self._passed_over(rid) and (now - first).total_seconds() >= self.config.settle_seconds and not measure_feature.steps_wait(self.suggestions, rid, self.measure)
 
         read, total = 0, min(self.config.recipes_per_check, sum(due(rid, x[1]) for rid, x in self._older.items()))
         for rid, (upd, first, name) in list(self._older.items()):
@@ -933,6 +969,8 @@ class Companion:
 
     def _title_must_wait(self, rid: str) -> bool:
         """The other stages of this recipe come first."""
+        if self._passed_over(rid):
+            return True
         if self._ai_stage_on and rid in self.state.ai_waiting:
             return True
         stopped = self.config.dry_run or any(p.level == HARD for p in self.problems.values())
@@ -1160,7 +1198,7 @@ class Companion:
         if last and last.over_at != self._ai_pause_over:
             self._ai_pause_over, self._ai_next_try = last.over_at, None
             log.info("The AI is not paused any more: trying it now")
-            if not (self.state.ai_waiting or self.state.ai_catch_up):  # no recipe to ask about
+            if all(map(self._passed_over, (*self.state.ai_waiting, *self.state.ai_catch_up))):  # no recipe to ask about
                 try:
                     self.ai.check()
                 except Exception as exc:
@@ -1173,6 +1211,7 @@ class Companion:
         """Recipes that were left as they are, until someone pressed "Ask again"."""
         for rid, name in self.as_is.take_again().items():
             self._tidy_left_alone.clear()
+            self._pressed.add(rid)
             self.state.named(rid)
             self.state.eased(rid)
             if self._ai_stage_on:
@@ -1817,7 +1856,7 @@ class Companion:
         return done > 0
 
     def _to_tidy(self, s: dict, settings) -> bool:
-        return not ((s["id"], s["updatedAt"]) in self._tidy_left_alone or self._still_new(s) or self._leave(s, unsure=True)
+        return not (self._passed_over(s["id"]) or (s["id"], s["updatedAt"]) in self._tidy_left_alone or self._still_new(s) or self._leave(s, unsure=True)
                     or tag_cleanup.plan_recipe(s, settings, own_tags=self._own_tags).empty)
 
     def _still_new(self, summary: dict) -> bool:
@@ -1838,7 +1877,8 @@ class Companion:
                 self.tag_queue.set_deletes(unused, now=self.now())
                 waiting = self.tag_queue.deletes()
                 # A damaged queue file may have held tags to keep: ask until someone looked.
-                if self.config.tag_cleanup == "auto" and not self.tag_queue.put_aside():
+                # With ONLY_TAG too: a tag that is on no recipe has nothing to do with the few that it is for.
+                if self.config.tag_cleanup == "auto" and not self.config.only_tag and not self.tag_queue.put_aside():
                     self._delete_tags([u for u in unused if u.id in waiting])
                     return
         except Busy as exc:
@@ -2012,7 +2052,8 @@ class Companion:
         mode = self.config.ai_unavailable
         limit = timedelta(hours=self.config.ai_wait_hours)
         oldest = None
-        for rid, entry in self.state.ai_waiting.items():
+        waiting = {rid: entry for rid, entry in self.state.ai_waiting.items() if not self._passed_over(rid)}
+        for rid, entry in waiting.items():
             since = _parse_iso(entry.get("since")) or now
             if mode == "continue" or (mode == "wait-then-continue" and now - since >= limit):
                 if self.config.ai_catch_up:
@@ -2031,7 +2072,7 @@ class Companion:
         if paused and (paused.active(self.now()) or now - paused.until < AI_ALERT_AFTER):
             return  # no alert during a pause, and after it the AI gets time to come back
         if oldest is not None and now - oldest >= AI_ALERT_AFTER:
-            count = len(self.state.ai_waiting)
+            count = sum(not self._passed_over(rid) for rid in self.state.ai_waiting)
             self._ai_trouble = self._ai_trouble or Problem(
                 AI_EVENT, WARNING, f"{count} recipe{'s have' if count != 1 else ' has'} waited more than "
                 f"{int(AI_ALERT_AFTER.total_seconds() // 60)} minutes for the AI ({self.ai_last_error}). The ingredients of "
@@ -2147,6 +2188,8 @@ class Companion:
         for s in self._call(lambda: list(self.client.iter_recipes(created_after=created_after))):
             rid, upd = s["id"], s["updatedAt"]
             listed[rid] = upd
+            if self._passed_over(rid):
+                continue
             if self.state.seen_at(rid) == upd or self.state.skipped(rid, upd) or (rid, upd) in self._dry_seen:
                 continue
             out.append(s)
@@ -2157,6 +2200,8 @@ class Companion:
         self.state.keep_skips(set(listed))
         self._follow_said(listed)
         self.state.keep_ai_failed(listed, self.now())
+        if self._outside and self.config.dry_run:
+            self._save_preview(self._off_the_list)
         self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
         if self.config.dry_run and created_after is None:  # also the ones that were put there as older
             self._save_preview(lambda p: p.keep(listed, older=True))
@@ -2164,6 +2209,14 @@ class Companion:
         current = {s["id"] for s in out}
         self._observed = {k: v for k, v in self._observed.items() if k in current}
         return out
+
+    def _off_the_list(self, previews: PreviewStore) -> None:
+        """ONLY_TAG: what the dry run found before for recipes without the tag. It is found again when they are done again."""
+        off = {e["recipeId"]: e["updatedAt"] for e in previews.all() if self._passed_over(e["recipeId"])}
+        for rid, upd in off.items():
+            previews.remove(rid)
+            self._dry_seen.discard((rid, upd))
+            self.state.forget_seen(rid)
 
     def _note_versions(self, found: dict[str, str]) -> None:
         """So that the Waiting page can mark steps made for a version before."""

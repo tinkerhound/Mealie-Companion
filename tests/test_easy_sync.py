@@ -580,6 +580,22 @@ class SyncTest(EasyTest):
             self.assertEqual((frozen(self.original()), frozen(self.copied())), before, words)
             self.doCleanups()
 
+    def test_only_tag_goes_by_the_original(self):
+        self.pair_up()
+        tag = self.fake.add_tag("Try this")
+        comp = self.easy_only(easy_sync="auto", easy_sync_where="both", mealie_backup="daily", only_tag="Try this")
+        self.copied()["tags"].append(tag)  # on the copy only: that does not count
+        with mock.patch.object(mealie_backup, "fresh_backup_there", return_value=True):
+            self.set_flour(self.original(), 3)
+            before = self.flour(self.copied())
+            self.assertIsNone(self.look(comp))
+            self.assertEqual(self.flour(self.copied()), before)
+            self.copied()["tags"].remove(tag)
+            self.original()["tags"].append(tag)
+            self.saved(self.original())
+            self.look(comp)
+            self.assertEqual(self.flour(self.copied()), 3)
+
     def test_auto_both_ways_never_loops(self):
         comp = self.auto(easy_sync_where="both")
         with mock.patch.object(mealie_backup, "fresh_backup_there", return_value=True):
