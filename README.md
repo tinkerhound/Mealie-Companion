@@ -1237,7 +1237,7 @@ instead, put `?overflow=truncate` behind the address (the link at the end is the
 plugin (schedule `*/10 * * * *`) says when Companion is not healthy, and when it is again. It covers problems only, not recipes that wait:
 ```bash
 #!/bin/bash
-state=$(docker inspect --format '{{.State.Health.Status}}' mealie-companion 2>/dev/null || echo missing)
+state=$(docker inspect --format '{{.State.Health.Status}}' Mealie-Companion 2>/dev/null || echo missing)
 seen=/tmp/mealie-companion.health
 before=$(cat "$seen" 2>/dev/null || echo healthy)
 notify=/usr/local/emhttp/webGui/scripts/notify
