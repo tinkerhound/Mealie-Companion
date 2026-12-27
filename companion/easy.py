@@ -1198,6 +1198,51 @@ def _shorter(text: str, ingredients: list[dict], own: list[str], said: list[str]
     return rules if step_problems(text, ingredients, out, True) else out
 
 
+# "25 minutes until golden" reads as if the time or the sign were meant: "25 minutes, or until golden". "or" says either
+# is enough, so only for signs that are known to be about looks or feel, and never where something could stay raw.
+_TIME_BEFORE_SIGN = (r"\b\d+(?:[.,/]\d+)?(?:\s*(?:-|–|to)\s*\d+)?\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)"
+                     r"(?:\s+(?:more|longer))?(?:\s+(?:per|a|each|on each)\s+side)?")
+_OR_SIGN = re.compile(rf"(?P<time>{_TIME_BEFORE_SIGN}),?\s+(?=until\s+"
+                      r"(?:(?:(?:the|its?|their)\s+)?(?:(?:tops?|edges?|crust|cheese|sauce|filling|mixture|onions?|vegetables|potatoes|cookies|dough|butter|surface|cent(?:er|re)|it|they)\s+)?"
+                      r"(?:(?:is|are|has|have|turns?|looks?|becomes?|starts? to|begins? to)\s+)?(?:(?:just|light(?:ly)?|deep(?:ly)?|very|nicely|well|a|an)\s+)*"
+                      r"(?:golden|brown(?:ed)?|bubbl(?:y|ing)|crisp(?:y)?|tender|soft(?:ened)?|set|firm|fragrant|puffed|thick(?:ened|ens)?|reduced|melted|wilted|translucent|doubled|risen|cool(?:ed)?|cold)\b"
+                      r"|an?\s+(?:toothpick|skewer|(?:cake\s+)?tester|knife)\b[^.;]*\bcomes\s+out\s+clean\b))", re.I)
+_SIGN_OF_RAW = re.compile(r"\d|°|\b(?:degrees?|temperature|thermometer|internal|inside|regist\w*|reads?|reach\w*|through|cooked|done|pink|opaque|juices?|clear|flak\w*|safe\w*|serv\w*|need\w*|next|tomorrow)\b", re.I)
+_LIMITS_TIME = re.compile(r"\b(?:at\s+least|minimum(?:\s+of)?|every|last|final|first|next|after|within|only|up\s+to|more\s+than)(?:\s+(?:about|around|another|the))?\s*$", re.I)
+_NOT = re.compile(r"\b(?:not|no|never|without|avoid)\b|n[’']t\b", re.I)
+_MAY_BE_RAW = re.compile(r"\b(?:meat|beef|pork|lamb|veal|mutton|venison|rabbit|chicken|turkey|duck|goose|hens?|quail|pheasant|poultry|bacon|ham|gammon|sausages?|chorizo|mince|brisket|steaks?|ribs|chops|cutlets?|pot\s+roast|chuck|ribeye|thighs?|breasts?|drumsticks?|wings|fill?ets?|(?:sir|tender)?loin|liver|patty|patties|burgers?|meat(?:balls?|loaf)|"
+                         r"fish|salmon|tuna|cod|trout|haddock|halibut|tilapia|sea\s*bass|mackerel|sardines?|prawns?|shrimps?|crab|lobster|scallops?|squid|calamari|mussels|clams|oysters|seafood|kidney\s+beans)\b", re.I)
+_STOCK = re.compile(r"\b(?:chicken|beef|veal|fish|turkey|meat)\s+(?:stock|broth|bouillon)\b", re.I)  # nothing raw in it
+_EGG_DISH = re.compile(r"\b(?:eggs?|quiche|frittata|omelet(?:te)?|strata|custard)\b", re.I)
+
+
+def _or_until(recipe: dict, per_step: dict[int, list[str]]) -> dict[int, list[str]]:
+    """The actions of a new version, with "or" between a time and its sign where that is surely what is meant."""
+    steps = recipe.get("recipeInstructions") or []
+    name = str(recipe.get("name") or "")
+    said = [name] + [s.get("text") or "" for s in steps]
+    said += [str(x) for i in recipe.get("recipeIngredient") or []
+             for x in (i.get("note"), i.get("display"), i.get("originalText"), (i.get("food") or {}).get("name")) if x]
+    if language(recipe) != "en" or _EGG_DISH.search(name) or _MAY_BE_RAW.search(_STOCK.sub("", " . ".join(said))):
+        return per_step
+
+    def fixed(action: str) -> str:
+        for sentence in easy_words.sentences(action):
+            found = _OR_SIGN.search(sentence)
+            if (not found or len(_times(sentence)) != 1 or _NOT.search(sentence) or re.search(r"\beggs?\b", sentence, re.I)
+                    or _SIGN_OF_RAW.search(sentence[found.end():]) or _LIMITS_TIME.search(sentence[:found.start()])):
+                continue
+            new = f"{sentence[:found.start()]}{found['time']}, or {sentence[found.end():]}"
+            action = action.replace(sentence, new, 1)
+        return action
+
+    for n, actions in per_step.items():
+        step = steps[n - 1].get("text") or ""
+        if not re.search(rf"{_TIME_BEFORE_SIGN},\s*until\b", step, re.I):  # the recipe's own comma stays as it is
+            per_step[n] = [fixed(a) for a in actions]
+    return per_step
+
+
 def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]],
                  style: str) -> tuple[dict, list, list, str, dict[int, str]]:
     """(number -> actions, tools, prepare, model, number -> why) for these parts of a recipe without HTML. The last one
@@ -1251,7 +1296,7 @@ def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]],
     for n, why in failed.items():
         log.info("Step %d of %r keeps its own words: %s", n, recipe.get("name"), why)
         per_step[n] = own_words(steps[n - 1].get("text") or "", ingredients, lang)[0]
-    return per_step, tools, prepare, model, failed
+    return _or_until(recipe, per_step), tools, prepare, model, failed
 
 
 def _adhd_actions(ai: AiClient, recipe: dict, asked: list[list[int]]) -> tuple[dict, list, list, str, dict[int, str]]:
@@ -1279,7 +1324,7 @@ def _adhd_actions(ai: AiClient, recipe: dict, asked: list[list[int]]) -> tuple[d
             else:
                 whole[n] = "the shorter wording did not pass the checks"
             per_step[n] = actions
-    return per_step, tools, prepare, model, whole
+    return _or_until(recipe, per_step), tools, prepare, model, whole
 
 
 def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
