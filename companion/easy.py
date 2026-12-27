@@ -69,7 +69,7 @@ For every step you get, give "actions": the same step, cut into single actions i
 - When a step says that something happens at the same time ("meanwhile", "while the chicken cooks"), that action MUST
   start with "{same}". Never use it for anything else. Do not write "meanwhile".
 - Name the thing: write "the beef", not "it".
-- Keep every amount, time, temperature, ingredient, warning, "optional", "if using" and "about" exactly as written.
+- Keep every amount, time, temperature, ingredient, warning, "optional", "if using", "about" and "completely" exactly as written.
 - Cover every sentence of the step, to the last one.
 - Add nothing: no heat level, no tool, no tip, no technique that the step does not say. Drop nothing either.
 - Write in the same language as the recipe{language}. That goes for "prepare" and "tools" too.
@@ -91,7 +91,8 @@ for every line: join none, cut none, leave none out.
   already named.
 - Never leave out or change: an amount, a time, a temperature, a sign that it is done ("until ..."), a size with its second size
   ("9x13-inch (23x33 cm)"), the full name of an ingredient ("vegetable oil", not "oil"), a unit ("teaspoon", not "tsp"),
-  "about", "at least", "internal", "or", "optional", "not", "without", "gently", "covered", "halfway", "large", "remaining".
+  "about", "at least", "internal", "or", "optional", "not", "without", "gently", "covered", "completely",
+  "halfway", "large", "remaining".
 - Add nothing. A line that can't be shorter stays as it is.
 
 Example lines: ["Now go ahead and give the soup a good stir every now and then so that nothing sticks", "Bake in the middle of the
@@ -665,6 +666,8 @@ def step_problems(step_text: str, ingredients: list[dict], actions: list[str], s
             problems.append(f"this warning must stay whole, in its own words: \"{warning[:200]}\"")
     if short and (gone := easy_words.left_out(step_text, actions, _same_word)):
         problems.append("these words got lost: " + ", ".join(gone[:6]))
+    if gone := easy_words.how_far_lost(step_text, actions, _same_word):
+        problems.append(f"how far it goes got lost: keep {', '.join(dict.fromkeys(gone))}")
     if len(_TIME_THEN_SIGN.findall(step_text)) > len([a for a in actions if _TIME_THEN_SIGN.search(a)]):
         problems.append("the time and the \"until\" of the same cooking were cut apart: keep them in one action")
     sentences = re.split(r"(?<=[.!?;])\s+", step_text)

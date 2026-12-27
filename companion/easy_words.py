@@ -204,6 +204,36 @@ _SOON = [(re.compile(says, re.I), re.compile(may, re.I)) for says, may in (
     (r"\b(?:just|right|shortly)\s+before\b", r"\bbefore\b"))]
 
 
+# How far something goes: "cool completely" may not become "cool". "All the way to the edge" says it without the word, and "fully cooked ham" is what it is.
+_FAR = re.compile(r"\b(?:completely|entirely|fully|totally|thoroughly|all\s+the\s+way(?!\s+(?:(?:up|down)\s+)?to\b)|vollständig|völlig|komplett|gänzlich)\b"
+                  r"(?!\s+(?:optional|up\s+to\s+you|fine|ok|okay|normal|different|safe)\b|[\s-]+cooked\s+(?:\w+\s+)?(?:ham|sausages?|bacon|meatballs?|turkey|shrimps?|prawns?)\b)", re.I)
+_FAR_TOO = re.compile(r"\b(?:very\s+well|ganz|auskühlen|ausgekühlt)\b|\b(?:cook|heat|warm|bake|thaw)\w*\s+through\b", re.I)
+_COLD = re.compile(r"\b(?:room\s+temperature|cold|no\s+longer\s+warm|zimmertemperatur|kalt)\b", re.I)
+_COOLS = re.compile(r"cool|chill|(?:ab|aus)(?:ge)?kühl", re.I)
+_MIXES = re.compile(r"^(?:dissolv|melt|combin|incorporat|absorb|blend|mix|aufgelöst|geschmolzen|vermischt|vermengt)", re.I)
+_MIXED = re.compile(r"\b(?:until|once|when|bis|sobald)\b[^.;,]*\b(?:dissolved|melted|combined|incorporated|absorbed|blended|mixed|aufgelöst|geschmolzen|vermischt|vermengt)\b", re.I)
+_SMALL = "then with until they them have been from this that when once before after into over wird sind dann nach noch lassen".split()
+
+
+def how_far_lost(step_text: str, actions: list[str], same) -> list[str]:
+    """The words such as "completely" that the actions lost. Said twice of one thing ("Cool completely. Once completely cool, ...") is once enough,
+    and other words for it are fine ("until cold", "until dissolved"). ``same`` as in ``left_out``."""
+    new, seen, asked = " ".join(actions), [], []
+    for m in _FAR.finditer(step_text):
+        before, after = (re.findall(r"\w+", x.lower()) for x in (re.split(r"[.!?;]", step_text[:m.start()])[-1], re.split(r"[.,!?;:]", step_text[m.end():])[0]))
+        doing = [w for w in after[:1] + before[:-6:-1] if any(w == v or same(w, v) for v in _VERBS + _ALSO_NOUNS)][:1]
+        beside = doing or [w for w in before[-1:] + after[:1] if len(w) > 3 and w not in _SMALL]
+        if any(w == x or same(w, x) for w in beside for x in seen):
+            continue
+        seen += beside
+        if (any(_COOLS.search(w) for w in beside) and len(_COLD.findall(new)) > len(_COLD.findall(step_text))
+                or any(_MIXES.search(w) for w in beside) and _MIXED.search(new)
+                or m.group(0).lower() == "thoroughly" and re.search(r"\bwell\b", new, re.I)):
+            continue
+        asked.append(" ".join(m.group(0).split()))
+    return asked[len(_FAR.findall(new)) + len(_FAR_TOO.findall(new)):]
+
+
 _CHAT = re.compile(r"^(?:okay|ok|alright|all right|first things first|this is|that[’']s|it[’']s|you[’']ll love|you will love|trust me|"
                    r"yum|voil|here[’']s|here comes|now for|now comes|now it[’']s|enjoy)\b|!$", re.I)
 
@@ -303,7 +333,7 @@ def cooking_with_sign(text: str) -> list[str]:
 
 # --- short wording ----------------------------------------------------------------------------------------
 
-_KEEP_THE = r"(?!(?:rest|others?|same|last|first|second|next|more|less|day)\b)"
+_KEEP_THE = r"(?!(?:rest|others?|same|last|first|second|next|more|less|day|way)\b)"
 _KEEP_A = (r"(?!(?:little|few|bit|pinch|handful|splash|dash|drizzle|dozen|third|quarter|half|couple|lot|while|time|knob|"
            r"touch|minute|second|day|hour|row|cup|tablespoon|teaspoon|can|tin|jar|packet|bunch|clove|sprig|slice|piece|stick)\b)")
 _RULES = [(re.compile(p, re.I), new) for p, new in (

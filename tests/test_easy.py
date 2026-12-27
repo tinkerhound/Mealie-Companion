@@ -538,6 +538,23 @@ class EasyTest(test_loop_ai.AiStageTest):
         self.assertEqual((saved["ownWords"], self.chats()), ([2], 5))
         self.assertIn("Bake 12 minutes at 350°F.", " ".join(i["text"] for i in saved["items"]))
 
+    def test_cool_completely_is_asked_again_and_then_in_its_own_words(self):
+        comp = self.easy_only()
+        r = self.fake.add_recipe("Butter Cake", ["1 cup butter"], steps=["Move the cake to a rack to cool completely."])
+        lost, good = ["Move the cake to a rack to cool."], ["Move the cake to a rack.", "Cool the cake completely."]
+        self.ai.replies += [answer({1: lost}), answer({1: good})]
+        saved = easy.suggest(comp.ai, self.store, comp.client.get_recipe(r["id"]))
+        self.assertIn("completely", json.loads(self.ai.requests[-1]["body"]["messages"][1]["content"])["data"]["fix"]["1"])
+        self.assertIn("Cool the cake completely.", [i["text"] for i in saved["items"]])
+        self.store.remove(r["id"])
+        self.ai.replies += [answer({1: lost})] * 3
+        try:
+            saved = easy.suggest(comp.ai, self.store, comp.client.get_recipe(r["id"]))
+        except easy.SuggestionRejected:  # nothing to cut in this one step, so there is no idea at all
+            self.assertIsNone(self.store.get(r["id"]))
+        else:
+            self.assertIn("cool completely", " ".join(i["text"] for i in saved["items"]))
+
     def test_edited_recipe_is_refused_and_rejected_is_remembered(self):
         comp, r = self.made()
         self.fake.recipes[r["slug"]]["recipeInstructions"][0]["text"] = "Something else."

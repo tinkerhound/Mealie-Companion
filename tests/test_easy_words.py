@@ -476,6 +476,25 @@ class AdhdTest(WithAi):
                 ("Tip the flour into the big pan of the hot milk, all at once.", "Tip flour into hot milk pan all at once.")):
             self.assertEqual(self.lines([step], [said]), [said])
 
+    def test_how_far_is_not_lost(self):
+        for far in ("completely", "entirely", "fully", "thoroughly", "all the way"):
+            step = f"Let the cake cool {far} on a wire rack."
+            with self.subTest(far):
+                self.assertIn("how far it goes got lost", " ".join(easy.step_problems(step, [], ["Let the cake cool on a wire rack."])))
+                self.assertIn(far, " ".join(self.lines([step], ["Let cake cool on wire rack."])))
+        for step, lost in (("Cover the pan completely with foil.", "Cover the pan with foil."), ("Cool completely. Melt the butter completely.", "Cool completely. Melt the butter."),
+                           ("Den Kuchen vollständig abkühlen lassen.", "Den Kuchen abkühlen lassen.")):
+            self.assertIn("how far it goes got lost", " ".join(easy.step_problems(step, [], [lost])), step)
+
+    def test_how_far_in_other_words_is_fine(self):
+        for step, said in (
+                ("Let the cake cool completely.", "Let the cake cool all the way."), ("Let the cake cool completely.", "Let the cake cool to room temperature."),
+                ("Let the cake cool completely.", "Let the cake cool until cold."), ("Cool the cake completely. Once completely cooled, frost the cake.", "Cool the cake completely. Then frost the cake."),
+                ("Stir until the sugar is completely dissolved.", "Stir until the sugar is dissolved."), ("Mix the dough thoroughly.", "Mix the dough well."),
+                ("Roll the dough all the way to the edge.", "Roll the dough to the edge."), ("Add the fully cooked ham.", "Add the ham."),
+                ("Den Kuchen vollständig abkühlen lassen.", "Den Kuchen ganz abkühlen lassen.")):
+            self.assertNotIn("how far", " ".join(easy.step_problems(step, [], [said])), step)
+
     def test_small_talk_that_says_how_soon_stays(self):
         for talk in ("This is best right away!", "It's nicest eaten straight away!"):
             self.assertIn(talk, " ".join(easy.own_words(f"Toss the pasta with the sauce. {talk}", [], "en", True)[0]))
