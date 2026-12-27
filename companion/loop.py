@@ -139,7 +139,7 @@ def run_self_test(client: MealieClient, parser: str) -> str | None:
 def _parse_settings(config: Config) -> ParseSettings:
     return ParseSettings(parser=config.parser,
                          rules=rules_of(config),
-                         review_tag=config.review_tag, dry_run=config.dry_run)
+                         review_tag=config.review_tag, done_tag=config.done_tag, dry_run=config.dry_run)
 
 
 def _ai_settings(config: Config) -> tuple:

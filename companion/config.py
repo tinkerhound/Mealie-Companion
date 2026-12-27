@@ -62,6 +62,7 @@ class Config:
     new_foods_per_day: int = default("NEW_FOODS_PER_DAY")
     ranges: str = default("RANGES")
     review_tag: str = default("REVIEW_TAG")
+    done_tag: str = default("DONE_TAG")
     backfill: bool = default("BACKFILL")
     dry_run: bool = default("DRY_RUN")
     notify_url: str = field(default="", repr=False)
@@ -160,7 +161,7 @@ class Config:
     @property
     def own_tags(self) -> tuple[str, ...]:
         """Companion's own tags: the AI never uses them, and tidying never touches them."""
-        return (self.ai_tag, self.review_tag, self.leave_alone_tag) + ((self.easy_tag,) if self.easy else ()) + ((self.only_tag,) if self.only_tag else ())
+        return (self.ai_tag, self.review_tag, self.leave_alone_tag) + ((self.easy_tag,) if self.easy else ()) + ((self.only_tag,) if self.only_tag else ()) + ((self.done_tag,) if self.done_tag else ())
 
     @property
     def ai_on(self) -> bool:
@@ -206,6 +207,7 @@ class Config:
             "NEW_FOODS_PER_DAY": str(self.new_foods_per_day),
             "RANGES": self.ranges,
             "REVIEW_TAG": self.review_tag or "(off)",
+            "DONE_TAG": self.done_tag or "(off)",
             "BACKFILL": str(self.backfill).lower(),
             "DRY_RUN": str(self.dry_run).lower(),
             "NOTIFY_URL": notify,
@@ -377,6 +379,8 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
     if v["STALE_SECONDS"] <= v["POLL_SECONDS"] and not bad & {"STALE_SECONDS", "POLL_SECONDS"}:
         problems.append(f"STALE_SECONDS ({v['STALE_SECONDS']}) must be longer than POLL_SECONDS ({v['POLL_SECONDS']})")
 
+    if v["DONE_TAG"] and v["DONE_TAG"].casefold() == v["LEAVE_ALONE_TAG"].casefold():
+        problems.append("DONE_TAG and LEAVE_ALONE_TAG are the same tag: Companion would never touch a recipe again after its ingredients")
     if 0 < (v.get("AI_MAX_TOKENS") or 0) < 200:
         problems.append("AI_MAX_TOKENS must be 0 (Companion's own limits) or at least 200: no answer fits in less")
     if len(ai_key) >= 8 and holds(v["AI_EXTRA"], ai_key):

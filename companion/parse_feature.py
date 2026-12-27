@@ -40,6 +40,7 @@ class ParseSettings:
     rules: Rules = field(default_factory=Rules)
     review_tag: str = "Needs review"
     dry_run: bool = False
+    done_tag: str = field(default="", repr=False)  # not in repr: it does not change what there is to do for a recipe
 
 
 @dataclass
@@ -151,6 +152,13 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
             log.warning("Could not get the review tag (%s); saving %r without it", exc, name)
     if tag:
         changes["tags"] = with_tag(recipe.get("tags") or [], tag)
+    if settings.done_tag:  # only to find recipes by: never a reason not to save one
+        try:
+            done = _own_tag(client, settings.done_tag, settings)
+        except HttpError as exc:
+            log.warning("Could not get the tag of DONE_TAG (%s); saving %r without it", exc, name)
+        else:
+            changes["tags"] = with_tag(changes.get("tags") or recipe.get("tags") or [], done)
 
     try:
         write = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=settings.dry_run,
@@ -175,13 +183,15 @@ def _needs_look(decisions: list[Decision], failed: list[str]) -> list[dict]:
 
 
 def _review_tag(client: MealieClient, settings: ParseSettings) -> dict | None:
-    if not settings.review_tag:
-        return None
+    return _own_tag(client, settings.review_tag, settings) if settings.review_tag else None
+
+
+def _own_tag(client: MealieClient, name: str, settings: ParseSettings) -> dict:
     try:
-        tag = find_or_create_tag(client, settings.review_tag, create=not settings.dry_run)
+        tag = find_or_create_tag(client, name, create=not settings.dry_run)
     except HttpError as exc:
         if exc.kind == FORBIDDEN:
-            raise HttpError(FORBIDDEN, f"Companion's user may not make the tag {settings.review_tag!r}. Make it in Mealie "
+            raise HttpError(FORBIDDEN, f"Companion's user may not make the tag {name!r}. Make it in Mealie "
                             "yourself, or turn on “User can manage group data” for that user", status=exc.status) from None
         raise
-    return tag or {"id": None, "name": settings.review_tag, "slug": None}  # dry run, tag does not exist yet
+    return tag or {"id": None, "name": name, "slug": None}  # dry run, tag does not exist yet

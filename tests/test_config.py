@@ -102,6 +102,14 @@ class ConfigTests(unittest.TestCase):
             load_config({**BASE, "AI_WAIT_HOURS": "six"})
         self.assertIn("whole number of hours", str(ctx.exception))
 
+    def test_done_tag(self):
+        self.assertEqual(load_config(BASE).done_tag, "")
+        config = load_config({**BASE, "DONE_TAG": " Parsed ", "LEAVE_ALONE_TAG": "Hands off"})
+        self.assertEqual(config.done_tag, "Parsed")
+        self.assertIn("Parsed", config.own_tags)  # never tidied away, never picked by the AI
+        with self.assertRaisesRegex(ConfigError, "DONE_TAG and LEAVE_ALONE_TAG are the same tag"):
+            load_config({**BASE, "DONE_TAG": "hands off", "LEAVE_ALONE_TAG": "Hands off"})
+
     def test_review_tag_empty_disables(self):
         self.assertEqual(load_config({**BASE, "REVIEW_TAG": ""}).review_tag, "")
         self.assertEqual(load_config({**BASE, "REVIEW_TAG": " Check me "}).review_tag, "Check me")

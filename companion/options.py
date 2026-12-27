@@ -163,6 +163,9 @@ OPTIONS: tuple[Option, ...] = (
            "Ingredients the parser is less sure about than this (0 to 1) get the recipe the review tag."),
     Option("REVIEW_TAG", PARSING, "text", "Needs review", "Review tag",
            "Put on recipes that need a look. Make the tag in Mealie first, unless Companion's user may manage group data: then Companion makes it. Empty = no tag.", empty_is_off=True),
+    Option("DONE_TAG", PARSING, "text", "", "Done tag",
+           "The name of a tag, for example Parsed by Companion. Put on each recipe whose ingredients Companion has done from now on, "
+           "to find them in Mealie. Empty = no tag.", empty_is_off=True),
     Option("CREATE_FOODS", PARSING, "bool", False, "Create missing foods",
            "Add foods Mealie does not know yet. The Mealie user needs the right to manage group data."),
     Option("NEW_FOODS_PER_RECIPE", PARSING, "int", 20, "New foods in one recipe, at most",

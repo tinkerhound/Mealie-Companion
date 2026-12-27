@@ -11,6 +11,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   that have this tag, handy to try it on a few. The others wait and lose nothing. Home says when it is on.
 - **Messages to more than one place:** `NOTIFY_URL` takes up to 5 addresses with a space between them, such as ntfy and a webhook. `test-notify` says for each one if it works.
 - **A link to the recipe** in household messages about one recipe, when a public or home address of Mealie is set. With ntfy a tap on the message opens it.
+- **A tag for what is done** (`DONE_TAG`, empty = none): each recipe whose ingredients Companion does from now on gets it, so that you can find them in Mealie.
 - **Room for one AI answer** (`AI_MAX_TOKENS`, Settings, AI, Advanced options): for a model that thinks long and gets cut off. 0, the default, is as before.
 - **Three limits can be changed** under Advanced options: recipes handled per check (25), tries before a recipe is skipped (3) and how often
   the parser is tested (every 60 minutes, or more often).

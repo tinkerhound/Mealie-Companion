@@ -57,7 +57,7 @@ def client_for(config: Config) -> MealieClient:
 
 def settings_for(config: Config, *, dry_run: bool | None = None, parser: str | None = None) -> ParseSettings:
     return ParseSettings(parser=parser or config.parser, rules=rules_of(config),
-                         review_tag=config.review_tag, dry_run=config.dry_run if dry_run is None else dry_run)
+                         review_tag=config.review_tag, done_tag=config.done_tag, dry_run=config.dry_run if dry_run is None else dry_run)
 
 
 def _catalog(client: MealieClient) -> Catalog:

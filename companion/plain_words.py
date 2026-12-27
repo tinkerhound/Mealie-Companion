@@ -118,6 +118,9 @@ HELP = {
     "MIN_CONFIDENCE": "From 0 to 1. A line Mealie is less sure about than this stays as text, and the recipe gets the review tag.",
     "REVIEW_TAG": "Put on recipes with a line you should look at. Make this tag in Mealie first, unless Companion's user "
                   "may manage group data. Empty = no tag.",
+    "DONE_TAG": "The name of a tag, for example Parsed by Companion. Each recipe whose ingredients Companion does from now on gets it, "
+                "so that you can find them in Mealie. Make this tag in Mealie first, unless Companion's user may manage group data. "
+                "Empty = no tag.",
     "CREATE_FOODS": "Add a food to Mealie when a recipe has one that Mealie does not know. Companion's Mealie user needs "
                     "the right “manage group data”.",
     "NEW_FOODS_PER_RECIPE": "Only while Companion creates missing foods. Lines above the limit stay as text, and the recipe gets the review tag. "

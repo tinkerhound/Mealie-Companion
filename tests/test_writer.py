@@ -98,6 +98,29 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(sum(1 for t in self.fake.tags if t["name"] == "Needs review"), 1)
         self.assertEqual(self.fake.count("POST", "/api/organizers/tags"), 1)
 
+    def test_done_tag(self):
+        def tags(slug):
+            return sorted(t["name"] for t in self.fake.recipes[slug]["tags"])
+
+        plain, look, dry = self.add("Cookies", ["2 cups flour"]), self.add("Odd", ["2-3 cups flour"]), self.add("Later", ["2 cups flour"])
+        out = self.run_parse(dry, done_tag="Parsed", dry_run=True)
+        self.assertEqual((out.outcome, tags(dry), [t for t in self.fake.tags if t["name"] == "Parsed"]), (DONE, ["Dessert"], []))
+        self.run_parse(plain, done_tag="Parsed")
+        self.assertEqual(tags(plain), ["Dessert", "Parsed"])
+        self.assertTrue(self.run_parse(look, done_tag="parsed").review)  # an existing tag, whatever its capitals
+        self.assertEqual(tags(look), ["Dessert", "Needs review", "Parsed"])
+        self.assertEqual(sum(t["name"].lower() == "parsed" for t in self.fake.tags), 1)
+        same = self.add("Same", ["2-3 cups flour"])
+        self.run_parse(same, done_tag="Needs review")
+        self.assertEqual(tags(same), ["Dessert", "Needs review"])  # once
+
+    def test_a_done_tag_that_cannot_be_made_does_not_stop_the_saving(self):
+        slug = self.add("Cookies", ["2 cups flour"])
+        with mock.patch.object(self.client, "create_tag", side_effect=h.HttpError(h.FORBIDDEN, "no", status=403)):
+            out = self.run_parse(slug, done_tag="Parsed")
+        self.assertEqual((out.outcome, [t["name"] for t in self.fake.recipes[slug]["tags"]]), (DONE, ["Dessert"]))
+        self.assertIn(MARK, self.fake.recipes[slug]["extras"])
+
     def test_review_tag_disabled(self):
         slug = self.add("Coal", ["2-3 cups sugar"])
         self.run_parse(slug, review_tag="")

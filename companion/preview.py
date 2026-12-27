@@ -139,7 +139,7 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
             "Older recipes, next 10, finds it again" if entry.get("older") else "Companion looks at it again by itself"))
     moment = now()  # one for both rounds: the limit of new foods in 24 hours must have the same room in the second
     now = lambda: moment
-    dry = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=True)
+    dry = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=True, done_tag=settings.done_tag)
     again = process_recipe(client, store, recipe, catalog, dry, now=now)
     measures = measures_of(recipe, again, measure, catalog.units)
     if again.outcome != DONE and not measures:
@@ -149,7 +149,7 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
     if mark(fresh) != seen:
         previews.save({**fresh, "older": True} if entry.get("older") else fresh)
         raise Changed("the result would be different now. Please look at it again")
-    real = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=False)
+    real = ParseSettings(settings.parser, settings.rules, settings.review_tag, dry_run=False, done_tag=settings.done_tag)
     outcome = process_recipe(client, store, recipe, catalog, real, leave=leave, now=now)
     after_real(data_dir, recipe, outcome)
     suggestions = SuggestionStore(data_dir)
