@@ -86,7 +86,7 @@ from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe, rules_of
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, cant_write, own_trouble, read_json, utc_now
-from .writer import EditedMeanwhile, LeftAlone, VerifyError, WriteResult, has_tag, is_left_alone, name_taken, refuse_left_alone
+from .writer import EditedMeanwhile, LeftAlone, OnlyTag, VerifyError, WriteResult, has_tag, is_left_alone, name_taken, refuse_left_alone
 from . import ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import EASY, NAMES, STEPS, TAGS, TagQueue
@@ -1398,7 +1398,8 @@ class Companion:
             return
         def due(saved: dict) -> bool:
             rid = saved.get("recipeId")
-            return bool(saved.get("remake")) and not self._put_off(rid) and not self.state.ai_queued(rid) and not self._easy_must_wait(rid)
+            # ONLY_TAG does not stop this one: it only changes Companion's own waiting idea, and a person may have asked for it
+            return bool(saved.get("remake")) and self._later.get(rid, self.now()) <= self.now() and not self.state.ai_queued(rid) and not self._easy_must_wait(rid)
 
         waiting, done = self.easy.waiting(), 0
         total = min(AI_PER_CYCLE, sum(map(due, waiting)))
@@ -1645,6 +1646,8 @@ class Companion:
                 refuse_left_alone(self.client, recipe)
         except LeftAlone as exc:
             return f"Nothing was changed: {exc}."
+        except OnlyTag:  # the tag was taken off during this check
+            return "Nothing was changed: the recipe does not have the tag of “Only recipes with this tag” now, so Companion asks."
         if self.config.dry_run:
             return f"Dry run is on: Companion would change {easy_sync.WAY_WORDS[way]} by itself, and writes nothing."
         if WRITES_STOPPED in self.problems or self.state.writes_stopped:

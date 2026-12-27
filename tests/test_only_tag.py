@@ -101,6 +101,18 @@ class Service(unittest.TestCase):
             refuse_left_alone(comp.client, self.live(r))
         refuse_left_alone(self.client, self.live(r))  # what a person presses has a client of its own
 
+    def test_a_waiting_easy_idea_is_still_made_again(self):
+        """A person may have asked for it, and only Companion's own idea changes."""
+        comp = self.companion()
+        comp.config = dataclasses.replace(comp.config, easy=True, dry_run=False)
+        comp._outside = {"r1"}
+        saved = {"recipeId": "r1", "name": "Pie", "remake": True, "basis": "b"}
+        with mock.patch.object(comp.easy, "waiting", return_value=[saved]), mock.patch.object(comp.client, "get_recipe", return_value={"id": "r1"}), \
+                mock.patch.object(loop_mod.easy, "basis", return_value="b"), mock.patch.object(loop_mod.easy, "suggest") as made, \
+                mock.patch.object(comp, "_easy_ai"), mock.patch.object(comp, "_easy_must_wait", return_value=False):
+            comp._remake_easy(comp.now())
+        made.assert_called_once()
+
     def test_ask_again_is_a_persons_wish(self):
         comp = self.companion()
         comp.cycle()
