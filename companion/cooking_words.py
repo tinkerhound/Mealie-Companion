@@ -12,6 +12,8 @@ from __future__ import annotations
 import html
 import re
 
+from . import until
+
 MOST = 2  # above one step
 
 # Where an instruction starts: "Dice the onion", "Peel and finely dice the onion", "Once hot, dice". So not "the dice", "with a whisk", "no-knead".
@@ -27,6 +29,8 @@ _LIKE_PAPER = (r"\b(?:towels?|napkins?|cloth|foil|paper|parchment|pastry|phyllo|
                r"pancakes?|omelett?es?|wontons?|dumplings?|gyozas?|bread|pitas?|naan|sheets?|slices?|bacon|ham|half|thirds|quarters|over|under|envelope|letter|triangles?|squares?)\b"
                r"|(?<!into the )(?<!through the )\bdough\b")
 _MACHINE = r"\b(?:mixer|machine|processor|blender|hook|speed|electric|attachment|thermomix)\b"
+# Kneading is "with your hands", so not in a recipe that has a machine for it, also when that is said in another step
+_KNEADS = re.compile(r"\b(?:hook|stand mixer|bread[- ]?(?:maker|machine)|thermomix)\b", re.I)
 _POT = r"\b(?:instant pot|pressure|multi-?cooker|air[- ]?fryer|mode|function|setting|button|press|select)\b"
 
 # (word, what it means, how a sentence uses it, what the same sentence must not say, what the sentence says when it explains the word itself)
@@ -34,7 +38,7 @@ _WORDS: tuple[tuple[str, str, str, str, str], ...] = (
     ("Al dente", "still a little firm when you bite it", r"\bal dente\b", "", r"\b(?:firm|bite)\b"),
     ("Baste", "spoon or brush liquid over the food while it cooks", _START + r"bast(?:e|ing)\b(?! (?:stitch|brush))", "", r"\b(?:spoon|brush)(?:ing)?\b"),
     ("Blanch", "put in boiling water for a short time", _START + r"blanch(?:ing)?\b(?=\s+\w)", r"\b(?:oil|fr(?:y|ies|yer)|steam\w*|microwave)\b", r"\bboiling\b"),
-    ("Braise", "cook slowly in a little liquid", _START + r"brais(?:e|ing)\b(?!\s+(?:liquid|pan|pot|sauce|dish|beef|steak|meat))", _POT, ""),
+    ("Braise", "cook slowly in a little liquid", _START + r"brais(?:e|ing)\b(?!\s+(?:liquid|pan|pot|sauce|dish|beef|steak|meat|greens))", _POT, ""),
     ("Broil", "cook under the top heat of the oven", _START + r"broil(?:ing)?\b(?=\s+(?!setting|mode|pan|and\b|or\b|if\b)\w)", rf"\b(?:set|turn|switch|heat|preheat)\b.*\bto broil\b|\bgrill\b|{_POT}", r"\bunder the\b"),
     ("Butterfly", "cut almost through and open flat like a book", _START + rf"butterfly\s+{_THE}(?:\w+ )?(?:breasts?|loins?|tenderloins?|shrimps?|prawns?|steaks?|fillets?)\b", "", r"\b(?:book|open)\b"),
     ("Caramelize", "cook slowly until soft and brown", _START + rf"carameli[sz](?:e|ing)\s+{_THE}{_ONION}", rf"\bsugar\b|{_POT}", r"\bbrown(?:ed)?\b"),
@@ -59,23 +63,26 @@ _WORDS: tuple[tuple[str, str, str, str, str], ...] = (
     ("Proof", "leave the dough alone so it can rise", _START + rf"proof(?:ing)?\s+{_THE}(?:\w+ )?(?:dough|loaf|loaves|rolls|buns|bread)\b|\blet\s+(?:the|your)\s+(?:dough|loaf|loaves|rolls|buns)\s+proof\b", r"\byeast\b", r"\brise\b"),
     ("Punch down", "press the air out of the dough", _START + r"punch(?:ing)?\s+(?:down\s+(?:the\s+)?dough|(?:the\s+)?dough\s+down)\b", "", r"\bair\b"),
     ("Reduce", "let some of the liquid cook away", _START + rf"reduc(?:e|ing)\s+{_THE}{_LIQUID}|\b(?:let|allow)\s+(?:it|the\s+{_LIQUID})\s+(?:to\s+)?reduce\b(?!\s+(?:to|in)\b)"
-     rf"|\buntil\s+(?:(?:it|the\s+{_LIQUID})\s+(?:is|has)\s+)?(?:slightly\s+)?reduced\b(?!\s+to\s+(?:low|medium|a simmer))", r"\bpressure\b", r"\bevaporat\w*\b"),
+     rf"|\buntil\s+(?:(?:it|the\s+{_LIQUID})\s+(?:is|has)\s+)?(?:slightly\s+)?reduced\b(?!-|\s+to\s+(?:low|medium|a simmer))", r"\b(?:pressure|next time|too|less|if)\b", r"\bevaporat\w*\b"),
     ("Render", "cook slowly so the fat melts out", _START + rf"render(?:ing)?\s+{_THE}(?:\w+ )?(?:fat|bacon|lard|pancetta)\b|\buntil\s+(?:the|its)\s+fat\s+(?:is|has)\s+rendered\b", "", r"\bmelt(?:s|ed)?\b"),
     ("Roux", "flour cooked in fat, used to thicken", r"\b(?:a|the)\s+(?:\w+\s+)?roux\b", r"\b(?:cornstarch|gluten|store-bought|cubes?|blocks?|curry)\b", r"\bflour\b"),
     ("Sauté", "fry in a little fat, stirring often", _START + r"saut(?:é(?:ing)?|e(?:ing)?)\b(?=\s+(?!pan\b|and\b|or\b|on (?:high|low|normal|more|less)\b)\w)", rf"{_POT}|\bin (?:the |some |a little )?(?:\w+ )?(?:water|broth|stock)\b", ""),
     ("Score", "cut shallow lines in the surface", _START + rf"scor(?:e|ing)\s+{_THE}(?:\w+ )?(?:fat|skin|dough|loaf|loaves|tops?|surface|rind|ham|breasts?|squid)\b", "", r"\b(?:shallow|slash\w*|slits?|cuts?)\b"),
     ("Sear", "brown the outside with high heat", _START + r"sear(?:ing)?\b(?=\s+(?!and\b|or\b)\w)", rf"\b(?:low|medium)\b|{_POT}", r"\bbrown(?:ed)?\b"),
-    ("Sift", "put through a fine sieve", _START + r"sift(?:ing)?\b(?=\s+\w)", "", r"\b(?:sieve|strainer)\b"),
+    ("Sift", "put through a fine sieve", _START + r"sift(?:ing)?\b(?=\s+(?!through\b)\w)", "", r"\b(?:sieve|strainer)\b"),
     ("Simmer", "small bubbles, not a full boil", _START + r"simmer(?:\b(?!\s+(?:setting|burner|mode|sauces?\b))|ing\b(?=\s*(?:[,.;)]|$|for|until|over|on|gently|uncovered|covered)))|\b(?:to|at|into)\s+an?\s+(?:\w+\s+)?simmer\b", _POT, r"\bbubbl\w+\b"),
     ("Skim", "take off what floats on top", _START + rf"skim(?:ming)?\s+(?:off\s+)?(?:(?:any|excess|away)\s+)*{_THE}(?:\w+ )?(?:fat|foam|scum|froth|grease|surface)\b", "", r"\bfloat\w*\b"),
     ("Spatchcock", "cut out the backbone and press the bird flat", _START + r"spatchcock(?:ing)?\b(?=\s+\w)", "", r"\bbackbone\b"),
     ("Soft peaks", "the tips bend over when you lift the whisk", r"\bsoft peaks\b", "", r"\b(?:tips?|bend|fold|droop|flop)\b"),
     ("Stiff peaks", "the tips stand up when you lift the whisk", r"\bstiff peaks\b", "", r"\b(?:tips?|stand|upright)\b"),
     ("Sweat", "cook gently without letting it brown", _START + rf"sweat(?:ing)?\s+{_THE}(?:{_ONION}|(?:\w+ )?(?:vegetables|celery|garlic)\b)", r"\bhigh\b", r"\bbrown(?:ing)?\b"),
-    ("Whisk", "stir with a wire whisk", _START + r"whisk(?:ing)?\b(?=\s+(?!and\b|or\b|attachment)\w)", rf"{_MACHINE}|\b(?:fork|spatula)\b", ""),
+    ("Whisk", "stir with a wire whisk", _START + r"whisk(?:ing)?\b(?=\s+(?!and\b|or\b|attachment|beaters?\b)\w)", rf"{_MACHINE}|\b(?:fork|spatula)\b", ""),
 )
 LINES = {word: f"{word}: {means}" for word, means, *_ in _WORDS}
-_BY_LINE = {line: word for word, line in LINES.items()}
+# Not a word: the line above the first step with a time and a sign (``EASY_CHECK``). It goes along with the step just like the others.
+CHECK = "Check both"
+ALL = {CHECK: "Check both before you go on: the time, and what comes after “until”", **LINES}
+_BY_LINE = {line: word for word, line in ALL.items()}
 _RULES = [(word, *(re.compile(x, re.I) if x else None for x in rest)) for word, _, *rest in _WORDS]
 
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
@@ -102,9 +109,17 @@ def _used(text: str) -> dict[str, bool]:
     return out
 
 
-def first_uses(steps: list[str]) -> list[list[str]]:
-    """For each step the words to explain above it: those that no earlier step used, at most ``MOST``. One too many comes at its next use."""
-    had: set[str] = set()
+def first_uses(steps: list[str], explain: bool = True, check: bool = False) -> list[list[str]]:
+    """For each step the words to explain above it (``explain``): those that no earlier step used, at most ``MOST``. One too many comes at its next use.
+    ``check``: ``CHECK`` comes before them at the first step that has a time and a sign."""
+    out = _first_words(steps) if explain else [[] for _ in steps]
+    if check and (n := next((n for n, text in enumerate(steps) if until.has(text)), None)) is not None:
+        out[n].insert(0, CHECK)
+    return out
+
+
+def _first_words(steps: list[str]) -> list[list[str]]:
+    had: set[str] = {"Knead"} if any(_KNEADS.search(text) for text in steps) else set()
     out = []
     for text in steps:
         used = {word: own for word, own in _used(text).items() if word not in had}
@@ -116,4 +131,5 @@ def first_uses(steps: list[str]) -> list[list[str]]:
 
 def words_of(lines: list[str]) -> list[str] | None:
     """The words that these lines explain. None: one of them is not, to the letter, a line of this list."""
-    return [_BY_LINE[x] for x in lines] if len(lines) <= MOST and all(x in _BY_LINE for x in lines) else None
+    words = [_BY_LINE.get(x, "") for x in lines]
+    return words if all(words) and len([w for w in words if w != CHECK]) <= MOST and CHECK not in words[1:] else None

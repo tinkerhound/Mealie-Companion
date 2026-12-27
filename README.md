@@ -815,6 +815,8 @@ A second copy of a recipe where every step is one thing to do, for reading while
   full boil"; later steps do not repeat it. The 40 words are a fixed list in Companion, no AI, and at most two are explained above one step. A word that can
   mean something else there gets no line ("fold the towel", "reduce the heat", "do not simmer"), and neither does one that the step explains itself.
   The explanation is a general one: what the recipe says goes first. Copies you already have get no lines.
+- `EASY_CHECK` (on) puts one line above the first step of a new copy that has a time and a sign, such as "Bake 25 minutes, until golden": "Check both before
+  you go on: the time, and what comes after “until”". It is a reminder, not a check that food is safe. Copies you already have do not get it.
 - When a step or the total time is changed later, by you or by syncing, these lines are looked at again. One that no longer fits is
   taken off, on the card of that change or on a card of its own ("Lines that do not fit any more"), with the same
   **Approve** (or `auto`) as any change to the copy. **Keep these lines** leaves them, and Companion asks again when that step changes. Until then the old line stays, and with `EASY_SYNC=off` nobody looks. A line you wrote or changed yourself is never

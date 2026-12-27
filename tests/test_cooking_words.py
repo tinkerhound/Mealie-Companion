@@ -28,7 +28,9 @@ Do not simmer the sauce.|Don’t let it boil or simmer.|Heat without simmering.|
 Heat a sauté pan.|Add the dice to the pan.|Cut into small dice.|Fry the onion and mince for 5 minutes.|Add the zest and stir.|Top with poached eggs.|Beat with a whisk.
 Take out: a bowl, a whisk, a sauté pan.|Whisk the eggs with an electric mixer.|Knead with the dough hook.|Turn the oven to broil and cook for 2 minutes.|Season the pan.|Season in winter.
 Rest the meat.|Toast the bread.|Grill the corn.|Sear over medium-high heat.|Finish with a drizzle of oil.|Cut the butter into cubes.|Proof the yeast in warm water.|Serve with minced meat.
-Simmer: small bubbles should rise.|Blanch in boiling water.|Dice the carrots into 1-inch cubes.|Score a win.|Hull the barley.|Skim milk is fine.|Poaching liquid goes in.""".replace("\n", "|").split("|")
+Simmer: small bubbles should rise.|Blanch in boiling water.|Dice the carrots into 1-inch cubes.|Score a win.|Hull the barley.|Skim milk is fine.|Poaching liquid goes in.
+Sift through the lentils and remove any small stones.|Stir in the kale and braising greens until wilted.|If it tastes too sour, reduce the vinegar next time.
+If it is sweet, reduce the syrup.|Beat until reduced-fat cream cheese is smooth.|Switch to whisk beaters for the next part.""".replace("\n", "|").split("|")
 SIMMER, DICE, KNEAD = (cooking_words.LINES[w] for w in ("Simmer", "Dice", "Knead"))
 
 
@@ -57,6 +59,8 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(self.words("Simmer for 5 minutes.", "Stir.", "Simmer again."), [["Simmer"], [], []])
         self.assertEqual(self.words("Dice the onion, mince the garlic and simmer the sauce.", "Dice the carrot.", "Simmer for an hour."), [["Dice", "Mince"], [], ["Simmer"]])
         self.assertEqual(self.words("Do not simmer it.", "Simmer it."), [[], ["Simmer"]])
+        for steps in (("Attach the dough hook.", "Knead for 8 minutes."), ("Knead for 8 minutes.", "Bake it in the bread maker."), ("Set the bread maker to knead.",)):
+            self.assertEqual(self.words(*steps), [[] for _ in steps], steps)  # not "with your hands"
         self.assertEqual(self.words("Simmer, that is, let it bubble a little.", "Simmer it."), [[], []])  # the recipe explained it
 
 
@@ -100,8 +104,8 @@ class CopyWordsTest(LinesTest):
 
     def test_the_card_the_copy_and_later_looks(self):
         comp = self.easy_only(easy_for="chosen", easy_words=True)
-        self.assertEqual(comp.config.easy_notes, ("words",))
-        self.assertEqual(self.easy_only(easy_for="chosen").config.easy_notes, ())
+        self.assertEqual(comp.config.easy_notes, ("words", "check"))
+        self.assertEqual(self.easy_only(easy_for="chosen", easy_check=False).config.easy_notes, ())
         comp = self.words_pair()
         self.assertEqual((self.line("Dice"), self.line("the sauce for 20"), self.line("the beans")), (DICE, SIMMER, ""))
         self.assertEqual({s.get("summary") or "" for s in self.original()["recipeInstructions"]}, {""})

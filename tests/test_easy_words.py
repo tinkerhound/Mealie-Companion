@@ -421,11 +421,11 @@ class AdhdTest(WithAi):
         self.assertEqual(found, [
             "Heat olive oil in large pot over medium-high heat.", "Add sausage and brown 6-8 minutes.",
             "Take out and set aside.",
-            "Turn heat down to medium and cook onions 5 minutes until soft.",
+            "Turn heat down to medium and cook onions 5 minutes, until soft.",
             "Add garlic and smoked paprika, then cook 1 minute more.",
             "Meanwhile: rinse rice.", "Put in saucepan with 2 1/4 cups water and 1/2 teaspoon salt.", "Bring to boil.",
             "Cover and cook on low 18 minutes. Do not lift the lid.",
-            "While rice rests 10 minutes: stir spinach into stew.", "Cook uncovered 3-4 minutes until wilted."])
+            "While rice rests 10 minutes: stir spinach into stew.", "Cook uncovered 3-4 minutes, until wilted."])
 
     def test_it_is_much_shorter_than_the_original(self):
         found = self.new(STEW, {1: ["x"], 2: ["x"], 3: ["x"], 4: ["x"]}, "adhd")

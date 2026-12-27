@@ -1,11 +1,12 @@
 """The small lines that Companion puts above steps of an easy copy: how long the whole recipe takes (``EASY_TIMES``),
-where you can stop and go on later (``EASY_BREAKS``), and what a cooking word means where it is used first (``EASY_WORDS``, ``cooking_words.py``).
+where you can stop and go on later (``EASY_BREAKS``), what a cooking word means where it is used first (``EASY_WORDS``, ``cooking_words.py``),
+and to check both the time and the sign, where a step first has the two (``EASY_CHECK``, ``until.py``).
 
 They go in the step's ``summary``, which Mealie shows as the name of the step. So the text of the step stays as it is, and
 syncing, which only reads that text, never takes such a line for an edit. Plain rules, no AI is asked: what is not
 known well enough gets no line. When a step is only a wait is worked out in ``easy_waits.py``.
 
-A line is Companion's own only when it is, to the letter, one that ``whole_recipe`` or ``break_at`` makes, or one of ``cooking_words.LINES``; anything else in a ``summary``
+A line is Companion's own only when it is, to the letter, one that ``whole_recipe`` or ``break_at`` makes, or one of ``cooking_words.ALL``; anything else in a ``summary``
 is a person's and stays. ``made_for`` is what the lines of a copy were made for (saved with the pair, ``easy_sync``): without
 it Companion never put a line in that copy, and looks at none.
 
@@ -19,6 +20,7 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from . import cooking_words, easy_waits, step_times, timing
@@ -26,7 +28,7 @@ from .log import get_logger
 from .store import _SAFE_ID, read_checked, write_json
 
 log = get_logger("easy")
-TIMES, BREAKS, WORDS = "times", "breaks", "words"
+TIMES, BREAKS, WORDS, CHECK = "times", "breaks", "words", "check"
 BETWEEN = " · "  # more of them above one step
 MOST_MINUTES = 60 * 24 * 60  # more than two months is no time of a recipe
 _RANGE = re.compile(r"\d\s*(?:-|–|—|\bto\b|\bor\b)\s*\d", re.I)
@@ -304,21 +306,25 @@ def _line_for(own: list[str], raw: bool) -> tuple[str, easy_waits.Wait | None, l
 def add(items: list[dict], recipe: dict, wanted: tuple[str, ...], times: timing.Times | None) -> None:
     """``note`` on the items of a new version (``easy.assemble``)."""
     steps = [s.get("text") or "" for s in recipe.get("recipeInstructions") or []]
-    first = cooking_words.first_uses([_plain(i["text"]) for i in items]) if WORDS in wanted else [[] for _ in items]
+    first = cooking_words.first_uses([_plain(i["text"]) for i in items], WORDS in wanted, CHECK in wanted)
     for n, item in enumerate(items):
         lines = [whole_recipe(recipe, times) if TIMES in wanted and not n else "", break_at(items, n, steps) if BREAKS in wanted else "",
-                 *(cooking_words.LINES[w] for w in first[n])]
+                 *(cooking_words.ALL[w] for w in first[n])]
         if any(lines):
             item["note"] = BETWEEN.join(x for x in lines if x)
 
 
 def made_for(items: list[dict], original: dict, copied: dict) -> dict | None:
-    """What the lines of a new copy were made for. None: it has none. "words": cooking words are explained in it; without that, a line that says the
-    same as one of those is a person's."""
+    """What the lines of a new copy were made for. None: it has none. "words": cooking words are explained in it, "check": it has the line
+    about the time and the sign; without that, a line that says the same is a person's."""
     if not any(i.get("note") for i in items):
         return None
-    words = any(words_in([{"summary": i.get("note")} for i in items]))
-    return {"times": _said(copied), "total": _own_total(original), **({"words": True} if words else {})}
+    found = _kinds(w for x in words_in([{"summary": i.get("note")} for i in items]) for w in x)
+    return {"times": _said(copied), "total": _own_total(original), **{kind: True for kind in sorted(found)}}
+
+
+def _kinds(words: Iterable[str]) -> set[str]:
+    return {CHECK if w == cooking_words.CHECK else WORDS for w in words}
 
 
 _LENGTH = r"(?:\d+ hours?(?: \d+ minutes?)?|\d+ minutes?)"
@@ -329,11 +335,11 @@ _SIT = re.compile(rf"{SIT}{_LENGTH}(?: \d+ seconds?)?")
 def ours(summary: str | None) -> tuple[str, str] | None:
     """(the line about the whole recipe, the others), as Companion writes them. None: a person's words."""
     found = _parts(summary)
-    return (found[0], BETWEEN.join(x for x in (found[1], *(cooking_words.LINES[w] for w in found[2])) if x)) if found else None
+    return (found[0], BETWEEN.join(x for x in (found[1], *(cooking_words.ALL[w] for w in found[2])) if x)) if found else None
 
 
 def _parts(summary: str | None) -> tuple[str, str, list[str]] | None:
-    """(the line about the whole recipe, the one about a break, the cooking words that are explained)."""
+    """(the line about the whole recipe, the one about a break, the cooking words that are explained, with ``cooking_words.CHECK`` as one of them)."""
     parts = summary.split(BETWEEN) if summary else []
     total = parts.pop(0) if parts and _TOTAL.fullmatch(parts[0]) else ""
     rest = parts.pop(0) if parts and (parts[0] == STOP or _SIT.fullmatch(parts[0])) else ""
@@ -361,11 +367,11 @@ def follow(old: list[dict], new: list[dict], came: list[int | None], numbers: li
     is another one now. The line about a break is worked out again. A step that has none gets none, so one that a person took off
     stays off; only a step that is new can get one. A cooking word that is explained goes on being explained where it is used first; another one only
     when no step used it before. Where a person's words stand above that step, they stay and there is no line."""
-    explains = bool(made and made.get("words"))
+    has = {kind for kind in (WORDS, CHECK) if made and made.get(kind)}
 
     def own_parts(step: dict) -> tuple[str, str, list[str]] | None:
         found = _parts(step.get("summary"))
-        return found if explains or not found or not found[2] else None  # this copy never had such a line: a person's
+        return found if not found or _kinds(found[2]) <= has else None  # this copy never had such a line: a person's
     was = [own_parts(s) for s in old]
     if not made or not any(x and any(x) for x in was):
         return
@@ -378,14 +384,14 @@ def follow(old: list[dict], new: list[dict], came: list[int | None], numbers: li
     steps = [_plain(s.get("text") or "") for s in recipe.get("recipeInstructions") or []]
     items = [{"text": _plain(s.get("text") or ""), "from": n} for s, n in zip(new, numbers)]
     shown = {w for x in was if x for w in x[2]}
-    before, first = (cooking_words.first_uses([_plain(s.get("text") or "") for s in some]) if shown else [[] for _ in some] for some in (old, new))
+    before, first = (cooking_words.first_uses([_plain(s.get("text") or "") for s in some], WORDS in _kinds(shown), CHECK in _kinds(shown)) for some in (old, new))
     off = {w for x in before for w in x} - shown  # taken off by a person
     for n, step in enumerate(new):
         now = own_parts(step)
         if now is None:
             continue
         rest = break_at(items, n, steps, exact=False) if now[1] or fresh and came[n] is None else ""
-        if (line := BETWEEN.join(x for x in (total if not n else "", rest, *(cooking_words.LINES[w] for w in first[n] if w not in off)) if x)) != (step.get("summary") or ""):
+        if (line := BETWEEN.join(x for x in (total if not n else "", rest, *(cooking_words.ALL[w] for w in first[n] if w not in off)) if x)) != (step.get("summary") or ""):
             step["summary"] = line
 
 

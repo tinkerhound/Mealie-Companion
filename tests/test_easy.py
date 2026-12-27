@@ -383,49 +383,6 @@ GOOD_EASY = {1: ["Mix butter and sugar good until creamy."],
              3: ["Preheat nothing.", "Grease the pan first."]}
 
 
-class OrUntilTest(unittest.TestCase):
-    def got(self, action, step=None, name="Cake", lines=("2 eggs", "1 cup flour")):
-        r = recipe([step or action.replace(", until", " until")], lines, name)
-        return easy._or_until(r, {1: [action]})[1][0]
-
-    def test_or_goes_between_the_time_and_the_sign(self):
-        for action, want in (
-                ("Bake at 375°F for 18-20 minutes until golden.", "Bake at 375°F for 18-20 minutes, or until golden."),
-                ("Bake at 375°F for 18-20 minutes, until golden.", "Bake at 375°F for 18-20 minutes, or until golden."),
-                ("Cook 2 minutes per side until lightly browned.", "Cook 2 minutes per side, or until lightly browned."),
-                ("Simmer 10 minutes more until the sauce has thickened.", "Simmer 10 minutes more, or until the sauce has thickened."),
-                ("Bake 1 hour until a toothpick comes out clean.", "Bake 1 hour, or until a toothpick comes out clean."),
-                ("Cook for another 5 minutes until bubbly.", "Cook for another 5 minutes, or until bubbly.")):
-            self.assertEqual(self.got(action), want)
-
-    def test_left_as_it_is(self):
-        for action in (
-                "Roast 10 minutes until 165°F.", "Cook 8 minutes until the inside reaches 74 °C.",
-                "Cook 5 minutes until no longer pink.", "Cook 5 minutes until cooked through.",
-                "Steam 5 minutes until opaque.", "Roast 40 minutes until juices run clear.",
-                "Cook 3 minutes until the eggs are set.", "Bake 20 minutes until golden and cooked through.",
-                "Bake for at least 10 minutes until golden.", "Stir every 30 minutes until icy.",
-                "Stir every 30 minutes until thick.", "Stir for the last 5 minutes until golden.",
-                "Rest 10 minutes until serving.", "Chill 2 hours until needed.", "Chill 2 hours until the next day.",
-                "Cook 2 minutes before the end until golden.", "Bake 25 minutes or until golden.",
-                "Bake 25 minutes, or until golden.", "Do not bake 25 minutes until brown.",
-                "Don't cook 5 minutes until browned.",
-                "Cook 5 minutes, then bake 20 minutes until golden.", "Cook until golden, 25 minutes."):
-            self.assertEqual(self.got(action, step=action), action)
-
-    def test_meat_fish_egg_dishes_other_languages_and_the_recipes_own_comma(self):
-        action = "Bake 25 minutes until golden."
-        self.assertEqual(self.got(action, lines=("500 g chicken thighs",)), action)
-        self.assertEqual(self.got(action, name="Salmon parcels"), action)
-        self.assertEqual(self.got(action, name="Spinach quiche"), action)
-        self.assertEqual(self.got(action, step="Bake the fish 25 minutes until golden."), action)
-        self.assertEqual(self.got(action, lines=("1 cup chicken stock",)), "Bake 25 minutes, or until golden.")
-        german = "Den Kuchen 25 minutes until golden backen und mit der Butter verrühren."
-        self.assertEqual(easy._or_until(recipe([german], name="Kuchen mit Zimt"), {1: [german]})[1], [german])
-        self.assertEqual(self.got("Bake 25 minutes, until golden.", step="Bake 25 minutes, until golden."),
-                         "Bake 25 minutes, until golden.")
-
-
 class KeepAboutTests(unittest.TestCase):
     def test_it_comes_back(self):
         for text, action, want in (
@@ -808,14 +765,14 @@ class EasyTest(test_loop_ai.AiStageTest):
             made = easy.make(comp.ai, r, "adhd")
             self.assertEqual((len(self.ai.requests) - asked, [i["text"] for i in made["items"]]), (1, [expected]))
 
-    def test_a_new_version_says_or_until_in_both_styles(self):
+    def test_a_new_version_has_a_comma_before_the_sign_in_both_styles(self):
         r = recipe(["Bake the bread for 30 minutes until golden."], name="Bread")
         comp = self.easy_only()
         for style in ("standard", "adhd"):
             self.ai.replies.append(answer({1: ["Bake the bread for 30 minutes until golden."]}))
             made = easy.make(comp.ai, r, style)
             [line] = [i["text"] for i in made["items"] if i["from"]]
-            self.assertIn("30 minutes, or until golden.", line, style)
+            self.assertIn("30 minutes, until golden.", line, style)
             self.assertEqual(made["ownWords"], [], style)
 
     def test_another_language_is_said_on_the_card(self):

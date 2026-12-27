@@ -276,7 +276,7 @@ class CopyTest(EasyTest):
     def test_off_and_dry_run(self):
         comp, saved = self.version(notes=())
         self.assertFalse(any("note" in i for i in saved["items"]))
-        self.assertEqual(comp.config.easy_notes, ())
+        self.assertEqual(comp.config.easy_notes, ("check",))  # the only one that is on by itself
         comp, saved = self.version()
         before = len(self.fake.recipes)
         self.apply(comp, comp.client.get_recipe(saved["recipeId"]), dry_run=True)
