@@ -105,6 +105,9 @@ class Config:
     undo_days: int = default("UNDO_DAYS")
     keep_author: bool = default("KEEP_AUTHOR")
     update_check: bool = default("UPDATE_CHECK")
+    recipes_per_check: int = default("RECIPES_PER_CHECK")
+    attempts_per_recipe: int = default("ATTEMPTS_PER_RECIPE")
+    self_test_minutes: int = default("SELF_TEST_MINUTES")
     step_times: bool = default("STEP_TIMES")
     measure_steps: bool = default("MEASURE_STEPS")
     measure_lines: str = default("MEASURE_LINES")
@@ -259,6 +262,9 @@ class Config:
             "LEAVE_ALONE_TAG": self.leave_alone_tag or "(off)",
             "KEEP_AUTHOR": str(self.keep_author).lower(),
             "UPDATE_CHECK": str(self.update_check).lower(),
+            "RECIPES_PER_CHECK": str(self.recipes_per_check),
+            "ATTEMPTS_PER_RECIPE": str(self.attempts_per_recipe),
+            "SELF_TEST_MINUTES": str(self.self_test_minutes),
             "STEP_TIMES": str(self.step_times).lower(),
             "MEASURE_STEPS": str(self.measure_steps).lower(),
             "MEASURE_LINES": self.measure_lines,

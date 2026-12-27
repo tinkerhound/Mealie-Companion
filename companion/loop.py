@@ -6,12 +6,12 @@ valid, keep the old ones and say so (a warning, not a stop).
 Each cycle, in order:
 1. Check Mealie (``/api/app/about``) and the token (``/api/users/self``).
 2. First start only: choose the cutoff (the newest recipe's ``createdAt``, Mealie's own clock).
-3. At start and hourly (every cycle while failing): parser self-test on "2 cups flour".
+3. At start and every ``SELF_TEST_MINUTES`` (every cycle while failing): parser self-test on "2 cups flour".
 4. List recipes created after the cutoff (all with ``BACKFILL``). Skip those already
    handled at this ``updatedAt`` and those on the skip list.
 5. Settle: a recipe is processed only once its ``updatedAt`` has stayed the same for
    ``SETTLE_SECONDS`` by our own clock (so the two clocks never need to agree).
-6. Process at most ``MAX_PER_CYCLE`` recipes, unless a hard problem blocks writing.
+6. Process at most ``RECIPES_PER_CHECK`` recipes, unless a hard problem blocks writing.
 7. Send alerts that are due, save ``state.json``, write ``status.json``.
 
 After the parse stage, the AI stage (with ``AI_TAGS=true`` and/or ``CLEANUP=true``): recipes
@@ -93,10 +93,7 @@ from .waiting import EASY, NAMES, STEPS, TAGS, TagQueue
 
 log = get_logger("loop")
 
-MAX_PER_CYCLE = 25  # keeps a cycle short during a backfill, so health stays fresh
 WRITES = {"cleanup": STEPS, "names": NAMES, "tags": TAGS}  # the feature of a write -> the kind of idea it was
-MAX_FAILURES = 3  # attempts per recipe (at the same updatedAt) before it is skipped
-SELF_TEST_EVERY = timedelta(hours=1)
 WRITE_LOCK_WAIT = 30  # seconds to wait for a command (process, undo) to finish
 SYNC_TOLD = 3  # changes between a recipe and its easy copy told one by one; more at once are one message
 SELF_TEST_LINE = "2 cups flour"
@@ -527,7 +524,7 @@ class Companion:
             self._next_self_test = None
             self.gone.reset()
             self._sync_missing.clear()
-        if old.parser != new.parser:
+        if (old.parser, old.self_test_minutes) != (new.parser, new.self_test_minutes):
             self._next_self_test = None
         parse_settings, measure = _parse_settings(new), MeasureSettings.of(new)
         if (parse_settings, measure) != (self.settings, self.measure):
@@ -713,18 +710,18 @@ class Companion:
             return
 
         catalog = Catalog(self._call(self.client.list_foods), self._call(self.client.list_units))
-        for done, summary in enumerate(ready[:MAX_PER_CYCLE]):
+        for done, summary in enumerate(ready[:self.config.recipes_per_check]):
             if self._halt() or WRITES_STOPPED in self.problems:
                 break
-            self._working(summary["id"], summary.get("name") or summary["slug"], done, min(len(ready), MAX_PER_CYCLE))
+            self._working(summary["id"], summary.get("name") or summary["slug"], done, min(len(ready), self.config.recipes_per_check))
             try:
                 with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
                     self._process_one(summary, catalog, report)
             except Busy as exc:
                 log.info("Waiting for the next cycle: %s", exc)
                 break
-        if len(ready) > MAX_PER_CYCLE:
-            log.info("%d more recipe(s) wait for the next cycles", len(ready) - MAX_PER_CYCLE)
+        if len(ready) > self.config.recipes_per_check:
+            log.info("%d more recipe(s) wait for the next cycles", len(ready) - self.config.recipes_per_check)
 
     # --- the other measurements (no AI) ---------------------------------------------------
 
@@ -747,9 +744,9 @@ class Companion:
             return
         if self.config.dry_run or any(p.level == HARD for p in self.problems.values()):
             return
-        done, total = 0, min(MAX_PER_CYCLE, sum(map(self._measure_now, self.state.to_measure)))
+        done, total = 0, min(self.config.recipes_per_check, sum(map(self._measure_now, self.state.to_measure)))
         for rid, name in self.state.to_measure.items():
-            if done >= MAX_PER_CYCLE or self._halt() or WRITES_STOPPED in self.problems:
+            if done >= self.config.recipes_per_check or self._halt() or WRITES_STOPPED in self.problems:
                 return
             if not self._measure_now(rid):
                 continue
@@ -799,9 +796,9 @@ class Companion:
         def due(rid: str, first: datetime) -> bool:
             return (now - first).total_seconds() >= self.config.settle_seconds and not measure_feature.steps_wait(self.suggestions, rid, self.measure)
 
-        read, total = 0, min(MAX_PER_CYCLE, sum(due(rid, x[1]) for rid, x in self._older.items()))
+        read, total = 0, min(self.config.recipes_per_check, sum(due(rid, x[1]) for rid, x in self._older.items()))
         for rid, (upd, first, name) in list(self._older.items()):
-            if read >= MAX_PER_CYCLE or self._halt() or WRITES_STOPPED in self.problems:
+            if read >= self.config.recipes_per_check or self._halt() or WRITES_STOPPED in self.problems:
                 return
             if not due(rid, first):
                 continue
@@ -948,9 +945,9 @@ class Companion:
             for rid in self.state.to_title:
                 self.state.titled(rid)
             return
-        done, total = 0, min(MAX_PER_CYCLE, sum(not self._title_must_wait(rid) for rid in self.state.to_title))
+        done, total = 0, min(self.config.recipes_per_check, sum(not self._title_must_wait(rid) for rid in self.state.to_title))
         for rid, name in self.state.to_title.items():
-            if done >= MAX_PER_CYCLE or self._halt():
+            if done >= self.config.recipes_per_check or self._halt():
                 return
             if self._title_must_wait(rid):
                 continue
@@ -2127,7 +2124,7 @@ class Companion:
             self._next_self_test = now  # try again every cycle
         else:
             self._clear(SELF_TEST)
-            self._next_self_test = now + SELF_TEST_EVERY
+            self._next_self_test = now + timedelta(minutes=self.config.self_test_minutes)
 
     def _check_rights(self) -> None:
         """CREATE_FOODS needs a right in Mealie that a normal user does not have. Say so before it matters."""
@@ -2318,7 +2315,7 @@ class Companion:
         prev = self._failures.get(rid)
         attempts = prev[1] + 1 if prev and prev[0] == upd else 1
         self.totals["failed"] += 1
-        if attempts >= MAX_FAILURES:
+        if attempts >= self.config.attempts_per_recipe:
             self._skip(rid, name, upd, f"failed {attempts} times; last error: {error}")
             self.alerts.event("Mealie Companion: recipe skipped",
                               f"{name!r} was skipped after {attempts} failed attempts ({error}). "
@@ -2327,7 +2324,7 @@ class Companion:
                              "the recipe.", title="recipe skipped", recipe=name, owner=summary.get("userId") or "",
                              level=WARNING, details=f"({error})")
         else:
-            log.warning("Processing %r failed (attempt %d of %d): %s", name, attempts, MAX_FAILURES, error)
+            log.warning("Processing %r failed (attempt %d of %d): %s", name, attempts, self.config.attempts_per_recipe, error)
             self._failures[rid] = (upd, attempts)
 
     # --- notifications: review and activity lines, daily summary ---------------------

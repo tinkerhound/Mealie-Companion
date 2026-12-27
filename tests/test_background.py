@@ -1,5 +1,6 @@
 """What Companion does by itself: the progress and what waits on Home, and Stop and Continue (background.py)."""
 
+import dataclasses
 import json
 import unittest
 from datetime import timedelta
@@ -146,8 +147,8 @@ class Stages(test_everything.AllOnTest):
         waits, seen = [], watch(comp)
         real = comp._process_one
         comp._process_one = lambda *a: (waits.append((self.names()["lines"], comp.progress.now()["done"])), real(*a))
-        with mock.patch.object(loop, "MAX_PER_CYCLE", 2):
-            self.later(comp, 3)
+        comp.config = dataclasses.replace(comp.config, recipes_per_check=2)
+        self.later(comp, 3)
         self.assertEqual([s for s in seen if s[0] == "lines"], [("lines", "The Best Cake 1", 0, 2), ("lines", "The Best Cake 2", 1, 2)])
         self.assertEqual(waits, [(2, 0), (1, 1)])  # without the one in hand
         self.assertEqual(self.names()["lines"], 1)

@@ -7,6 +7,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from companion.web import settings_page
 from companion.__main__ import main
 from companion.config import ConfigError, load_config
 
@@ -104,6 +105,14 @@ class ConfigTests(unittest.TestCase):
     def test_review_tag_empty_disables(self):
         self.assertEqual(load_config({**BASE, "REVIEW_TAG": ""}).review_tag, "")
         self.assertEqual(load_config({**BASE, "REVIEW_TAG": " Check me "}).review_tag, "Check me")
+
+    def test_limits_have_a_lowest_and_a_highest(self):
+        for key, low, high in (("RECIPES_PER_CHECK", 1, 100), ("ATTEMPTS_PER_RECIPE", 1, 10), ("SELF_TEST_MINUTES", 5, 60)):
+            for bad in (str(low - 1), str(high + 1), "many"):
+                self.assertIn(key, str(problems({**BASE, key: bad})))
+            for good in (low, high):
+                self.assertEqual(load_config({**BASE, key: str(good)}).value(key), good)
+            self.assertIn(key, settings_page.MORE)  # in the closed "Advanced options" box
 
     def test_numbers_checked(self):
         self.assertTrue(problems({**BASE, "POLL_SECONDS": "5"}))

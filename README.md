@@ -282,6 +282,15 @@ measurements. The page Older recipes passes it over too. New ingredients are sti
 when someone changes the recipe in Mealie (name, description, times, servings, ingredients, steps or notes; rating it, cooking it
 or changing its tags does not count), or when you press **Ask again** at the bottom of the Waiting page.
 
+### Limits
+Under **Advanced options**. The values shown are what Companion does when you change nothing.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `RECIPES_PER_CHECK` | `25` | Recipes handled per check, at most (1 to 100). The rest waits for the next check |
+| `ATTEMPTS_PER_RECIPE` | `3` | A recipe that fails this many times (1 to 10) is skipped until someone edits it |
+| `SELF_TEST_MINUTES` | `60` | How often the parser is tested on a simple line (5 to 60). While the test fails, at every check |
+
 ### Backups of Mealie
 Mealie has no scheduled backups. Companion can ask it for a full one: `MEALIE_BACKUP=daily` or `weekly` (Settings,
 Mealie), at `MEALIE_BACKUP_TIME` (03:30, in the container's time zone). Off by default.

@@ -193,14 +193,13 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(comp.totals["nothingToDo"], 1)
 
     def test_max_per_cycle(self):
-        comp = self.companion()
+        comp = self.companion(recipes_per_check=2)
         comp.cycle()
         slugs = [self.recipe(f"Cake {i}") for i in range(3)]
-        with mock.patch.object(loop_mod, "MAX_PER_CYCLE", 2):
-            report = self.settle(comp)
-            self.assertEqual(report["processed"], 2)
-            self.clock.advance(120)
-            comp.cycle()
+        report = self.settle(comp)
+        self.assertEqual(report["processed"], 2)
+        self.clock.advance(120)
+        comp.cycle()
         self.assertTrue(all(self.marked(s) for s in slugs))
 
     def test_deleted_meanwhile_is_quiet(self):
@@ -480,6 +479,22 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(self.notes.titles(), ["Mealie Companion: warning"])
 
     # --- self-test --------------------------------------------------------------------
+
+    def test_tries_before_skipping_can_be_changed(self):
+        comp = self.companion(attempts_per_recipe=1)
+        comp.cycle()
+        self.recipe("Cake")
+        self.fake.fail_next("PATCH", "/api/recipes", 500, times=3)
+        self.settle(comp)
+        self.assertEqual((len(comp.state.skip_list), self.fake.count("PATCH")), (1, 1))
+
+    def test_self_test_can_run_more_often(self):
+        comp = self.companion(self_test_minutes=5)
+        comp.cycle()
+        for _ in range(3):
+            self.clock.advance(120)
+            comp.cycle()
+        self.assertEqual(self.self_tests(), 2)
 
     def test_self_test_runs_at_start_then_hourly(self):
         comp = self.companion()

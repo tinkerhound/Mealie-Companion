@@ -6,6 +6,14 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 **Going back to an older version:** once you saved a setting with this version, an older one does not know the new settings and refuses `settings.yml`.
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
+### Added
+- **Three limits can be changed** under Advanced options: recipes handled per check (25), tries before a recipe is skipped (3) and how often
+  the parser is tested (every 60 minutes, or more often).
+
+### Added
+- **Three limits can be changed** under Advanced options: recipes handled per check (25), tries before a recipe is skipped (3) and how often
+  the parser is tested (every 60 minutes, or more often).
+
 ### Fixed
 - **"Turn the dry run off?"** no longer says that you have not seen an example when the older recipes on the Dry run list are examples.
 - **What's missing:** the servings that a recipe says itself can be filled in while the dry run is on too, with "Do this one for real" and a question first. Before, there was no button until the dry run was off.
