@@ -488,6 +488,19 @@ class SyncTest(EasyTest):
         self.assertEqual((frozen(self.copied()), self.chats()), (copied, self.asked))
         self.quiet(comp)
 
+    def test_or_until_in_a_new_copy_is_no_edit_and_a_new_time_still_goes_over(self):
+        steps = [test_loop_ai.STEPS[0], "add the flour then bake at 350°F for 12 minutes until golden", test_loop_ai.STEPS[2]]
+        lines = ["Add the flour.", "Bake at 350°F for 12 minutes until golden."]
+        with mock.patch.object(test_loop_ai, "STEPS", steps), mock.patch.dict(GOOD_EASY, {2: lines}):
+            comp = self.pair_up()
+        self.assertIn("Bake at 350°F for 12 minutes, or until golden.", self.texts(self.copied()))
+        self.quiet(comp)
+        self.set_step(self.original(), 1, "add the flour then bake at 350°F for 20 minutes until golden")
+        self.assertEqual(self.look(comp)["changes"]["original"], ["Step 2: 12 minutes -> 20 minutes"])
+        self.yes(comp)
+        self.assertIn("Bake at 350°F for 20 minutes, or until golden.", self.texts(self.copied()))
+        self.quiet(comp)
+
     def test_an_amount_in_the_copys_ingredients_goes_to_the_original(self):
         comp = self.pair_up()
         steps = self.texts(self.original())

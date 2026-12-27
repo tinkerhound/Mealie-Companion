@@ -7,6 +7,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **Clearer times in new Easy to follow copies:** "25 minutes until golden" becomes "25 minutes, or until golden". Not where a temperature or
+  "cooked through" counts, and not in recipes with meat or fish. Copies you have already stay as they are.
 - **Only recipes with one tag** (`ONLY_TAG`, under Advanced options, empty = all as before): Companion by itself then only works on recipes
   that have this tag, handy to try it on a few. The others wait and lose nothing. Home says when it is on.
 - **Messages to more than one place:** `NOTIFY_URL` takes up to 5 addresses with a space between them, such as ntfy and a webhook. `test-notify` says for each one if it works.
