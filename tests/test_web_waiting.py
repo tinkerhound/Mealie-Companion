@@ -434,6 +434,10 @@ class WaitingTests(WebTest):
         self.assertIn("To ask again: companion suggest butter-cookies", b.get("/").text)
         self.assertNotIn("No easy one.", b.get("/waiting?kind=steps").text)
         self.assertNotIn("not used", b.get("/waiting?kind=tags").text)
+        AsIsStore(self.data).leave(self.live(r), NOW)
+        for page in ("/", "/waiting"):
+            self.assertNotIn("Its new idea", b.get(page).text, page)
+        AsIsStore(self.data).forget(r["id"])
         self.ai.replies = [json.dumps(GOOD)]
         suggest(AiClient.from_config(self.config), SuggestionStore(self.data), r)  # there is one now
         for page in ("/", "/waiting"):

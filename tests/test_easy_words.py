@@ -485,6 +485,16 @@ class AdhdTest(WithAi):
         for step, lost in (("Cover the pan completely with foil.", "Cover the pan with foil."), ("Cool completely. Melt the butter completely.", "Cool completely. Melt the butter."),
                            ("Den Kuchen vollständig abkühlen lassen.", "Den Kuchen abkühlen lassen.")):
             self.assertIn("how far it goes got lost", " ".join(easy.step_problems(step, [], [lost])), step)
+        for step, *lost in (  # other words for it, but said of something else
+                ("Thaw the chicken completely, then cook through.", "Thaw the chicken.", "Then cook through."),
+                ("Thaw the turkey completely. Cook until heated through.", "Thaw the turkey.", "Cook until heated through."),
+                ("Cook the chicken thoroughly and season well.", "Cook the chicken.", "Season well."),
+                ("Cool completely, then chill the glaze.", "Cool.", "Chill the glaze until cold."),
+                ("Den Teig vollständig auftauen lassen, dann den Kuchen auskühlen lassen.", "Lass den Teig auftauen.", "Lass den Kuchen auskühlen."),
+                ("Das Fleisch vollständig auftauen und ganz fein schneiden.", "Lass das Fleisch auftauen.", "Schneide es ganz fein."),
+                ("Melt the butter completely. Then cool the butter completely.", "Melt the butter completely.", "Then cool the butter."),
+                ("Melt the chocolate completely. When the sugar is dissolved, add it.", "Melt the chocolate.", "When the sugar is dissolved, add it.")):
+            self.assertIn("how far it goes got lost", " ".join(easy.step_problems(step, [], lost)), step)
 
     def test_how_far_in_other_words_is_fine(self):
         for step, said in (
@@ -492,6 +502,13 @@ class AdhdTest(WithAi):
                 ("Let the cake cool completely.", "Let the cake cool until cold."), ("Cool the cake completely. Once completely cooled, frost the cake.", "Cool the cake completely. Then frost the cake."),
                 ("Stir until the sugar is completely dissolved.", "Stir until the sugar is dissolved."), ("Mix the dough thoroughly.", "Mix the dough well."),
                 ("Roll the dough all the way to the edge.", "Roll the dough to the edge."), ("Add the fully cooked ham.", "Add the ham."),
+                ("Cool the butter completely.", "Let the butter cool until cold."), ("Cool the cream completely.", "Let the cream get cold."),
+                ("Cool the cake completely, then serve it cold.", "Cool the cake until cold. Serve it cold."), ("Cool the cake completely.", "Put the cake on a rack and wait until cold."),
+                ("Cool the cake completely.", "Cool the cake on a rack, until cold."), ("Thaw the chicken completely, then cook through.", "Thaw the chicken all the way. Then cook through."),
+                ("Melt the butter completely.", "Heat the butter until melted."), ("Cook the pork all the way through.", "Cook the pork through."),
+                ("Whisk until completely smooth.", "Whisk until no lumps are left."), ("Mix the dough thoroughly and season well.", "Mix the dough well. Season well."),
+                ("Cook the chicken thoroughly and season well.", "Cook the chicken all the way. Season well."),
+                ("Alles vollständig abkühlen lassen.", "Lass alles kalt werden."), ("Den Kuchen vollständig abkühlen lassen.", "Den Kuchen auskühlen lassen."),
                 ("Den Kuchen vollständig abkühlen lassen.", "Den Kuchen ganz abkühlen lassen.")):
             self.assertNotIn("how far", " ".join(easy.step_problems(step, [], [said])), step)
 

@@ -207,31 +207,48 @@ _SOON = [(re.compile(says, re.I), re.compile(may, re.I)) for says, may in (
 # How far something goes: "cool completely" may not become "cool". "All the way to the edge" says it without the word, and "fully cooked ham" is what it is.
 _FAR = re.compile(r"\b(?:completely|entirely|fully|totally|thoroughly|all\s+the\s+way(?!\s+(?:(?:up|down)\s+)?to\b)|vollständig|völlig|komplett|gänzlich)\b"
                   r"(?!\s+(?:optional|up\s+to\s+you|fine|ok|okay|normal|different|safe)\b|[\s-]+cooked\s+(?:\w+\s+)?(?:ham|sausages?|bacon|meatballs?|turkey|shrimps?|prawns?)\b)", re.I)
-_FAR_TOO = re.compile(r"\b(?:very\s+well|ganz|auskühlen|ausgekühlt)\b|\b(?:cook|heat|warm|bake|thaw)\w*\s+through\b", re.I)
+# Other words for it: always, for cooling, for melting and mixing, for "thoroughly".
+_FAR_TOO = re.compile(r"\b(?:very\s+well|ganz|auskühlen|ausgekühlt)\b|\b(?:cook|heat|warm|bake|thaw)\w*\s+(?:[\w'’-]+\s+){0,3}?through\b", re.I)
 _COLD = re.compile(r"\b(?:room\s+temperature|cold|no\s+longer\s+warm|zimmertemperatur|kalt)\b", re.I)
+_MIXED = re.compile(r"\b(?:until|once|when|bis|sobald)\b[^.;,]*\b(?:dissolved|melted|combined|incorporated|absorbed|blended|mixed|no\s+lumps|aufgelöst|geschmolzen|vermischt|vermengt)\b", re.I)
+_WELL = re.compile(r"\bwell\b", re.I)
 _COOLS = re.compile(r"cool|chill|(?:ab|aus)(?:ge)?kühl", re.I)
-_MIXES = re.compile(r"^(?:dissolv|melt|combin|incorporat|absorb|blend|mix|aufgelöst|geschmolzen|vermischt|vermengt)", re.I)
-_MIXED = re.compile(r"\b(?:until|once|when|bis|sobald)\b[^.;,]*\b(?:dissolved|melted|combined|incorporated|absorbed|blended|mixed|aufgelöst|geschmolzen|vermischt|vermengt)\b", re.I)
+_MIXES = re.compile(r"^(?:dissolv|melt|combin|incorporat|absorb|blend|mix|smooth|aufgelöst|geschmolzen|vermischt|vermengt)", re.I)
 _SMALL = "then with until they them have been from this that when once before after into over wird sind dann nach noch lassen".split()
+# What the word can belong to. Not "let" (the word after it counts), and no word that is mostly a food or a thing ("cool the butter completely").
+_DOES_FAR = [*(set(_VERBS) - set("continue keep leave let make take use wait".split())), *"brown brush coat cool crisp grill heat mix rest smooth spray warm".split()]
+_CLAUSE = re.compile(r"[.!?;:]\s*|,\s*(?!(?:until|or|for|bis|oder)\b)|\b(?:and|then|und|dann)\b", re.I)
 
 
 def how_far_lost(step_text: str, actions: list[str], same) -> list[str]:
     """The words such as "completely" that the actions lost. Said twice of one thing ("Cool completely. Once completely cool, ...") is once enough,
-    and other words for it are fine ("until cold", "until dissolved"). ``same`` as in ``left_out``."""
-    new, seen, asked = " ".join(actions), [], []
+    and other words for it are fine ("until cold", "until dissolved"), when they are said of the same and the step did not have them for something else.
+    ``same`` as in ``left_out``."""
+    def names(clause: str, words: list[str]) -> bool:
+        return any(w == x or same(w, x) for w in re.findall(r"\w+", clause.lower()) for x in words)
+
+    new = [c for a in actions for c in _CLAUSE.split(a) if c.strip()]
+    others = " . ".join(c for c in _CLAUSE.split(step_text) if not _FAR.search(c))
+    more = {p: len(p.findall(" . ".join(new))) - len(p.findall(others)) for p in (_FAR_TOO, _COLD, _MIXED, _WELL)}
+    free, seen, asked = [len(_FAR.findall(c)) for c in new], [], []
     for m in _FAR.finditer(step_text):
         before, after = (re.findall(r"\w+", x.lower()) for x in (re.split(r"[.!?;]", step_text[:m.start()])[-1], re.split(r"[.,!?;:]", step_text[m.end():])[0]))
-        doing = [w for w in after[:1] + before[:-6:-1] if any(w == v or same(w, v) for v in _VERBS + _ALSO_NOUNS)][:1]
-        beside = doing or [w for w in before[-1:] + after[:1] if len(w) > 3 and w not in _SMALL]
-        if any(w == x or same(w, x) for w in beside for x in seen):
+        beside = [w for w in after[:1] + before[:-6:-1] if names(w, _DOES_FAR)][:1] or [w for w in before[-1:] + after[:1] if len(w) > 3 and w not in _SMALL]
+        if names(" ".join(beside), seen):
             continue
         seen += beside
-        if (any(_COOLS.search(w) for w in beside) and len(_COLD.findall(new)) > len(_COLD.findall(step_text))
-                or any(_MIXES.search(w) for w in beside) and _MIXED.search(new)
-                or m.group(0).lower() == "thoroughly" and re.search(r"\bwell\b", new, re.I)):
+        if (at := next((n for n, c in enumerate(new) if free[n] and names(c, beside)), None)) is not None:
+            free[at] -= 1
             continue
-        asked.append(" ".join(m.group(0).split()))
-    return asked[len(_FAR.findall(new)) + len(_FAR_TOO.findall(new)):]
+        there = any(names(c, beside) for c in new)
+        fine = [_FAR_TOO, *([_COLD] if any(_COOLS.search(w) for w in beside) else ()), *([_MIXED] if any(_MIXES.search(w) for w in beside) else ()),
+                *([_WELL] if m.group(0).lower() == "thoroughly" else ())]
+        other = next((p for p in fine if more[p] > 0 and any(p.search(c) and (not there or names(c, beside) or not names(c, _DOES_FAR)) for c in new)), None)
+        if other:
+            more[other] -= 1
+        else:
+            asked.append(" ".join(m.group(0).split()))
+    return asked[sum(free):]
 
 
 _CHAT = re.compile(r"^(?:okay|ok|alright|all right|first things first|this is|that[’']s|it[’']s|you[’']ll love|you will love|trust me|"

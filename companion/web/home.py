@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .. import ai_pause, background
+from ..as_is import AsIsStore
 from ..config import Config
 from ..health import (ADDRESS, HARD, SOFT, TOKEN, UNREACHABLE, evaluate, parse_time, status_now)
 from ..history import ActivityLog, Change, latest_changes, when
@@ -72,6 +73,7 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
     codes = {p.get("code") for p in problems}
     waiting = _safe("the waiting list", lambda: [i for i in list_waiting(data_dir) if i.kind in kinds], None)
     skipped, ai_failed = _safe("the skipped recipes", lambda: _left_over(State.load(data_dir)), ([], []))
+    as_is = _safe("the recipes left as they are", lambda: AsIsStore(Path(data_dir)).all(), {})
     changes = _safe("the history", lambda: latest_changes(data_dir, SHOWN_CHANGES, since=today), [])
     events = _safe("the activity log", lambda: ActivityLog(data_dir).recent(
         limit=SHOWN_CHANGES, want=sees), [])
@@ -87,7 +89,7 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
                     for s in skipped[:SHOWN_SKIPPED]],
         "ai_failed": [{"name": s["name"], "said": said, "reason": s["reason"], "again": f"{s['again'].removesuffix(s['slug'])}{Renames.now_at(renamed, s['id'], s['slug'])}",
                        "at": day_and_time(s["at"], now, tz)}
-                      for s in ai_failed if ((said := not_used(s, (i.id for i in waiting or ()), kinds)) if s.get("said") else
+                      for s in ai_failed if ((said := not_used(s, (i.id for i in waiting or ()), kinds) if s["id"] not in as_is else "") if s.get("said") else
                                              f"steps:{s['id']}" not in {i.id for i in waiting or ()} and not (said := ""))
                       ][:SHOWN_SKIPPED] if config.ai_on else [],
         "skipped_more": max(len(skipped) - SHOWN_SKIPPED, 0),

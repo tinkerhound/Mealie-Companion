@@ -94,6 +94,7 @@ from .waiting import EASY, NAMES, STEPS, TAGS, TagQueue
 log = get_logger("loop")
 
 MAX_PER_CYCLE = 25  # keeps a cycle short during a backfill, so health stays fresh
+WRITES = {"cleanup": STEPS, "names": NAMES, "tags": TAGS}  # the feature of a write -> the kind of idea it was
 MAX_FAILURES = 3  # attempts per recipe (at the same updatedAt) before it is skipped
 SELF_TEST_EVERY = timedelta(hours=1)
 WRITE_LOCK_WAIT = 30  # seconds to wait for a command (process, undo) to finish
@@ -886,7 +887,24 @@ class Companion:
             self.state.mark_seen(rid, new)
         if self.state.ai_done_at(rid) == old:
             self.state.ai_finish(rid, new)
-        self.state.ai_failed_follow(rid, old, new)
+
+    def _follow_said(self, listed: dict[str, str]) -> None:
+        """What came of "Ask again" stays on the pages after Companion's own writes, also those of a person's OK on the page and in a command.
+        An edit by a person in Mealie breaks the row, and then it goes (``keep_ai_failed``)."""
+        for entry in self.state.ai_failed_list:
+            rid = entry["id"]
+            if not entry.get("said") or listed.get(rid) in (None, entry["updatedAt"]):
+                continue
+            try:
+                history = [snap for _, snap in self.store.history(rid)]
+            except (OSError, ValueError):  # damaged
+                continue
+            for snap in history:
+                now = self.state.said_of(rid)
+                if now and now != listed[rid] and snap.get("updatedAtBefore") == now and snap.get("updatedAtAfter"):
+                    self.state.ai_failed_follow(rid, snap["updatedAtAfter"], WRITES.get(snap.get("feature") or ""))
+            if self.state.said_of(rid) == listed[rid] != self.state.ai_done_at(rid):
+                self.state.asked_again(rid)  # written beside the service, so the AI looks at it once more: that is told too
 
     def _try_measures(self, name: str, work: Callable[[], WriteResult | None]) -> tuple[bool, WriteResult | None]:
         """(done with it, what was written). Not done: try again at the next cycle."""
@@ -2140,6 +2158,7 @@ class Companion:
         self._listed, self._new = listed if self.config.backfill else {}, set(listed)
         self._note_versions(listed)
         self.state.keep_skips(set(listed))
+        self._follow_said(listed)
         self.state.keep_ai_failed(listed, self.now())
         self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
         if self.config.dry_run and created_after is None:  # also the ones that were put there as older

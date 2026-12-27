@@ -22,7 +22,7 @@ from companion.store import SnapshotStore, read_json, utc_now, write_json
 from companion.tagging import TagSuggestionStore
 from companion.waiting import TagQueue, list_waiting
 from companion.web import easy_page
-from companion.writer import undo
+from companion.writer import apply_change, undo
 from tests.fake_ai import FakeAI
 from tests.fake_mealie import TOKEN, FakeMealie
 from tests.test_loop import Clock
@@ -240,10 +240,29 @@ class AsIsTest(unittest.TestCase):
         self.cycle(comp)
         self.assertEqual((self.chats(), self.said()), (1, []))
 
+    def test_what_is_said_stays_after_a_title_and_after_a_persons_ok(self):
+        comp, r, asked = self.asked_again(self.LOST, title_remove_words="Cake", title_apply="auto")
+        self.cycle(comp), self.cycle(comp), self.cycle(comp)
+        self.assertEqual(self.live(r)["name"], "Butter")  # written after the AI's idea was refused
+        [said] = self.said()
+        for n, (feature, stays) in enumerate((("tags", 1), ("tidy", 1), ("cleanup", 0)), 5):  # as the web page does, beside the service
+            apply_change(self.client, SnapshotStore(self.data), self.live(r), {"recipeServings": n}, feature=feature)
+            self.ai.replies.append(json.dumps(self.LOST if stays else GOOD))  # the recipe has a new version: the AI looks once more
+            self.cycle(comp), self.cycle(comp)
+            self.assertEqual(self.said(), [said] * stays, feature)
+
+    def test_what_is_said_goes_when_a_person_edits_between_two_writes(self):
+        comp, r, asked = self.asked_again(self.LOST)
+        self.edit(r["slug"], rating=4)
+        apply_change(self.client, SnapshotStore(self.data), self.live(r), {"recipeServings": 5}, feature="tags")
+        self.ai.replies.append(json.dumps(GOOD))
+        self.cycle(comp), self.cycle(comp)
+        self.assertEqual(self.said(), [])
+
     def test_what_is_said_stays_after_companions_own_write_and_goes_after_a_week(self):
         state, now = State.load(self.data), self.clock()
         state.ai_failed("x", name="Pie", slug="pie", updated_at="1", reason="clearer steps: no", now=now, said={"steps": "No."})
-        state.ai_failed_follow("x", "1", "2")
+        state.ai_failed_follow("x", "2")
         state.keep_ai_failed({"x": "2"}, now + timedelta(days=6))
         self.assertEqual(len(state.ai_failed_list), 1)
         state.keep_ai_failed({"x": "2"}, now + timedelta(days=8))

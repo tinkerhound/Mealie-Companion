@@ -369,12 +369,17 @@ class State:
         if self.data["aiFailed"].pop(recipe_id, None) is not None:
             self._dirty = True
 
-    def ai_failed_follow(self, recipe_id: str, before: str, after: str) -> None:
-        """Companion itself changed the recipe: what is said about it stays."""
-        entry = self.data["aiFailed"].get(recipe_id)
-        if entry and entry.get("said") and entry.get("updatedAt") == before:
-            entry["updatedAt"] = after
-            self._dirty = True
+    def said_of(self, recipe_id: str) -> str | None:
+        """updatedAt of the recipe that something is said about."""
+        return (self.data["aiFailed"].get(recipe_id) or {}).get("updatedAt")
+
+    def ai_failed_follow(self, recipe_id: str, after: str, kind: str | None = None) -> None:
+        """Companion itself changed the recipe: what is said about it stays, but not about the ``kind`` of idea that was written."""
+        entry = self.data["aiFailed"][recipe_id]
+        entry["updatedAt"] = after
+        if entry["said"].pop(kind, None) and not entry["said"]:
+            del self.data["aiFailed"][recipe_id]
+        self._dirty = True
 
     # --- recipes that someone pressed "Ask again" for: what comes of it is said on the pages ---
 
