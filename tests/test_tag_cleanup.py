@@ -262,6 +262,11 @@ class Commands(Base):
             self.assertEqual((self.mealie_tags(), self.fake.count("DELETE"), coal["id"] in self.queue.deletes()), (["Recipe"], 0, waits))
         self.run_cli("tags", "tidy", "--apply")
         self.assertEqual(self.queue.deletes()[coal["id"]]["name"], "Recipe")
+        coal["name"] = "Coal"  # and back, without a No or a Yes in between, as in a dry run
+        self.run_cli("tags", "tidy", "--apply")
+        self.assertEqual(self.queue.deletes()[coal["id"]]["name"], "Coal")
+        coal["name"] = "Recipe"
+        self.run_cli("tags", "tidy", "--apply")
         coal["name"] = "RECIPE"  # the same name
         self.assertIn("Deleted", self.run_cli("tags", "approve", "recipe")[1])
         self.assertEqual(self.mealie_tags(), [])

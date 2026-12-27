@@ -128,7 +128,8 @@ class TagQueue:
     def want_delete(self, tag: dict, *, reason: str, kind: str = "tag", now: datetime | None = None) -> None:
         with self._lock():
             data = self._load()
-            if tag["id"] not in data["deletes"] and tag["id"] not in data["keepTags"]:
+            asked = data["deletes"].get(tag["id"])  # under another name than it has now: that is a new question
+            if (asked is None or name_key(asked["name"]) != name_key(tag["name"])) and tag["id"] not in data["keepTags"]:
                 data["deletes"][tag["id"]] = {"name": tag["name"], "slug": tag.get("slug"), "kind": kind,
                                               "reason": reason, "at": (now or utc_now()).isoformat()}
                 write_json(self.path, data)

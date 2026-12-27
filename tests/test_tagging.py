@@ -107,10 +107,10 @@ class CheckPicks(unittest.TestCase):
         self.assertEqual(p.new_names, [])
 
     def test_a_new_name_with_markup_or_a_link_is_not_asked_about(self):
-        for name in ("<b>Brunch</b>", "**Brunch**", "[Brunch](x)", "`Brunch`", "www.brunch.com", "http://brunch", "Brunch|Lunch"):
+        for name in ("<b>Brunch</b>", "**Brunch**", "[Brunch](x)", "`Brunch`", "www.brunch.com", "http://brunch", "Brunch<br>"):
             p = self.check(reply([], [], [(name, "tag", "x")]))
             self.assertEqual((p.new_names, p.dropped), ([], [f"{name}: not a usable name"]))
-        for name in ("Mom's Best", "Mac & Cheese", "30-Minute", "Crème Brûlée", "Sweet/Sour"):
+        for name in ("Mom's Best", "Mac & Cheese", "30-Minute", "Crème Brûlée", "Sweet/Sour", "#Brunch", "Under <30 Min", "Low_Carb", "BBQ [Smoker]"):
             self.assertEqual([n["name"] for n in self.check(reply([], [], [(name, "tag", "x")])).new_names], [name])
 
     def test_new_names_wait_and_are_checked(self):

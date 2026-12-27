@@ -129,7 +129,10 @@ def has_step(text: str) -> bool:
 
 
 def only_stand_in(steps: list[dict]) -> bool:
-    """True when Mealie's stand-in is all there is. False without any words: then nobody knows what was there."""
+    """True when Mealie's stand-in is all there is. False without any words: then nobody knows what was there. False with a
+    name or section title on a step: someone wrote that."""
+    if any(str(s.get(key) or "").strip() for s in steps or [] for key in ("title", "summary")):
+        return False
     texts = [t for s in steps or [] if (t := str(s.get("text") or "")).strip()]
     return bool(texts) and not any(map(has_step, texts))
 

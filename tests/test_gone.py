@@ -76,12 +76,15 @@ class GoneTest(unittest.TestCase):
             self.names.save({**base, "names": {"1": "Detect instructions"}, "sections": {}})
             self.easy.save({**base, "basis": {}, "items": []})
             self.titles.save({**base, "newName": "Short"})
+        kept = self.fake.add_recipe("Named", ["1 cup flour"], steps=["Mix."])  # someone gave the step a name, or a section title
+        self.names.save({"recipeId": kept["id"], "slug": kept["slug"], "name": "Named", "names": {"1": "Boil"}, "sections": {},
+                         "oldSteps": [{"title": "Pasta", "summary": "", "text": "Could not detect instructions"}]})
         self.easy.save({**self.easy.waiting()[0], "oldSteps": "damaged"})
         damaged = ids[self.easy.waiting()[0]["recipeId"]]
         self.cycle()
         left = {"Pie", "Cake", "Tart"}
         self.assertEqual({s["name"] for s in self.steps.waiting()}, left)
-        self.assertEqual({s["name"] for s in self.names.waiting()}, left)
+        self.assertEqual({s["name"] for s in self.names.waiting()}, left | {"Named"})
         self.assertEqual({s["name"] for s in self.easy.waiting()}, left | {damaged})
         self.assertEqual({s["name"] for s in self.titles.waiting()}, set(ids.values()))  # a title is made from the name
         self.assertEqual(len(list((self.names.root / "log").glob("*-no-steps.json"))), 2)

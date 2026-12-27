@@ -64,7 +64,7 @@ class ReadTests(unittest.TestCase):
         self.assertNotIn("sodiumContent", [x["id"] for x in found(PAGE_DATA, nutrition={"calories": None})["list"]])  # an older Mealie
 
     def test_a_serving_size_that_can_not_be_used_is_said(self):
-        for size in ("<b>1 slice</b>", "www.example.com"):
+        for size in ("<b>1 slice</b>", "www.example.com", "1 slice (<30 g)", "-"):
             got = found({"nutrition": {"servingSize": size}})
             self.assertEqual(got["list"], [])
             self.assertEqual([x.startswith("Serving size “") for x in got["left"]], [True], size)

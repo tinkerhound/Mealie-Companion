@@ -333,7 +333,7 @@ def approve_deletes(client: MealieClient, data_dir: Path, settings: TagSettings,
                 queue.drop_delete(tag_id)
             continue
         if name_key(item.name) != name_key(saved["name"]):  # nobody said yes to deleting this one
-            result.skipped.append(f"{label}: it is called “{item.name}” in Mealie now. If that is one to delete too, it is asked again")
+            result.skipped.append(f"{label}: it is called “{item.name}” in Mealie now. If that is one to delete too, the next tidy asks about it")
             if not dry_run:
                 queue.drop_delete(tag_id)
             continue
