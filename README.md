@@ -452,6 +452,7 @@ Send it in a header, never in the address: `Authorization: Bearer mck_...`
 | `GET /api/v1/waiting` | What needs your OK, with the whole suggestion (`?limit=`, at most 100) |
 | `GET /api/v1/history` | Changes to recipes and tags, without who did it (`?limit=`) |
 | `GET /api/v1/` | What this key may do |
+| `GET /api/v1/openapi.json` | An [OpenAPI](https://www.openapis.org) description of all of these, for tools that build a client from one. The same file is in this repo: [`companion/web/openapi.json`](companion/web/openapi.json) |
 
 **Advanced options**, each off until you switch it on for that key:
 

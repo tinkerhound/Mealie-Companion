@@ -1,0 +1,1453 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Mealie Companion",
+  "version": "1",
+  "description": "What an access key can open. Looking is for every key; starting something needs the switch for it on that key. No key can approve, reject, undo, restore or change a setting. Send the key in the header Authorization: Bearer <key>, never in the address."
+ },
+ "servers": [
+  {
+   "url": "http://{server}:{port}",
+   "variables": {
+    "server": {
+     "default": "localhost",
+     "description": "Your server."
+    },
+    "port": {
+     "default": "9926"
+    }
+   }
+  }
+ ],
+ "security": [
+  {
+   "accessKey": []
+  }
+ ],
+ "paths": {
+  "/api/v1/": {
+   "get": {
+    "operationId": "about",
+    "summary": "What this key may do",
+    "responses": {
+     "200": {
+      "description": "This key.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/About"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/openapi.json": {
+   "get": {
+    "operationId": "openapi",
+    "summary": "This description",
+    "responses": {
+     "200": {
+      "description": "An OpenAPI document.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [],
+         "properties": {}
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/status": {
+   "get": {
+    "operationId": "status",
+    "summary": "How Companion is doing",
+    "responses": {
+     "200": {
+      "description": "The status.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Status"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/settings": {
+   "get": {
+    "operationId": "settings",
+    "summary": "The settings; of secrets only whether they are set",
+    "responses": {
+     "200": {
+      "description": "The settings.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Settings"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/waiting": {
+   "get": {
+    "operationId": "waiting",
+    "summary": "What needs your OK, with the whole suggestion",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "How many at most. A larger number gives 100.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 99999,
+       "default": 20
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The waiting list.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Waiting"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/history": {
+   "get": {
+    "operationId": "history",
+    "summary": "Changes to recipes and tags, without who did it",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "How many at most. A larger number gives 100.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 99999,
+       "default": 20
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The changes.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/History"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs": {
+   "get": {
+    "operationId": "jobs",
+    "summary": "This key's jobs",
+    "responses": {
+     "200": {
+      "description": "The jobs, without their results.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Jobs"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/{job_id}": {
+   "get": {
+    "operationId": "job",
+    "summary": "One job with its results",
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The job.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Job"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/{job_id}/stop": {
+   "post": {
+    "operationId": "stopJob",
+    "summary": "Stop a job after the recipe it is busy with",
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Asked to stop.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Job"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/check": {
+   "post": {
+    "operationId": "check",
+    "summary": "Check for recipes now (switch: check). It does what Companion does by itself, so it can change recipes",
+    "responses": {
+     "202": {
+      "description": "The check starts in a moment.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Check"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/ai": {
+   "post": {
+    "operationId": "aiPause",
+    "summary": "Say that the AI is paused or back (switch: pause)",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "state"
+        ],
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "paused",
+           "back"
+          ]
+         },
+         "reason": {
+          "type": "string",
+          "enum": [
+           "in_use",
+           "overloaded",
+           "low_memory",
+           "too_hot",
+           "starting",
+           "updating",
+           "maintenance",
+           "asleep",
+           "no_connection",
+           "schedule",
+           "save_energy",
+           "limit",
+           "by_hand"
+          ]
+         },
+         "note": {
+          "type": "string",
+          "description": "A few words, never a key."
+         },
+         "minutes": {
+          "type": "integer",
+          "description": "How long the pause lasts unless it is said again.",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 15
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Noted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Pause"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "413": {
+      "$ref": "#/components/responses/E413"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/suggest": {
+   "post": {
+    "operationId": "suggest",
+    "summary": "Ask the AI for a suggestion, which waits for your OK (switch: suggest)",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "recipe",
+         "what"
+        ],
+        "properties": {
+         "recipe": {
+          "type": "string",
+          "description": "The last part of the recipe's address in Mealie, for example tomato-soup, or the whole address."
+         },
+         "what": {
+          "type": "string",
+          "enum": [
+           "steps",
+           "names",
+           "easy",
+           "tags"
+          ]
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "The job that was started.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Job"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "413": {
+      "$ref": "#/components/responses/E413"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  },
+  "/api/v1/tests": {
+   "post": {
+    "operationId": "tests",
+    "summary": "Try settings on recipes: a report, nothing is saved or changed (switch: test)",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "kind",
+         "recipes"
+        ],
+        "properties": {
+         "kind": {
+          "type": "string",
+          "enum": [
+           "cleanup",
+           "tags",
+           "parse"
+          ]
+         },
+         "recipes": {
+          "type": "array",
+          "description": "As for a suggestion.",
+          "items": {
+           "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10
+         },
+         "level": {
+          "type": "string",
+          "description": "Only with cleanup.",
+          "enum": [
+           "light",
+           "normal",
+           "thorough"
+          ]
+         },
+         "parser": {
+          "type": "string",
+          "description": "Only with parse.",
+          "enum": [
+           "nlp",
+           "brute",
+           "openai"
+          ]
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "The job that was started.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Job"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/E400"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "413": {
+      "$ref": "#/components/responses/E413"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     },
+     "503": {
+      "$ref": "#/components/responses/E503"
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "accessKey": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "Made under Settings, Access keys."
+   }
+  },
+  "responses": {
+   "E400": {
+    "description": "bad_request: something in the request is wrong. key_in_address: a key was put in the address; remove that key.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   },
+   "E401": {
+    "description": "no_key or wrong_key.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   },
+   "E403": {
+    "description": "only_at_home, needs_https, or switched_off (this is off for this key).",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   },
+   "E404": {
+    "description": "not_found: this key has no such job.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   },
+   "E409": {
+    "description": "busy, ai_off or ai_paused.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   },
+   "E413": {
+    "description": "too_much: the request is too large.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   },
+   "E429": {
+    "description": "too_many_requests, too_many_wrong_keys, enough_for_today or just_checked. Retry-After says how long to wait.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   },
+   "E503": {
+    "description": "not_set_up, keys_damaged or not_now.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "required": [
+     "error",
+     "message"
+    ],
+    "properties": {
+     "error": {
+      "type": "string",
+      "description": "A code that stays the same."
+     },
+     "message": {
+      "type": "string",
+      "description": "Words for a person."
+     }
+    }
+   },
+   "About": {
+    "type": "object",
+    "required": [
+     "name",
+     "version",
+     "may_start",
+     "recipes_left_today",
+     "look",
+     "ai_pause_reasons",
+     "start"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "The name of the key."
+     },
+     "version": {
+      "type": "string"
+     },
+     "may_start": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "check",
+        "suggest",
+        "test",
+        "pause"
+       ]
+      }
+     },
+     "recipes_left_today": {
+      "type": "integer"
+     },
+     "look": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "ai_pause_reasons": {
+      "type": "object",
+      "description": "Each reason and its words.",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "start": {
+      "type": "object",
+      "description": "Each address that starts something, and whether this key may.",
+      "additionalProperties": {
+       "type": "boolean"
+      }
+     }
+    }
+   },
+   "Status": {
+    "type": "object",
+    "description": "Flat, and always with the same names. null: not known.",
+    "required": [
+     "state",
+     "healthy",
+     "problem",
+     "problems",
+     "waiting",
+     "waiting_steps",
+     "waiting_names",
+     "waiting_easy",
+     "waiting_easy_sync",
+     "waiting_titles",
+     "waiting_tags",
+     "waiting_new_names",
+     "waiting_deletes",
+     "changed_today",
+     "last_check",
+     "last_good_check",
+     "mealie",
+     "mealie_version",
+     "ai",
+     "ai_paused_reason",
+     "ai_paused_text",
+     "ai_paused_until",
+     "dry_run",
+     "writing_stopped",
+     "background_stopped",
+     "background_stopped_since",
+     "working_on",
+     "working_recipe",
+     "working_done",
+     "working_total",
+     "job_running",
+     "version",
+     "build",
+     "build_date",
+     "update_available"
+    ],
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "starting",
+       "problem",
+       "look",
+       "ok"
+      ]
+     },
+     "healthy": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     },
+     "problem": {
+      "type": "string",
+      "description": "The worst problem in words, at most 250 characters; empty if there is none."
+     },
+     "problems": {
+      "type": "integer"
+     },
+     "waiting": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "waiting_steps": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "waiting_names": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "waiting_easy": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "waiting_easy_sync": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "waiting_titles": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "waiting_tags": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "waiting_new_names": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "waiting_deletes": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "changed_today": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "last_check": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "last_good_check": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "mealie": {
+      "type": "string",
+      "enum": [
+       "refused",
+       "not_reachable",
+       "connected",
+       "unknown"
+      ]
+     },
+     "mealie_version": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "ai": {
+      "type": "string",
+      "enum": [
+       "off",
+       "paused",
+       "ready",
+       "not_answering",
+       "not_used"
+      ]
+     },
+     "ai_paused_reason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Only when a program said that the AI is paused, like the next two."
+     },
+     "ai_paused_text": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "ai_paused_until": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "UTC, for example 2026-01-31T18:00:00Z."
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "writing_stopped": {
+      "type": "boolean"
+     },
+     "background_stopped": {
+      "type": "boolean",
+      "description": "Someone pressed Stop on Home."
+     },
+     "background_stopped_since": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "UTC, for example 2026-01-31T18:00:00Z."
+     },
+     "working_on": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "This and the next three only while a recipe is in hand."
+     },
+     "working_recipe": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "working_done": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "working_total": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "job_running": {
+      "type": "boolean",
+      "description": "A job of an access key is running."
+     },
+     "version": {
+      "type": "string"
+     },
+     "build": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "build_date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "UTC, for example 2026-01-31T18:00:00Z."
+     },
+     "update_available": {
+      "type": "string",
+      "description": "The newer version that was found; empty if none was."
+     }
+    }
+   },
+   "Settings": {
+    "type": "object",
+    "required": [
+     "settings",
+     "secrets_set"
+    ],
+    "properties": {
+     "settings": {
+      "type": "object",
+      "description": "Every setting as text, as in settings.yml. Secrets are not in it.",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "secrets_set": {
+      "type": "array",
+      "description": "The names of the secrets that are set, never their values.",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "Waiting": {
+    "type": "object",
+    "required": [
+     "total",
+     "items"
+    ],
+    "properties": {
+     "total": {
+      "type": "integer"
+     },
+     "items": {
+      "type": "array",
+      "description": "The oldest first.",
+      "items": {
+       "type": "object",
+       "required": [
+        "id",
+        "kind",
+        "title",
+        "detail",
+        "since",
+        "recipe",
+        "recipes",
+        "suggestion"
+       ],
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string",
+         "enum": [
+          "steps",
+          "names",
+          "easy",
+          "easy-sync",
+          "titles",
+          "tags",
+          "new-tag",
+          "delete-tag"
+         ]
+        },
+        "title": {
+         "type": "string"
+        },
+        "detail": {
+         "type": "string"
+        },
+        "since": {
+         "type": "string"
+        },
+        "recipe": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "The recipe's address in Mealie, if it is about one."
+        },
+        "recipes": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "suggestion": {
+         "type": "object",
+         "description": "The whole suggestion. Its fields depend on the kind."
+        }
+       }
+      }
+     }
+    }
+   },
+   "History": {
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "description": "The newest first.",
+      "items": {
+       "type": "object",
+       "required": [
+        "at",
+        "type",
+        "name",
+        "recipe",
+        "what",
+        "state",
+        "added",
+        "removed",
+        "by"
+       ],
+       "properties": {
+        "at": {
+         "type": "string"
+        },
+        "type": {
+         "type": "string",
+         "enum": [
+          "recipe",
+          "tag"
+         ]
+        },
+        "name": {
+         "type": "string"
+        },
+        "recipe": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "what": {
+         "type": "string"
+        },
+        "state": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "For a recipe: pending, written, failed or undone."
+        },
+        "added": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "removed": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "by": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "service, command, web or key."
+        }
+       }
+      }
+     }
+    }
+   },
+   "Jobs": {
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "properties": {
+     "items": {
+      "type": "array",
+      "description": "This key's jobs, the newest first.",
+      "items": {
+       "$ref": "#/components/schemas/Job"
+      }
+     }
+    }
+   },
+   "Job": {
+    "type": "object",
+    "required": [
+     "id",
+     "kind",
+     "state",
+     "done",
+     "total",
+     "started",
+     "finished",
+     "problem"
+    ],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "suggest",
+       "test"
+      ]
+     },
+     "what": {
+      "type": "string",
+      "description": "Only for a suggestion.",
+      "enum": [
+       "steps",
+       "names",
+       "easy",
+       "tags"
+      ]
+     },
+     "recipe": {
+      "type": "string",
+      "description": "Only for a suggestion."
+     },
+     "test": {
+      "type": "string",
+      "description": "Only for a test.",
+      "enum": [
+       "cleanup",
+       "tags",
+       "parse"
+      ]
+     },
+     "level": {
+      "type": "string",
+      "description": "Only for the test cleanup.",
+      "enum": [
+       "light",
+       "normal",
+       "thorough"
+      ]
+     },
+     "parser": {
+      "type": "string",
+      "description": "Only for the test parse.",
+      "enum": [
+       "nlp",
+       "brute",
+       "openai"
+      ]
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "running",
+       "done",
+       "failed",
+       "stopped"
+      ]
+     },
+     "done": {
+      "type": "integer"
+     },
+     "total": {
+      "type": "integer"
+     },
+     "started": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "UTC, for example 2026-01-31T18:00:00Z."
+     },
+     "finished": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "UTC, for example 2026-01-31T18:00:00Z."
+     },
+     "problem": {
+      "type": "string",
+      "description": "Why it failed or stopped; empty if it did not."
+     },
+     "results": {
+      "type": "array",
+      "description": "Not in the list of jobs and not in the answer to stop.",
+      "items": {
+       "type": "object",
+       "required": [
+        "recipe",
+        "name",
+        "result",
+        "report"
+       ],
+       "properties": {
+        "recipe": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "result": {
+         "type": "string"
+        },
+        "report": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   },
+   "Check": {
+    "type": "object",
+    "required": [
+     "asked",
+     "last_check",
+     "message"
+    ],
+    "properties": {
+     "asked": {
+      "type": "boolean"
+     },
+     "last_check": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "message": {
+      "type": "string"
+     }
+    }
+   },
+   "Pause": {
+    "type": "object",
+    "required": [
+     "state",
+     "reason",
+     "text",
+     "until",
+     "message"
+    ],
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "paused",
+       "back"
+      ]
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "text": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "until": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "UTC, for example 2026-01-31T18:00:00Z."
+     },
+     "message": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

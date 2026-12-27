@@ -14,6 +14,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Three limits can be changed** under Advanced options: recipes handled per check (25), tries before a recipe is skipped (3) and how often
   the parser is tested (every 60 minutes, or more often).
 - **Download the history as a file** (History page, at the bottom): as CSV for a spreadsheet, or as JSON with the steps and ingredients before and after. It follows the filter and the search, and shows each person only what the page shows them.
+- **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Fixed
 - **"Turn the dry run off?"** no longer says that you have not seen an example when the older recipes on the Dry run list are examples.

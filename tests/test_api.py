@@ -28,7 +28,7 @@ STEPS = ["mix butter and sugar good until creamy", "add the flour then bake 12 m
          "Preheat nothing, grease the pan first."]
 GOOD = {"steps": [{"text": "Grease the pan.", "from": [3]}, {"text": "Mix the butter and sugar until creamy.", "from": [1]},
                   {"text": "Add the flour. Bake at 350°F for 12 minutes.", "from": [2]}], "additions": []}
-LOOK = ["/api/v1/", "/api/v1/status", "/api/v1/settings", "/api/v1/waiting", "/api/v1/history", "/api/v1/jobs"]
+LOOK = ["/api/v1/", "/api/v1/status", "/api/v1/settings", "/api/v1/waiting", "/api/v1/history", "/api/v1/jobs", "/api/v1/openapi.json"]
 START = {CHECK: ("/api/v1/check", None), SUGGEST: ("/api/v1/suggest", {"recipe": "cake", "what": "steps"}),
          TEST: ("/api/v1/tests", {"kind": "parse", "recipes": ["cake"]}), PAUSE: ("/api/v1/ai", {"state": "back"})}
 

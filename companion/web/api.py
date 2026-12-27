@@ -20,10 +20,11 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
-from flask import Flask, g, jsonify, request
+from flask import Flask, Response, g, jsonify, request
 
 from .. import __version__, actor, ai_pause, background, commands, server
 from ..access_keys import ASK_PER_DAY, CHECK, PAUSE, PREFIX, SUGGEST, TASKS, TEST, AccessKey, KeyProblem, KeysDamaged
@@ -49,6 +50,7 @@ MAX_RECIPES = 10  # in one test
 MAX_ITEMS = 100  # in one answer
 KEEP_JOBS = 20
 MAX_TEXT = 250  # Home Assistant refuses a state of more than 255 characters
+DESCRIPTION = Path(__file__).with_name("openapi.json")  # OpenAPI; a test keeps it in step with the addresses here
 _SLUG = re.compile(r"\w[\w-]{0,199}")  # no dots or slashes: it becomes part of an address in Mealie
 _USER = re.compile(r"(://)[^/@\s]*@")
 
@@ -438,10 +440,14 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
         key = g.key
         asked = key.asked if key.day == site.now().date().isoformat() else 0
         return jsonify(name=key.name, version=__version__, may_start=list(key.can), recipes_left_today=max(0, ASK_PER_DAY - asked),
-                       look=["/api/v1/status", "/api/v1/settings", "/api/v1/waiting", "/api/v1/history", "/api/v1/jobs"],
+                       look=["/api/v1/status", "/api/v1/settings", "/api/v1/waiting", "/api/v1/history", "/api/v1/jobs", "/api/v1/openapi.json"],
                        ai_pause_reasons=ai_pause.REASONS,
                        start={"/api/v1/check": CHECK in key.can, "/api/v1/suggest": SUGGEST in key.can,
                               "/api/v1/tests": TEST in key.can, "/api/v1/ai": PAUSE in key.can})
+
+    @app.get("/api/v1/openapi.json")
+    def api_openapi():
+        return Response(DESCRIPTION.read_bytes(), content_type="application/json")
 
     @app.get("/api/v1/status")
     def api_status():
