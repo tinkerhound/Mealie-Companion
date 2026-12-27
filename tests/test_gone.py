@@ -7,6 +7,7 @@ from pathlib import Path
 
 from companion.cleanup_feature import SuggestionStore
 from companion.config import Config
+from companion.easy import EasyStore
 from companion.gone import PER_CYCLE
 from companion.loop import Companion
 from companion.mealie import MealieClient
@@ -29,6 +30,7 @@ class GoneTest(unittest.TestCase):
         self.comp = Companion(self.config, self.client(), notifier=Recorder(), now=self.clock)
         self.steps, self.tags, self.queue = SuggestionStore(self.data), TagSuggestionStore(self.data), TagQueue(self.data)
         self.names, self.titles = NameSuggestionStore(self.data), TitleStore(self.data)
+        self.easy = EasyStore(self.data)
 
     def client(self):
         return MealieClient(self.fake.url, TOKEN, timeout=2, retries=0, sleep=lambda s: None)
@@ -61,6 +63,31 @@ class GoneTest(unittest.TestCase):
         self.assertEqual(list_waiting(self.data), [])
         for store in (self.steps, self.names, self.titles, self.tags):
             self.assertEqual(len(list((store.root / "log").glob("*-recipe-deleted.json"))), 1)
+
+    def test_ideas_made_only_from_mealies_stand_in_go_after_a_start(self):
+        ids = {}
+        for name, old in {"Soup": ["Could not detect instructions"], "Stew": [" could NOT detect  instructions. ", ""],
+                          "Pie": ["Could not detect instructions", "Bake the pie."], "Cake": ["Mix."], "Tart": []}.items():
+            r = self.fake.add_recipe(name, ["1 cup flour"], steps=old or ["Mix."])
+            ids[r["id"]] = name
+            texts = [{"title": "", "summary": "", "text": t} for t in old]
+            base = {"recipeId": r["id"], "slug": r["slug"], "name": name, "createdAt": "2026-12-13T12:00:00+00:00", "oldSteps": texts}
+            self.steps.save({**base, "newSteps": []})
+            self.names.save({**base, "names": {"1": "Detect instructions"}, "sections": {}})
+            self.easy.save({**base, "basis": {}, "items": []})
+            self.titles.save({**base, "newName": "Short"})
+        self.easy.save({**self.easy.waiting()[0], "oldSteps": "damaged"})
+        damaged = ids[self.easy.waiting()[0]["recipeId"]]
+        self.cycle()
+        left = {"Pie", "Cake", "Tart"}
+        self.assertEqual({s["name"] for s in self.steps.waiting()}, left)
+        self.assertEqual({s["name"] for s in self.names.waiting()}, left)
+        self.assertEqual({s["name"] for s in self.easy.waiting()}, left | {damaged})
+        self.assertEqual({s["name"] for s in self.titles.waiting()}, set(ids.values()))  # a title is made from the name
+        self.assertEqual(len(list((self.names.root / "log").glob("*-no-steps.json"))), 2)
+        soup = next(i for i, n in ids.items() if n == "Soup")
+        self.assertFalse(self.names.was_rejected(soup, ["Could not detect instructions"]))
+        self.assertEqual(self.fake.count("PATCH"), 0)
 
     def test_a_recipe_that_is_there_stays_and_is_asked_once_an_hour(self):
         r = self.waits()

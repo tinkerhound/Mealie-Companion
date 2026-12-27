@@ -227,6 +227,7 @@ class Companion:
         self.tag_queue = TagQueue(self.data_dir)
         self.previews = PreviewStore(self.data_dir)
         self.gone = GoneRecipes(self.data_dir)
+        self._stand_ins_gone = False  # looked for once after a start
         self.as_is = AsIsStore(self.data_dir)
         self.authors = author.AuthorStore(self.data_dir)
         self._as_is_seen: dict[str, list] = {}  # id -> both updatedAt of a pair that was left as it is
@@ -703,6 +704,9 @@ class Companion:
     def _drop_deleted(self, now: datetime) -> None:
         """Suggestions for recipes that were deleted in Mealie go off the Waiting list."""
         try:
+            if not self._stand_ins_gone:
+                self.gone.drop_stand_ins(now)
+                self._stand_ins_gone = True
             self.gone.check(self.client, now)
             self._note_versions(self.gone.versions)  # also the older recipes, which the look for new ones leaves out
         except HttpError as exc:

@@ -128,6 +128,12 @@ def has_step(text: str) -> bool:
     return " ".join(text.split()).strip(" .").casefold() not in ("", *_STAND_INS)
 
 
+def only_stand_in(steps: list[dict]) -> bool:
+    """True when Mealie's stand-in is all there is. False without any words: then nobody knows what was there."""
+    texts = [t for s in steps or [] if (t := str(s.get("text") or "")).strip()]
+    return bool(texts) and not any(map(has_step, texts))
+
+
 # --- what the AI sees --------------------------------------------------------------------
 
 

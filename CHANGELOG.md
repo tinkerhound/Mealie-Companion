@@ -19,7 +19,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **What's missing:** the servings that a recipe says itself can be filled in while the dry run is on too, with "Do this one for real" and a question first. Before, there was no button until the dry run was off.
 - **A line that gets no food now says why** in the dry run and in the reports, such as “making new foods is off” or “its name has “buds” in it, a part of a plant”. Before, only some cases said so. Which foods are made, and the amounts, are as before.
 - **A recipe whose web import found no steps** has one step that says “Could not detect instructions”. Companion no longer suggests that as the step's name, and Clean-up and Easy to follow leave such a recipe alone.
-  A step that is just one of the ingredient lines gets no name either.
+  A step that is just one of the ingredient lines gets no name either. Ideas that an older version made from only that step go off the Waiting list by themselves.
 - **"Ask again" always gets an answer:** when Companion's checks refused the AI's new idea, or the AI had none, nothing appeared and nothing was said. Now Waiting and Home say that the new idea was not used and why.
   It goes away when the recipe changes, when a new idea waits, or after a week.
 - **Easy copies keep how far something goes:** "cool completely" could become "cool". An answer that loses "completely", "fully", "thoroughly" or "all the way" is asked again, and then the recipe's own words are used.

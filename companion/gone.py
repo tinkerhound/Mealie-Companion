@@ -1,4 +1,5 @@
-"""What waits for a recipe that was deleted in Mealie goes off the Waiting list by itself.
+"""What waits for a recipe that was deleted in Mealie goes off the Waiting list by itself. So does what an
+older version made from nothing but Mealie's "Could not detect instructions" (``drop_stand_ins``).
 
 Only a clear "there is no such recipe" from Mealie counts, and only when it says so twice, some time
 apart. No answer, an error or a refused sign-in never counts: then everything stays as it is. The list
@@ -13,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .as_is import AsIsStore
-from .cleanup_feature import SuggestionStore
+from .cleanup_feature import SuggestionStore, only_stand_in
 from .easy import EasyStore
 from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from .log import get_logger
@@ -28,6 +29,7 @@ ASK_AGAIN = timedelta(hours=1)  # a recipe that is there is not asked for again 
 SURE_AFTER = timedelta(minutes=10)  # between the two times that Mealie says it is gone
 PER_CYCLE = 10  # so that a long list does not mean a burst of requests
 OUTCOME = "recipe-deleted"
+NO_STEPS = "no-steps"
 
 
 class GoneRecipes:
@@ -86,6 +88,24 @@ class GoneRecipes:
             else:
                 self._missing.pop(rid, None)
                 self._next[rid] = now + ASK_AGAIN
+        return dropped
+
+    def drop_stand_ins(self, now: datetime) -> list[str]:
+        """Clearer steps, step names and easy versions that were made only from what Mealie writes when a page has no steps.
+        No new ones are made, so once after a start is enough. Not counted as a No: with real steps the AI looks again.
+        Returns the names of the recipes."""
+        dropped = []
+        for store in (self.steps, self.names, self.easy):
+            for saved in store.waiting():
+                try:
+                    if not only_stand_in(saved.get("oldSteps")):
+                        continue
+                except (AttributeError, TypeError):  # damaged: it says nothing
+                    continue
+                store.log(saved, NO_STEPS, now)
+                store.remove(saved["recipeId"])
+                dropped.append(saved.get("name") or saved["recipeId"])
+                log.info("What waited for %r was made only from Mealie's note that it found no steps: it is off the list", dropped[-1])
         return dropped
 
     def _drop(self, recipe_id: str, now: datetime) -> None:
