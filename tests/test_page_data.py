@@ -63,6 +63,14 @@ class ReadTests(unittest.TestCase):
         self.assertIn("Sugar “2-3 g”: not one clear amount", got["left"])
         self.assertNotIn("sodiumContent", [x["id"] for x in found(PAGE_DATA, nutrition={"calories": None})["list"]])  # an older Mealie
 
+    def test_a_serving_size_that_can_not_be_used_is_said(self):
+        for size in ("<b>1 slice</b>", "www.example.com"):
+            got = found({"nutrition": {"servingSize": size}})
+            self.assertEqual(got["list"], [])
+            self.assertEqual([x.startswith("Serving size “") for x in got["left"]], [True], size)
+            self.assertEqual(found({"nutrition": {"servingSize": size}}, extras={KEY: "1 cup"})["left"], [])
+        self.assertEqual(found({"nutrition": {"servingSize": "1 slice"}})["left"], [])
+
     def test_tags(self):
         def tags(data, *there, **more):
             return {x["name"]: x["on"] for x in found(data, there, **more)["list"] if x["kind"] == "tag"}

@@ -395,7 +395,7 @@ def _misfit(tag: str, courses: set[str], recipe: dict, settings: TagSettings) ->
 
 def _new_name_problem(name: str, kind: str, settings: TagSettings, title_key: str, on_recipe: set[str]) -> str:
     key = name_key(name)
-    if len(name) > MAX_NEW_NAME_LEN or len(key) < 3 or not any(ch.isalpha() for ch in name):
+    if len(name) > MAX_NEW_NAME_LEN or len(key) < 3 or not any(ch.isalpha() for ch in name) or re.search(r"[<>{}\[\]*_`#|\\]|://|www\.", name, re.I):
         return "not a usable name"
     if settings.is_blocked(name):
         return "on the never list"

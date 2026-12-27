@@ -252,6 +252,20 @@ class Commands(Base):
         self.assertEqual(self.mealie_tags(), ["Coal"])
         self.assertEqual(self.fake.count("DELETE"), 0)
 
+    def test_a_tag_that_got_another_name_is_not_deleted_on_the_old_yes(self):
+        coal = self.tag("Coal")
+        self.run_cli("tags", "tidy", "--apply")
+        coal["name"] = "Recipe"  # on the list of junk too, but nobody was asked about it
+        for dry, waits in (("true", True), ("false", False)):
+            code, out = self.run_cli("tags", "approve", "coal", DRY_RUN=dry)
+            self.assertIn("Skipped: tag Coal: it is called “Recipe” in Mealie now", out)
+            self.assertEqual((self.mealie_tags(), self.fake.count("DELETE"), coal["id"] in self.queue.deletes()), (["Recipe"], 0, waits))
+        self.run_cli("tags", "tidy", "--apply")
+        self.assertEqual(self.queue.deletes()[coal["id"]]["name"], "Recipe")
+        coal["name"] = "RECIPE"  # the same name
+        self.assertIn("Deleted", self.run_cli("tags", "approve", "recipe")[1])
+        self.assertEqual(self.mealie_tags(), [])
+
     def test_mealie_count_must_agree(self):
         tags = [{"id": "1", "name": "Coal", "slug": "coal", "recipeCount": 1}]
         self.assertEqual(tc.find_unused(tags, [], [], settings()), [])

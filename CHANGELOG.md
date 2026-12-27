@@ -15,6 +15,10 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Fixed
+- **Only recipes with one tag:** a recipe that gets the tag while Companion is stopped no longer counts as having waited for the AI all that time, and the other recipes keep their own waiting time. `status` counts only the recipes that really wait for the AI.
+- **Downloading a long history** takes far less memory: about 4 MB in place of 90 for 3000 changes. The file is the same.
+- **Deleting an unused tag:** a tag that got another name in Mealie while it waited for your OK is not deleted on the old yes. If the new name is one to delete too, Companion asks again.
+- Small ones about tags and pages: the AI can no longer ask for a new tag with code or a link in its name, and a serving size that can't be used is now listed under what was left out.
 - **"Turn the dry run off?"** no longer says that you have not seen an example when the older recipes on the Dry run list are examples.
 - **What's missing:** the servings that a recipe says itself can be filled in while the dry run is on too, with "Do this one for real" and a question first. Before, there was no button until the dry run was off.
 - **A line that gets no food now says why** in the dry run and in the reports, such as “making new foods is off” or “its name has “buds” in it, a part of a plant”. Before, only some cases said so. Which foods are made, and the amounts, are as before.

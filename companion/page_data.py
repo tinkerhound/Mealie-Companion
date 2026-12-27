@@ -191,6 +191,8 @@ def offers(recipe: dict, more: Any, tags: list[dict], settings: TagSettings, own
     size = author._name(more["serving"])
     if size and any(c.isalpha() for c in size) and _empty((recipe.get("extras") or {}).get(KEY)):
         out.append({"id": "serving", "kind": "serving", "value": size, "text": f"Serving size: {size}", "why": "", "on": True})
+    elif more["serving"] and not size and _empty((recipe.get("extras") or {}).get(KEY)):
+        left.append(f"Serving size “{more['serving']}”: it has code or a link in it")
     offered, no = _tag_offers(recipe, more, tags, settings, own_tags)
     return {"list": out + offered, "left": left + no}
 

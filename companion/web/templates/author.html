@@ -68,7 +68,7 @@
 {% endfor %}</div>
 {% if view.more.nutrition %}<p class="soft sm">{{ shows(view.more.hidden) }}</p>{% endif %}
 {{ left(view.more.left) }}
-<p class="soft sm">Only what is ticked is added. What is in Mealie already stays as it is. Mealie does not show the serving size to readers.{% if dry_run %} The dry run is on, but you can do only this recipe. Companion asks first.{% endif %}</p>
+<p class="soft sm">Only what is ticked is added. What is in Mealie already stays as it is.{% if view.more.list | selectattr('kind', 'equalto', 'serving') | list %} Mealie does not show the serving size to readers.{% endif %}{% if dry_run %} The dry run is on, but you can do only this recipe. Companion asks first.{% endif %}</p>
 <div class="row end">{% if dry_run %}<input type="hidden" name="what" value="more"><button class="b p" name="do" value="ask" aria-label="Do {{ view.name }} for real: add what is ticked">Do this one for real</button>{% else %}<button class="b p" name="do" value="add">Add to the recipe</button>{% endif %}</div></form>
 {% elif view.more %}<div class="card soft"><p>The page says nothing about nutrition, cuisine or diet that can be added to this recipe.</p>{{ left(view.more.left) }}</div>{% endif %}
 {% if view.why %}<p class="soft">{{ view.why }}</p>
