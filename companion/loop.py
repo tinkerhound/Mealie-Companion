@@ -340,7 +340,7 @@ class Companion:
     def _look_at_only_tag(self, now: datetime) -> None:
         """ONLY_TAG: which recipes the service passes over at this check. They keep their place in every list, so that they go on when
         they get the tag or the setting is empty again."""
-        before, s, outside, inside_copies = self._outside, self.state, set(), set()
+        s, outside, inside_copies = self.state, set(), set()
         self.client.outside = self._is_outside if self.config.only_tag else None
         if self.config.only_tag:
             recipes = self._call(lambda: list(self.client.iter_recipes()))
@@ -354,8 +354,7 @@ class Companion:
             self._pressed = {rid for rid in self._pressed if s.ai_queued(rid) or any(
                 rid in todo for todo in (s.to_name, s.to_ease, s.to_title, s.to_measure))}
         self._outside, self._inside_copies = outside, inside_copies
-        if any(rid not in self._outside for rid in before & set(s.ai_waiting)):
-            s.ai_wait_from(now)  # the time it was passed over is not time the AI was away
+        s.ai_passed_over(self._passed_over, now)
 
     def _passed_over(self, rid: str) -> bool:
         return rid in self._outside and rid not in self._pressed and not self.state.was_asked_again(rid)
@@ -2059,6 +2058,7 @@ class Companion:
         mode = self.config.ai_unavailable
         limit = timedelta(hours=self.config.ai_wait_hours)
         oldest = None
+        self.state.ai_passed_over(self._passed_over, now)  # someone may have pressed "Ask again" since the look at the tags
         waiting = {rid: entry for rid, entry in self.state.ai_waiting.items() if not self._passed_over(rid)}
         for rid, entry in waiting.items():
             since = _parse_iso(entry.get("since")) or now
@@ -2572,13 +2572,14 @@ class Companion:
             return {"stage": "off"}
         if not self._ai_stage_on:
             return {"stage": "paused (DRY_RUN with AI_DURING_DRY_RUN=false)"}
+        waits, later = (sum(not self._passed_over(rid) for rid in ids) for ids in (self.state.ai_waiting, self.state.ai_catch_up))
         return {
             "stage": "on",
             "answering": self.ai_down_since is None,
             "downSince": iso(self.ai_down_since) if self.ai_down_since else None,
             "lastError": self.ai_last_error if self.ai_down_since else None,
-            "waiting": len(self.state.ai_waiting),
-            "catchUp": len(self.state.ai_catch_up),
+            "waiting": waits,
+            "catchUp": later,
             "whenDown": self.config.ai_unavailable,
             "asked": way_of(self.config.ai_base_url, self.config.ai_model),
         }

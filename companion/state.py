@@ -20,7 +20,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, TextIO
+from typing import Any, Callable, Iterable, TextIO
 
 from .store import Busy, read_json, utc_now, write_json
 
@@ -324,7 +324,7 @@ class State:
 
     # --- the AI pass (clean-up; later AI tags and food matching) -----------------------
     #
-    # aiWaiting: recipes waiting for the AI pass, oldest first ({id: {name, since}}).
+    # aiWaiting: recipes waiting for the AI pass, oldest first ({id: {name, since}}, and passed: true while ONLY_TAG passes it over).
     # aiCatchUp: recipes done without the AI while it was down (AI_CATCH_UP), for later.
     # aiDone:    {id: updatedAt} the AI pass finished at, so it is not asked again.
     # aiAlert:   {"sentAt": ...} while the "recipes wait for the AI" alert is out.
@@ -345,6 +345,15 @@ class State:
         for rid, entry in self.data["aiWaiting"].items():
             self.data["aiWaiting"][rid] = {**entry, "since": iso(now)}
             self._dirty = True
+
+    def ai_passed_over(self, is_passed: Callable[[str], bool], now: datetime) -> None:
+        """ONLY_TAG: the time a recipe was passed over is not time the AI was away. Kept with the recipe, so it also counts right when
+        the tag was added while Companion was stopped, and the other recipes keep their own waiting time."""
+        for rid, entry in self.data["aiWaiting"].items():
+            if is_passed(rid) != bool(entry.get("passed")):
+                rest = {k: v for k, v in entry.items() if k != "passed"}
+                self.data["aiWaiting"][rid] = {**rest, "passed": True} if is_passed(rid) else {**rest, "since": iso(now)}
+                self._dirty = True
 
     def ai_to_catch_up(self, recipe_id: str) -> None:
         entry = self.data["aiWaiting"].pop(recipe_id, None)

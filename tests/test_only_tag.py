@@ -90,6 +90,66 @@ class Service(unittest.TestCase):
         self.assertFalse(comp._put_off(other["id"]) or comp._title_must_wait(other["id"]) and other["id"] not in comp.state.ai_waiting)
         self.assertEqual(comp.state.ai_waiting[other["id"]]["since"], loop_mod.iso(self.clock()))  # not: a day without the AI
 
+    def queued(self, comp, *recipes):
+        for r in recipes:
+            comp.state.ai_wait(r["id"], name=r["name"], now=self.clock())
+        comp.ai_last_error = "down"
+        comp._look_at_only_tag(self.clock())
+
+    def test_the_tag_added_while_the_service_was_stopped(self):
+        """The day that a recipe was passed over is not a day without the AI, also after a restart."""
+        for catch_up in (False, True):
+            with self.subTest(catch_up=catch_up):
+                self.config = dataclasses.replace(self.config, ai_unavailable="wait-then-continue", ai_wait_hours=2, ai_catch_up=catch_up)
+                comp = self.companion()
+                r = self.recipe(f"Pie {catch_up}")
+                self.queued(comp, r)
+                comp.state.save()
+                self.clock.advance(3600 * 24)
+                self.put(r, self.tag)
+                again = self.companion()
+                again.ai_last_error = "down"
+                again._look_at_only_tag(self.clock())
+                again._ai_while_down(self.clock())
+                self.assertEqual(again.state.ai_waiting.get(r["id"]), {"name": r["name"], "since": loop_mod.iso(self.clock())})
+                self.clock.advance(3600 * 3)
+                again._ai_while_down(self.clock())
+                self.assertNotIn(r["id"], again.state.ai_waiting)
+                again.state.save()
+
+    def test_the_others_keep_their_own_waiting_time(self):
+        comp = self.companion()
+        first, late = self.recipe("Cake", tags=[self.tag]), self.recipe("Pie")
+        self.queued(comp, first, late)
+        start = loop_mod.iso(self.clock())
+        self.clock.advance(3600)
+        self.put(late, self.tag)
+        comp._look_at_only_tag(self.clock())
+        self.assertEqual(comp.state.ai_waiting[first["id"]]["since"], start)
+        self.assertEqual(comp.state.ai_waiting[late["id"]]["since"], loop_mod.iso(self.clock()))
+
+    def test_pressing_ask_again_starts_the_wait(self):
+        comp = self.companion()
+        r = self.recipe("Pie")
+        self.queued(comp, r)
+        self.clock.advance(3600 * 24 * 9)
+        comp.state.asked_again(r["id"])
+        comp._ai_while_down(self.clock())
+        self.assertEqual(comp.state.ai_waiting[r["id"]]["since"], loop_mod.iso(self.clock()))
+
+    def test_status_counts_only_what_waits_for_the_ai(self):
+        comp = self.companion()
+        ids = [self.recipe(n, tags=t) for n, t in (("Cake", [self.tag]), ("Pie", []), ("Stew", [self.tag]), ("Soup", []))]
+        self.queued(comp, *ids)
+        comp.state.ai_to_catch_up(ids[2]["id"]), comp.state.ai_to_catch_up(ids[3]["id"])
+        comp.ai = mock.Mock()
+        with mock.patch.object(type(comp), "_ai_stage_on", True):
+            self.assertEqual([comp._ai_status()[k] for k in ("waiting", "catchUp")], [1, 1])
+            self.turn_off(comp)
+            comp.ai = mock.Mock()
+            comp._look_at_only_tag(self.clock())
+            self.assertEqual([comp._ai_status()[k] for k in ("waiting", "catchUp")], [2, 2])
+
     def test_the_last_look_is_just_before_the_write(self):
         comp = self.companion()
         comp.cycle()
