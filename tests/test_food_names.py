@@ -10,6 +10,7 @@ from companion.mealie import MealieClient
 from companion.new_foods import NewFoods
 from companion.parse_feature import ParseSettings, process_recipe
 from companion.preview import Changed, PreviewStore, do_for_real, entry_of, mark
+from companion.report import describe
 from companion.store import SnapshotStore
 from tests.fake_mealie import TOKEN
 from tests.test_lines import CUP, result, text_line
@@ -399,9 +400,23 @@ class NameTests(unittest.TestCase):
         self.assertEqual((d.status, d.review), (UNCHANGED, False))  # nothing to gain, as without CREATE_FOODS
 
     def test_only_when_it_would_make_a_food(self):
-        for rules, conf in ((Rules(), 0.95), (Rules(create_foods=True), 0.5)):
+        for rules, conf, why in ((Rules(), 0.95, "making new foods is off"), (Rules(create_foods=True), 0.5, "not sure enough")):
             d = decide("crushed cookies", rules, conf)
             self.assertEqual((d.status, d.create_food, d.line["note"]), (ACCEPTED, None, "crushed cookies"))
+            self.assertIn(why, d.no_food)
+
+    def test_every_line_without_a_food_says_why(self):
+        text = "1 tablespoon (2 g) dry lavender buds"
+        spoon = {"id": "u-tbsp", "name": "tablespoon", "pluralName": "tablespoons", "abbreviation": "tbsp", "aliases": []}
+        parsed = result(1, spoon, {"name": "dry lavender buds"}, note="2 g", food_conf=0.95)
+        for rules, why in ((Rules(), "making new foods is off"), (Rules(create_foods=True), "“buds” in it, a part of a plant")):
+            d = decide_line(Pick(0, text), text_line(text), parsed, Catalog([], [spoon]), rules)
+            self.assertEqual((d.status, d.create_food, d.line["quantity"], d.line["food"]), (ACCEPTED, None, 1, None))
+            self.assertIn("dry lavender buds", d.line["note"])
+            self.assertIn(why, describe(d))
+        d = decide_line(Pick(0, "lavender buds"), text_line("lavender buds"), result(0, None, {"name": "lavender buds"}, food_conf=0.95), Catalog([], []), Rules(create_foods=True))
+        self.assertEqual(d.status, UNCHANGED)
+        self.assertIn("“buds”", describe(d))
 
 
 class LimitTests(WebTest):

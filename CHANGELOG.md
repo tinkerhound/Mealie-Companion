@@ -9,6 +9,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 ### Fixed
 - **"Turn the dry run off?"** no longer says that you have not seen an example when the older recipes on the Dry run list are examples.
 - **What's missing:** the servings that a recipe says itself can be filled in while the dry run is on too, with "Do this one for real" and a question first. Before, there was no button until the dry run was off.
+- **A line that gets no food now says why** in the dry run and in the reports, such as “making new foods is off” or “its name has “buds” in it, a part of a plant”. Before, only some cases said so. Which foods are made, and the amounts, are as before.
 - **A recipe whose web import found no steps** has one step that says “Could not detect instructions”. Companion no longer suggests that as the step's name, and Clean-up and Easy to follow leave such a recipe alone.
   A step that is just one of the ingredient lines gets no name either.
 - **Undo after Companion was stopped in the middle of a change:** when Mealie had saved that change and the same kind of change was made again later, Undo said there was nothing to undo. It now goes all the way back.

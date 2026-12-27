@@ -145,7 +145,7 @@ class Decision:
     fallback_line: dict | None = None  # line to use if creating the food fails
     parsed: dict | None = field(default=None, repr=False)
     review: bool = False  # accepted, but the recipe still gets the review tag (an amount was chosen)
-    no_food: str = ""  # accepted, and why its food was not added to Mealie. Nothing is wrong with the line, so no review tag
+    no_food: str = ""  # why the line got no food. Nothing is wrong with the line, so no review tag
 
 
 # --- choosing lines ------------------------------------------------------------------
@@ -258,11 +258,11 @@ def _new_food_problem(name: str, text: str, confidence) -> str | None:
     if not words:
         return "empty food name"
     if confidence is None:
-        return "no food confidence"
-    if set(words) & PART_WORDS and not set(words) & _LEAVES:
-        return f"food name {name!r} names a part of a plant"
+        return "the parser did not say how sure it is of it"
+    if (part := sorted(set(words) & PART_WORDS)) and not set(words) & _LEAVES:
+        return f"its name has “{part[0]}” in it, a part of a plant"
     if not phrase_in_text(name, text):
-        return f"food name {name!r} is not in the line"
+        return "it is not written like that in the line"
     return None
 
 
@@ -419,13 +419,18 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
                 plain, taken = _without_details(name)  # a new food gets the plain name too
                 problem = _new_food_problem(plain or name, text, conf.get("food"))
                 food_conf = conf.get("food")
-                if (rules.create_foods and problem is None
-                        and isinstance(food_conf, (int, float)) and food_conf >= rules.min_confidence):
-                    if junk := food_names.why_not(plain or name):
-                        no_food = f"{plain or name!r} does not look like the name of a food, so it was not added to Mealie: {junk}"
-                    else:
-                        pending_name = plain or name
-                        pending_note = _join_note(taken, note)
+                none_made = f"no food: Mealie has none called “{plain or name}”, and none was made because "
+                if not rules.create_foods:
+                    no_food = none_made + "making new foods is off"
+                elif problem:
+                    no_food = none_made + problem
+                elif not isinstance(food_conf, (int, float)) or food_conf < rules.min_confidence:
+                    no_food = none_made + "the parser is not sure enough of the name"
+                elif junk := food_names.why_not(plain or name):
+                    no_food = f"{plain or name!r} does not look like the name of a food, so it was not added to Mealie: {junk}"
+                else:
+                    pending_name = plain or name
+                    pending_note = _join_note(taken, note)
                 note_food = name
 
     base = copy.deepcopy(old)
@@ -471,7 +476,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
         base = fallback
 
     if not unit and not base.get("food") and not qty:
-        d.status, d.reason = UNCHANGED, "no amount, unit or known food found; left as text"
+        d.status, d.reason, d.no_food = UNCHANGED, "no amount, unit or known food found; left as text", no_food
         return d
 
     d.status, d.line = ACCEPTED, base
