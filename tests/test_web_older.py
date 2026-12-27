@@ -112,6 +112,15 @@ class OlderTests(WebTest):
                                      page="/settings/running").text)
         self.assertIn("it starts with 1 recipe: New 1.", asked)
         self.assertIn("The older recipes on the Dry run list (2) are not changed by this", asked)
+        previews = PreviewStore(self.data)
+        for entry in [e for e in previews.all() if not e.get("older")]:  # only older ones left: they are still examples
+            previews.remove(entry["recipeId"])
+        settings = b.get("/settings/running").text
+        asked = html.unescape(b.post("/settings/running", {"seen": re.search(r'name="seen" value="([^"]+)"', settings)[1], "POLL_SECONDS": "120"},
+                                     page="/settings/running").text)
+        self.assertIn("You can see examples of changes on the", asked)
+        self.assertNotIn("you have not seen an example", asked)
+        self.loop.cycle()
         save_changes(self.data, {"DRY_RUN": "false"})
         self.service().cycle()
         self.assertEqual(self.marked(*self.old, *self.new), [False, False, True])
