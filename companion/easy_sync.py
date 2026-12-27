@@ -2270,14 +2270,19 @@ def _offers(base: dict, now: dict, recipes: dict, answers: Answers) -> list[dict
 def _lines_said(old: list[dict], new: list[dict]) -> list[str]:
     """What becomes of Companion's own lines above these steps, in plain words."""
     lines = [easy_notes.lines_in(steps) for steps in (old, new)]
-    return [f"Step {n}: “{a}” -> “{b}”" if b else f"Step {n}: “{a}” goes, it does not fit any more" for n, (a, b) in enumerate(zip(*lines), 1) if a != b]
+    return [f"Step {n}: “{a}” -> “{b}”" if a and b else f"Step {n}: “{b}” comes here" if b else f"Step {n}: “{a}” goes, it does not fit any more" for n, (a, b) in enumerate(zip(*lines), 1) if a != b]
 
 
 def _line_marks(old: list[dict], new: list[dict], steps: list[dict], ours: list[dict], total: float) -> dict[int, str]:
     """For each of Companion's own lines that becomes another one or goes: what that was judged about, so that a "no" is only about that. The words of its step
-    and of that step in the original; for the line about the whole recipe also every time in the copy, and the recipe's own ``total``."""
+    and of that step in the original; for the line about the whole recipe also every time in the copy, and the recipe's own ``total``;
+    for a cooking word that is explained above another step now, the words of both steps."""
     home, times = {s["uid"]: s["raw"] for s in ours}, easy_notes._said({"recipeInstructions": [{"text": s["raw"]} for s in steps]})
-    return {n: hashlib.sha256(json.dumps([a, b, s["raw"], home.get(s.get("from")), [times, total] if a.startswith("Whole recipe") else None]).encode()).hexdigest()[:16]
+    moved = [set(a) ^ set(b) for a, b in zip(easy_notes.words_in(old), easy_notes.words_in(new))]
+
+    def both(n: int) -> list:
+        return [[s["raw"] for words, s in zip(moved, steps) if words & moved[n]]] if moved[n] else []
+    return {n: hashlib.sha256(json.dumps([a, b, s["raw"], home.get(s.get("from")), [times, total] if a.startswith("Whole recipe") else None, *both(n)]).encode()).hexdigest()[:16]
             for n, (a, b, s) in enumerate(zip(easy_notes.lines_in(old), easy_notes.lines_in(new), steps)) if a != b}
 
 
@@ -2478,6 +2483,11 @@ def _sign(offer: dict) -> str:
         lines = [easy_notes.breaks_in(plan[k]["steps"]) for k in ("old", "new")]
         if lines[0] != lines[1]:  # (the line about the whole recipe can only go, and may have gone with another change)
             ways[way].append(_other(*lines))
+        if any(words := easy_notes.words_in(plan["new"]["steps"])) or any(easy_notes.words_in(plan["old"]["steps"])):  # above which step each one comes to stand
+            had, came = easy_notes.words_in(plan["old"]["steps"]), plan.get("came") or list(range(len(words)))
+            moved = [[had[m] if m is not None and m < len(had) else [], x, step[1]] for x, m, step in zip(words, came, new)]
+            if moved := [x for x in moved if x[0] != x[1]]:
+                ways[way].append(moved)
     return hashlib.sha256(json.dumps([offer["says"], ways], sort_keys=True).encode()).hexdigest()[:32]
 
 

@@ -811,10 +811,15 @@ A second copy of a recipe where every step is one thing to do, for reading while
   know means no line. There is none either when an earlier step says that something is on the stove, under the grill or in hot oil. So these
   lines are rare. How long it keeps is what the step says, Companion adds nothing. Plain rules, no AI, and they can miss something: the
   recipe goes first, and look that nothing is still on the stove. Short breaks ("sit down while it bakes") are not shown: a recipe often does not say what is on the stove.
+- `EASY_WORDS=true` explains cooking words. The first step of a new copy that uses one gets a line above it, such as "Simmer: small bubbles, not a
+  full boil"; later steps do not repeat it. The 40 words are a fixed list in Companion, no AI, and at most two are explained above one step. A word that can
+  mean something else there gets no line ("fold the towel", "reduce the heat", "do not simmer"), and neither does one that the step explains itself.
+  The explanation is a general one: what the recipe says goes first. Copies you already have get no lines.
 - When a step or the total time is changed later, by you or by syncing, these lines are looked at again. One that no longer fits is
   taken off, on the card of that change or on a card of its own ("Lines that do not fit any more"), with the same
   **Approve** (or `auto`) as any change to the copy. **Keep these lines** leaves them, and Companion asks again when that step changes. Until then the old line stays, and with `EASY_SYNC=off` nobody looks. A line you wrote or changed yourself is never
   touched, and one you took off stays off.
+  The line about a cooking word moves along to the step that uses the word first.
 - `EASY_NAME`, `EASY_TAG` and `EASY_COOKBOOK` change the name, tag and cookbook.
 - Where a step happens at the same time as another thing, it says what with: "At the same time (while the rice cooks):
   chop the onion."

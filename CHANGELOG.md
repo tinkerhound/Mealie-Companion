@@ -16,6 +16,9 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Room for one AI answer** (`AI_MAX_TOKENS`, Settings, AI, Advanced options): for a model that thinks long and gets cut off. 0, the default, is as before.
 - **Three limits can be changed** under Advanced options: recipes handled per check (25), tries before a recipe is skipped (3) and how often
   the parser is tested (every 60 minutes, or more often).
+- **Cooking words explained in easy copies:** `EASY_WORDS` (off) puts a line above the step of a new easy copy where a cooking word is used first, such as
+  "Simmer: small bubbles, not a full boil". A fixed list of 40 words, no AI, and no line when the word may mean something else there. The text of the step
+  stays as it is, copies you already have get no lines, and when steps change the line goes along with the word.
 - **Download the history as a file** (History page, at the bottom): as CSV for a spreadsheet, or as JSON with the steps and ingredients before and after. It follows the filter and the search, and shows each person only what the page shows them.
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
