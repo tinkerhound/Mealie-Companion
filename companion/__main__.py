@@ -297,24 +297,32 @@ def test_notify(config) -> int:
     """Send one message, so the owner sees it arrive. Changes nothing else."""
     from .config import NOTIFY_EVENTS
     from .log import add_secrets
-    from .notify import make_notifier, notify_policy
+    from .notify import make_notifiers, notify_policy
     if not config.notify_url:
         print("NOTIFY_URL is not set: there is nowhere to send to.")
         return 1
     try:
-        notifier = make_notifier(config.notify_url)
+        notifier = make_notifiers(config.notify_url)
     except ValueError as exc:
         print(f"NOTIFY_URL: {exc}")
         return 1
     add_secrets(getattr(notifier, "secrets", []))
     allowed = notify_policy(config)
     on = [e for e in NOTIFY_EVENTS if allowed(e)]
-    try:
-        notifier.send("Mealie Companion: test message",
-                      f"This is a test. Level {config.notify_level}; also sent: {', '.join(on) or 'errors only'}.",
-                      "warning")
-    except Exception as exc:  # the address is never printed
-        print(f"Sending FAILED: {exc}")
+    bad = 0
+    several = getattr(notifier, "each", None) or [("", notifier)]
+    for name, one in several:  # each one says for itself whether it works
+        try:
+            one.send("Mealie Companion: test message",
+                     f"This is a test. Level {config.notify_level}; also sent: {', '.join(on) or 'errors only'}.",
+                     "warning")
+        except Exception as exc:  # the address is never printed
+            print(f"Sending FAILED{f' for {name}' if name else ''}: {exc}")
+            bad += 1
+        else:
+            if name:
+                print(f"Sent to {name}.")
+    if bad:
         return 1
     print(f"Sent. Errors always go out; with NOTIFY_LEVEL={config.notify_level} also: {', '.join(on) or 'nothing else'}.")
     print("Daily summary: " + (f"on at {config.notify_summary_time}" if config.notify_summary else "off"))

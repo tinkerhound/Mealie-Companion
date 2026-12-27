@@ -98,6 +98,11 @@ class TestNotifyCommandTest(unittest.TestCase):
         self.assertEqual(got[0]["title"], "Mealie Companion: test message")
         self.assertIn("review", out)
         self.assertNotIn("secret-topic-123", out)
+        code, out = self.run_cli({"NOTIFY_URL": f"ntfy://127.0.0.1:{srv.server_address[1]}/secret-topic-123 ntfy://127.0.0.1:1/other-secret"})
+        self.assertEqual((code, len(got)), (1, 2), out)
+        self.assertIn("Sent to address 1 (ntfy).", out)
+        self.assertIn("Sending FAILED for address 2 (ntfy): network", out)
+        self.assertNotIn("secret", out)
 
     def test_failure_is_reported(self):
         code, out = self.run_cli({"NOTIFY_URL": "ntfy://127.0.0.1:9/topic-xyz"})

@@ -183,14 +183,16 @@ class Config:
 
     def secrets(self) -> list[str]:
         """Values that must never be logged."""
-        return [s for s in (self.token, self.notify_url, self.ai_api_key) if s]
+        from .notify import addresses
+        urls = addresses(self.notify_url)
+        return [s for s in (self.token, self.notify_url, *(urls if len(urls) > 1 else ()), self.ai_api_key) if s]
 
     def summary(self) -> dict[str, str]:
         """Safe description for the startup log and the `config` command."""
         notify = "off"
         if self.notify_url:
-            scheme = urlsplit(self.notify_url).scheme or "?"
-            notify = f"{scheme}://*** (hidden)"
+            from .notify import addresses
+            notify = ", ".join(f"{urlsplit(url).scheme or '?'}://***" for url in addresses(self.notify_url)) + " (hidden)"
         return {
             "MEALIE_URL": self.mealie_url,
             "token": f"set, from {self.token_source}",
@@ -530,10 +532,10 @@ def in_words(o: Option, old: Any, new: Any) -> str:
 
 def check_notify_url(config: Config):
     """The notifier for NOTIFY_URL (None: no URL). Raises ConfigError if it cannot work."""
-    from .notify import make_notifier
+    from .notify import make_notifiers
 
     try:
-        return make_notifier(config.notify_url)
+        return make_notifiers(config.notify_url)
     except ValueError as exc:
         raise ConfigError([f"NOTIFY_URL: {exc}"]) from None
 

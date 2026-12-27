@@ -11,7 +11,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from companion.log import RedactingFormatter
-from companion.notify import (AppriseNotifier, NotifyError, NtfyNotifier, WebhookNotifier, make_notifier)
+from companion.notify import (AppriseNotifier, NotifyError, NtfyNotifier, WebhookNotifier, addresses, make_notifier, make_notifiers)
 
 
 class Capture:
@@ -152,6 +152,37 @@ class NotifyTest(unittest.TestCase):
         logger.warning("topic my-secret-topic token tk_abc123")
         self.assertNotIn("my-secret-topic", stream.getvalue())
         self.assertNotIn("tk_abc123", stream.getvalue())
+
+    def test_several_addresses(self):
+        port = self.cap.server.server_port
+        good, gone = f"http://127.0.0.1:{port}/hook-secret", "ntfy://127.0.0.1:1/topic-secret"
+        both = make_notifiers(f"  {good}\n ntfy://127.0.0.1:{port}/alerts ")
+        both.send("T", "M", "hard", link="http://m/r")
+        self.assertEqual(sorted(r["path"] for r in self.cap.requests), ["/", "/hook-secret"])
+        self.assertEqual(both.secrets, ["hook-secret", "alerts"])
+        with self.assertLogs("companion", "WARNING") as logs:
+            make_notifiers(f"{good} {gone}").send("T", "M", "hard")  # arrived somewhere: not sent again
+        self.assertIn("address 2 (ntfy): network", logs.output[0])
+        self.assertNotIn("secret", logs.output[0])
+        self.assertEqual(len(self.cap.requests), 3)
+        self.cap.status = 500
+        with self.assertRaises(NotifyError) as ctx:
+            make_notifiers(f"{good} {gone}").send("T", "M", "hard")
+        self.assertIn("address 1 (http)", str(ctx.exception))
+        self.assertNotIn("secret", str(ctx.exception))
+
+    def test_which_addresses_are_refused(self):
+        self.assertIsNone(make_notifiers("  "))
+        self.assertIsInstance(make_notifiers("https://a.test/x"), WebhookNotifier)
+        self.assertEqual(addresses("mailto://a:b@c.test?name=My App https://x/y"), ["mailto://a:b@c.test?name=My App", "https://x/y"])
+        for text, why in (("https://a.test/x https://a.test/x", "twice"), (" ".join(f"https://a.test/{n}" for n in range(6)), "at most 5"),
+                          ("https://a.test/x ntfys://a/secret/c", "address 2: ")):
+            with self.assertRaises(ValueError) as ctx:
+                make_notifiers(text)
+            self.assertIn(why, str(ctx.exception))
+            self.assertNotIn("secret", str(ctx.exception))
+        # a person's own address is one address: it is checked as one
+        self.assertEqual(make_notifier("https://a.test/x http://10.0.0.1/y")._client.base_url, "https://a.test")
 
     def test_no_url_no_notifier(self):
         self.assertIsNone(make_notifier(""))

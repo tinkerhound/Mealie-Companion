@@ -14,6 +14,8 @@ Built in, no extra library:
 Any other scheme (``discord://``, ``mailto://``, ``tgram://`` ...) is handed to Apprise,
 which the Docker image includes.
 
+``NOTIFY_URL`` can hold several addresses with a space between them (``make_notifiers``). People's own addresses are always one.
+
 The URL, its topic and any token are secrets: they are added to the log masking, and send
 errors are logged without the address.
 """
@@ -21,13 +23,17 @@ errors are logged without the address.
 from __future__ import annotations
 
 import base64
+import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
 from .httpclient import BAD_RESPONSE, TOO_BIG, HttpError, JsonClient
-from .log import route_library_logger
+from .log import get_logger, route_library_logger
 
+log = get_logger("notify")
+MAX_ADDRESSES = 5
 NTFY_PRIORITY = {"hard": 5, "soft": 4, "warning": 3, "resolved": 3, "review": 3, "activity": 2, "summary": 2}
 NTFY_TAGS = {"hard": ["rotating_light"], "soft": ["warning"], "warning": ["warning"],
              "resolved": ["white_check_mark"], "review": ["mag"], "activity": ["spoon"],
@@ -152,3 +158,50 @@ def make_notifier(url: str, timeout: float = 15):
     if not scheme:
         raise ValueError("NOTIFY_URL must start with a scheme such as ntfys://, https:// or discord://")
     return AppriseNotifier(url)
+
+
+def addresses(text: str) -> list[str]:
+    """The addresses in NOTIFY_URL. Only a space with a new address behind it separates two: some have a space in them."""
+    return re.split(r"\s+(?=[A-Za-z][A-Za-z0-9+.-]*://)", text.strip()) if text.strip() else []
+
+
+class SeveralNotifiers:
+    """One message to every address, all at once, so that a slow one holds up no other. It counts as sent when it arrived anywhere:
+    trying again would give the others the same message twice. What did not arrive is in the log."""
+
+    def __init__(self, urls: list[str], timeout: float = 15):
+        self.each = []
+        for n, url in enumerate(urls, 1):
+            try:
+                self.each.append((f"address {n} ({urlsplit(url).scheme.lower()})", make_notifier(url, timeout)))
+            except ValueError as exc:
+                raise ValueError(f"address {n}: {exc}") from None
+        self.secrets = [s for _, notifier in self.each for s in notifier.secrets]
+
+    def send(self, title: str, message: str, level: str, link: str = "") -> None:
+        def one(notifier) -> str:
+            try:
+                notifier.send(title, message, level, link)
+            except NotifyError as exc:
+                return str(exc)
+            except Exception as exc:  # its words can hold the address
+                return type(exc).__name__
+            return ""
+
+        with ThreadPoolExecutor(len(self.each)) as pool:
+            said = list(pool.map(one, [notifier for _, notifier in self.each]))
+        failed = [f"{name}: {why}" for (name, _), why in zip(self.each, said) if why]
+        if len(failed) == len(self.each):
+            raise NotifyError("; ".join(failed))
+        if failed:
+            log.warning("A message did not arrive everywhere: %s", "; ".join(failed))
+
+
+def make_notifiers(text: str, timeout: float = 15):
+    """For NOTIFY_URL, with one or more addresses. None when it is empty. Raises ValueError when one of them cannot work."""
+    urls = addresses(text)
+    if len(urls) > MAX_ADDRESSES:
+        raise ValueError(f"at most {MAX_ADDRESSES} addresses, with a space between them")
+    if len(set(urls)) < len(urls):
+        raise ValueError("the same address is in it twice")
+    return SeveralNotifiers(urls, timeout) if len(urls) > 1 else make_notifier(urls[0] if urls else "", timeout)

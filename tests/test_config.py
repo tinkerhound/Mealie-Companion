@@ -178,6 +178,12 @@ class SecretTests(unittest.TestCase):
         self.assertNotIn("random-topic", shown)
         self.assertIn("ntfys://", shown)
 
+    def test_several_addresses_are_secret_each(self):
+        c = load_config({**BASE, "NOTIFY_URL": "ntfys://ntfy.sh/first-topic https://hook.test/second-topic"})
+        self.assertEqual(c.summary()["NOTIFY_URL"], "ntfys://***, https://*** (hidden)")
+        self.assertIn("https://hook.test/second-topic", c.secrets())
+        self.assertNotIn("topic", repr(c))
+
     def test_errors_do_not_contain_token(self):
         p = problems({**BASE, "MEALIE_TOKEN": TOKEN + " extra"})
         self.assertNotIn(TOKEN, "\n".join(p))
