@@ -2316,11 +2316,11 @@ class Companion:
         attempts = prev[1] + 1 if prev and prev[0] == upd else 1
         self.totals["failed"] += 1
         if attempts >= self.config.attempts_per_recipe:
-            self._skip(rid, name, upd, f"failed {attempts} times; last error: {error}")
+            self._skip(rid, name, upd, f"failed {attempts} time{'' if attempts == 1 else 's'}; last error: {error}")
             self.alerts.event("Mealie Companion: recipe skipped",
-                              f"{name!r} was skipped after {attempts} failed attempts ({error}). "
+                              f"{name!r} was skipped after {attempts} failed attempt{'' if attempts == 1 else 's'} ({error}). "
                               "It is tried again if the recipe is edited.", "skipped")
-            self.people.note(SKIPPED, f"{name} was skipped after {attempts} tries. Companion tries again when someone edits "
+            self.people.note(SKIPPED, f"{name} was skipped after {attempts} {'try' if attempts == 1 else 'tries'}. Companion tries again when someone edits "
                              "the recipe.", title="recipe skipped", recipe=name, owner=summary.get("userId") or "",
                              level=WARNING, details=f"({error})")
         else:
