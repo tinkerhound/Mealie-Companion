@@ -80,6 +80,11 @@ class HistoryFileTests(PeopleWeb):
             for cell in row.values():
                 self.assertNotRegex(cell, r"^[=+\-@\t\r\n＝]")
 
+    def test_no_formula_either_where_the_spreadsheet_splits_on_a_semicolon(self):
+        b = self.start()
+        self.snapshot("r1", "Soup;=1+1; @x;and so on", NOW, "tags", sent={"tags": [{"name": "a"}]})
+        self.assertEqual(self.rows(b)[0]["Recipe"], "Soup;'=1+1; '@x;and so on")
+
     def test_who_may_download_and_what_they_see(self):
         admin = self.start()
         self.snapshot("r1", "Lemon Orzo")

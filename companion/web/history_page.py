@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -187,6 +188,7 @@ def as_file(data_dir: Path, form: str, *, kind: str, find: str, at: Callable[[st
 def _cell(value: str | list[str]) -> str:
     """With a ' in front, a spreadsheet shows the text and runs nothing."""
     text = " | ".join(value) if isinstance(value, list) else str(value)
+    text = re.sub(r"([;\t] *)(?=[=+\-@\uff1d\uff0b\uff0d\uff20])", r"\1'", text)  # where a spreadsheet splits on ";", that is a new cell
     return f"'{text}" if text.startswith(FORMULA) else text
 
 

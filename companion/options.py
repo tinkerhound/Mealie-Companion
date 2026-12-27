@@ -368,7 +368,7 @@ OPTIONS: tuple[Option, ...] = (
            "When a recipe fails this many times, it goes on the skip list until someone edits it.", minimum=1, maximum=10,
            unit="tries"),
     Option("SELF_TEST_MINUTES", ADVANCED, "int", 60, "Test the parser every",
-           "Minutes. Companion checks that the parser still reads a simple line right. While it fails, it is tested at every "
+           "Companion checks that the parser still reads a simple line right. While it fails, it is tested at every "
            "check.", minimum=5, maximum=60, unit="minutes"),
     Option("STALE_SECONDS", ADVANCED, "int", 1800, "Unhealthy after",
            "Seconds without reaching Mealie before Companion counts as unhealthy. Longer than POLL_SECONDS.",
