@@ -58,6 +58,15 @@ class BackupTest(unittest.TestCase):
         for secret in (*SECRETS, "MEALIE_TOKEN", "NOTIFY_URL", "AI_API_KEY"):
             self.assertNotIn(secret, text)
 
+    def test_several_addresses_are_not_in_it_and_the_done_tag_is(self):
+        save_changes(self.data, {"NOTIFY_URL": "problems=ntfys://ntfy.sh/first-topic news=https://hook.test/second-topic", "DONE_TAG": "Parsed"})
+        data = self.made()
+        self.assertNotRegex(backup.as_file(data), "first-topic|second-topic|hook.test")
+        p = self.plan(data)
+        self.assertEqual(p.problems, {})
+        backup.restore(self.other, p, set(backup.PARTS))
+        self.assertEqual((load_saved(self.other).done_tag, load_saved(self.other).notify_url), ("Parsed", f"ntfy://h/{SECRETS[1]}"))
+
     def test_everything_comes_back_in_an_empty_folder(self):
         p = self.plan(self.made())
         self.assertEqual((list(p.lines), p.problems), (list(backup.PARTS), {}))

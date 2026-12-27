@@ -138,6 +138,25 @@ class ReloadTests(LiveTest):
         self.assertIn("exactly one topic", comp.problems[SETTINGS].message)
         self.assertEqual(comp.alerts.notifier.topic, "new-topic")
 
+    def test_done_tag_and_several_addresses_change_while_it_runs(self):
+        comp = self.start(dry_run=False)
+        self.fake.add_food("flour"), self.fake.add_unit("cup", "cups", standard=(1, "cup"))
+        first = self.fake.add_recipe("First", ["2 cups flour"])
+        self.clock.advance(120), comp.cycle(), comp.cycle()
+        save_changes(self.data, {"DONE_TAG": "Parsed", "NOTIFY_URL": "problems=ntfys://ntfy.test/loud-topic news=https://hook.test/quiet-topic"})
+        comp.cycle()
+        self.assertEqual([name for name, _ in comp.alerts.notifier.each], ["address 1 (ntfys, problems)", "address 2 (https, news)"])
+        second = self.fake.add_recipe("Second", ["2 cups flour"])
+        with mock.patch.object(comp.alerts.notifier, "send"):
+            self.clock.advance(120), comp.cycle(), comp.cycle()
+        self.assertEqual([[t["name"] for t in self.fake.recipes[r["slug"]]["tags"]] for r in (first, second)], [[], ["Parsed"]])
+        secrets = self.data / "secrets.yml"  # broken by hand: the old ones stay in use, and no address is in the words
+        secrets.write_text(secrets.read_text().replace("news=https", "news= https"))
+        comp.cycle()
+        self.assertIn("with no space between them", comp.problems[SETTINGS].message)
+        self.assertNotIn("topic", comp.problems[SETTINGS].message)
+        self.assertEqual(len(comp.alerts.notifier.each), 2)
+
     def test_ai_on_and_off(self):
         comp = self.start()
         self.assertIsNone(comp.ai)

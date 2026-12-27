@@ -184,6 +184,17 @@ class Commands(Base):
     def writes(self):
         return sum(self.fake.count(m) for m in ("PATCH", "POST", "DELETE"))
 
+    def test_the_done_tag_is_never_tidied_away(self):
+        ts.save(self.data, dataclasses.replace(ts.load(self.data), remove=("Parsed",)))
+        parsed = self.tag("Parsed")  # on no recipe yet
+        self.run_cli("tags", "tidy", "--apply", DONE_TAG="parsed")
+        self.assertNotIn(parsed["id"], self.queue.deletes())
+        slug = self.recipe("Fizz", ["Parsed"])
+        self.run_cli("tags", "tidy", "--apply", DONE_TAG="parsed")
+        self.assertIn("Parsed", self.on(slug)[0])
+        self.run_cli("tags", "tidy", "--apply")  # without the setting it is a tag like any other
+        self.assertNotIn("Parsed", self.on(slug)[0])
+
     def test_preview_changes_nothing(self):
         self.recipe("Fizz", ["Drinks", "Coal"])
         self.recipe("Plain", ["Easy"])
