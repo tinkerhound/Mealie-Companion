@@ -176,6 +176,8 @@ HELP = {
     "ONLY_TAG": "The name of a tag. While it is set, Companion by itself only works on recipes that have it: handy to try it on a few. "
                 "The others wait. An easy copy goes by the tags of its original. Older recipes still need a press on their page. "
                 "Empty = all recipes.",
+    "ONLY_USERS": "Tick people, and Companion by itself only works on recipes they added to Mealie. The others wait. With “Only recipes with "
+                  "this tag” too, a recipe needs both. An easy copy goes by its original. Nobody ticked = everyone's recipes.",
     "KEEP_AUTHOR": "Mealie visits the web page of each new recipe once more, and Companion keeps the name, links and email address the "
                    "author published there. You see them on the page “From the recipe's page”, not in Mealie. "
                    "Companion itself never visits the site for this, so now and then a name is missing that you can still look up there.",
@@ -207,5 +209,7 @@ def plain(key: str, choices: tuple[str, ...], unit: str = "") -> dict[str, Any]:
 
 def shown(key: str, value: str) -> str:
     """A value as the pages name it, for History."""
+    if key == "ONLY_USERS":
+        return f"{n} {'person' if n == 1 else 'people'}" if (n := len(value.split(", ")) if value else 0) else "everyone"
     known = CHOICES.get(key) or (_SWITCH if key.startswith("NOTIFY_") else {})
     return known[value][0] if value in known else value

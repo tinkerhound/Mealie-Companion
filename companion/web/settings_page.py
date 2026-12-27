@@ -12,8 +12,8 @@ from typing import Any, Mapping
 from ..config import Config
 from ..measure_feature import MeasureSettings
 from ..options import (ADMIN_GROUPS, ADMIN_KEYS, ADVANCED, AI, BY_KEY, CLEANUP, EASY, GROUPS, MEALIE, MEASURES, NOTIFICATIONS, NOTIFY_EVENTS, OPTIONS, PARSING,
-                       TAGS, WEB, Option, as_text)
-from ..plain_words import HELP, plain
+                       TAGS, WEB, Option, as_text, check)
+from ..plain_words import HELP, plain, shown
 
 ABOUT = {
     MEALIE: "The connection to Mealie, and where links to recipes go.",
@@ -40,7 +40,8 @@ MENU = [{"slug": _SLUG_OF[g], "group": g, "part": part, "name": NAMES.get(g, g),
 # Set by connecting (the Connect page), never typed into a settings form.
 CONNECTION = ("MEALIE_URL", "MEALIE_TOKEN")
 # What most people never touch: in the closed "Advanced options" box. Everything else is always in view.
-MORE = {"NEW_FOODS_PER_RECIPE", "NEW_FOODS_PER_DAY", "MEALIE_LINK_HOME", "MEALIE_BACKUP_CHECK", "PARSER", "CLEANUP_LINKS", "TITLE_APPLY", "EASY_SYNC", "EASY_SYNC_WHERE", "MEASURE_LINES_ALWAYS", "MEASURE_WEIGHTS", "MEASURE_VOLUMES", "MEASURE_TEMPERATURES", "MEASURE_LENGTHS", "POLL_SECONDS", "SETTLE_SECONDS", "NOTIFY_SERVERS", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_MAX_TOKENS", "AI_EXTRA", "AI_UNAVAILABLE", "AI_WAIT_HOURS",
+MANY = ("users",)  # kinds with a tick box for each choice
+MORE = {"ONLY_USERS", "NEW_FOODS_PER_RECIPE", "NEW_FOODS_PER_DAY", "MEALIE_LINK_HOME", "MEALIE_BACKUP_CHECK", "PARSER", "CLEANUP_LINKS", "TITLE_APPLY", "EASY_SYNC", "EASY_SYNC_WHERE", "MEASURE_LINES_ALWAYS", "MEASURE_WEIGHTS", "MEASURE_VOLUMES", "MEASURE_TEMPERATURES", "MEASURE_LENGTHS", "POLL_SECONDS", "SETTLE_SECONDS", "NOTIFY_SERVERS", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_MAX_TOKENS", "AI_EXTRA", "AI_UNAVAILABLE", "AI_WAIT_HOURS",
         "AI_CATCH_UP", "AI_DURING_DRY_RUN", "STALE_SECONDS", "LOG_LEVEL",
         "RECIPES_PER_CHECK", "ATTEMPTS_PER_RECIPE", "SELF_TEST_MINUTES",
         *(f"NOTIFY_{e.upper()}" for e in NOTIFY_EVENTS)}
@@ -70,8 +71,9 @@ def options_of(group: str, admin: bool = True) -> list[Option]:
 
 def fields(group: str, config: Config, *, typed: Mapping[str, str] | None = None,
            errors: Mapping[str, str] | None = None, admin: bool = True,
-           notes: Mapping[str, tuple[str, bool]] | None = None) -> list[dict[str, Any]]:
-    """What the form shows: the saved values, or after a mistake what was typed. Never a secret."""
+           notes: Mapping[str, tuple[str, bool]] | None = None, people: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
+    """What the form shows: the saved values, or after a mistake what was typed. Never a secret.
+    ``people``: who can be ticked; None = Mealie did not say, and then the choice can only stay as it is."""
     out = []
     for o in options_of(group, admin):
         saved = config.value(o.key)
@@ -79,11 +81,17 @@ def fields(group: str, config: Config, *, typed: Mapping[str, str] | None = None
         out.append({
             "key": o.key, "label": o.label, "help": in_words(HELP.get(o.key, o.help)), "value": value, "choices": o.choices,
             **plain(o.key, o.choices, o.unit if o.kind == "int" else ""),
-            "kind": "secret" if o.secret else o.kind if o.kind in ("bool", "choice") else "text",
+            "kind": "secret" if o.secret else "many" if o.kind in MANY else o.kind if o.kind in ("bool", "choice") else "text",
+            "boxes": _boxes(value, people) if o.kind == "users" else None, "saved_as": shown(o.key, as_text(saved)) if o.kind in MANY else "",
             "mode": {"int": "numeric", "float": "decimal", "url": "url"}.get(o.kind, "text"),
             "saved": bool(saved) if o.secret else False, "more": o.key in MORE, "part": PARTS.get(o.key, ""),
             "error": (errors or {}).get(o.key, ""), "note": (notes or {}).get(o.key)})
     return out
+
+
+def _boxes(value: str, people: list[dict[str, str]] | None) -> list[dict[str, Any]] | None:
+    """A tick box for each person."""
+    return None if people is None else [{**p, "on": p["id"] in value.split(", ")} for p in people]
 
 
 def nothing_added(config: Config) -> str:
@@ -124,6 +132,11 @@ def read_form(group: str, form: Mapping[str, str], config: Config, admin: bool =
             value = "true" if form.get(o.key) == "true" else "false"
         elif o.key in form:
             value = form[o.key].strip()
+            if o.kind in MANY:
+                try:
+                    value = as_text(check(o, value))  # in the order it is saved in
+                except ValueError:
+                    pass  # saving says what is wrong
         else:
             continue
         typed[o.key] = value

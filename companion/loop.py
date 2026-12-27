@@ -87,7 +87,7 @@ from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe, rules_of
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, cant_write, own_trouble, read_json, utc_now
-from .writer import EditedMeanwhile, LeftAlone, OnlyTag, VerifyError, WriteResult, has_tag, is_left_alone, name_taken, refuse_left_alone
+from .writer import EditedMeanwhile, LeftAlone, OnlyTag, VerifyError, WriteResult, is_left_alone, name_taken, not_chosen, refuse_left_alone
 from . import ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import EASY, NAMES, STEPS, TAGS, TagQueue
@@ -196,7 +196,7 @@ class Companion:
         self._observed: dict[str, tuple[str, datetime]] = {}  # id -> (updatedAt, first seen)
         self._failures: dict[str, tuple[str, int]] = {}  # id -> (updatedAt, attempts)
         self._data_seen = False  # trouble with Companion's own files since the last whole check
-        self._outside: set[str] = set()  # ONLY_TAG: the ids of the recipes without that tag, as Mealie's list said at this check
+        self._outside: set[str] = set()  # ONLY_TAG, ONLY_USERS: the ids of the recipes that are not chosen, as Mealie's list said at this check
         self._inside_copies: set[str] = set()  # and of the easy copies whose original has it
         self._pressed: set[str] = set()  # someone pressed "Ask again" for these: done all the same
         self._later: dict[str, datetime] = {}  # id -> not before: the file for it can't be used, and the AI is not asked for nothing
@@ -340,13 +340,13 @@ class Companion:
         return True
 
     def _look_at_only_tag(self, now: datetime) -> None:
-        """ONLY_TAG: which recipes the service passes over at this check. They keep their place in every list, so that they go on when
-        they get the tag or the setting is empty again."""
+        """ONLY_TAG and ONLY_USERS: which recipes the service passes over at this check. They keep their place in every list, so that they
+        go on when they get the tag or the setting is empty again."""
         s, outside, inside_copies = self.state, set(), set()
-        self.client.outside = self._is_outside if self.config.only_tag else None
-        if self.config.only_tag:
+        self.client.outside = self._is_outside if self.config.only_some else None
+        if self.config.only_some:
             recipes = self._call(lambda: list(self.client.iter_recipes()))
-            inside = {r["id"] for r in recipes if has_tag(r, self.config.only_tag)}
+            inside = {r["id"] for r in recipes if not not_chosen(r, self.config)}
             try:
                 copies = {p["copyId"]: rid for rid, p in self.easy.pairs().items()}
             except OSError:  # (then nothing is done to copies anyway)
@@ -362,11 +362,11 @@ class Companion:
         return rid in self._outside and rid not in self._pressed and not self.state.was_asked_again(rid)
 
     def _is_outside(self, recipe: dict) -> bool:
-        """The last look, just before a write: by the tags that are on the recipe now."""
+        """The last look, just before a write: by what the recipe is now."""
         rid = recipe["id"]
         if rid in self._pressed or self.state.was_asked_again(rid) or rid in self._inside_copies:
             return False
-        return not has_tag(recipe, self.config.only_tag) or self._is_copy(recipe, unsure=True)
+        return bool(not_chosen(recipe, self.config)) or self._is_copy(recipe, unsure=True)
 
     def _put_off(self, rid: str) -> bool:
         if self._passed_over(rid):
@@ -1887,8 +1887,8 @@ class Companion:
                 self.tag_queue.set_deletes(unused, now=self.now())
                 waiting = self.tag_queue.deletes()
                 # A damaged queue file may have held tags to keep: ask until someone looked.
-                # With ONLY_TAG too: a tag that is on no recipe has nothing to do with the few that it is for.
-                if self.config.tag_cleanup == "auto" and not self.config.only_tag and not self.tag_queue.put_aside():
+                # With ONLY_TAG or ONLY_USERS too: a tag that is on no recipe has nothing to do with the few that they are for.
+                if self.config.tag_cleanup == "auto" and not self.config.only_some and not self.tag_queue.put_aside():
                     self._delete_tags([u for u in unused if u.id in waiting])
                     return
         except Busy as exc:
@@ -2222,7 +2222,7 @@ class Companion:
         return out
 
     def _off_the_list(self, previews: PreviewStore) -> None:
-        """ONLY_TAG: what the dry run found before for recipes without the tag. It is found again when they are done again."""
+        """ONLY_TAG, ONLY_USERS: what the dry run found before for recipes that are not chosen. It is found again when they are done again."""
         off = {e["recipeId"]: e["updatedAt"] for e in previews.all() if self._passed_over(e["recipeId"])}
         for rid, upd in off.items():
             previews.remove(rid)

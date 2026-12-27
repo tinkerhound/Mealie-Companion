@@ -802,6 +802,18 @@ class Site:
 
     # --- everyone's own messages ------------------------------------------------------------------
 
+    def people_to_choose(self, config: Config) -> list[dict[str, str]] | None:
+        """For ONLY_USERS: everyone in Mealie, and who was chosen but is gone there. None = Mealie did not say."""
+        try:
+            client = MealieClient(config.mealie_url, config.token, timeout=5, retries=0)
+            found = sorted(client.list_people(), key=lambda p: p["name"].casefold())
+        except HttpError as exc:
+            log.warning("Could not read who is in Mealie: %s", exc)
+            return None
+        known, there = self.people.load()["people"], {p["id"] for p in found}
+        return found + [{"id": i, "name": f"{known[i]['name'] if i in known else 'Someone'} (no longer in Mealie)"}
+                        for i in config.only_users.split(", ") if i and i not in there]
+
     def mine(self, user_id: str, *, strict: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
         """(what this person chose, how sending goes). A damaged file: Refused, or nothing if not ``strict``."""
         try:

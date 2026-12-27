@@ -290,6 +290,11 @@ when they get the tag or the setting is empty again. It does not make Companion 
 that are on no recipe are not deleted without asking meanwhile. What you press or approve for one recipe still works, and so do the
 commands. `LEAVE_ALONE_TAG` goes first when a recipe has both. Empty (the default) = all recipes.
 
+**Only for some people:** `ONLY_USERS` (Settings, General, Advanced options) does the same with who added the recipe to Mealie: tick the
+people there. In `settings.yml` it holds their ids in Mealie, so a new name changes nothing. With `ONLY_TAG` too, a recipe needs both. A recipe
+that does not say who added it is left alone meanwhile. Someone who is gone from Mealie stays on the list as "no longer in Mealie" until you
+untick them. An easy copy goes by its original. Nobody ticked (the default) = everyone's recipes.
+
 **Only stop the questions:** press **Leave as is** on a card of the Waiting page. Everything that waits for that recipe is
 put away, and Companion asks and changes nothing more by itself: no clearer steps, step names, titles, tags, easy copies or other
 measurements. The page Older recipes passes it over too. New ingredients are still read, Undo works, and you can still ask for one of these things yourself. It ends

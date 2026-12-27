@@ -89,9 +89,9 @@ same question again, so the person goes on by themselves. #}
 
 {# One setting: the name and its help, beside the control. #}
 {% macro field(f) %}
-<div class="f{{ ' wide' if f.why }}" id="{{ f.key }}">
+<div class="f{{ ' wide' if f.why or f.kind == 'many' }}" id="{{ f.key }}">
 <div class="t">
-{% if f.kind == 'choice' %}<span class="strong" id="l-{{ f.key }}">{{ f.label }}</span>
+{% if f.kind in ('choice', 'many') %}<span class="strong" id="l-{{ f.key }}">{{ f.label }}</span>
 {% else %}<label for="i-{{ f.key }}">{{ f.label }}</label>{% endif %}
 <p class="soft sm" id="h-{{ f.key }}"{% if not f.help %} hidden{% endif %}>{{ f.help }}</p>
 {% if f.note %}<p class="sm{{ '' if f.note[1] else ' soft' }}">{% if f.note[1] %}<span class="pill bad">Check</span> {% endif %}{{ f.note[0] }}</p>{% endif %}
@@ -109,6 +109,13 @@ same question again, so the person goes on by themselves. #}
 {% elif f.kind == 'choice' %}
 <div class="pick" role="radiogroup" aria-labelledby="l-{{ f.key }}" aria-describedby="{{ about }}">
 {% for c in f.choices %}<label><input type="radio" name="{{ f.key }}" value="{{ c }}"{% if f.value == c %} checked{% endif %}><span>{{ f.words[c] if f.words else c }}</span></label>
+{% endfor %}
+</div>
+{% elif f.kind == 'many' and f.boxes is none %}
+<p class="sm">Mealie did not give the list of people just now, so this stays as it is: {{ f.saved_as }}. Open this page again later to change it.</p>
+{% elif f.kind == 'many' %}
+<div class="opts" role="group" aria-labelledby="l-{{ f.key }}" aria-describedby="{{ about }}"><input type="hidden" name="{{ f.key }}" value="">
+{% for b in f.boxes %}<label><input type="checkbox" name="{{ f.key }}" value="{{ b.id }}"{% if b.on %} checked{% endif %}><span>{{ b.name }}</span></label>
 {% endfor %}
 </div>
 {% elif f.kind == 'secret' %}

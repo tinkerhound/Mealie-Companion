@@ -105,6 +105,7 @@ class Config:
     approve_all: str = default("APPROVE_ALL")
     leave_alone_tag: str = default("LEAVE_ALONE_TAG")
     only_tag: str = default("ONLY_TAG")
+    only_users: str = default("ONLY_USERS")
     undo_days: int = default("UNDO_DAYS")
     keep_author: bool = default("KEEP_AUTHOR")
     update_check: bool = default("UPDATE_CHECK")
@@ -164,6 +165,11 @@ class Config:
     def own_tags(self) -> tuple[str, ...]:
         """Companion's own tags: the AI never uses them, and tidying never touches them."""
         return (self.ai_tag, self.review_tag, self.leave_alone_tag) + ((self.easy_tag,) if self.easy else ()) + ((self.only_tag,) if self.only_tag else ()) + ((self.done_tag,) if self.done_tag else ())
+
+    @property
+    def only_some(self) -> bool:
+        """True when Companion by itself works on only some recipes: ``writer.not_chosen`` says which not."""
+        return bool(self.only_tag or self.only_users)
 
     @property
     def ai_on(self) -> bool:
@@ -272,6 +278,7 @@ class Config:
             "UNDO_DAYS": str(self.undo_days) if self.undo_days else "0 (forever)",
             "LEAVE_ALONE_TAG": self.leave_alone_tag or "(off)",
             "ONLY_TAG": self.only_tag or "(off)",
+            "ONLY_USERS": self.only_users or "(everyone)",
             "KEEP_AUTHOR": str(self.keep_author).lower(),
             "UPDATE_CHECK": str(self.update_check).lower(),
             "RECIPES_PER_CHECK": str(self.recipes_per_check),

@@ -19,7 +19,7 @@ from ..httpclient import HttpError
 from ..log import get_logger
 from ..mealie import MealieClient
 from ..measure_feature import MeasureSettings
-from ..options import TAGS
+from ..options import OPTIONS, TAGS
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
                       PeopleError)
 from ..state import State, iso
@@ -914,6 +914,7 @@ def create_app(site: Site) -> Flask:
         need(g.person.admin or group not in settings_page.ADMIN_GROUPS)
         config, typed, errors, problems, status, confirm = g.config, None, {}, [], 200, ""
         form, models = request.form.to_dict(), {}
+        form.update({o.key: ", ".join(filter(None, request.form.getlist(o.key))) for o in OPTIONS if o.kind in settings_page.MANY and o.key in form})
         if slug == "ai" and form.get("pick_model"):  # chosen from the list of models, not typed
             form["AI_MODEL"] = form["pick_model"]
         if slug == "ai" and form.get("do") == "models":
@@ -953,7 +954,8 @@ def create_app(site: Site) -> Flask:
         return render_template(
             "settings.html", title=settings_page.NAMES.get(group, group), slug=slug, about=settings_page.ABOUT[group],
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
-                "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else ai_page.notes(config) if slug == "ai" else None), models=models, problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
+                "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else ai_page.notes(config) if slug == "ai" else None,
+                people=site.people_to_choose(config) if slug == "running" else None), models=models, problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
             mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(config) if confirm == "dry-run" else None,
             offer=site.backup_offer(config, day_and_time) if confirm else None,
             saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status

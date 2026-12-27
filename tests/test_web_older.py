@@ -279,6 +279,19 @@ class OlderTests(WebTest):
         self.press(b, "change", seen=self.seen(page))
         self.assertEqual(self.marked(*self.old), [False, True])
 
+    def test_only_users(self):
+        b = self.start(older=3, DRY_RUN="false")
+        robin = self.fake.add_person("wren", "pw")["id"]
+        for slug in self.old[1:]:
+            self.live(slug)["userId"] = robin
+        self.page.save_settings({"ONLY_USERS": robin}, self.page.mark())
+        page = self.press(b, "look")
+        self.assertIn("2 recipes", page)
+        self.live(self.old[2])["userId"] = self.fake.user["id"]  # after the question
+        page = self.press(b, "change", seen=self.seen(page))
+        self.assertIn("nobody you chose", page)
+        self.assertEqual(self.marked(*self.old), [False, True, False])
+
     def test_left_as_it_is(self):
         b = self.start(older=3, DRY_RUN="false")
         left = AsIsStore(self.data)

@@ -92,7 +92,7 @@ class ConfigError(Exception):
 class Option:
     key: str  # the name in settings.yml, in Docker and in every message
     group: str
-    kind: str  # int, float, bool, choice, text, url, time, proxies
+    kind: str  # int, float, bool, choice, text, url, time, proxies, servers, users
     default: Any
     label: str
     help: str
@@ -358,6 +358,10 @@ OPTIONS: tuple[Option, ...] = (
            "The name of a tag, for example Try this. While it is set, Companion by itself only works on recipes that have this tag in "
            "Mealie: handy to try it on a few. The others wait and are done when they get the tag, or when this is empty again. What you "
            "press for one recipe still works. “Leave recipes alone” goes first. Empty = all recipes.", empty_is_off=True),
+    Option("ONLY_USERS", ADVANCED, "users", "", "Only recipes added by",
+           "The ids of Mealie users, with commas: choose them by name on the settings page. While it is set, Companion by itself only works "
+           "on recipes these people added. The others wait. With ONLY_TAG too, a recipe needs both. What you press for one recipe still "
+           "works. “Leave recipes alone” goes first. Empty = everyone's recipes.", empty_is_off=True),
     Option("UNDO_DAYS", ADVANCED, "int", 30, "Undo is possible for",
            "Days. After that the old version of the recipe is thrown away: the change stays in the history, but can't "
            "be undone any more. 0 = keep it forever. More than 180 is a lot of old recipes to keep.", minimum=0,
@@ -413,6 +417,7 @@ def quoted(text: str) -> str:
     return _ESCAPE.sub(lambda m: f"\\u{ord(m[0]):04x}", json.dumps(text, ensure_ascii=False))
 
 
+_USER_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 CANT_SEND = "it has a character in it that can't be sent (such as € or a curly quote), so the AI can't be asked. Copy the key again"
 
 
@@ -487,6 +492,11 @@ def check(o: Option, raw: str | None) -> Any:
     if o.kind == "servers":
         hosts, types = notify_servers(raw, o.key)
         return ", ".join([*sorted(h if p is None else f"{h}:{p}" for h, p in hosts), *sorted(f"{t}://" for t in types)])
+    if o.kind == "users":
+        ids = {p.strip().lower() for p in raw.split(",") if p.strip()}
+        if not all(_USER_ID.fullmatch(i) for i in ids):
+            raise ValueError(f"{o.key} must be ids of Mealie users, with commas between them. Choose the people on the settings page")
+        return ", ".join(sorted(ids))
     if o.key == "AI_EXTRA":
         return clean_extra(raw, o.key)
     if o.key == "TITLE_REMOVE_WORDS":
@@ -577,4 +587,4 @@ def as_text(value: Any) -> str:
 def as_yaml(o: Option, value: Any) -> str:
     """The same for a YAML line; text is quoted."""
     text = as_text(value)
-    return quoted(text) if o.kind in ("text", "url", "time", "proxies", "servers") else text
+    return quoted(text) if o.kind in ("text", "url", "time", "proxies", "servers", "users") else text

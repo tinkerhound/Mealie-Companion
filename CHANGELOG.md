@@ -12,6 +12,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   Copies you have already stay as they are.
 - **Only recipes with one tag** (`ONLY_TAG`, under Advanced options, empty = all as before): Companion by itself then only works on recipes
   that have this tag, handy to try it on a few. The others wait and lose nothing. Home says when it is on.
+- **Only recipes of some people** (`ONLY_USERS`, under Advanced options, nobody = all as before): tick Mealie users, and Companion by itself
+  only works on recipes they added. The others wait and lose nothing. With `ONLY_TAG` too, a recipe needs both.
 - **Messages to more than one place:** `NOTIFY_URL` takes up to 5 addresses with a space between them, such as ntfy and a webhook. `test-notify` says for each one if it works.
   With `problems=` or `news=` right before an address, only that kind goes there.
 - **A link to the recipe** in household messages about one recipe, when a public or home address of Mealie is set. With ntfy a tap on the message opens it.

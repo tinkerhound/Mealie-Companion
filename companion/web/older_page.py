@@ -34,7 +34,7 @@ from ..parse_feature import DONE, NOTHING_TO_DO, ParseOutcome, SaveFailed, is_lo
 from ..preview import MAX_RECIPES, PreviewStore, after_real, entry_of, measures_of
 from ..state import State
 from ..store import SnapshotStore, read_checked, write_json
-from ..writer import EditedMeanwhile, LeftAlone, VerifyError, has_tag, is_left_alone
+from ..writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone, not_chosen
 from .jobs import Job
 from .preview_page import problem_first, recipes as count_of
 from .waiting_page import CantDo, _changing
@@ -54,7 +54,11 @@ def work_mark(config: Config) -> str:
 
 def settings_mark(config: Config) -> str:
     """Everything that decides what happens to a recipe here."""
-    return _hash([work_mark(config), config.dry_run, config.backfill, config.mealie_url, config.leave_alone_tag, config.only_tag])
+    return _hash([work_mark(config), config.dry_run, config.backfill, config.mealie_url, config.leave_alone_tag, _only(config)])
+
+
+def _only(config: Config) -> str:
+    return f"{config.only_tag}|{config.only_users}" if config.only_users else config.only_tag
 
 
 def _hash(what: Any) -> str:
@@ -63,7 +67,7 @@ def _hash(what: Any) -> str:
 
 class Book:
     def __init__(self, config: Config):
-        self.path, self.work, self.only = Path(config.data_dir) / FILE, work_mark(config), config.only_tag
+        self.path, self.work, self.only = Path(config.data_dir) / FILE, work_mark(config), _only(config)
         data = read_checked(self.path) or {}
         same = data.get("work") == self.work
         self.done, self.later = ({**data[k]} if same and isinstance(data.get(k), dict) else {} for k in ("done", "later"))
@@ -73,9 +77,9 @@ class Book:
         write_json(self.path, {"work": self.work, "done": self.done, "later": self.later, "left": self.left, **({"only": self.only} if self.only else {})})
 
 
-def _outside(config: Config, recipe: dict) -> bool:
-    """ONLY_TAG: which older recipes are done is Companion's choice, so only those with the tag."""
-    return bool(config.only_tag) and not has_tag(recipe, config.only_tag)
+def _outside(config: Config, recipe: dict) -> str:
+    """ONLY_TAG, ONLY_USERS: which older recipes are done is Companion's choice, so only the chosen ones."""
+    return not_chosen(recipe, config)
 
 
 def why_not(config: Config) -> str:
@@ -287,8 +291,8 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
         recipe = client.get_recipe(rid)
         if recipe["updatedAt"] != item["updatedAt"]:
             return said.append("not changed, because someone edited it in the meantime.")
-        if _outside(config, recipe):
-            return said.append(f"not changed, because it does not have the tag “{config.only_tag}”.")
+        if why := _outside(config, recipe):
+            return said.append(f"not changed, because {why}.")
         if AsIsStore(config.data_dir).holds(recipe):
             return said.append("not changed, because someone chose “Leave as is” for it.")
         if is_locked_for(client_user=user, recipe=recipe):
