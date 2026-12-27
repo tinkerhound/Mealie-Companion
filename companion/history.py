@@ -312,7 +312,7 @@ def _tag_changes(snap: dict) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 
 FEATURE_WORDS = {"parse": "ingredients parsed", "cleanup": "steps made clearer", "tags": "tagged",
                  "tidy": "tags tidied", "measure": "other measurements or step times added",
-                 "names": "steps named", "servings": "servings filled in", "author": "author and source kept", "photo": "photo added", "page": "filled in from the recipe's page", "titles": "title cleaned up", "easy": "easy to follow version",
+                 "names": "steps named", "servings": "servings filled in", "times": "prep or cook time filled in", "author": "author and source kept", "photo": "photo added", "page": "filled in from the recipe's page", "titles": "title cleaned up", "easy": "easy to follow version",
                  "easy-sync": "synced between a recipe and its easy copy"}
 STATUS_WORDS = {UNDONE: "undone since", FAILED: "failed, nothing changed", PENDING: "result unknown"}
 

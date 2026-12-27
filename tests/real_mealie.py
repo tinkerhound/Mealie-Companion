@@ -442,7 +442,7 @@ def _write(t: Test) -> None:
     tag, category = t.client.create_tag("Test Written"), t.client.create_category("Test Written Course")
     now = t.write(base, {"recipeIngredient": lines, "recipeInstructions": [{**s, "text": s["text"] + " Slowly.", "title": "Part"} for s in base["recipeInstructions"]],
                          "tags": with_tag(base["tags"], tag), "recipeCategory": [category], "notes": [{"title": "Note", "text": "Words"}],
-                         "recipeServings": 6, "nutrition": {**(base.get("nutrition") or {}), "calories": "250"},
+                         "recipeServings": 6, "prepTime": "15 minutes", "performTime": "1 hour 10 minutes", "nutrition": {**(base.get("nutrition") or {}), "calories": "250"},
                          "extras": with_marker(base["extras"], "parse", marker_value("test"))}, "parse")
     expect(links(now) == links(base), "the links from steps to ingredients were lost")
     try:

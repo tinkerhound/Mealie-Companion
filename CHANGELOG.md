@@ -99,6 +99,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - README: "Approve or reject" also allows making easy copies. That was so already.
 
 ### Added
+- **What's missing: prep and cook time.** When Mealie has none and the recipe says it itself, such as “Prep time: 15 minutes”, the page shows those words with a button to fill it in, and Undo on the History page. No AI, nothing by itself, and
+  no button when it is not certain (a range, “plus overnight”, two different times). After the update, the first look reads all recipes once more.
 - **New releases of Mealie are tested by themselves:** GitHub starts each new release of Mealie, new and empty, lets Companion work with it (merging
   foods and units too) and throws it away. The result is one issue: it works, so the version can be added to the tested ones, or which checks failed. No server
   of a user and no AI is used. This is for the project; nothing changes in Companion itself.

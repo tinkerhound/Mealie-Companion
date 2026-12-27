@@ -106,7 +106,7 @@ class MissingTests(WebTest):
         self.assertEqual(self.reads(), 1)
         self.assertEqual(self.rows(page), {"Soup 1": "No photo, 1 line is only text", "Soup 3": "1 line is only text"})
         self.assertNotIn("Soup 2", (self.data / missing_page.FILE).read_text())
-        with mock.patch.object(missing_page, "RULE", 2):
+        with mock.patch.object(missing_page, "RULE", 99):
             self.look(b)
         self.assertEqual(self.reads(), 3)
 
@@ -230,7 +230,7 @@ class MissingTests(WebTest):
     def test_damaged_file(self):
         b = self.start()
         self.recipe("Soup", 1)
-        good = {"rule": 1, "at": "2026-12-15T00:00:00Z", "count": 1, "found": [], "unread": [], "read": {}}
+        good = {"rule": missing_page.RULE, "at": "2026-12-15T00:00:00Z", "count": 1, "found": [], "unread": [], "read": {}}
         for broken in ("{ broken", "[]", "{}", json.dumps({**good, "found": [{"id": "x"}]}), json.dumps({**good, "read": {"x": 1}}),
                        json.dumps({**good, "unread": None})):
             (self.data / missing_page.FILE).write_text(broken)
@@ -262,11 +262,11 @@ class MissingTests(WebTest):
         self.assertIn("/r/good-soup", self.text(b))
 
     def button(self, page):
-        return re.findall(r'name="id" value="([^"]+)"><input type="hidden" name="number" value="(\d+)"', page)
+        return re.findall(r'name="id" value="([^"]+)"><input type="hidden" name="field" value="servings"><input type="hidden" name="number" value="(\d+)"', page)
 
     def press(self, b, page, n=0):
         rid, number = self.button(page)[n]
-        self.assertEqual(b.post(PAGE, {"do": "servings", "id": rid, "number": number}).status_code, 303)
+        self.assertEqual(b.post(PAGE, {"do": "fill", "field": "servings", "id": rid, "number": number}).status_code, 303)
         return self.text(b)
 
     def test_servings_from_the_recipes_own_words(self):
@@ -306,7 +306,7 @@ class MissingTests(WebTest):
                 self.assertEqual(self.fake.count("PATCH"), 0)
         self.fake.recipes.clear()
         self.assertIn("not in Mealie any more", self.press(b, page))
-        self.assertEqual(b.post(PAGE, {"do": "servings", "id": self.button(page)[0][0], "number": "9"}).status_code, 303)
+        self.assertEqual(b.post(PAGE, {"do": "fill", "field": "servings", "id": self.button(page)[0][0], "number": "9"}).status_code, 303)
         self.assertIn("different now from what you saw", self.text(b))
 
     def test_servings_wait_for_the_dry_run_and_stopped_writes(self):
@@ -315,7 +315,7 @@ class MissingTests(WebTest):
         page = self.look(b)
         self.assertIn("Do this one for real", page)
         self.assertNotIn("Fill in 4 servings", page)
-        b.post(PAGE, {"do": "servings", "id": live["id"], "number": "4"})
+        b.post(PAGE, {"do": "fill", "field": "servings", "id": live["id"], "number": "4"})
         self.assertIn("the dry run is on", self.text(b))
         save_changes(self.data, {"DRY_RUN": "false"})
         stop_writes(self.data, "test", NOW)
@@ -325,10 +325,10 @@ class MissingTests(WebTest):
     def ask(self, b, page):
         """The question "Do this one for real?", and what its Yes sends."""
         rid, number = self.button(page)[0]
-        r = b.post(PAGE, {"do": "ask", "id": rid, "number": number, "kind": "servings"})
+        r = b.post(PAGE, {"do": "ask", "field": "servings", "id": rid, "number": number, "kind": "servings"})
         self.assertEqual(r.status_code, 200)
         card = html.unescape(r.text)
-        return card, {"do": "servings", **{k: re.search(rf'name="{k}" value="([^"]*)"', card)[1] for k in ("id", "number", "seen", "sure", "kind")}}
+        return card, {"do": "fill", **{k: re.search(rf'name="{k}" value="([^"]*)"', card)[1] for k in ("id", "field", "number", "seen", "sure", "kind")}}
 
     def send(self, b, data):
         self.assertEqual(b.post(PAGE, data).status_code, 303)
@@ -404,6 +404,75 @@ class MissingTests(WebTest):
             self.assertIn("stopped changing recipes: a test", self.send(b, data))
         self.assertEqual((live["recipeServings"], self.fake.count("PATCH")), (0, 0))
 
+    def offers(self, page):
+        return re.findall(r'name="id" value="([^"]+)"><input type="hidden" name="field" value="([^"]+)"><input type="hidden" name="number" value="([^"]+)"', page)
+
+    def fill(self, b, offer):
+        return self.send(b, {"do": "fill", **dict(zip(("id", "field", "number"), offer))})
+
+    def test_times_from_the_recipes_own_words(self):
+        b = self.start()
+        live = self.recipe("Soup", description="A warm soup.\nPrep time: 15 min\nCook time: 1 hour 10 minutes", prepTime=None, performTime=None, totalTime="2 hours")
+        self.recipe("Stew", description="Stir and bake for 25 minutes.")  # no times, and it does not say them: not on the list
+        before = {k: v for k, v in live.items() if k not in ("updatedAt", "dateUpdated", "prepTime", "performTime")}
+        page = self.look(b)
+        self.assertEqual(self.rows(page), {"Soup": "No prep time, no cook time"})
+        for words in ("It says “Prep time: 15 min”.", "Fill in prep time 15 minutes", "It says “Cook time: 1 hour 10 minutes”.", "Times to fill in"):
+            self.assertIn(words, page)
+        self.assertEqual(set(self.rows(self.text(b, f"{PAGE}?kind=times"))), {"Soup"})
+        prep, cook = self.offers(page)
+        self.assertEqual((prep[1:], cook[1:], self.fake.count("PATCH")), (("prepTime", "15 minutes"), ("performTime", "1 hour 10 minutes"), 0))
+        page = self.fill(b, prep)
+        self.assertIn("Soup has prep time 15 minutes now.", page)
+        self.assertEqual((live["prepTime"], live["performTime"], self.rows(page)), ("15 minutes", None, {"Soup": "No cook time"}))
+        self.fill(b, cook)
+        self.assertEqual((live["prepTime"], live["performTime"]), ("15 minutes", "1 hour 10 minutes"))
+        self.assertEqual({k: v for k, v in live.items() if k in before}, before)
+        self.assertEqual([p["body"] for p in self.fake.requests if p["method"] == "PATCH"], [{"prepTime": "15 minutes"}, {"performTime": "1 hour 10 minutes"}])
+        self.assertIn("Nothing is missing", self.look(b))
+        self.assertIn("Cook time: 1 hour 10 minutes (was empty)", html.unescape(b.get("/history").text))
+        changes = recipe_changes(self.data)
+        b.post("/history", {"do": "undo", "id": max(changes, key=lambda c: c.at).id})
+        self.assertEqual((live["prepTime"], live["performTime"]), ("15 minutes", None))
+
+    def test_times_that_changed_since_are_not_filled_in(self):
+        b = self.start(LEAVE_ALONE_TAG="Leave alone")
+        tag = self.fake.add_tag("Leave alone")
+        for change, said in (({"prepTime": "5 minutes"}, "has a prep time by now"), ({"description": "Prep time: 20 minutes"}, "does not say this any more"),
+                             ({"tags": [tag]}, "leave it alone")):
+            with self.subTest(said):
+                self.fake.recipes.clear()
+                live = self.recipe("Soup", description="Prep time: 15 minutes")
+                [offer] = self.offers(self.look(b))
+                for other in ((offer[0], "performTime", offer[2]), (offer[0], "prepTime", "9 minutes"), (offer[0], "servings", offer[2]), (offer[0], "name", offer[2]), ("x", *offer[1:])):
+                    self.assertIn("different now from what you saw", self.fill(b, other))
+                self.edit(live, **change)
+                self.assertIn(said, self.fill(b, offer))
+                self.assertEqual(self.fake.count("PATCH"), 0)
+        self.fake.recipes.clear()
+        self.recipe("Soup", description="Prep time: 15 minutes")
+        [offer] = self.offers(self.look(b))
+        stop_writes(self.data, "test", NOW)
+        self.assertIn("has stopped changing recipes", self.fill(b, offer))
+        self.assertEqual(self.fake.count("PATCH"), 0)
+
+    def test_one_time_for_real_in_a_dry_run(self):
+        b = self.start(DRY_RUN="true")
+        live = self.recipe("Soup", description="Prep time: 15 minutes\nCook time: 1 hour")
+        page = self.look(b)
+        self.assertNotIn(">Fill in", page)
+        prep, cook = self.offers(page)
+        self.assertIn("the dry run is on", self.fill(b, prep))
+        card = html.unescape(b.post(PAGE, {"do": "ask", **dict(zip(("id", "field", "number"), prep))}).text)
+        for words in ("Do Soup for real?", "it gets prep time 15 minutes.", "“Prep time: 15 minutes”"):
+            self.assertIn(words, card)
+        yes = {"do": "fill", **{k: re.search(rf'name="{k}" value="([^"]*)"', card)[1] for k in ("id", "field", "number", "seen", "sure", "kind")}}
+        self.assertIn("different now from what you saw", self.send(b, {**yes, "field": cook[1], "number": cook[2]}))
+        self.assertEqual(self.fake.count("PATCH"), 0)
+        self.assertIn("The dry run is still on", self.send(b, yes))
+        self.assertEqual((live["prepTime"], live.get("performTime"), self.fake.count("PATCH")), ("15 minutes", None, 1))
+        self.assertTrue(load_saved(self.data).dry_run)
+
     def test_in_a_dry_run_and_with_stopped_writes(self):
         b = self.start(DRY_RUN="true")
         self.recipe("Soup", 1)
@@ -419,7 +488,7 @@ class MissingTests(WebTest):
         b = self.signed_in("robin")
         self.page.people.save_person(robin, NO_ACCESS, {k: k in (SEE, APPROVE) for k in PERMISSIONS}, person_mark(self.page.people.load(), robin))
         self.assertEqual(b.get(PAGE).status_code, 403)
-        for do in ("look", "ask", "servings"):
+        for do in ("look", "ask", "fill"):
             self.assertEqual(b.post(PAGE, {"do": do}, page="/").status_code, 403)
         self.assertNotIn(PAGE, b.get("/").text)
         self.assertEqual(self.signed_in().raw_post(PAGE, {"do": "look"}).status_code, 400)  # no token

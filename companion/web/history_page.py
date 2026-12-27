@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import author, page_data, photo, server, step_times
+from .. import author, own_times, page_data, photo, server, step_times
 from ..cleanup_feature import ingredient_line
 from ..config import Config
 from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, by_words, change_and_snapshot,
@@ -29,12 +29,12 @@ OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and 
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup", "names", "easy", "easy-sync")),
-    "measurements": ("Measurements and times", ("measure",)), "titles": ("Titles", ("titles",)),
+    "measurements": ("Measurements and times", ("measure", "times")), "titles": ("Titles", ("titles",)),
     "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
 SHOWN_LINES = 5
 # what an undo puts back, in this order
-PARTS = {"name": "title", "recipeServings": "servings", "recipeIngredient": "ingredients", "recipeInstructions": "steps", "notes": "notes", "recipeCategory": "categories", "tags": "tags", "nutrition": "nutrition values"}
+PARTS = {"name": "title", "recipeServings": "servings", "prepTime": "prep time", "performTime": "cook time", "recipeIngredient": "ingredients", "recipeInstructions": "steps", "notes": "notes", "recipeCategory": "categories", "tags": "tags", "nutrition": "nutrition values"}
 
 
 class NeedsForce(Exception):
@@ -67,6 +67,11 @@ def change_row(c: Change, link: Callable[[str], str], undo_ids: set[str]) -> dic
 def _servings(snap: dict) -> list[str]:
     old, sent = snap.get("old") or {}, snap.get("sent") or {}
     return [f"Servings: {sent['recipeServings'] or 0:g} (was {old.get('recipeServings') or 0:g})"] if "recipeServings" in sent else []
+
+
+def _own_times(snap: dict) -> list[str]:
+    sent = (snap.get("sent") or {}) if snap.get("feature") == own_times.FEATURE else {}
+    return [_first_big(f"{word}: {sent[field]} (was empty)") for field, word in own_times.FIELDS.items() if field in sent]
 
 
 def _author(snap: dict) -> list[str]:
@@ -119,7 +124,7 @@ def build(data_dir: Path, *, kind: str, find: str, shown: int, at: Callable[[str
         events = ActivityLog(data_dir).recent(limit=shown + 1, want=lambda e: (
             (not kind or (e.get("kind") in OWN_KINDS) == (kind == OWN)) and sees(e) and _event_has(e, find)))
     buttons = undo_ids(data_dir, [c for c, _ in changes]) if may_undo else set()
-    rows = newest_first([(c.at, {**(row := change_row(c, link, buttons)), "lines": _titles(snap) + _servings(snap) + (_author(snap) if c.feature == author.FEATURE else []) + (_photo(snap) if c.feature == photo.FEATURE else []) + (page_data.lines(snap) if c.feature == page_data.FEATURE else []) + row["lines"],
+    rows = newest_first([(c.at, {**(row := change_row(c, link, buttons)), "lines": _titles(snap) + _servings(snap) + _own_times(snap) + (_author(snap) if c.feature == author.FEATURE else []) + (_photo(snap) if c.feature == photo.FEATURE else []) + (page_data.lines(snap) if c.feature == page_data.FEATURE else []) + row["lines"],
                                   "parts": before_after(c, snap)}) for c, snap in changes]
                         + [(e.get("at", ""), event_row(e)) for e in events])
     return {"filters": [{"kind": k, "word": word} for k, (word, _) in FILTERS.items()],
