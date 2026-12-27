@@ -248,7 +248,9 @@ def how_far_lost(step_text: str, actions: list[str], same) -> list[str]:
             more[other] -= 1
         else:
             asked.append(" ".join(m.group(0).split()))
-    return asked[sum(free):]
+    # A word that is left over may stand for a lost one, but not when it went to something the step says without it: "Cool. Grease the pan completely."
+    plain = [w for w in re.findall(r"\w+", others.lower()) if names(w, _DOES_FAR)]
+    return asked[sum(n for n, c in zip(free, new) if n and not names(c, plain)):]
 
 
 _CHAT = re.compile(r"^(?:okay|ok|alright|all right|first things first|this is|that[’']s|it[’']s|you[’']ll love|you will love|trust me|"

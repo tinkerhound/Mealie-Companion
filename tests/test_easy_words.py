@@ -487,6 +487,7 @@ class AdhdTest(WithAi):
             self.assertIn("how far it goes got lost", " ".join(easy.step_problems(step, [], [lost])), step)
         for step, *lost in (  # other words for it, but said of something else
                 ("Thaw the chicken completely, then cook through.", "Thaw the chicken.", "Then cook through."),
+                ("Cool completely, then grease the pan.", "Cool the cake.", "Grease the pan completely."),
                 ("Thaw the turkey completely. Cook until heated through.", "Thaw the turkey.", "Cook until heated through."),
                 ("Cook the chicken thoroughly and season well.", "Cook the chicken.", "Season well."),
                 ("Cool completely, then chill the glaze.", "Cool.", "Chill the glaze until cold."),
