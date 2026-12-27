@@ -40,7 +40,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
-- **Curry leaves are not curry:** a line with curry, lime, vine, grape or banana leaves is no longer linked to the food without "leaves".
+- **Curry leaves are not curry:** a line with curry, lime, grape, celery or tomato leaves (and a few more), or with stem ginger, is no longer linked to the food without "leaves".
 - **Clearer steps:** the AI can no longer turn "25 minutes until golden" into "25 minutes, or until golden", which says that the time alone is enough. And a step with
   "a few lumps remaining" is no longer refused as if "the remaining ..." was lost.
 - **Messages through Apprise:** a long one now goes in parts (Discord, Telegram and Pushover refused or lost it), a `<` in a recipe's name

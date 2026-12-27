@@ -14,7 +14,7 @@ from pathlib import Path
 from . import ai, ai_pause
 from .catalog import Catalog
 from .config import Config
-from .food_fit import foods_for
+from .food_fit import foods_for, says_same
 from .httpclient import HttpError
 from .lines import decide_lines, select_lines
 from .log import get_logger
@@ -27,16 +27,20 @@ log = get_logger("ai")
 REST = 300  # seconds without a question after the AI did not answer: parsing does not wait for it
 _silent: dict[tuple[str, str], float] = {}  # (address, model) -> until when
 
+# "is" comes first: a small model that has to say what it is before it says yes makes far fewer mistakes, and the words can be checked.
 TASK = """You match ingredient lines of a recipe with foods that a recipe app already has.
-For each line you get the whole line, the name of the food in it, and a numbered list of foods. Answer with the number of the food that is the same
-ingredient: the words left over only say its variety, quality, part or preparation, and a cook who sees only that food buys the right thing.
-Answer 0 if none is. A word that makes it another product means 0: coconut milk is not milk, dried cranberries are not cranberries, sweet
-potatoes are not potatoes. Set "sure" to true only if there is no doubt. Answer once for every line."""
+For each line you get the whole line, the name of the food in it, and a numbered list of foods.
+First write in "is" what the ingredient in the line really is, in at most eight words: which plant, animal or product. Names mislead: Chinese parsley
+is cilantro, a tree tomato is a tamarillo, vegan beef is a meat substitute, candied ginger is a sweet.
+Then "same": true only if it is just a variety, brand, quality, part or place of origin of a food in the list, so that a cook who buys that food buys
+the right thing. False if it is another plant, a substitute, or a product made from it.
+Then "food": the number of that food, or 0 when "same" is false. Set "sure" to true only if there is no doubt. Answer once for every line."""
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["lines"],
     "properties": {"lines": {"type": "array", "items": {
-        "type": "object", "additionalProperties": False, "required": ["line", "food", "sure"],
-        "properties": {"line": {"type": "integer"}, "food": {"type": "integer"}, "sure": {"type": "boolean"}}}}}}
+        "type": "object", "additionalProperties": False, "required": ["line", "is", "same", "food", "sure"],
+        "properties": {"line": {"type": "integer"}, "is": {"type": "string"}, "same": {"type": "boolean"}, "food": {"type": "integer"},
+                       "sure": {"type": "boolean"}}}}}}
 
 
 def choose(config: Config, client: MealieClient, recipe: dict, catalog: Catalog, now: datetime, *, force: bool = False) -> list[dict]:
@@ -58,7 +62,7 @@ def choose(config: Config, client: MealieClient, recipe: dict, catalog: Catalog,
     except (LeftAlone, EditedMeanwhile, HttpError, ValueError):  # process_recipe says what is wrong
         return []
     lines = [(d, found) for d, p in zip(decisions, picks) if d.unknown_food and (found := foods_for(d.unknown_food, p.sent, catalog))]
-    return _ask(config, recipe, lines) if lines else []
+    return _ask(config, recipe, lines, catalog) if lines else []
 
 
 def _shown(data_dir: Path, recipe: dict) -> list[dict]:
@@ -76,13 +80,13 @@ def _may_ask(config: Config, now: datetime) -> bool:
                 or time.monotonic() < _silent.get((config.ai_base_url, config.ai_model), 0))
 
 
-def _ask(config: Config, recipe: dict, lines: list) -> list[dict]:
+def _ask(config: Config, recipe: dict, lines: list, catalog: Catalog) -> list[dict]:
     data = {"lines": [{"line": n, "text": d.text, "food": d.unknown_food, "foods": [{"number": k, "name": food["name"]} for k, (food, _) in enumerate(found, 1)]}
                       for n, (d, found) in enumerate(lines, 1)]}
     try:
-        reply = ai.AiClient.from_config(config).ask(TASK, data, SCHEMA, schema_name="known_foods", max_tokens=1024 + 40 * len(lines))
+        reply = ai.AiClient.from_config(config).ask(TASK, data, SCHEMA, schema_name="known_foods", max_tokens=1024 + 80 * len(lines))
     except ai.AiError as exc:
-        if isinstance(exc, ai.AiUnavailable):
+        if isinstance(exc, (ai.AiUnavailable, ai.AiCutOff)):
             _silent[config.ai_base_url, config.ai_model] = time.monotonic() + REST
         log.warning("The AI did not choose foods for %r (%s); its lines are done without it", recipe.get("name"), exc)
         return []
@@ -92,8 +96,10 @@ def _ask(config: Config, recipe: dict, lines: list) -> list[dict]:
     out = []
     for n, (d, found) in enumerate(lines, 1):
         said = answers.get(n, [])
-        if len(said) == 1 and said[0]["sure"] and 1 <= said[0]["food"] <= len(found):  # two answers for one line: neither counts
-            food = found[said[0]["food"] - 1][0]
+        if len(said) != 1 or not (said[0]["sure"] and said[0]["same"]) or not 1 <= said[0]["food"] <= len(found):  # two answers: neither counts
+            continue
+        food = found[said[0]["food"] - 1][0]
+        if says_same(said[0]["is"], food, catalog):
             out.append({"line": d.index, "text": d.text, "name": d.unknown_food, "id": food["id"], "food": food["name"]})
     log.info("The AI was asked about the food in %d line(s) of %r and chose %d", len(lines), recipe.get("name"), len(out))
     return out

@@ -52,7 +52,7 @@ PART_WORDS = frozenset("""
 """.split())
 # "bay leaves", "leaf lettuce": here the leaf is the food.
 _LEAVES = frozenset("bay curry lime vine grape banana pandan shiso gelatin gelatine lettuce lard".split())
-_OTHER_LEAVES = frozenset("curry lime vine grape banana".split())  # curry leaves are not curry
+_OTHER_LEAVES = frozenset("curry lime vine grape banana celery tomato fig beet radish turnip carrot".split())  # curry leaves are not curry
 
 # Words that may come off the front of a food name: "warm water" is the food water, with
 # "warm" in the note. Not all of PREP_WORDS: "crushed red pepper", "frozen yogurt", "toasted
@@ -274,7 +274,7 @@ def _food_without_part_words(name: str, text: str, catalog: Catalog) -> tuple[di
     words = normalize(name).split()
     parts = [w for w in words if w in PART_WORDS]
     rest = [w for w in words if w not in PART_WORDS]
-    if not parts or not rest or set(rest) & _OTHER_LEAVES and set(parts) & {"leaf", "leaves"}:
+    if not parts or not rest or set(rest) & _OTHER_LEAVES and set(parts) & {"leaf", "leaves"} or words[0] == "stem":
         return None, ""
     food = catalog.find_food_by_name(" ".join(rest))
     if food is None or not catalog.food_in_text(food, text):

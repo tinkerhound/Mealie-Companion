@@ -103,7 +103,7 @@ class OlderTests(WebTest):
     def test_a_food_chosen_by_the_ai(self):
         """AI_FOODS, through the page: the dry run shows it and does not ask again; without a dry run it is written."""
         ai_foods._silent.clear()
-        reply = json.dumps({"lines": [{"line": 1, "food": 1, "sure": True}]})
+        reply = json.dumps({"lines": [{"line": 1, "is": "lavender", "same": True, "food": 1, "sure": True}]})
         with FakeAI() as ai:
             b = self.start(older=1, AI_FOODS="true", AI_BASE_URL=ai.url, AI_MODEL="fake-model")
             self.fake.add_food("lavender")

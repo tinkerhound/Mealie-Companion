@@ -33,6 +33,14 @@ _OTHER = frozenset("""
     self rising raising all purpose virgin baby mini young old aged jerusalem canadian rotisserie deli sea rock bell hot snow snap split passion
     dragon custard horse string runner winter summer
 """.split())
+# And with these it is another plant or a substitute, or a sweet: "Chinese parsley", "Impossible beef", "tree tomato", "crystallized ginger".
+_MISLEADING = frozenset("""
+    chinese welsh malabar zealand cuban vietnamese husk tree thorn rose water monk impossible beyond meatless tofurky quorn omni gardein veggie seitan
+    tempeh tofu jackfruit date agave tinned crystallized crystallised glace glacé sushi stem
+""".split())
+_NOT_WITH = {("japanese", "ginger"), ("butternut", "squash"), ("spaghetti", "squash")}
+# In what the AI says that it is: then it is not the food itself.
+_NOT_ITSELF = frozenset("substitute imitation alternative vegan meatless candied crystallized pickled canned powdered not like similar resembling".split())
 # Foods whose name says so little that nearly any other word in front makes them something else: milk, sauce, seeds ...
 _KINDS = frozenset("""
     milk butter oil sauce flour sugar vinegar cream cheese pepper soda powder paste juice stock broth seed bread wine water salt noodle bean rice tea
@@ -66,10 +74,15 @@ def _fits(before: list[str], food: list[str], after: list[str], catalog: Catalog
         if (word in DETAIL_WORDS or word in _HARMLESS or head in DETAIL_WORDS_BEFORE.get(word, ())
                 or n and before[n - 1] == "freshly" and word in _AFTER_FRESHLY):
             continue
-        if (word in PREP_WORDS or word in _OTHER or word in _KEEPS_WHOLE or word in NUMBER_WORDS or _in(word, _FOODS) or _in(word, _KINDS)
+        if (word in PREP_WORDS or word in _OTHER or word in _MISLEADING or any((word, x) in _NOT_WITH for x in word_variants(head)) or word in _KEEPS_WHOLE or word in NUMBER_WORDS or _in(word, _FOODS) or _in(word, _KINDS)
                 or _in(head, _KINDS) or catalog.find_food_by_name(word)):
             return False
     return True
+
+
+def says_same(said: str, food: dict, catalog: Catalog) -> bool:
+    """Do the AI's own words for what the ingredient is name this food? "cilantro", for Chinese parsley, is not parsley."""
+    return catalog.food_in_text(food, said) and not set(normalize(said).split()) & _NOT_ITSELF
 
 
 def _first_in(name: str, text: str) -> bool:

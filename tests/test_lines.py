@@ -261,8 +261,8 @@ class DecideTests(unittest.TestCase):
         self.assertIsNone(low.create_food)
 
     def test_leaves_that_are_a_food_themselves(self):
-        catalog = Catalog([food("curry"), food("grapes"), BASIL], [])
-        for name in ("curry leaves", "fresh curry leaves", "grape leaves"):
+        catalog = Catalog([food("curry"), food("grapes"), food("celery"), food("ginger"), BASIL], [])
+        for name in ("curry leaves", "fresh curry leaves", "grape leaves", "celery leaves", "stem ginger"):
             with self.subTest(name=name):
                 self.assertEqual(_find_known_food(name, f"10 {name}", catalog), (None, ""))
         self.assertEqual(_find_known_food("basil leaves", "10 basil leaves", catalog), (BASIL, "leaves"))

@@ -4,6 +4,7 @@ import html
 import io
 import json
 import re
+import unittest
 from datetime import timedelta
 from unittest import mock
 
@@ -29,8 +30,19 @@ CUP = {"id": "u-cup", "name": "cup", "pluralName": "cups", "abbreviation": "", "
 LINE, NAME = "1 cup dry lavender buds", "dry lavender buds"
 
 
-def answer(*lines):
-    return json.dumps({"lines": [{"line": n, "food": food, "sure": sure} for n, food, sure in lines]})
+def answer(*lines, said=" ".join(FOODS), same=True):
+    return json.dumps({"lines": [{"line": n, "is": said, "same": same, "food": food, "sure": sure} for n, food, sure in lines]})
+
+
+class MisleadingTests(unittest.TestCase):
+    def test_another_product_is_not_even_asked(self):
+        catalog = Catalog([{"id": n, "name": n} for n in ("parsley", "beef", "chicken", "ginger", "tomatoes", "spinach", "apple", "honey", "squash", "onion")], [])
+        for name in ("Chinese parsley", "Impossible beef", "Tofurky chicken", "jackfruit chicken", "seitan beef", "Japanese ginger", "husk tomatoes",
+                     "tree tomato", "Malabar spinach", "New Zealand spinach", "thorn apple", "water apple", "date honey", "agave honey",
+                     "crystallized ginger", "glacé ginger", "sushi ginger", "stem ginger", "tinned tomatoes", "butternut squash", "Welsh onion"):
+            self.assertEqual(foods_for(name, f"2 cups {name}", catalog), [], name)
+        for name, food in (("Italian parsley", "parsley"), ("Roma tomatoes", "tomatoes"), ("Granny Smith apples", "apple"), ("Vidalia onion", "onion")):
+            self.assertEqual([f["name"] for f, _ in foods_for(name, f"2 cups {name}", catalog)], [food], name)
 
 
 class FitTests(WebTest):
@@ -139,6 +151,7 @@ class AiFoodsTests(WebTest):
     def test_as_without_the_ai(self):
         """Not sure, none, a number that is not there, two answers, a wrong shape, cut off, an error: the same recipe as with AI_FOODS off."""
         for reply in (answer((1, 1, False)), answer((1, 0, True)), answer((1, 2, True)), answer((1, -1, True)), answer((1, 1, True), (1, 0, True)), answer((7, 1, True)),
+                      answer((1, 1, True), same=False), answer((1, 1, True), said="rosemary"), answer((1, 1, True), said="a lavender substitute"),
                       answer(), "no", '{"lines": [{"line": 1, "food": "lavender", "sure": true}]}', (500, {"error": "broken"}), (401, {"error": "no"})):
             with self.subTest(reply=reply):
                 ai_foods._silent.clear()

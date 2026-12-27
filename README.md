@@ -297,6 +297,8 @@ are fine. Such a line keeps its amount and unit, and the name stays in the note,
 - Parsing goes on without the AI while it is paused, busy with something else, or silent (then it is left alone for 5 minutes). Such a recipe is **not** done
   again by itself when the AI is back; `process <recipe-slug>` does its lines that are still text. In a dry run it follows `AI_DURING_DRY_RUN`.
 - With many new recipes and a slow AI, a check stops after about 10 minutes and the other recipes come in the next one.
+- It can still be wrong about a rare name (bear garlic is not garlic): all the words stay in the line, so look at the Dry run page first. A model that thinks long
+  before it answers may not get to an answer here; one without thinking (often called “instruct”) works best.
 
 ### Leave a recipe alone
 Set `LEAVE_ALONE_TAG` (Settings, General) to the name of a tag, for example `Hands off`, and put that tag on a recipe
