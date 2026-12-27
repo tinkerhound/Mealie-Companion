@@ -31,6 +31,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
+- **Clearer steps:** the AI can no longer turn "25 minutes until golden" into "25 minutes, or until golden", which says that the time alone is enough. And a step with
+  "a few lumps remaining" is no longer refused as if "the remaining ..." was lost.
 - **Only recipes with one tag:** a recipe that gets the tag while Companion is stopped no longer counts as having waited for the AI all that time, and the other recipes keep their own waiting time. `status` counts only the recipes that really wait for the AI.
 - **Downloading a long history** takes far less memory: about 4 MB in place of 90 for 3000 changes. The file is the same.
 - **Deleting an unused tag:** a tag that got another name in Mealie while it waited for your OK is not deleted on the old yes. If the new name is one to delete too, Companion asks again.

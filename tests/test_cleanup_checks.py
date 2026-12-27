@@ -3,8 +3,8 @@
 import unittest
 from fractions import Fraction
 
-from companion.ai import check_schema
-from companion.cleanup_feature import TASKS
+from companion.ai import AiReply, check_schema
+from companion.cleanup_feature import TASKS, make_suggestion
 from companion.options import CLEANUP_LEVELS
 from companion.cleanup_checks import (ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, check_suggestion, numbers, quantities, temperatures, times)
 
@@ -663,6 +663,29 @@ class NoNumberTests(unittest.TestCase):
                 ("Bake on the middle rack.", "Bake on the center rack."), ("Serve some of the cream with the butter.", "Serve cream with butter."), ("Remove the lid and simmer.", "Simmer uncovered."), ("Add a generous pinch of sugar.", "Add a generous pinch of sugar.")):
             with self.subTest(old, new=new):
                 self.assertEqual(self.answer(old, new).problems, [])
+
+
+class OrUntilTests(unittest.TestCase):
+    """The AI may not turn "25 minutes until golden" into "25 minutes, or until golden": then the time alone would be enough."""
+
+    def ask(self, old, said):
+        class Ai:
+            def ask(self, *a, **k):
+                return AiReply({"steps": [{"text": said, "from": [1]}], "additions": []}, "m", "")
+        recipe = {"id": "r1", "updatedAt": "2026-12-27T00:00:00", "name": "Cornbread", "slug": "cornbread", "recipeInstructions": [step(old)], "recipeIngredient": []}
+        return make_suggestion(Ai(), recipe).check.steps[0]["text"]
+
+    def test_an_added_or_goes_away(self):
+        self.assertEqual(self.ask("bake for 25 minutes until golden", "Bake for 25 minutes, or until golden."), "Bake for 25 minutes, until golden.")
+        self.assertEqual(self.ask("bake for 25 minutes until golden", "Bake for 25 minutes (or until golden)."), "Bake for 25 minutes (until golden).")
+
+    def test_the_recipes_own_or_stays(self):
+        self.assertEqual(self.ask("bake for 25 minutes or until golden", "Bake for 25 minutes, or until golden."), "Bake for 25 minutes, or until golden.")
+
+    def test_lumps_remaining_is_not_the_remaining_flour(self):
+        self.assertEqual(self.ask("stir until only few lumps remaining.", "Stir until only a few lumps remain."), "Stir until only a few lumps remain.")
+        r = check_suggestion([step("Stir in the remaining flour.")], [], {"steps": [{"text": "Stir in the flour.", "from": [1]}]})
+        self.assertIn('"the remaining ..." lost', r.problems)
 
 
 if __name__ == "__main__":

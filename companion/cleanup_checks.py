@@ -624,7 +624,7 @@ _HEAT = re.compile(rf"\b({_LEVEL})[\s-]+(?:heat|flame|fire|temperature|temp|sett
                    rf"|\b(?:on|over|at|to)\s+(?:a\s+)?({_LEVEL})\b(?=\s*(?:$|[.,;:)]|\d|(?:heat|for|until|till|and|or|then|about|while|with|in|so|before|after)\b))"
                    r"|\b(hot|warm|slow|cool)\s+oven\b|\b(direct|indirect)\s+(?:heat|flame|grilling)\b", re.I)
 _A_SHARE = re.compile(r"(?<!\bserve )\b(half|(?:a|one|two)[\s-]+(?:third|quarter)s?|three[\s-]+quarters|\d/\d|most|some)\s+(?:of\s+(?:(?:the|your)\s+)?|(?:the|your)\s+)(?!an?\b|way\b|time\b|cooking\b|heat\b)[a-z0-9]", re.I)
-_THE_REST = re.compile(r"\b(?:remaining|leftover|left-over|remainder|the\s+rest|the\s+other\s+(?:half|third|quarter))\b", re.I)
+_THE_REST = re.compile(r"\b(?:(?:(?<=the )|(?<=all )|(?<=any ))remaining|remaining(?!\s*(?:$|[.,;:)]))|leftover|left-over|remainder|the\s+rest|the\s+other\s+(?:half|third|quarter))\b", re.I)
 
 
 _REST_TOO = re.compile(rf"{_THE_REST.pattern}|\b(?:rest\s+of|the\s+(?:other|last)\s+(?!sides?\b|minutes?\b|hours?\b)|extra)", re.I)  # says the same

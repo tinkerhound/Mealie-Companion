@@ -31,5 +31,15 @@ def comma(text: str) -> str:
     return text
 
 
+def without_added_or(text: str, old: str) -> str:
+    """"Bake 25 minutes, or until golden." -> "Bake 25 minutes, until golden.", when the recipe itself (``old``) does not say "or"."""
+    if re.search(r"\bor\s+(?:just\s+)?(?:until|till|when|once|as\s+soon\s+as)\b", old, re.I):
+        return text
+    for m in reversed(_pairs(text)):
+        if re.search(r"\bor\b", m["between"], re.I):
+            text = f"{text[:m.end('time')]}{' (' if '(' in m['between'] else ', '}{text[m.end('between'):]}"
+    return text
+
+
 def has(text: str) -> bool:
     return bool(_pairs(text))

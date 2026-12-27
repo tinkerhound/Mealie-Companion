@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import step_links
+from . import step_links, until
 from .ai import AiBadReply, AiClient
 from .amounts import amount
 from .cleanup_checks import ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, CheckResult, check_suggestion, single_changes
@@ -271,6 +271,9 @@ def make_suggestion(ai: AiClient, recipe: dict, *, level: str = "normal", links:
         raise CleanupRefused(f"{recipe.get('name')!r} has no steps to clean up")
     reply = ai.ask(TASKS[level], request_data(recipe), SUGGESTION_SCHEMA, schema_name="recipe_steps",
                    max_tokens=MAX_REPLY_TOKENS, accept=ACCEPTED_SCHEMA)
+    for s in reply.data.get("steps") or []:  # an "or" the AI adds would say that the time alone is enough
+        said = " ".join(steps[k - 1].get("text") or "" for k in s.get("from") or [] if isinstance(k, int) and 1 <= k <= len(steps))
+        s["text"] = until.without_added_or(s.get("text") or "", said)
     lines = [i.get("referenceId") for i in recipe.get("recipeIngredient") or []] if links else []
     return _checked(recipe, reply.data, reply.model, level, now().isoformat(), lines)
 
