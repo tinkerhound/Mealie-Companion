@@ -2,7 +2,7 @@
 
 It shows them, with a link to Mealie, and never asks the AI. Looking writes nothing, so it also works in a dry run and while writes
 are stopped. One thing can be done here: when a recipe without servings says them in its own words, a person can fill them in
-(``fill_servings``), and the photo that a recipe's own page has can be looked up (``photo_page.py``). Mealie is only read when a person asks. Mealie's list says everything but the ingredients; for
+(``fill_servings``; in a dry run that takes "Do this one for real", with a question first: ``question``), and the photo that a recipe's own page has can be looked up (``photo_page.py``). Mealie is only read when a person asks. Mealie's list says everything but the ingredients; for
 those each recipe is read once, and again when it was changed.
 
 ``<data>/whats-missing.json``: the last look that was finished, and what was read of each recipe (also by one that was not):
@@ -16,6 +16,8 @@ that is about what Companion changes, and here a person does it.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from datetime import datetime
 from pathlib import Path
@@ -30,8 +32,10 @@ from ..log import get_logger
 from ..mealie import MealieClient
 from ..state import iso
 from ..store import Renames, SnapshotStore, read_checked, write_json
-from ..writer import LeftAlone, has_photo
+from ..writer import LeftAlone, has_photo, is_left_alone
+from .author_page import _refuse_locked
 from .jobs import Job
+from .preview_page import DIFFERENT, STILL_ON, may_ask, writing
 from .waiting_page import CantDo, _changing
 
 log = get_logger("web")
@@ -142,33 +146,61 @@ def look(config: Config, client: MealieClient, job: Job, now: Callable[[], datet
             write_json(Path(config.data_dir) / FILE, data)
 
 
-def fill_servings(config: Config, client: MealieClient, recipe_id: str, number: str) -> dict:
-    """Give the recipe the servings it says itself: {"text", "lines", "bad"}. Raises CantDo or HttpError."""
-    if config.dry_run:
-        raise CantDo("Nothing was changed: the dry run is on.")
-    if why := server.confirm(config.data_dir, client):
-        raise CantDo(why)
+def _to_fill(config: Config, client: MealieClient, recipe_id: str, number: str) -> tuple[dict, tuple[int, str]]:
+    """(the recipe as it is now, what it says), when that is still the number the page showed. Raises CantDo or HttpError."""
     item = next((x for x in load(config.data_dir).get("found", []) if x["id"] == recipe_id and x.get("says")), None)
     if item is None or str(item["says"][0]) != number:
-        raise CantDo("Nothing was changed: this is different now from what you saw. Please look again.")
-    with _changing(config):
-        try:
-            recipe = client.get_recipe(recipe_id)
-        except HttpError as exc:
-            if exc.kind == NOT_FOUND:
-                raise CantDo("Nothing was changed: that recipe is not in Mealie any more.") from None
-            raise
-        if not servings.missing(recipe):
-            filled(config, recipe_id, "servings")
-            raise CantDo(f"Nothing was changed: {recipe['name']} has servings by now.")
-        if (servings.stated(recipe) or (None,))[0] != item["says"][0]:
-            raise CantDo(f"Nothing was changed: {recipe['name']} was edited in Mealie and does not say this any more. Please look again.")
-        try:
-            servings.apply(client, SnapshotStore(config.data_dir), recipe, item["says"][0])
-        except LeftAlone:
-            raise CantDo(f"Nothing was changed: {recipe['name']} has the tag that tells Companion to leave it alone. You can fill it in in Mealie.") from None
+        raise CantDo(DIFFERENT)
+    try:
+        recipe = client.get_recipe(recipe_id)
+    except HttpError as exc:
+        if exc.kind == NOT_FOUND:
+            raise CantDo("Nothing was changed: that recipe is not in Mealie any more.") from None
+        raise
+    if not servings.missing(recipe):
         filled(config, recipe_id, "servings")
-    return {"text": f"{recipe['name']} has {number} serving{'' if number == '1' else 's'} now. Undo is on the History page.", "lines": [], "bad": False}
+        raise CantDo(f"Nothing was changed: {recipe['name']} has servings by now.")
+    says = servings.stated(recipe)
+    if not says or says[0] != item["says"][0]:
+        raise CantDo(f"Nothing was changed: {recipe['name']} was edited in Mealie and does not say this any more. Please look again.")
+    return recipe, says
+
+
+def _left_alone(recipe: dict) -> CantDo:
+    return CantDo(f"Nothing was changed: {recipe['name']} has the tag that tells Companion to leave it alone. You can fill it in in Mealie.")
+
+
+def _mark(recipe: dict, says: tuple[int, str]) -> str:
+    """Stands for what the question showed: the servings, and this version of the recipe."""
+    return hashlib.sha256(json.dumps([recipe["id"], recipe["updatedAt"], *says]).encode()).hexdigest()[:16]
+
+
+def question(config: Config, client: MealieClient, recipe_id: str, number: str) -> dict[str, Any]:
+    """The card for "Do this one for real?" in a dry run. Raises CantDo or HttpError."""
+    may_ask(config, client)
+    recipe, says = _to_fill(config, client, recipe_id, number)
+    if is_left_alone(recipe, config.leave_alone_tag):
+        raise _left_alone(recipe)
+    _refuse_locked(client, recipe)
+    return {"id": recipe["id"], "name": recipe["name"] or recipe["slug"], "number": says[0], "words": says[1], "seen": _mark(recipe, says)}
+
+
+def fill_servings(config: Config, client: MealieClient, recipe_id: str, number: str, seen: str = "", *, real: bool = False) -> dict:
+    """Give the recipe the servings it says itself: {"text", "lines", "bad"}. ``real``: someone said yes to ``question``, which gave
+    ``seen``. Raises CantDo or HttpError."""
+    dry, config = config.dry_run, writing(config, real)
+    if why := server.confirm(config.data_dir, client):
+        raise CantDo(why)
+    with _changing(config):
+        recipe, says = _to_fill(config, client, recipe_id, number)
+        if real and _mark(recipe, says) != seen:
+            raise CantDo(DIFFERENT)
+        try:
+            servings.apply(client, SnapshotStore(config.data_dir), recipe, says[0])
+        except LeftAlone:
+            raise _left_alone(recipe) from None
+        filled(config, recipe_id, "servings")
+    return {"text": f"{recipe['name']} has {number} serving{'' if number == '1' else 's'} now. Undo is on the History page.", "lines": [STILL_ON] if dry else [], "bad": False}
 
 
 def filled(config: Config, recipe_id: str, kind: str) -> None:

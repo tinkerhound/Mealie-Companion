@@ -8,7 +8,8 @@ import unittest
 from unittest import mock
 
 from companion import server
-from companion.config import save_changes
+from companion.config import load_saved, save_changes
+from companion.health import HARD
 from companion.history import recipe_changes
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, person_mark
 from companion.state import stop_writes
@@ -312,13 +313,95 @@ class MissingTests(WebTest):
         b = self.start(DRY_RUN="true")
         live = self.recipe("Soup", recipeServings=0, description="Serves 4.")
         page = self.look(b)
-        self.assertIn("It says “Serves 4”. With the dry run off", page)
-        self.assertEqual(self.button(page), [])
+        self.assertIn("Do this one for real", page)
+        self.assertNotIn("Fill in 4 servings", page)
         b.post(PAGE, {"do": "servings", "id": live["id"], "number": "4"})
         self.assertIn("the dry run is on", self.text(b))
         save_changes(self.data, {"DRY_RUN": "false"})
         stop_writes(self.data, "test", NOW)
         self.assertIn("has stopped changing recipes", self.press(b, self.text(b)))
+        self.assertEqual((live["recipeServings"], self.fake.count("PATCH")), (0, 0))
+
+    def ask(self, b, page):
+        """The question "Do this one for real?", and what its Yes sends."""
+        rid, number = self.button(page)[0]
+        r = b.post(PAGE, {"do": "ask", "id": rid, "number": number, "kind": "servings"})
+        self.assertEqual(r.status_code, 200)
+        card = html.unescape(r.text)
+        return card, {"do": "servings", **{k: re.search(rf'name="{k}" value="([^"]*)"', card)[1] for k in ("id", "number", "seen", "sure", "kind")}}
+
+    def send(self, b, data):
+        self.assertEqual(b.post(PAGE, data).status_code, 303)
+        return self.text(b)
+
+    def test_one_for_real_in_a_dry_run(self):
+        b = self.start(DRY_RUN="true")
+        live, other = (self.recipe(n, recipeServings=0, description="Serves 4 to 6.") for n in ("Soup", "Stew"))
+        before = {k: v for k, v in live.items() if k not in ("updatedAt", "dateUpdated", "recipeServings")}
+        card, yes = self.ask(b, self.look(b))
+        for words in ("Do Soup for real?", "it gets 4 servings", "“Serves 4 to 6”", "The dry run stays on for all others", "Yes, change this one"):
+            self.assertIn(words, card)
+        self.assertEqual((self.fake.count("PATCH"), recipe_changes(self.data)), (0, []))
+        r = b.post(PAGE, yes)
+        self.assertIn("kind=servings", r.headers["Location"])
+        page = self.text(b)
+        for words in ("Soup has 4 servings now.", "The dry run is still on for all other recipes."):
+            self.assertIn(words, page)
+        self.assertEqual(self.rows(page), {"Stew": "No servings"})
+        self.assertEqual((live["recipeServings"], other["recipeServings"], self.fake.count("PATCH")), (4, 0, 1))
+        self.assertEqual({k: v for k, v in live.items() if k in before}, before)
+        self.assertTrue(load_saved(self.data).dry_run)
+        self.send(b, yes)  # pressed twice
+        self.assertEqual(self.fake.count("PATCH"), 1)
+        [change] = recipe_changes(self.data)
+        b.post("/history", {"do": "undo", "id": change.id})  # also in a dry run
+        self.assertEqual(live["recipeServings"], 0)
+        self.look(b)
+        self.assertIn("different now from what you saw", self.send(b, yes))  # the old question, from before the undo
+        self.assertEqual(live["recipeServings"], 0)
+
+    def test_for_real_only_as_the_question_said(self):
+        b = self.start(DRY_RUN="true", LEAVE_ALONE_TAG="Leave alone")
+        live = self.recipe("Soup", recipeServings=0, description="Serves 4.")
+        other = self.recipe("Stew", recipeServings=0, description="Serves 4.")
+        page = self.look(b)
+        _, yes = self.ask(b, page)
+        self.assertIn("the dry run is on", self.send(b, {**yes, "sure": ""}))  # no question
+        for change in ({"sure": "x"}, {"sure": self.page.forms.make("x")}, {"seen": "x"}, {"number": "6"}, {"id": other["id"]}):
+            self.assertIn("different now from what you saw", self.send(b, {**yes, **change}), change)
+        self.assertIn("different now from what you saw", self.send(self.signed_in(), yes))  # another browser
+        old = dict(live)
+        self.edit(live, name="Good soup")  # it still says 4, but it is not what the question was about
+        self.assertIn("different now from what you saw", self.send(b, yes))
+        live.update(old)
+        ask = {**yes, "do": "ask"}
+        for change, said in (({"description": "Serves 6"}, "does not say this any more"), ({"tags": [self.fake.add_tag("Leave alone")]}, "leave it alone")):
+            live.update(change)
+            for data in (ask, yes):  # no question about it either
+                self.assertIn(said, self.send(b, data))
+            live.update({k: old[k] for k in change})
+        with mock.patch.object(self.page.jobs, "busy", return_value=True):
+            for data in (ask, yes):
+                self.send(b, data)
+        self.assertEqual((self.fake.count("PATCH"), recipe_changes(self.data)), (0, []))
+        self.assertIn("Soup has 4 servings now", self.send(b, yes))  # nothing else was in the way
+
+    def test_for_real_not_while_something_is_wrong(self):
+        b = self.start(DRY_RUN="true")
+        live = self.recipe("Soup", recipeServings=0, description="Serves 4.")
+        _, yes = self.ask(b, self.look(b))
+        ask = {**yes, "do": "ask"}
+        write_json(self.data / "status.json", {"problems": [{"code": "self_test", "level": HARD, "message": "Self-test failed"}]})
+        for data in (ask, yes):
+            self.assertIn("Self-test failed", self.send(b, data))
+        write_json(self.data / "status.json", {"problems": []})
+        save_changes(self.data, {"DRY_RUN": "false"})
+        for data in (ask, yes):  # the card said that it stays on
+            self.assertIn("the dry run is off now", self.send(b, data))
+        save_changes(self.data, {"DRY_RUN": "true"})
+        stop_writes(self.data, "a test", NOW)
+        for data in (ask, yes):
+            self.assertIn("stopped changing recipes: a test", self.send(b, data))
         self.assertEqual((live["recipeServings"], self.fake.count("PATCH")), (0, 0))
 
     def test_in_a_dry_run_and_with_stopped_writes(self):
@@ -336,7 +419,8 @@ class MissingTests(WebTest):
         b = self.signed_in("robin")
         self.page.people.save_person(robin, NO_ACCESS, {k: k in (SEE, APPROVE) for k in PERMISSIONS}, person_mark(self.page.people.load(), robin))
         self.assertEqual(b.get(PAGE).status_code, 403)
-        self.assertEqual(b.post(PAGE, {"do": "look"}, page="/").status_code, 403)
+        for do in ("look", "ask", "servings"):
+            self.assertEqual(b.post(PAGE, {"do": do}, page="/").status_code, 403)
         self.assertNotIn(PAGE, b.get("/").text)
         self.assertEqual(self.signed_in().raw_post(PAGE, {"do": "look"}).status_code, 400)  # no token
         self.assertIsNone(self.page.jobs.of(missing_page.JOB))

@@ -433,16 +433,16 @@ class Site:
         if not self.jobs.start(missing_page.JOB, run, stop=False):
             raise Refused(STILL_BUSY, 409)
 
-    def fill_servings(self, config: Config, recipe_id: str, number: str) -> dict:
+    def fill_servings(self, config: Config, recipe_id: str, number: str, seen: str = "", *, real: bool = False) -> dict:
         if self.jobs.busy():  # a look that is on its way would write its own list over this
             return {"text": STILL_BUSY, "lines": [], "bad": True}
         try:
-            note = missing_page.fill_servings(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), recipe_id, number)
+            note = missing_page.fill_servings(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), recipe_id, number, seen, real=real)
         except waiting_page.CantDo as exc:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
             return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
-        log.info("On the web page%s: %s", self._by(), note["text"])
+        log.info("On the web page%s%s: %s", self._by(), ", during the dry run" if config.dry_run else "", note["text"])
         return note
 
     # --- who wrote a recipe ---------------------------------------------------------------------

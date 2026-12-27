@@ -128,7 +128,8 @@ nothing and asks the AI nothing, so it also works in a dry run.
 
 - **Servings:** when a recipe without servings says them in its own words, such as "Serves 4 to 6", the page shows those words with a button
   "Fill in 4 servings" (the lower number). Nothing is filled in without that button, and Undo on the History page takes it back. When the
-  recipe says two different numbers there is no button. Only for recipes in English, and not while the dry run is on.
+  recipe says two different numbers there is no button. Only for recipes in English. While the dry run is on, the button is **Do this one for
+  real**, with a question first.
 - **Photo:** for a recipe without a photo, **Look up the photo** has Mealie visit the recipe's source page once. When that page names a photo in
   its recipe data, you get a link to look at it there, and **Add this photo** has Mealie fetch exactly that picture. Companion downloads
   nothing from that site itself. One recipe at a time, and never over a photo that is there. Undo on the History page removes the photo, but only while it is still

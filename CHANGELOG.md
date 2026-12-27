@@ -8,6 +8,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 
 ### Fixed
 - **"Turn the dry run off?"** no longer says that you have not seen an example when the older recipes on the Dry run list are examples.
+- **What's missing:** the servings that a recipe says itself can be filled in while the dry run is on too, with "Do this one for real" and a question first. Before, there was no button until the dry run was off.
 - **Undo after Companion was stopped in the middle of a change:** when Mealie had saved that change and the same kind of change was made again later, Undo said there was nothing to undo. It now goes all the way back.
 - Small ones: a notification server that answers very slowly holds Companion up for 15 seconds at most; `eval` with a list file that is not there says so.
 - **A daily summary set for just before midnight** (23:59) was skipped on most days, because the next look came after midnight. It now comes up to two hours late. A clock that was wrong for a while no longer gives a second summary on the same day.

@@ -370,9 +370,20 @@ def create_app(site: Site) -> Flask:
                     site.stop_missing()
                 elif request.form.get("do") == "look":
                     site.look_for_missing(config)
-                elif request.form.get("do") == "servings":
-                    g.person.note = site.fill_servings(config, request.form.get("id", ""), request.form.get("number", ""))
+                elif request.form.get("do") in ("ask", "servings"):
+                    rid, number, seen = (request.form.get(k, "") for k in ("id", "number", "seen"))
                     kind, shown = kind_and_shown(missing_page.KINDS)
+                    try:
+                        if request.form.get("do") == "ask":
+                            need(SETTINGS in g.can)
+                            if site.jobs.busy():
+                                raise waiting_page.CantDo(STILL_BUSY)
+                            ask = missing_page.question(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), rid, number)
+                            return render_template("missing.html", title="What's missing", ask=ask, kind=kind, shown=shown,
+                                                   sure=site.asked.make(asked(ask["id"], str(ask["number"]), ask["seen"])))
+                        g.person.note = site.fill_servings(config, rid, number, seen, real=said_yes(rid, number, seen))
+                    except (waiting_page.CantDo, HttpError) as exc:
+                        g.person.note = refusal(exc)
                     return redirect(url_for("whats_missing", kind=kind or None, show=shown if shown > waiting_page.SHOWN else None), 303)
             except Refused as exc:
                 g.person.note = {"text": str(exc), "lines": [], "bad": True}
