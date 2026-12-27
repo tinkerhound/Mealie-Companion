@@ -5,10 +5,13 @@ import html
 import io
 import json
 import re
+import tracemalloc
 from datetime import timedelta
+from unittest import mock
 
 from companion.history import SETTINGS_CHANGED, TAG_DELETED, ActivityLog
 from companion.people import SEE, SETTINGS
+from companion.web.history_page import as_file
 from tests.test_web import NOW
 from tests.test_web_people import PeopleWeb
 
@@ -68,6 +71,35 @@ class HistoryFileTests(PeopleWeb):
         for secret in (self.config.token, "Passw0rd"):
             for url in ("/history/file", "/history/file?type=json"):
                 self.assertNotIn(secret, b.get(url).get_data(as_text=True))
+
+    def test_the_size_is_said_and_a_long_history_does_not_fill_the_memory(self):
+        b = self.start()
+        for find, count in (("nothing has this", 0), ("orzo", 1), ("", 3)):
+            for n in {0: [], 1: [0], 3: [1, 2]}[count]:
+                self.snapshot(f"r{n}", "Lemon Orzo é", NOW - timedelta(minutes=n), "cleanup",
+                              sent={"recipeInstructions": [{"text": f"Stir {n}. " * 50_000}]})
+            for form in ("csv", "json"):
+                with self.subTest(count=count, form=form):
+                    tracemalloc.start()
+                    size, pieces = as_file(self.data, form, kind="", find=find, at=str, sees=lambda e: True)
+                    held = tracemalloc.get_traced_memory()[0]
+                    tracemalloc.stop()
+                    data = b"".join(pieces)
+                    self.assertEqual(len(data), size)
+                    self.assertLess(held, 200_000)  # the three together are over a million bytes
+                    answer = b.get(f"/history/file?type={form}&find={find}")
+                    self.assertEqual(answer.headers["Content-Length"], str(len(answer.get_data())))
+                    if form == "json":
+                        self.assertEqual(len(json.loads(data)), count)
+                        self.assertEqual(data.decode(), json.dumps(json.loads(data), ensure_ascii=False, indent=1))
+
+    def test_a_fault_is_said_and_gives_no_half_file(self):
+        b = self.start()
+        self.snapshot("r1", "Lemon Orzo")
+        with mock.patch("companion.web.history_page._full_row", side_effect=RuntimeError("broken")), self.assertLogs("companion", "ERROR"):
+            answer = b.get("/history/file")
+        self.assertEqual(answer.status_code, 500)
+        self.assertNotIn("Content-Disposition", answer.headers)
 
     def test_nothing_in_a_cell_runs_as_a_formula(self):
         b = self.start()

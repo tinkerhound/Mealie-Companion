@@ -837,14 +837,14 @@ def create_app(site: Site) -> Flask:
         kind, find = kind_and_shown(history_page.FILTERS)[0], request.args.get("find", "").strip()[:history_page.FIND_MAX]
         form = "json" if request.args.get("type") == "json" else "csv"
         try:
-            text = history_page.as_file(site.data_dir, form, kind=kind, find=find,
-                                        at=lambda t: show_time(t, site.tz or timezone.utc), sees=may_read_event)
+            size, pieces = history_page.as_file(site.data_dir, form, kind=kind, find=find,
+                                                at=lambda t: show_time(t, site.tz or timezone.utc), sees=may_read_event)
         except Exception as exc:  # any shape of damage in a file
             log.error("The history can't be written to a file", exc_info=exc)
             return message("No file", "The history can't be read. The log says more.", 500)
         name = f"companion-history-{site.now().astimezone(site.tz or timezone.utc):%Y-%m-%d}.{form}"
-        return Response(text.encode("utf-8", "replace"), content_type="application/json" if form == "json" else "text/csv; charset=utf-8",
-                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+        return Response(pieces, content_type="application/json" if form == "json" else "text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Content-Length": str(size)})
 
     # --- my notifications -------------------------------------------------------------------------
 

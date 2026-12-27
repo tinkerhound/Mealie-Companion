@@ -10,9 +10,10 @@ import csv
 import io
 import json
 import re
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from .. import author, own_times, page_data, photo, server, step_times
 from ..cleanup_feature import ingredient_line
@@ -171,29 +172,55 @@ FORMULA = ("=", "+", "-", "@", "\t", "\r", "\n", "\uff1d", "\uff0b", "\uff0d", "
 
 
 def as_file(data_dir: Path, form: str, *, kind: str, find: str, at: Callable[[str], str],
-            sees: Callable[[dict], bool]) -> str:
-    """Every row the page has for this filter and search, not only those on screen, as "csv" or "json".
-    Only the JSON file has the lines before and after. Reads only."""
-    full = form == "json"
-    changes = () if kind in (OTHER, OWN) else browse_each(data_dir, features=FILTERS[kind][1], find=find)
+            sees: Callable[[dict], bool]) -> tuple[int, Iterator[bytes]]:
+    """Every row the page has for this filter and search, not only those on screen, as "csv" or "json": (how many bytes, the
+    file in pieces). Only the JSON file has the lines before and after. Reads only. Every row is made before this returns, so
+    a fault shows in time to say so, but each one is packed at once: a long history never stands whole in the memory."""
+    pack = _json_row if form == "json" else _csv_row
     rows = []
-    for c, snap in changes:
+    for c, snap in () if kind in (OTHER, OWN) else browse_each(data_dir, features=FILTERS[kind][1], find=find):
         row = _full_row(c, snap, lambda slug: "", set(), len(c.look))
-        rows.append((c.at, {"recipe": row["title"], "what": row["what"], "details": row["lines"], "added": list(row["added"]),
-                            "removed": list(row["removed"]), "state": row["state"], "by": row["by"],
-                            **({"before_after": row["parts"]} if full else {})}))
+        rows.append((c.at, _packed(pack({
+            "when": at(c.at), "recipe": row["title"], "what": row["what"], "details": row["lines"], "added": list(row["added"]),
+            "removed": list(row["removed"]), "state": row["state"], "by": row["by"], "before_after": row["parts"]}))))
     for e in _events(data_dir, kind, find, sees, 10 ** 9):
         row = event_row(e)
-        rows.append((e.get("at", ""), {"recipe": "", "what": row["title"], "details": [str(x) for x in row["lines"]],
-                                       "added": [], "removed": [], "state": "", "by": row["by"]}))
-    out = [{"when": at(t), **row} for t, row in newest_first(rows)]
-    if full:
-        return json.dumps(out, ensure_ascii=False, indent=1)
+        rows.append((e.get("at", ""), _packed(pack({
+            "when": at(e.get("at", "")), "recipe": "", "what": row["title"], "details": [str(x) for x in row["lines"]],
+            "added": [], "removed": [], "state": "", "by": row["by"]}))))
+    packed = [p for _, p in newest_first(rows)]
+    if form == "json":
+        start, between, end = (b"[\n", b",\n", b"\n]") if packed else (b"[", b"", b"]")
+    else:  # (without the mark in front Excel reads accents wrong)
+        start, between, end = "\ufeff".encode() + _csv_line([heading for heading, _ in COLUMNS]).encode(), b"", b""
+
+    def pieces() -> Iterator[bytes]:
+        yield start
+        for n, (_, data) in enumerate(packed):
+            yield (between if n else b"") + zlib.decompress(data)
+        yield end
+
+    size = len(start) + sum(length for length, _ in packed) + len(between) * max(len(packed) - 1, 0) + len(end)
+    return size, pieces()
+
+
+def _packed(text: str) -> tuple[int, bytes]:
+    data = text.encode("utf-8", "replace")
+    return len(data), zlib.compress(data)
+
+
+def _json_row(row: dict[str, Any]) -> str:
+    """As it stands in the list, without the brackets of the list."""
+    return json.dumps([row], ensure_ascii=False, indent=1)[2:-2]
+
+
+def _csv_row(row: dict[str, Any]) -> str:
+    return _csv_line([_cell(row[name]) for _, name in COLUMNS])
+
+
+def _csv_line(cells: list[str]) -> str:
     text = io.StringIO()
-    text.write("\ufeff")  # or Excel reads accents wrong
-    sheet = csv.writer(text, quoting=csv.QUOTE_ALL)
-    sheet.writerow([heading for heading, _ in COLUMNS])
-    sheet.writerows([_cell(row[name]) for _, name in COLUMNS] for row in out)
+    csv.writer(text, quoting=csv.QUOTE_ALL).writerow(cells)
     return text.getvalue()
 
 
