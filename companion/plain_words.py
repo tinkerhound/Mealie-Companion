@@ -12,6 +12,15 @@ from .options import _EVENT_KEYS, _EVENT_TEXT
 
 # key -> value -> (name on the button, what it does)
 CHOICES: dict[str, dict[str, tuple[str, str]]] = {
+    "DRY_RUN_PARTS": {
+        "ingredients": ("Ingredients", "Amounts, units, foods and new foods. The other measurements of a recipe wait until its ingredients are done."),
+        "measurements": ("Other measurements and step times", "They wait. Nothing shows them until this is off."),
+        "steps": ("Clearer steps and step names", ""),
+        "titles": ("Titles", ""),
+        "tags": ("Tags", "Also tidying old tags and deleting unused ones."),
+        "easy": ("Easy copies", "Also handing on a change between a recipe and its copy."),
+        "author": ("From the recipe's page", "The author, and what else that page adds."),
+    },
     "MEALIE_LINK_USE": {
         "public": ("Public address", "Works at home and away."),
         "home": ("Home address", "Only works at home."),
@@ -172,6 +181,8 @@ HELP = {
     "APPROVE_ALL": "Buttons on the Waiting page to approve many things at once. You are always asked if you are sure.",
     "DRY_RUN": "On = Companion only shows what it would do. Nothing in Mealie changes, except when you press Undo or do "
                "one recipe for real.",
+    "DRY_RUN_PARTS": "While the dry run is off, what you tick here still only shows what it would do. Approve on the Waiting page then changes nothing "
+                     "either for that part. Ingredients: Companion lists them on the Dry run page. Undo always works.",
     "LEAVE_ALONE_TAG": "The name of a tag, for example Hands off. Companion never touches a recipe that has it.",
     "ONLY_TAG": "The name of a tag. While it is set, Companion by itself only works on recipes that have it: handy to try it on a few. "
                 "The others wait. An easy copy goes by the tags of its original. Older recipes still need a press on their page. "
@@ -212,4 +223,6 @@ def shown(key: str, value: str) -> str:
     if key == "ONLY_USERS":
         return f"{n} {'person' if n == 1 else 'people'}" if (n := len(value.split(", ")) if value else 0) else "everyone"
     known = CHOICES.get(key) or (_SWITCH if key.startswith("NOTIFY_") else {})
+    if key == "DRY_RUN_PARTS":
+        return ", ".join(known[p][0] for p in value.split(", ") if p in known) or "none"
     return known[value][0] if value in known else value

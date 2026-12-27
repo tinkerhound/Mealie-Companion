@@ -391,6 +391,7 @@ class Site:
     # --- older recipes ------------------------------------------------------------------------
 
     def _older(self, config: Config, work: Callable[[Job, MealieClient, Callable[[], bool]], Any], what: str) -> None:
+        config = config.part("ingredients")
         client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
         mark = older_page.settings_mark(config)
 
@@ -406,14 +407,14 @@ class Site:
 
     def look_at_older(self, config: Config) -> None:
         """The next 10: on the Dry run list, or for the question."""
-        self._older(config, lambda job, client, same: older_page.look(config, client, job, same, self.now), "look")
+        self._older(config, lambda job, client, same: older_page.look(config.part("ingredients"), client, job, same, self.now), "look")
 
     def do_older(self, config: Config, seen: str) -> None:
         """Yes to the question: really change those 10."""
         ask = older_page.question(self.jobs.of(older_page.JOB), config)
-        if config.dry_run or not ask or ask["seen"] != seen:
+        if "ingredients" in config.dry_parts or not ask or ask["seen"] != seen:
             raise Refused("Nothing was changed: this is not the question you saw any more. Please look again.", 409)
-        self._older(config, lambda job, client, same: older_page.change(config, client, job, ask["items"], same, self._mealie_trouble, self.now), "change")
+        self._older(config, lambda job, client, same: older_page.change(config.part("ingredients"), client, job, ask["items"], same, self._mealie_trouble, self.now), "change")
         log.info("On the web page%s: do %d older recipes", self._by(), len(ask["items"]))
 
     def stop_older(self) -> None:

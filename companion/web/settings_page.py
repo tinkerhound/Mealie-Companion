@@ -13,7 +13,7 @@ from ..config import Config
 from ..measure_feature import MeasureSettings
 from ..options import (ADMIN_GROUPS, ADMIN_KEYS, ADVANCED, AI, BY_KEY, CLEANUP, EASY, GROUPS, MEALIE, MEASURES, NOTIFICATIONS, NOTIFY_EVENTS, OPTIONS, PARSING,
                        TAGS, WEB, Option, as_text, check)
-from ..plain_words import HELP, plain, shown
+from ..plain_words import CHOICES, HELP, plain, shown
 
 ABOUT = {
     MEALIE: "The connection to Mealie, and where links to recipes go.",
@@ -40,8 +40,8 @@ MENU = [{"slug": _SLUG_OF[g], "group": g, "part": part, "name": NAMES.get(g, g),
 # Set by connecting (the Connect page), never typed into a settings form.
 CONNECTION = ("MEALIE_URL", "MEALIE_TOKEN")
 # What most people never touch: in the closed "Advanced options" box. Everything else is always in view.
-MANY = ("users",)  # kinds with a tick box for each choice
-MORE = {"ONLY_USERS", "NEW_FOODS_PER_RECIPE", "NEW_FOODS_PER_DAY", "MEALIE_LINK_HOME", "MEALIE_BACKUP_CHECK", "PARSER", "CLEANUP_LINKS", "TITLE_APPLY", "EASY_SYNC", "EASY_SYNC_WHERE", "MEASURE_LINES_ALWAYS", "MEASURE_WEIGHTS", "MEASURE_VOLUMES", "MEASURE_TEMPERATURES", "MEASURE_LENGTHS", "POLL_SECONDS", "SETTLE_SECONDS", "NOTIFY_SERVERS", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_MAX_TOKENS", "AI_EXTRA", "AI_UNAVAILABLE", "AI_WAIT_HOURS",
+MANY = ("users", "parts")  # kinds with a tick box for each choice
+MORE = {"DRY_RUN_PARTS", "ONLY_USERS", "NEW_FOODS_PER_RECIPE", "NEW_FOODS_PER_DAY", "MEALIE_LINK_HOME", "MEALIE_BACKUP_CHECK", "PARSER", "CLEANUP_LINKS", "TITLE_APPLY", "EASY_SYNC", "EASY_SYNC_WHERE", "MEASURE_LINES_ALWAYS", "MEASURE_WEIGHTS", "MEASURE_VOLUMES", "MEASURE_TEMPERATURES", "MEASURE_LENGTHS", "POLL_SECONDS", "SETTLE_SECONDS", "NOTIFY_SERVERS", "MIN_CONFIDENCE", "AI_TIMEOUT_SECONDS", "AI_MAX_TOKENS", "AI_EXTRA", "AI_UNAVAILABLE", "AI_WAIT_HOURS",
         "AI_CATCH_UP", "AI_DURING_DRY_RUN", "STALE_SECONDS", "LOG_LEVEL",
         "RECIPES_PER_CHECK", "ATTEMPTS_PER_RECIPE", "SELF_TEST_MINUTES",
         *(f"NOTIFY_{e.upper()}" for e in NOTIFY_EVENTS)}
@@ -82,7 +82,7 @@ def fields(group: str, config: Config, *, typed: Mapping[str, str] | None = None
             "key": o.key, "label": o.label, "help": in_words(HELP.get(o.key, o.help)), "value": value, "choices": o.choices,
             **plain(o.key, o.choices, o.unit if o.kind == "int" else ""),
             "kind": "secret" if o.secret else "many" if o.kind in MANY else o.kind if o.kind in ("bool", "choice") else "text",
-            "boxes": _boxes(value, people) if o.kind == "users" else None, "saved_as": shown(o.key, as_text(saved)) if o.kind in MANY else "",
+            "boxes": _boxes(value, people) if o.kind == "users" else _boxes(value, [{"id": c, "name": n, "why": w} for c, (n, w) in CHOICES[o.key].items()]) if o.kind == "parts" else None, "saved_as": shown(o.key, as_text(saved)) if o.kind in MANY else "",
             "mode": {"int": "numeric", "float": "decimal", "url": "url"}.get(o.kind, "text"),
             "saved": bool(saved) if o.secret else False, "more": o.key in MORE, "part": PARTS.get(o.key, ""),
             "error": (errors or {}).get(o.key, ""), "note": (notes or {}).get(o.key)})
@@ -90,8 +90,17 @@ def fields(group: str, config: Config, *, typed: Mapping[str, str] | None = None
 
 
 def _boxes(value: str, people: list[dict[str, str]] | None) -> list[dict[str, Any]] | None:
-    """A tick box for each person."""
+    """A tick box for each person or part."""
     return None if people is None else [{**p, "on": p["id"] in value.split(", ")} for p in people]
+
+
+def dry_run_ends(config: Config, changes: Mapping[str, str]) -> str:
+    """The parts, in words, that these changes take out of the dry run while it is off for the rest, or ""."""
+    if "DRY_RUN_PARTS" not in changes or changes.get("DRY_RUN", as_text(config.dry_run)) != "false":
+        return ""
+    kept = changes["DRY_RUN_PARTS"].split(", ")
+    ends = [p for p in config.dry_parts if p not in kept]
+    return shown("DRY_RUN_PARTS", ", ".join(ends)) if ends else ""
 
 
 def nothing_added(config: Config) -> str:

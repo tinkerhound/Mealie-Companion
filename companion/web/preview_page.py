@@ -161,6 +161,7 @@ def _left_as_text(entry: dict, chosen: list[str] | None) -> frozenset[int]:
 def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str, chosen: list[str] | None = None) -> dict[str, Any]:
     """Write this one recipe while the dry run stays on: {"text", "lines", "bad"}. ``chosen``: the lines to do,
     None = all. Raises CantDo or HttpError."""
+    config = config.part("ingredients")
     if not config.dry_run:
         raise CantDo("The dry run is off now, so Companion does the new recipes by itself.")
     if why := server.confirm(config.data_dir, client):

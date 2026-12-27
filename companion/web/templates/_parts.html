@@ -115,7 +115,7 @@ same question again, so the person goes on by themselves. #}
 <p class="sm">Mealie did not give the list of people just now, so this stays as it is: {{ f.saved_as }}. Open this page again later to change it.</p>
 {% elif f.kind == 'many' %}
 <div class="opts" role="group" aria-labelledby="l-{{ f.key }}" aria-describedby="{{ about }}"><input type="hidden" name="{{ f.key }}" value="">
-{% for b in f.boxes %}<label><input type="checkbox" name="{{ f.key }}" value="{{ b.id }}"{% if b.on %} checked{% endif %}><span>{{ b.name }}</span></label>
+{% for b in f.boxes %}<label><input type="checkbox" name="{{ f.key }}" value="{{ b.id }}"{% if b.on %} checked{% endif %}><span><span{% if b.why %} class="strong"{% endif %}>{{ b.name }}</span>{% if b.why %}<span class="soft sm">{{ b.why }}</span>{% endif %}</span></label>
 {% endfor %}
 </div>
 {% elif f.kind == 'secret' %}

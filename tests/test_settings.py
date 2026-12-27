@@ -64,7 +64,7 @@ class RegistryTests(SettingsTest):
                 self.assertTrue(o.label and o.help)
                 self.assertEqual(check(o, as_text(o.default)) if o.default != "" else "", o.default)
                 self.assertEqual(check(o, None), o.default)
-                self.assertEqual(bool(o.choices), o.kind == "choice")
+                self.assertEqual(bool(o.choices), o.kind in ("choice", "parts"))
 
     def test_every_config_field_has_an_option(self):
         config = load_config(self.env)

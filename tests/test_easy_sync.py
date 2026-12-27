@@ -609,6 +609,19 @@ class SyncTest(EasyTest):
             self.look(comp)
             self.assertEqual(self.flour(self.copied()), 3)
 
+    def test_easy_copies_in_a_dry_run_of_their_own(self):
+        self.pair_up()
+        comp = self.easy_only(easy_sync="auto", easy_sync_where="both", mealie_backup="daily", dry_run_parts="easy")
+        with mock.patch.object(mealie_backup, "fresh_backup_there", return_value=True):
+            self.set_flour(self.original(), 3)
+            before = self.flour(self.copied())
+            self.assertIn("Dry run is on", self.look(comp)["why"])
+            self.assertEqual(self.flour(self.copied()), before)
+            with mock.patch.object(type(comp), "_dry", return_value=False):  # as if the stage forgot it: the last look
+                self.set_flour(self.original(), 4)
+                self.look(comp)
+            self.assertEqual(self.flour(self.copied()), before)
+
     def test_auto_both_ways_never_loops(self):
         comp = self.auto(easy_sync_where="both")
         with mock.patch.object(mealie_backup, "fresh_backup_there", return_value=True):

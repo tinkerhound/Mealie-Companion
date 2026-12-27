@@ -20,6 +20,7 @@ from ..log import get_logger
 from ..mealie import MealieClient
 from ..measure_feature import MeasureSettings
 from ..options import OPTIONS, TAGS
+from ..plain_words import shown as shown_as
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
                       PeopleError)
 from ..state import State, iso
@@ -179,7 +180,7 @@ def create_app(site: Site) -> Flask:
                 "new_people": new_people(), "people_menu": people_page.MENU,
                 "settings_menu": settings_page.menu_for(bool(g.get("person")) and g.person.admin),
                 "tags_menu": tags_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"),
-                "dry_run_on": bool(config and config.dry_run), "easy_on": bool(config and config.easy), "page": request.endpoint,
+                "dry_run_on": bool(config and "ingredients" in config.dry_parts), "easy_on": bool(config and config.easy), "page": request.endpoint,
                 "elsewhere": site.remembered.others(g.person.user_id, g.sid) if g.get("person") else 0, "my_messages": bool(config and config.notify_people),
                 "mealie_link": site.mealie_link(config, g.near) if config and g.get("person") else "",
                 "asset": lambda name: url_for("static", filename=name, v=marks[name])}
@@ -301,7 +302,7 @@ def create_app(site: Site) -> Flask:
 
     @app.route("/dry-run", methods=["GET", "POST"])
     def dry_run_page():
-        config, ask = g.config, None
+        config, ask = g.config.part("ingredients"), None
         mealie, group, now = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", site.now()
         words = {"at": lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                  "link": lambda slug: home.recipe_link(mealie, group, slug)}
@@ -330,7 +331,7 @@ def create_app(site: Site) -> Flask:
 
     @app.route("/older-recipes", methods=["GET", "POST"])
     def older_recipes():
-        config = g.config
+        config = g.config.part("ingredients")
         if request.method == "POST":
             do = request.form.get("do")
             try:
@@ -551,7 +552,7 @@ def create_app(site: Site) -> Flask:
     @app.route("/author", methods=["GET", "POST"])
     def author():
         """Who wrote a recipe, and what else its web page says. Looking a page up takes a while, so that is a job; keeping it is a second button."""
-        config, rid = g.config, request.values.get("id", "")[:100]
+        config, rid = g.config.part("author"), request.values.get("id", "")[:100]
         client, mealie, group = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
         words = {"at": lambda t: home.day_and_time(t, site.now(), site.tz or timezone.utc), "link": lambda slug: home.recipe_link(mealie, group, slug)}
         if request.method == "POST":
@@ -743,7 +744,8 @@ def create_app(site: Site) -> Flask:
             view = None
         return render_template("waiting.html", title="Waiting for you", view=view, kind=kind, shown=shown, note=note,
                                more=shown + waiting_page.SHOWN, confirm=confirm, again=again,
-                               all=site.jobs.of("all"), ai_on=config.ai_on, dry_run=config.dry_run)
+                               all=site.jobs.of("all"), ai_on=config.ai_on, dry_run=config.dry_run,
+                               dry_kinds=[k for k, part in waiting_page.PART.items() if part in config.dry_parts], dry_parts=shown_as("DRY_RUN_PARTS", config.dry_run_parts))
 
     # --- easy to follow -------------------------------------------------------------------------
 
@@ -912,7 +914,7 @@ def create_app(site: Site) -> Flask:
         if group is None:
             abort(404)
         need(g.person.admin or group not in settings_page.ADMIN_GROUPS)
-        config, typed, errors, problems, status, confirm = g.config, None, {}, [], 200, ""
+        config, typed, errors, problems, status, confirm, ends = g.config, None, {}, [], 200, "", ""
         form, models = request.form.to_dict(), {}
         form.update({o.key: ", ".join(filter(None, request.form.getlist(o.key))) for o in OPTIONS if o.kind in settings_page.MANY and o.key in form})
         if slug == "ai" and form.get("pick_model"):  # chosen from the list of models, not typed
@@ -926,8 +928,9 @@ def create_app(site: Site) -> Flask:
             if not changes:
                 return redirect(url_for("settings_group", slug=slug), 303)
             asks = ("dry-run" if changes.get("DRY_RUN") == "false" else
+                    "parts" if (ends := settings_page.dry_run_ends(config, changes)) else
                     "older" if changes.get("BACKFILL") == "true" and not config.dry_run else "")  # from here on it changes many recipes
-            if asks and (backup_wanted("Before turning the dry run off" if asks == "dry-run" else "Before older recipes")
+            if asks and (backup_wanted("Before turning the dry run off" if asks != "older" else "Before older recipes")
                          or request.form.get("confirm") != "yes"):
                 confirm = asks
             elif "PUBLIC_ADDRESS" in changes and not host_allowed(request.host, changes["PUBLIC_ADDRESS"]):
@@ -957,7 +960,7 @@ def create_app(site: Site) -> Flask:
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else ai_page.notes(config) if slug == "ai" else None,
                 people=site.people_to_choose(config) if slug == "running" else None), models=models, problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
             mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(config) if confirm == "dry-run" else None,
-            offer=site.backup_offer(config, day_and_time) if confirm else None,
+            offer=site.backup_offer(config, day_and_time) if confirm else None, ends=ends,
             saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status
 
     # --- version and release notes ----------------------------------------------------------------------
@@ -1220,7 +1223,7 @@ def create_app(site: Site) -> Flask:
         return tags_view("tags_existing.html", "tags_existing", status, state=tags.sorting, sections=tags_page.sections(rows),
                          names=tags.vocabulary(), courses=tags.category_choices(), left=notes.get("leftAlone") or [],
                          job=site.jobs.of("sort"), seen_tags=seen, problem=problem, ai_on=config.ai_on,
-                         ai_tags=config.ai_tags, cleanup=config.tag_cleanup, dry_run=config.dry_run, saved=just("saved"))
+                         ai_tags=config.ai_tags, cleanup=config.tag_cleanup, dry_run="tags" in config.dry_parts, saved=just("saved"))
 
     # --- people (admins only: not in NEEDS) ----------------------------------------------------------
 

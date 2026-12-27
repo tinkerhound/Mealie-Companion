@@ -14,7 +14,7 @@
 </div>
 {% endmacro %}
 {% block content %}
-{% set real = dry_run and "settings" in can %}
+{% set real = "steps" in dry_kinds and "settings" in can %}
 <p class="soft">Ideas that wait for your OK. Nothing changes in Mealie until you approve it. First switch off the tags, changes and names you don't want.
 “Leave as is” puts away everything that waits for that recipe, and Companion asks nothing more until the recipe changes in Mealie.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
@@ -25,7 +25,7 @@
 <form class="card tint" method="post" action="{{ here }}">{{ hidden(confirm) }}
 <h2>{{ 'Delete' if confirm.kind == 'delete-tag' else 'Approve' }} {{ confirm.what }}?</h2>
 <ul>{% for n in confirm.names %}<li>{{ n }}</li>{% endfor %}</ul>
-<p>{% if dry_run %}Dry run is on, so this only shows what would happen.{% elif confirm.kind == 'delete-tag' %}They are on no recipe. Each one is checked once more before it goes.{% else %}This changes your recipes in Mealie. What is switched off on the page before this one counts as on here.{% endif %}</p>
+<p>{% if confirm.kind in dry_kinds %}Dry run is on, so this only shows what would happen.{% elif confirm.kind == 'delete-tag' %}They are on no recipe. Each one is checked once more before it goes.{% else %}This changes your recipes in Mealie. What is switched off on the page before this one counts as on here.{% endif %}</p>
 <input type="hidden" name="all" value="{{ confirm.kind }}"><input type="hidden" name="confirm" value="yes">
 <div class="row end"><a class="b" href="{{ url_for('waiting', kind=kind or none) }}">Cancel</a><button class="b p" name="do" value="all">Yes, {{ 'delete' if confirm.kind == 'delete-tag' else 'approve' }} them</button></div>
 </form>
@@ -37,6 +37,8 @@
 {% elif again and again.error %}{{ parts.problem(again.about.name ~ ': ' ~ again.error) }}{% elif again %}{{ parts.outcome(again.result) }}{% endif %}
 {% if dry_run %}
 <div class="card tint row"><div class="grow"><span class="strong">Dry run is on.</span> Approve only shows what would happen, and the item stays here.{% if real %} Clearer steps can be done for one recipe with “Do this one for real”. Companion asks first.{% endif %}</div>{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN">Open settings</a>{% endif %}</div>
+{% elif dry_kinds %}
+<div class="card tint row"><div class="grow"><span class="strong">Still in a dry run: {{ dry_parts }}.</span> Approve only shows what would happen there, and the item stays here.{% if real %} Clearer steps can be done for one recipe with “Do this one for real”. Companion asks first.{% endif %}</div>{% if "settings" in can %}<a class="b" href="{{ url_for('settings_group', slug='running') }}#DRY_RUN_PARTS">Open settings</a>{% endif %}</div>
 {% endif %}
 {% if view.total %}
 <div class="filters" role="group" aria-label="Show">

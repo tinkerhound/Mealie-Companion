@@ -58,6 +58,10 @@ class OnlyTag(EditedMeanwhile):
     """ONLY_TAG or ONLY_USERS is set and the recipe is not one of those now: the service does nothing to it, and forgets nothing either."""
 
 
+class DryPart(EditedMeanwhile):
+    """This part stays in a dry run (DRY_RUN_PARTS). The last look for the service, which does not get this far."""
+
+
 def has_tag(recipe: dict, tag: str) -> bool:
     from .tagsettings import name_key
     return bool(tag) and any(name_key(t.get("name") or "") == name_key(tag) for t in recipe.get("tags") or [])
@@ -369,6 +373,8 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
     _check_tag(client, base, feature, note)
     if dry_run:
         return WriteResult({**copy.deepcopy(base), **copy.deepcopy(body)}, body, None, dry_run=True)
+    if feature in client.dry_features:
+        raise DryPart(f"{base['name']!r} was not changed: this part of Companion is in a dry run")
 
     _note_lost_undo(store, base, now)  # after this write the recipe can't tell any more
     snapshot = {

@@ -49,11 +49,13 @@ ONLY_LATER = "its {} wait until you have said yes or no to its new steps, on the
 
 def work_mark(config: Config) -> str:
     """With other settings a recipe that was fine can have something to do."""
+    config = config.part("ingredients")
     return _hash([settings_for(config, dry_run=False), MeasureSettings.of(config)])
 
 
 def settings_mark(config: Config) -> str:
     """Everything that decides what happens to a recipe here."""
+    config = config.part("ingredients")
     return _hash([work_mark(config), config.dry_run, config.backfill, config.mealie_url, config.leave_alone_tag, _only(config)])
 
 

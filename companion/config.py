@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
@@ -27,7 +27,7 @@ from . import settings as files
 from .ai_extra import holds
 from .history import ADMIN, SETTINGS_CHANGED, ActivityLog, note_change
 from .plain_words import shown
-from .options import (ADMIN_GROUPS, ADMIN_KEYS, AI_UNAVAILABLE_MODES, BY_KEY, FILE_KEYS, LOG_LEVELS, NOTIFY_EVENTS, NOTIFY_GROUPINGS,  # noqa: F401
+from .options import (ADMIN_GROUPS, ADMIN_KEYS, AI_UNAVAILABLE_MODES, BY_KEY, DRY_PARTS, FILE_KEYS, LOG_LEVELS, NOTIFY_EVENTS, NOTIFY_GROUPINGS,  # noqa: F401
                       NOTIFY_LEVELS, NOTIFY_SWITCHES, OPTIONS, PARSERS, SECRET_KEYS, TAG_CLEANUP_MODES,
                       ConfigError, Option, as_text, can_be_sent, check, default, unseen)
 from .people import SETTINGS
@@ -65,6 +65,7 @@ class Config:
     done_tag: str = default("DONE_TAG")
     backfill: bool = default("BACKFILL")
     dry_run: bool = default("DRY_RUN")
+    dry_run_parts: str = default("DRY_RUN_PARTS")
     notify_url: str = field(default="", repr=False)
     data_dir: Path = Path("/data")
     log_level: str = default("LOG_LEVEL")
@@ -167,6 +168,18 @@ class Config:
         return (self.ai_tag, self.review_tag, self.leave_alone_tag) + ((self.easy_tag,) if self.easy else ()) + ((self.only_tag,) if self.only_tag else ()) + ((self.done_tag,) if self.done_tag else ())
 
     @property
+    def dry_parts(self) -> tuple[str, ...]:
+        """The parts that only show what they would do: all of them in a dry run, else those of DRY_RUN_PARTS."""
+        return tuple(p for p in DRY_PARTS if self.dry_run or p in self.dry_run_parts.split(", "))
+
+    def part(self, name: str) -> "Config":
+        """These settings for one part of DRY_PARTS: ``dry_run`` says whether that part is in a dry run. What a person starts for ingredients
+        does the measurements in one go: those are left out while only they are in one."""
+        dry = self.dry_parts
+        off = {"measure_steps": False, "measure_lines": "off", "measure_note": False, "step_times": False}
+        return replace(self, dry_run=name in dry, **(off if name == "ingredients" and name not in dry and "measurements" in dry else {}))
+
+    @property
     def only_some(self) -> bool:
         """True when Companion by itself works on only some recipes: ``writer.not_chosen`` says which not."""
         return bool(self.only_tag or self.only_users)
@@ -218,6 +231,7 @@ class Config:
             "DONE_TAG": self.done_tag or "(off)",
             "BACKFILL": str(self.backfill).lower(),
             "DRY_RUN": str(self.dry_run).lower(),
+            "DRY_RUN_PARTS": self.dry_run_parts or "(none)",
             "NOTIFY_URL": notify,
             "DATA_DIR": str(self.data_dir),
             "LOG_LEVEL": self.log_level,

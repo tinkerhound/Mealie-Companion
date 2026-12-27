@@ -109,6 +109,16 @@ While the dry run is on, Companion does all its work on new recipes but writes n
 - When you turn the dry run off, Companion says how many recipes it starts with, and which.
 - An undo does not take new foods out of Mealie. Delete those in Mealie if you don't want them.
 
+**Only some parts in a dry run:** with the dry run off, `DRY_RUN_PARTS` (Settings, General, Advanced options, “Keep in a dry run”) names the parts
+that still only show what they would do: `ingredients`, `measurements`, `steps` (step names too), `titles`, `tags` (tidying and deleting unused ones
+too), `easy` (easy copies and handing on changes) and `author` (what the recipe's page says). It can only make Companion do less: with `DRY_RUN` on, everything stays in the dry
+run whatever is in here. For such a part all is as in the full dry run: Approve and the commands (they then say that `DRY_RUN` is on) only show what would
+happen, “Do this one for real” works where the full dry run has it, and Undo always works. Good to know:
+- While only the ingredients are in it, new recipes are not read for real, and their measurements wait. The AI's steps, titles and tags go on.
+- Measurements in it show nothing while the ingredients are not: they wait, and are done when you take them out of the dry run. The page Older recipes leaves them out.
+- Not on the list, because only a person starts them: photos, what is missing, merging foods, and undo. `AI_DURING_DRY_RUN` is only about the full dry run.
+- Taking a part out asks if you are sure first.
+
 ### Older recipes, 10 at a time
 Companion leaves recipes from before its first start alone. On the page **Older recipes** (linked on Home and on the Dry run
 page; it needs the right to change settings) you can do them in groups of 10: the ingredients, the other measurements and step times, by

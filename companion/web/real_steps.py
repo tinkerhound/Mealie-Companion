@@ -90,6 +90,7 @@ def question(config: Config, client: MealieClient, item_id: str, seen: str, chos
     """The card for "Do this one for real?" in a dry run. Raises CantDo or HttpError."""
     if item_id.partition(":")[0] != STEPS:
         raise CantDo("Nothing was changed: in a dry run only clearer steps can be done for real here.")
+    config = config.part("steps")
     may_ask(config, client)
     with _changing(writing(config, True)):
         saved = _look_up(config.data_dir, item_id, seen)
@@ -101,7 +102,7 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
     wrong after a new tag was made. Raises CantDo or HttpError."""
     if item_id.partition(":")[0] != STEPS:
         raise CantDo(DIFFERENT)
-    real, data = writing(config, True), config.data_dir
+    real, data = writing(config.part("steps"), True), config.data_dir
     if why := server.confirm(data, client):
         raise CantDo(why)
     with _changing(real):

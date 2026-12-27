@@ -65,6 +65,10 @@ APPROVE_ALL_MODES = ("off", "unused-tags", "everything")
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
+# DRY_RUN_PARTS: what can stay in a dry run on its own, and the features (as in the snapshots) that belong to it.
+DRY_PARTS = {"ingredients": ("parse",), "measurements": ("measure",), "steps": ("cleanup", "names"), "titles": ("titles",), "tags": ("tags", "tidy"),
+             "easy": ("easy", "easy-sync"), "author": ("author",)}
+
 BACKUP_MODES = ("off", "daily", "weekly")
 
 # Groups, in the order they are shown.
@@ -92,7 +96,7 @@ class ConfigError(Exception):
 class Option:
     key: str  # the name in settings.yml, in Docker and in every message
     group: str
-    kind: str  # int, float, bool, choice, text, url, time, proxies, servers, users
+    kind: str  # int, float, bool, choice, text, url, time, proxies, servers, users, parts
     default: Any
     label: str
     help: str
@@ -351,6 +355,11 @@ OPTIONS: tuple[Option, ...] = (
            "people who are signed in now.", minimum=0, maximum=30, unit="days"),
 
     Option("DRY_RUN", ADVANCED, "bool", True, "Dry run", "Show what would change, but change nothing in Mealie. Only Undo still works for real."),
+    Option("DRY_RUN_PARTS", ADVANCED, "parts", "", "Keep in a dry run",
+           "Only counts while the dry run is off: the parts named here, with commas between them, still only show what they would do. ingredients = "
+           "amounts, units and foods, new foods too; measurements = the other measurements and step times; steps = clearer steps and step names; "
+           "tags = the AI's tags and tidying; easy = easy copies and keeping them the same; author = what the recipe's page says. Empty = none.",
+           choices=tuple(DRY_PARTS), empty_is_off=True),
     Option("LEAVE_ALONE_TAG", ADVANCED, "text", "", "Leave recipes alone",
            "The name of a tag, for example Hands off. Companion never changes a recipe that has this tag in Mealie: no "
            "parsing, no tags, no clearer steps. Only Undo still works. Empty = no such tag.", empty_is_off=True),
@@ -492,6 +501,11 @@ def check(o: Option, raw: str | None) -> Any:
     if o.kind == "servers":
         hosts, types = notify_servers(raw, o.key)
         return ", ".join([*sorted(h if p is None else f"{h}:{p}" for h, p in hosts), *sorted(f"{t}://" for t in types)])
+    if o.kind == "parts":
+        names = {p.strip().lower() for p in raw.split(",") if p.strip()}
+        if not names <= set(o.choices):
+            raise ValueError(f"{o.key} can have {', '.join(o.choices)}, with commas between them, got {raw!r}")
+        return ", ".join(c for c in o.choices if c in names)
     if o.kind == "users":
         ids = {p.strip().lower() for p in raw.split(",") if p.strip()}
         if not all(_USER_ID.fullmatch(i) for i in ids):
@@ -587,4 +601,4 @@ def as_text(value: Any) -> str:
 def as_yaml(o: Option, value: Any) -> str:
     """The same for a YAML line; text is quoted."""
     text = as_text(value)
-    return quoted(text) if o.kind in ("text", "url", "time", "proxies", "servers", "users") else text
+    return quoted(text) if o.kind in ("text", "url", "time", "proxies", "servers", "users", "parts") else text

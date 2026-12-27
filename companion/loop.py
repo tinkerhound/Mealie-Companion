@@ -83,6 +83,7 @@ from .mealie import MealieClient
 from .measure_feature import MeasureSettings
 from .my_notify import (AI as AI_EVENT, FOODS, PROCESSED, REVIEW, SKIPPED, SUGGESTION, TAGS as TAGS_WAIT, UNUSED, Courier, first_summary_day, summary_day)
 from .notify import notify_policy
+from .options import DRY_PARTS
 from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe, rules_of
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
@@ -139,7 +140,7 @@ def run_self_test(client: MealieClient, parser: str) -> str | None:
 def _parse_settings(config: Config) -> ParseSettings:
     return ParseSettings(parser=config.parser,
                          rules=rules_of(config),
-                         review_tag=config.review_tag, done_tag=config.done_tag, dry_run=config.dry_run)
+                         review_tag=config.review_tag, done_tag=config.done_tag, dry_run="ingredients" in config.dry_parts)
 
 
 def _ai_settings(config: Config) -> tuple:
@@ -271,7 +272,7 @@ class Companion:
 
     def run(self) -> None:
         log.info("Mealie Companion %s started: every %d s, parser %s%s", release.in_short(), self.config.poll_seconds,
-                 self.config.parser, ", DRY RUN (nothing is changed)" if self.config.dry_run else "")
+                 self.config.parser, ", DRY RUN (nothing is changed)" if self.config.dry_run else f", dry run for {self.config.dry_run_parts}" if self.config.dry_run_parts else "")
         self.write_status()
         while not self.stop.is_set():
             self.check_now.clear()  # before the check: whoever asks during it gets another one
@@ -343,6 +344,7 @@ class Companion:
         """ONLY_TAG and ONLY_USERS: which recipes the service passes over at this check. They keep their place in every list, so that they
         go on when they get the tag or the setting is empty again."""
         s, outside, inside_copies = self.state, set(), set()
+        self.client.dry_features = frozenset(f for part in self.config.dry_parts for f in DRY_PARTS[part])
         self.client.outside = self._is_outside if self.config.only_some else None
         if self.config.only_some:
             recipes = self._call(lambda: list(self.client.iter_recipes()))
@@ -357,6 +359,10 @@ class Companion:
                 rid in todo for todo in (s.to_name, s.to_ease, s.to_title, s.to_measure))}
         self._outside, self._inside_copies = outside, inside_copies
         s.ai_passed_over(self._passed_over, now)
+
+    def _dry(self, part: str) -> bool:
+        """DRY_RUN, or only this part of it (DRY_RUN_PARTS)."""
+        return part in self.config.dry_parts
 
     def _passed_over(self, rid: str) -> bool:
         return rid in self._outside and rid not in self._pressed and not self.state.was_asked_again(rid)
@@ -681,12 +687,12 @@ class Companion:
         if c.easy and not (c.dry_run and not c.ai_during_dry_run):
             rows[background.EASY].update({x["recipeId"]: x.get("name") or "?" for x in self.easy.waiting()
                                           if x.get("remake") and not self._easy_must_wait(x["recipeId"])})
-        if self.measure.on and not c.dry_run:
+        if self.measure.on and not self._dry("measurements"):
             rows[background.MEASURES] = {rid: name for rid, name in {**s.to_measure, **{i: x[2] for i, x in self._older.items()}}.items()
                                          if not measure_feature.steps_wait(self.suggestions, rid, self.measure)}
         if c.titles_on:
             rows[background.TITLES] = s.to_title
-        if c.keep_author and not c.dry_run:
+        if c.keep_author and not self._dry("author"):
             rows[background.AUTHORS] = s.to_author
         rows[background.SYNC], rows[background.TAGS] = dict(self._sync_wait), dict(self._tidy_wait)
         return {step: {rid: name for rid, name in names.items() if rid not in self._vanished and not self._passed_over(rid)} for step, names in rows.items()}
@@ -783,7 +789,7 @@ class Companion:
             for rid in self.state.to_measure:
                 self.state.measured(rid)
             return
-        if self.config.dry_run or any(p.level == HARD for p in self.problems.values()):
+        if self._dry("measurements") or any(p.level == HARD for p in self.problems.values()):
             return
         done, total = 0, min(self.config.recipes_per_check, sum(map(self._measure_now, self.state.to_measure)))
         for rid, name in self.state.to_measure.items():
@@ -826,7 +832,7 @@ class Companion:
     def _older_stage(self, now: datetime) -> None:
         """Older recipes that a person had measured are not on the list of the service. When someone edits an amount there,
         Companion's own bracket behind it is still made right. Nothing else is done to them."""
-        if not self.measure.on or self.config.dry_run or any(p.level == HARD for p in self.problems.values()):
+        if not self.measure.on or self._dry("measurements") or any(p.level == HARD for p in self.problems.values()):
             return
         if self._next_older is None or now >= self._next_older:
             self._next_older = now + OLDER_EVERY
@@ -978,7 +984,7 @@ class Companion:
             return True
         if self._ai_stage_on and rid in self.state.ai_waiting:
             return True
-        stopped = self.config.dry_run or any(p.level == HARD for p in self.problems.values())
+        stopped = self._dry("measurements") or any(p.level == HARD for p in self.problems.values())
         return (not stopped and self.measure.on and rid in self.state.to_measure
                 and not measure_feature.steps_wait(self.suggestions, rid, self.measure))
 
@@ -1018,7 +1024,7 @@ class Companion:
                 return
             if self._leave(recipe) or self._locked_for_us(recipe) or self.as_is.holds(recipe):
                 return
-            unasked = self.config.title_apply == "auto" and not self.config.dry_run  # a save that failed: again
+            unasked = self.config.title_apply == "auto" and not self._dry("titles")  # a save that failed: again
             if (waiting and waiting.get("name") == name and not unasked) or store.was_rejected(rid, name):
                 return
             new = titles.new_title(name, self.config)
@@ -1049,7 +1055,7 @@ class Companion:
     def _apply_title(self, recipe: dict, saved: dict) -> bool:
         """TITLE_APPLY=auto: write the new name. False if it was not written: it then waits for someone."""
         name, rid = saved["name"], recipe["id"]
-        if self.config.dry_run or any(p.level == HARD for p in self.problems.values()):
+        if self._dry("titles") or any(p.level == HARD for p in self.problems.values()):
             return False
         try:
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
@@ -1097,7 +1103,7 @@ class Companion:
             for rid in self.state.to_author:
                 self.state.authored(rid)
             return
-        if self.config.dry_run or self._halt() or any(p.level == HARD for p in self.problems.values()):
+        if self._dry("author") or self._halt() or any(p.level == HARD for p in self.problems.values()):
             return
         for rid, name in self.state.to_author.items():
             if rid in self.state.to_title or self._title_must_wait(rid) or self._put_off(rid):
@@ -1317,7 +1323,7 @@ class Companion:
         """The steps may still change: new ones wait for an OK, or the other measurements go in first."""
         if self.suggestions.get(rid) is not None:
             return True
-        return self.measure.in_steps and not self.config.dry_run and rid in self.state.to_measure
+        return self.measure.in_steps and not self._dry("measurements") and rid in self.state.to_measure
 
     def _release_names(self) -> None:
         """Recipes whose steps are settled now go back to the AI stage for their names."""
@@ -1391,7 +1397,7 @@ class Companion:
     def _easy_must_wait(self, rid: str) -> bool:
         """The easy version is made last: after the clearer steps, the step names and the other measurements."""
         return (self._easy_off or self._names_must_wait(rid)
-                or (self.measure.on and not self.config.dry_run and rid in self.state.to_measure))
+                or (self.measure.on and not self._dry("measurements") and rid in self.state.to_measure))
 
     def _easy_ai(self) -> AiClient | None:
         """For Easy to follow with only chosen recipes, the loop has no AI of its own: nothing else asks it."""
@@ -1605,7 +1611,7 @@ class Companion:
         """The recipe and its easy copy, with Companion's own brackets right again, so that the edit goes over as one change.
         None: not now, look again at the next cycle."""
         original, copied = recipes
-        if (not self.measure.on or self.config.dry_run or any(p.level == HARD for p in self.problems.values())
+        if (not self.measure.on or self._dry("measurements") or any(p.level == HARD for p in self.problems.values())
                 or measure_feature.steps_wait(self.suggestions, original["id"], self.measure)):
             return recipes
         for side in ("original", "copy"):
@@ -1654,7 +1660,7 @@ class Companion:
             return f"Nothing was changed: {exc}."
         except OnlyTag:  # the tag was taken off during this check
             return "Nothing was changed: the recipe does not have the tag of “Only recipes with this tag” now, so Companion asks."
-        if self.config.dry_run:
+        if self._dry("easy"):
             return f"Dry run is on: Companion would change {easy_sync.WAY_WORDS[way]} by itself, and writes nothing."
         if WRITES_STOPPED in self.problems or self.state.writes_stopped:
             return "Writing is stopped, so nothing was changed."
@@ -1703,7 +1709,7 @@ class Companion:
         """CLEANUP_AUTO: write the suggestion that was just saved, without asking. The recipe after it, or
         None if it was not written: the suggestion then waits for someone, like any other."""
         name = recipe.get("name") or recipe["slug"]
-        if self.config.dry_run or WRITES_STOPPED in self.problems or self.as_is.holds(recipe):
+        if self._dry("steps") or WRITES_STOPPED in self.problems or self.as_is.holds(recipe):
             return None
         try:
             with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
@@ -1753,7 +1759,7 @@ class Companion:
 
     def _tidy_settings(self):
         """tags.yml if clean-up may write now, else None."""
-        if (not self.config.ai_tags or self.config.tag_cleanup == "off" or self.config.dry_run
+        if (not self.config.ai_tags or self.config.tag_cleanup == "off" or self._dry("tags")
                 or WRITES_STOPPED in self.problems):
             return None
         settings = self._tag_settings()
@@ -1973,7 +1979,7 @@ class Companion:
         mode = settings.write
         if mode == "follow-cleanup":
             mode = "direct" if self.config.cleanup else "suggest"
-        if self.config.dry_run or WRITES_STOPPED in self.problems:
+        if self._dry("tags") or WRITES_STOPPED in self.problems:
             mode = "suggest"
         added = ", ".join(picks.categories + picks.tags + [a["name"] for a in picks.auto])
         if mode == "suggest":
@@ -2211,10 +2217,10 @@ class Companion:
         self.state.keep_skips(set(listed))
         self._follow_said(listed)
         self.state.keep_ai_failed(listed, self.now())
-        if self._outside and self.config.dry_run:
+        if self._outside and self._dry("ingredients"):
             self._save_preview(self._off_the_list)
-        self._save_preview(lambda p: p.keep(listed) if self.config.dry_run else p.clear())
-        if self.config.dry_run and created_after is None:  # also the ones that were put there as older
+        self._save_preview(lambda p: p.keep(listed) if self._dry("ingredients") else p.clear())
+        if self._dry("ingredients") and created_after is None:  # also the ones that were put there as older
             self._save_preview(lambda p: p.keep(listed, older=True))
         self._unread = {s["id"]: s.get("name") or s["slug"] for s in out if not self._leave(s, unsure=False)}
         current = {s["id"] for s in out}
@@ -2343,7 +2349,7 @@ class Companion:
                 self._queue_for_measures(recipe)
                 self._queue_for_titles(recipe)
                 self._queue_for_author(recipe)
-                measures = measures_of(recipe, outcome, self.measure, catalog.units) if self.config.dry_run else []
+                measures = measures_of(recipe, outcome, self.measure, catalog.units) if self._dry("ingredients") and self._dry("measurements") else []
                 if measures:  # its ingredients are fine, but this would still change it
                     self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures)))
 
@@ -2422,7 +2428,7 @@ class Companion:
         return f"{base}/g/{quote(group, safe='')}/r/{quote(slug, safe='')}" if base and group and slug else ""
 
     def _note_parse(self, outcome, recipe: dict) -> None:
-        dry = self.config.dry_run
+        dry = self._dry("ingredients")
         name = outcome.recipe_name
         counts = outcome.counts()
         total = sum(counts.values())
@@ -2538,6 +2544,8 @@ class Companion:
         lines.append("Health: problem: " + "; ".join(trouble) if trouble else "Health: no problems.")
         if self.config.dry_run:
             lines.append("DRY_RUN is on: nothing was changed in Mealie.")
+        elif self.config.dry_run_parts:
+            lines.append(f"Still in a dry run: {self.config.dry_run_parts}.")
         return "Mealie Companion: daily summary", "\n".join(lines)
 
     # --- problems and status ----------------------------------------------------------
