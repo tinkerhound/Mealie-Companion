@@ -61,7 +61,10 @@ class PutRightTest(unittest.TestCase):
                 ("Milk or cream goes in now", "Add cream or milk now.", None),
                 ("ok add milk, cream, or yogurt", "Add milk, cream or yogurt.", "Add milk, cream, or yogurt."),
                 ("now add milk or cream and then butter or oil", "Add cream or milk, then oil or butter.", "Add milk or cream, then butter or oil."),
-                ("so stir with a spoon or spatula", "Spatula or spoon: stir with either.", "Spoon or spatula: stir with either.")):
+                ("so stir with a spoon or spatula", "Spatula or spoon: stir with either.", "Spoon or spatula: stir with either."),
+                ("so now add the cream (or milk) and stir", "Add cream or milk and stir.", "Add cream (or milk) and stir."),
+                ("ok now melt the butter, or margarine for a vegan version, and mix that in", "Melt the butter or margarine (for a vegan version) and mix it in.",
+                 "Melt the butter, or margarine for a vegan version, and mix it in.")):
             text, wrong = self.one(old, new)
             self.assertEqual((text, wrong is None), (want or new, want is not None), (old, new))
 
@@ -74,6 +77,9 @@ class PutRightTest(unittest.TestCase):
                          ("melt the butter, or margarine for a vegan version", "Melt the margarine for a vegan version, or butter."),
                          ("melt the butter, or margarine for a vegan version", "Melt the butter or margarine."),
                          ("chill for 2 hours or overnight", "Chill overnight or for 2 hours."),
+                         ("so pour into one large dish or two small ones", "Pour into two small dishes or one large one."),
+                         ("so cover with a lid or some foil", "Cover with some foil or a lid."),
+                         ("use a spoon or your fingers", "Use your fingers or a spoon."),
                          ("swap the chicken for tofu", "Swap the tofu for chicken.")):
             text, wrong = self.one(old, new)
             self.assertEqual((text, wrong), (new, []), (old, new))
@@ -121,6 +127,27 @@ class ClearStepsTest(unittest.TestCase):
             self.assertEqual(self.texts(saved), WANT)
             self.assertEqual((saved["kept"], saved["warnings"], saved["newWords"], nothing_to_check(saved)), ([], [], [], True))
             self.assertEqual([part["new"] for change in saved["changes"] for part in change], [[2]])
+
+    def test_a_step_the_ai_only_says_it_joined(self):
+        self.use(["Season with salt and pepper.", "Toss the pasta with the sauce.", "so now let it cool ok"])
+        saved = self.save(answer(("Season the sauce with salt and pepper.", 1, 2), ("Toss the pasta with the sauce.", 2), ("Let it cool.", 3)))
+        self.assertEqual(self.texts(saved), ["Season with salt and pepper.", "Toss the pasta with the sauce.", "Let it cool."])
+
+    def test_nothing_goes_in_twice(self):
+        old = ["So now you want to go ahead and add the milk or cream.", "So now you want to go ahead and add the oil or butter."]
+        for new in (("Add the milk with the oil or butter.", "Add it."), ("Add it.", "Whisk in the cream or milk with the oil or butter.")):
+            for foods in (("1 cup milk or cream", "2 tablespoons oil or butter"), ("1 egg",)):
+                self.use(old, foods)
+                with contextlib.suppress(NoChange, SuggestionRejected):
+                    said = " ".join(self.texts(self.save(answer((new[0], 1), (new[1], 2)))))
+                    for food in ("milk", "oil", "butter"):
+                        self.assertLessEqual(said.count(food), 1, said)
+
+    def test_a_clear_step_does_not_come_back_with_a_food_that_moved(self):
+        for foods in ((), ("1 cup honey or syrup", "1 cup beans")):
+            self.use(["Add the honey or syrup and stir in the parsley.", "So now you want to go ahead and add the beans and stir in the oil."], foods)
+            saved = self.save(answer(("Stir in the parsley.", 1), ("Add the beans with the honey or syrup. Stir in the oil.", 2)))
+            self.assertEqual(self.texts(saved), ["Stir in the parsley.", "Add the beans with the honey or syrup. Stir in the oil."])
 
     def test_off_is_as_it_was(self):
         saved = self.save(AI, keep_clear=False)

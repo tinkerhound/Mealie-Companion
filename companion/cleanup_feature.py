@@ -438,14 +438,18 @@ def _moved(said: list[dict], n: int, k: int, added: set[int]) -> bool:
 def _with_clear_steps(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, level: str) -> tuple[dict, CheckResult]:
     """The AI's answer with the old words, in the new place, for each step that was clear already. Not for one that was joined or split, one that
     points at a step that moved ("the remaining sugar"), or one that something moved into or out of."""
-    said, texts = reply["steps"], [s.get("text") or "" for s in steps]
+    texts = [s.get("text") or "" for s in steps]
+    whole = {tuple(s["from"]) for s in reply["steps"] if len(s["from"]) == 1 and s["text"].strip() == texts[s["from"][0] - 1].strip()}
+    said = [{**s, "from": [k for k in s["from"] if (k,) not in whole] or s["from"]} if len(s["from"]) > 1 else s
+            for s in reply["steps"]]  # the AI names a step that still stands there in full as well: then it is not joined
     if len(check.problems) != sum(map(len, check.added_amounts.values())):
         return reply, check  # refused anyway
     added = {n for change in single_changes(steps, ingredients, said) for part in change if not part["old"] for n in part["new"]}  # "Preheat the oven to 350°F."
     made = {k: [n for n, s in enumerate(said, 1) if k in s["from"] and n not in added] for k in range(1, len(steps) + 1)}
     back = {n[0]: k for k, n in made.items() if len(n) == 1 and set(said[n[0] - 1]["from"]) == {k} and said[n[0] - 1]["text"].strip() != texts[k - 1].strip()
             and clear_steps.is_clear(texts[k - 1]) and not (clear_steps.points_back(texts[k - 1]) and _moved(said, n[0], k, added))}
-    foods = ingredient_names(ingredients) or _food_guesses(ingredients)
+    names = ingredient_names(ingredients) or _food_guesses(ingredients)
+    foods = [*(names or sorted(_content(texts))), *(o for t in texts for o in choices.options(t))]  # without ingredients: each word counts
     old, now = ([_facts([t], foods) for t in some] for some in (texts, [s["text"] for s in said]))
     total = sum(old, Counter())
 
@@ -458,7 +462,7 @@ def _with_clear_steps(steps: list[dict], ingredients: list[dict], reply: dict, c
         back = {n: k for n, k in back.items() if n not in wrong}
 
     def put(back: dict[int, int]) -> dict:
-        new = [{**s, "text": texts[back[n] - 1]} if n in back else s for n, s in enumerate(said, 1)]
+        new = [{**s, "text": texts[back[n] - 1]} if n in back else reply["steps"][n - 1] for n, s in enumerate(said, 1)]
         return {**reply, "steps": new, "additions": _additions_left(reply.get("additions") or [], said, new, texts, back)}
 
     if back and (again := _fits(steps, ingredients, (reply, check), other := put(back), level)):
@@ -511,9 +515,16 @@ def _with_steps_of_choices(steps: list[dict], ingredients: list[dict], reply: di
             if not whole and clear_steps.points_back(steps[k].get("text") or "") and _moved(reply["steps"], n, k + 1, set()):
                 continue
             other, _ = _with_old_words(steps, ingredients, reply, {n: []}, "", whole=whole)
-            if k not in _put_right(steps, other)[1] and (again := _fits(steps, ingredients, (reply, check), other, level)):
+            if k not in _put_right(steps, other)[1] and not _twice(steps, ingredients, reply, other, k) and (again := _fits(steps, ingredients, (reply, check), other, level)):
                 reply, check = other, again
     return reply, check
+
+
+def _twice(steps: list[dict], ingredients: list[dict], reply: dict, other: dict, k: int) -> bool:
+    """Would the old step ``k`` say a food or a part of its choice again that the AI gave to another step?"""
+    foods = [*(ingredient_names(ingredients) or _food_guesses(ingredients)), *choices.options(steps[k].get("text") or "")]
+    was, before, now = (sum((_facts([s.get("text") or ""], foods) for s in some), Counter()) for some in (steps, reply["steps"], other["steps"]))
+    return any(f[0] in ("food", "amount") and n > max(was[f], before[f]) for f, n in now.items())
 
 
 def _without_amounts(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, *, whole: bool) -> tuple[dict, list[str]]:

@@ -379,6 +379,7 @@ _FOR_WHOM = re.compile(r",?\s+(?:for\s+(?:an?\s+)?(?:[\w'-]+\s+){0,3}(?:version|
                        r"|to\s+(?:make|keep)\s+(?:it|this|them)\s+[\w'-]+|if\s+(?:desired|preferred|needed|(?:you\s+)?(?:like|want|prefer|wish|using|have)(?:\s+(?:it|one|some|that|them))?))\b", re.I)
 _SWAPS = {"substitute": ("for", "with", "by"), "swap": ("for", "with"), "replace": ("with", "by")}
 FILLER = frozenset("ok okay now just here please though first today right really next okey alright yeah lol".split())
+_COUNTS = frozenset(NUMBER_WORDS) | frozenset("some any your my this that these those another extra additional each both".split())  # these belong to one of the things
 _NO_OPTION = _THE | _OR | {"and", "either", "both", "/"}
 
 
@@ -403,7 +404,7 @@ def _phrases(text: str) -> list[_Phrase]:
         parts = [*parts[:-1], (a, b)]
         start, end = step.at[first][0], step.at[last - 1][1]
         more = _FOR_WHOM.match(clean, end)
-        end = more.end() if more else end
+        end = _closed(clean, start, more.end() if more else end)  # "cream (or milk)"
         return _Phrase(start, end, [" ".join(step.words[a:b]) for a, b in parts], step.low[first - 1] if first else "", kind, more[0] if more else "")
 
     groups, clauses = _groups(step)
@@ -432,6 +433,17 @@ def _phrases(text: str) -> list[_Phrase]:
     return out
 
 
+def _closed(text: str, start: int, end: int) -> int:
+    """``end``, or behind the ")" that comes next when it belongs to a "(" in between."""
+    more = re.compile(r"\s*\)").match(text, end) if text.count("(", start, end) > text.count(")", start, end) else None
+    return more.end() if more else end
+
+
+def options(text: str) -> list[str]:
+    """What a step gives to choose from: "milk", "cream", "yogurt"."""
+    return [p for phrase in _phrases(text) for p in phrase.parts]
+
+
 def _tokens(text: str) -> list[tuple[str, int, int]]:
     return [(m[0].lower(), *m.span()) for m in _TOKEN.finditer(text.replace("’", "'")) if m[0] != "\n"]
 
@@ -449,7 +461,8 @@ def _bag(phrase: str) -> Counter:
 def _places(words: str, tail: str, text: str) -> list[tuple[int, int, str]]:
     """Where a text gives the same choice in another order, or with "/" as "or": (start, end, the word before it). Nothing but the words of
     the choice may stand in between, and ``tail`` ("for a vegan version") still belongs to the last one."""
-    want, there, end = _bag(words), _tokens(_clean(text)), [t[0] for t in _tokens(tail)]
+    clean = _clean(text)
+    want, there, end = _bag(words), _tokens(clean), [t[0] for t in _tokens(tail) if t[0] not in ",()"]
     out = []
     for i, (word, start, _) in enumerate(there):
         if not _bag(word):
@@ -459,11 +472,12 @@ def _places(words: str, tail: str, text: str) -> list[tuple[int, int, str]]:
             bag = _bag(there[j][0])
             an_or = an_or or there[j][0] in ("or", "/")
             some += bag
-            if some - want or not bag and there[j][0] not in _NO_OPTION and there[j][0] != ",":
+            if some - want or not bag and there[j][0] not in _NO_OPTION and there[j][0] not in ",()":
                 break
             if some == want:
-                if an_or and (not end or [t[0] for t in there[j + 1 - len(end):j + 1]] == end):
-                    out.append((start, there[j][2], there[i - 1][0] if i else ""))
+                said = [t[0] for t in there[i:j + 1] if t[0] not in ",()"]
+                if an_or and (not end or said[-len(end):] == end):  # also "butter or margarine (for a vegan version)"
+                    out.append((start, _closed(clean, start, there[j][2]), there[i - 1][0] if i else ""))
                 break
     return out
 
@@ -472,12 +486,16 @@ def _in_its_place(old: str, phrase: _Phrase, new: str, there: tuple[int, int, st
     """``new`` with the old words of the choice where it has its own. None when the sentence might not be right then."""
     a = ("a", "an")
     start, end, before = there
+    words, now = old[phrase.start:phrase.end], new[start:end]
+    if any(t.count("(") != t.count(")") for t in (words, now)):
+        return None
+    if before != phrase.before and (_COUNTS & {before, phrase.before} or phrase.before in a and _WORD.match(before) and before not in (*a, "the") or _COUNTS.union(a) & {t[0] for t in _tokens(words)}):
+        return None  # "a lid or some foil", "one large dish or two small ones"
     if before != phrase.before and (before in a or before in _NOT_BOTH or _WORD.match(before) and before not in _STOP | _ACTIONS | _ALSO_NOUNS):
         return None  # "in an oiled muffin tin or loaf pan"
     step = _Step(new)
-    if (after := next((i for i, (at, _) in enumerate(step.at) if at >= end), None)) is not None and step.goes_on(after) and not _describes(step.low[after]) and step.low[after] not in FILLER:
+    if (after := next((i for i, (at, _) in enumerate(step.at) if at >= end), None)) is not None and step.goes_on(after) and not _describes(step.low[after]) and step.low[after] not in FILLER or re.match(r"\s*(?:ones?|\d)\b", new[end:], re.I):
         return None  # "beef or chicken broth" for "chicken or beef"
-    words, now = old[phrase.start:phrase.end], new[start:end]
     at_start = not new[:start].strip() or new[:start].rstrip()[-1] in ".!?:"
     if at_start:
         words = words[:1].upper() + words[1:]
@@ -485,6 +503,8 @@ def _in_its_place(old: str, phrase: _Phrase, new: str, there: tuple[int, int, st
         if not re.search(rf"(?<!\w){re.escape(words.split()[0].strip(',').lower())}\b", now):
             return None
         words = words[0].lower() + words[1:]
+    if phrase.tail and re.search(r",\s*or\b", words) and old[phrase.end:phrase.end + 1] == "," and re.match(r"\s+\w", new[end:]):
+        words += ","  # "the butter, or margarine for a vegan version, and mix"
     return new[:start] + words + new[end:]
 
 
@@ -507,7 +527,8 @@ def put_right(old_texts: list[str], new_texts: list[str], froms: list[list[int]]
             if len(there) == 1 and (better := _in_its_place(text, phrase, new[there[0][0]], there[0][1])):
                 new[there[0][0]] = better
         for phrase in phrases:
-            if not any(_stands_in(text[phrase.start:phrase.end], new[i]) for i in mine):
+            words = text[phrase.start:phrase.end]
+            if not any(_stands_in(words, new[i]) for i in mine) and not 0 < sum(_stands_in(words, t) for t in old_texts) <= sum(_stands_in(words, t) for t in new):  # it moved
                 wrong.setdefault(n, []).extend(_missing(phrase, " ".join(new[i] for i in mine)))
     return [now if now != unicodedata.normalize("NFC", t) else t for now, t in zip(new, new_texts)], {n: list(dict.fromkeys(x)) for n, x in wrong.items()}
 
