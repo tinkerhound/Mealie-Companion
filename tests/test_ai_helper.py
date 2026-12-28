@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from dataclasses import replace
 from unittest import mock
 
 from companion import ai, ai_helper, ai_pause, background, backup
@@ -75,7 +76,7 @@ class TickTest(unittest.TestCase):
         self.addCleanup(self.fake.stop)
         self.time = 1000.0
         self.helper = AiHelper(lambda: NOW, lambda: self.time)
-        self.config = Config(ai_helper_url=self.fake.url, ai_helper_key=KEY, mealie_url="http://m", token="t")
+        self.config = Config(ai_helper_url=self.fake.url, ai_helper_key=KEY, mealie_url="http://m", token="t", ai_base_url="http://ai/v1", ai_model="m")
 
     def tick(self, waiting=0, word=NOT_ANSWERING, after=0, **more):
         self.time += after
@@ -167,9 +168,11 @@ class TickTest(unittest.TestCase):
     def test_not_heard(self):
         other = FakeHelper()
         self.addCleanup(other.stop)
-        for answer, why in (((500, b"boom"), "HTTP 500"), ((404, b""), "HTTP 404"), ((302, b"", {"Location": other.url}), "another address")):
+        for answer, why in (((500, b"boom"), "HTTP 500"), ((404, b""), "HTTP 404"), ((302, b"", {"Location": other.url}), "another address"), ((302, b"", {"Location": "http://[bad"}), "")):
             self.fake.answer = answer
-            self.assertIn(why, ai_helper.call(self.config, {})[1])
+            said = ai_helper.call(self.config, {})[1]
+            self.assertTrue(said)
+            self.assertIn(why, said)
         self.assertEqual(other.heard, [])
         self.fake.delay = 3
         with mock.patch.object(ai_helper, "SECONDS", 0.2):
@@ -200,11 +203,40 @@ class TickTest(unittest.TestCase):
         self.tick(after=300), self.tick(after=900)
         self.assertEqual(self.fake.events, ["done"] * 2)
 
+    def test_needed_again_after_done(self):
+        """The helper stopped the AI at done; the last look still says ready."""
+        self.tick(word="ready")
+        for how in ("a button", "a recipe"):
+            self.tick(word="ready", after=11 * 60)
+            self.assertEqual(self.fake.events[-1], "done", how)
+            if how == "a button":
+                self.helper.want()
+            self.tick(waiting=int(how == "a recipe"), word="ready", after=5)
+            self.assertEqual(self.fake.events[-1], "needed", how)
+            self.tick(waiting=int(how == "a recipe"), word="ready", after=5)
+            self.assertEqual(self.fake.events[-2:], ["done", "needed"], how)
+
     def test_off_sends_nothing(self):
         self.config = Config(mealie_url="http://m", token="t")
         self.helper.want()
         self.tick(5), self.tick(0, after=9999)
         self.assertEqual((self.fake.heard, self.helper.trouble), ([], None))
+
+    def test_the_ai_is_off(self):
+        on, off = self.config, replace(self.config, ai_base_url="", ai_model="")
+        self.config = off
+        self.helper.want(), self.tick(5), self.tick(0, after=9999)
+        self.assertEqual(self.fake.heard, [])
+        self.config = on
+        self.tick(5)
+        self.config = off  # it was told to start something: it may stop that again
+        self.tick(5, after=1), self.tick(0, after=9999), self.tick(0, after=9999)
+        self.assertEqual(self.fake.events, ["needed", "done"])
+
+    def test_a_test_of_an_address_that_is_gone(self):
+        self.tick(5)
+        self.assertTrue(self.helper.test(replace(self.config, ai_helper_url="http://127.0.0.1:1/")))
+        self.assertIsNone(self.helper.trouble)
 
 
 class ServiceTest(test_loop_ai.AiStageTest):

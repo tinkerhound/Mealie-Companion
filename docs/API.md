@@ -574,7 +574,7 @@ You can use more than one of these together.
 | What you want | Way | What it needs |
 |---|---|---|
 | Start the AI (or wake its computer) only when there is work, and stop it after | [Companion calls your helper](#companion-calls-your-helper) | Something that is always on and can receive a web request |
-| The same, but nothing can receive a request | [Your helper asks Companion](#your-helper-asks-companion) | A script on the AI computer, a key with "Say that the AI is paused" |
+| The AI starts when it is needed, and nothing can receive a request | [Your helper asks Companion](#your-helper-asks-companion) | A script on the AI computer, a key with "Say that the AI is paused" |
 | No AI while other programs run | [Pause it](#pause-it) with `in_use` | The same |
 | No AI at fixed hours, or to save power | [Pause it](#pause-it) with `schedule` or `save_energy` | A scheduled task, such a key |
 | Pause by hand, now and then | [Pause it](#pause-it) with `by_hand` | A shell, such a key |
@@ -620,7 +620,7 @@ No names of recipes, no addresses, nothing about people.
 
 | `event` | When | How often |
 |---|---|---|
-| `needed` | Something needs the AI, and it is away or not known to be there | At once, then every 5 minutes while that goes on (or after your `wait_seconds`, if that is longer) |
+| `needed` | Something needs the AI, and it is away or not known to be there (also the first time after `done`) | At once, then every 5 minutes while that goes on (or after your `wait_seconds`, if that is longer) |
 | `done` | Nothing waits, and nothing was asked for `AI_HELPER_DONE_MINUTES` | Once, until the AI is needed or used again. Also once after Companion starts. When it does not arrive: again every 5 minutes |
 
 - **During a pause** (a program said `paused`) there is no `needed`. `done` can still come.
@@ -643,15 +643,19 @@ models. If yours has none, or to be quicker, send [`{"state": "back"}`](#post-ap
 
 #### A receiver in Python
 
-Standard library only. Runs on the AI computer, or on any device that is always on. Change the two commands. Tried with a made-up AI only.
+Standard library only. Runs on the AI computer, or on any device that is always on. Tried with a made-up AI only.
+
+1. Change the two commands to what starts and stops your AI, and try both by hand first. The helper answers before they run, so Companion does not see it when one fails: look at the helper's own output.
+2. Choose a long random key. Start it with that key: `AI_HELPER_KEY=... python3 helper.py`.
+3. In Companion: `AI_HELPER_URL` = `http://<that device>:8099/`, `AI_HELPER_KEY` = the same key. Press **Send a test to the helper**.
 
 ```python
 import hmac, json, os, subprocess, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KEY = os.environ["AI_HELPER_KEY"]  # the same as in Companion
-START = ["systemctl", "--user", "start", "ollama"]  # or a script that wakes a computer or starts a cloud server
-STOP = ["systemctl", "--user", "stop", "ollama"]
+START = ["systemctl", "start", "ollama"]  # needs the right to do so; or a script that wakes a computer or starts a cloud server
+STOP = ["systemctl", "stop", "ollama"]
 one_at_a_time = threading.Lock()
 
 def run(command):
@@ -714,7 +718,8 @@ automation:
 ### Your helper asks Companion
 
 The other way round: every few minutes your program sends `alive` and reads `ai_waiting` from the answer. Companion needs no way to reach that computer.
-It takes up to one round before the AI starts, and the program must run on a computer that is awake.
+It takes up to one round before the AI starts, and the program must run on a computer that is awake. The examples do not stop an AI that has nothing to do:
+to add that, stop it when `ai_waiting` was `0` for a few rounds (someone who then presses a button in Companion waits until the next round), or use `done` above.
 Complete examples: [A helper for the AI computer](#a-helper-for-the-ai-computer).
 
 ### Pause it

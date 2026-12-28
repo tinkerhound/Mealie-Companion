@@ -5,10 +5,12 @@ start the AI, rent a GPU, and stop all that again. One POST, with ``AI_HELPER_KE
 
     {"event": "needed" | "done" | "test", "ai_waiting": 3, "ai": "ready|not_answering|paused|failed", "at", "version"}
 
-- ``needed``: work waits, or someone asks for something on a page or with a key, and the AI is away or not known to be there.
+- ``needed``: work waits, or someone asks for something on a page or with a key, and the AI is away or not known to be there
+  (also the first time after ``done``: the helper has probably stopped the AI since the last look).
   Again every ``REPEAT`` seconds while that goes on. Never while a program says that the AI is paused.
 - ``done``: nothing waits and nothing was asked for ``AI_HELPER_DONE_MINUTES``. Once, until the AI is needed or used again. Also
   once after a start of Companion: what it knew before is gone, and a rented GPU must not run for ever.
+  With the AI off in Companion only when the helper was told ``needed`` before.
 
 Any 2xx is "heard". ``{"wait_seconds": 90}`` in the answer: so long Companion looks every ``LOOK_AGAIN`` seconds whether the AI is
 there. The service calls ``tick`` in a thread of its own, so a helper that is slow or down holds up nothing. The address can
@@ -58,7 +60,7 @@ class AiHelper:
         self.facts = Facts()
         self.trouble: tuple[str, datetime] | None = None  # why the last call did not arrive, and when
         self._lock, self._testing = threading.Lock(), threading.Lock()
-        self._wanted = self._gone = False
+        self._wanted = self._gone = self._told = False
         self._for: tuple[str, str] | None = None
         self._start_over()
 
@@ -96,24 +98,26 @@ class AiHelper:
             self._start_over()
         if not config.ai_helper_url:
             return False
-        asked, at = ai.questions(), self.clock()
+        if not config.ai_on and not self._told:
+            return False
+        asked, at, after_done = ai.questions(), self.clock(), self._done
         if facts.waiting or wanted or ai.busy() or asked != self._questions or self.starting:
             self._active, self._questions, self._done = at, asked, False
         away = facts.ai in (NOT_ANSWERING, FAILED)
-        if facts.ai != PAUSED and (wanted and (away or gone) or facts.waiting and away and not facts.first_look):
+        if config.ai_on and facts.ai != PAUSED and (wanted and (away or gone or after_done) or facts.waiting and (away and not facts.first_look or after_done)):
             if at < self._next_needed:
                 return False
             self._next_needed = at + REPEAT
             wait = self._tell(config, NEEDED, NOT_ANSWERING if facts.ai == READY else facts.ai)
             if wait is None:
                 return False
-            self._until = self.clock() + wait
+            self._until, self._told = self.clock() + wait, True
             self._next_needed = max(self._next_needed, self._until)
             return True
         if not self._done and at - self._active >= config.ai_helper_done_minutes * 60 and at >= self._next_done:
             self._next_done = at + REPEAT
             if self._tell(config, DONE, facts.ai) is not None:
-                self._done, self._next_needed, self._next_done = True, float("-inf"), float("-inf")
+                self._done, self._told, self._next_needed, self._next_done = True, False, float("-inf"), float("-inf")
         return False
 
     def _tell(self, config: Config, event: str, word: str) -> float | None:
@@ -138,7 +142,8 @@ class AiHelper:
             _, why = call(config, self._body(TEST, self.facts.ai))
         finally:
             self._testing.release()
-        self.trouble = (why, self.now()) if why else None
+        if self._for in (None, (config.ai_helper_url, config.ai_helper_key)):  # not when another address was saved meanwhile
+            self.trouble = (why, self.now()) if why else None
         return why
 
 
@@ -151,7 +156,7 @@ def call(config: Config, body: dict[str, Any]) -> tuple[float, str]:
         answer = client.request("POST", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""), body=body, retry=False,
                                 total=SECONDS, limit=ANSWER_BYTES)
     except HttpError as exc:
-        if exc.kind in (BAD_RESPONSE, TOO_BIG) and exc.status is None:
+        if exc.kind in (BAD_RESPONSE, TOO_BIG) and exc.status is None and not exc.detail:  # (detail: a broken redirect, for example)
             return WAIT, ""  # heard (2xx): the answer just is no JSON, or very long
         return 0, _WHY.get(exc.kind) or (f"it answered with an error (HTTP {exc.status})" if exc.status else "it can't be reached")
     except Exception as exc:

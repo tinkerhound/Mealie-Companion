@@ -277,7 +277,7 @@ class JsonClient:
             except ValueError as exc:  # its message can have the key in it
                 if isinstance(exc, UnicodeError) or any(set(value) & set("\r\n") for value in headers.values()):
                     raise fail(NOT_SENT, "the address, or the key or token, has a character in it that can't be sent") from None
-                raise fail(BAD_RESPONSE, "the answer can't be read") from None
+                raise fail(BAD_RESPONSE, "the answer can't be read", detail="unreadable") from None
             with answer as resp:
                 if take:
                     return take(resp)
