@@ -56,6 +56,28 @@ SAME = [
     ("Dissolve the yeast in the warm water.", "Put the yeast in the water, which should be warm."),
     ("Dissolve the yeast in warm water with the sugar.", "Dissolve the yeast and sugar in lukewarm water."),
     ("Set the oven to 350°F. Bake until set.", "Heat the oven to 350°F. Bake until set."),
+    ("Gently stir in the milk.", "Stir in the milk gently."),
+    ("Carefully stir in the milk.", "Slowly stir in the milk."),
+    ("Gently stir in the berries.", "Fold in the berries."),
+    ("Gently stir in the berries.", "Add the berries."),  # the action itself is gone: not for this check
+    ("Bring to a gentle simmer.", "Simmer over low heat."),
+    ("Gently press the dough into the pan.", "Press the dough lightly into the pan."),
+    ("Carefully remove the pan from the oven.", "Remove the pan from the oven."),
+    ("Let the cake cool completely.", "Let the cake cool fully."),
+    ("Let the cake cool completely.", "Cool the cake to room temperature."),
+    ("Let the cake cool completely.", "Wait until the cake is cold."),
+    ("Let the cake cool until the pan is completely empty.", "Let the cake cool until the pan is empty."),
+    ("Cool on a rack, then cover completely.", "Cool on a rack, then cover."),
+    ("Add the beaten eggs.", "Whisk the eggs and add them."),
+    ("Add the flour to the beaten egg mixture.", "Add the flour to the egg mixture."),
+    ("Top with whipped cream.", "Whip the cream and put it on top."),
+    ("Add the finely chopped onion.", "Dice the onion and add it."),
+    ("Add the onion, finely chopped.", "Add the chopped onion."),
+    ("Add the onions, sliced kohlrabi and salt.", "Add the onions, kohlrabi and salt."),
+    ("Add the grated cheese.", "Shred the cheese and add it."),
+    ("Add the crushed red pepper.", "Add the red pepper."),
+    ("Add the sliced carrots.", "Cut the carrots into pieces and add them."),
+    ("Slice the carrots. Add the sliced carrots.", "Slice the carrots and add them."),
 ]
 
 WRONG = [
@@ -80,11 +102,27 @@ WRONG = [
     ("Cook until slightly thickened.", "Cook until thick."),
     ("Cook until crisp-tender.", "Cook until tender."),
     ("Eggs should be at room temperature. Beat the eggs.", "Beat the eggs."),
+    ("Gently stir in the milk.", "Stir in the milk."),
+    ("Stir the milk in carefully.", "Mix in the milk."),
+    ("Gently fold in the berries.", "Stir in the berries."),
+    ("Bring to a gentle simmer.", "Bring to a simmer."),
+    ("Simmer gently for 5 minutes.", "Simmer for 5 minutes."),
+    ("Gently press the dough into the pan.", "Press the dough into the pan."),
+    ("Flatten each ball gently with a fork.", "Flatten each ball with a fork."),
+    ("Let the cake cool completely.", "Let the cake cool."),
+    ("Place the cake on a wire rack to cool completely.", "Let the cake cool on a wire rack."),
+    ("Frost the cookies once completely cooled.", "Frost the cookies once cooled."),
+    ("Fold in the whipped cream.", "Fold in the cream."),
+    ("Add the beaten eggs.", "Add the eggs."),
+    ("Top with the grated cheese.", "Top with the cheese."),
+    ("Add the finely chopped onion.", "Add the onion."),
+    ("Add the onion, finely chopped.", "Add the onion."),
+    ("Sprinkle with toasted almonds.", "Sprinkle with almonds."),
 ]
 
 
-def lost(old, new, sources=None, foods=("flour", "beans")):
-    return details.lost(old, new, sources or [[n] for n in range(len(new))], list(foods))
+def lost(old, new, sources=None, foods=("flour", "beans", "onions", "carrots", "almonds", "red pepper"), lines=()):
+    return details.lost(old, new, sources or [[n] for n in range(len(new))], list(foods), list(lines))
 
 
 class DetailTests(unittest.TestCase):
@@ -122,6 +160,18 @@ class DetailTests(unittest.TestCase):
         self.assertEqual(lost(["Add the frozen peas."], ["Add the peas."], foods=["frozen peas"]), [])
         self.assertEqual(lost(["Add the frozen berries."], ["Add the berries."], foods=["berries"]), ["detail lost: frozen berry"])
 
+    def test_what_the_ingredient_line_says_is_not_lost(self):
+        for old, new, line in (("Add the beaten eggs.", "Add the eggs.", "2 eggs, beaten"), ("Add the chopped onion.", "Add the onion.", "1 onion, finely diced"),
+                               ("Top with the grated cheese.", "Top with the cheese.", "1 cup shredded cheddar cheese")):
+            with self.subTest(old):
+                self.assertEqual(lost([old], [new], lines=[line]), [])
+                self.assertEqual(len(lost([old], [new], lines=["2 eggs", "1 onion", "1 cup cheese", "1 beaten steak"])), 1)
+
+    def test_how_it_is_done_as_the_recipe_wrote_it(self):
+        self.assertEqual(lost(["Let the cake cool completely."], ["Let the cake cool."]), ["detail lost: cool completely"])
+        self.assertEqual(lost(["Gently stir in the milk."], ["Stir in the milk."]), ["detail lost: gently stir"])
+        self.assertEqual(lost(["Add the finely chopped onion."], ["Add the onion."]), ["detail lost: finely chopped onion"])
+
 
 class SuggestionTests(unittest.TestCase):
     OLD = ["Preheat your oven to 350°F and go ahead and line a sheet with paper.", "Cream together the room temperature unsalted butter and the sugar until light.",
@@ -144,6 +194,13 @@ class SuggestionTests(unittest.TestCase):
                 data = self.made(new)
                 self.assertEqual([s["text"] for s in data["newSteps"]], [self.OLD[k] if k == n else t for k, t in enumerate(new)])
                 self.assertEqual(data["kept"], [f"Step {n + 1} under “Now” keeps the old words: {why}"])
+
+    def test_the_note_of_a_line_counts(self):
+        """In Mealie the food is "egg", and "beaten" is in the note."""
+        for note, many in (("beaten", 0), ("", 1)):
+            line = {"quantity": 2, "food": {"name": "egg"}, "note": note}
+            reply = {"steps": [{"text": "Add the egg.", "from": [1]}], "additions": []}
+            self.assertEqual(len(check_suggestion([{"text": "Now add the beaten egg."}], [line], reply, amounts_stay=True).problems), many)
 
     def test_words_that_are_nothing_to_do_do_not_stand_in_the_way(self):
         """The step beside it says more to do ("shape"), and this one had "preheated" and "turn golden"."""

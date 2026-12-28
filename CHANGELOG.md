@@ -56,7 +56,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   line stays as text. Needs a Mealie that has substitutes (seen in v3.33); without them only the note. Tested with a made-up Mealie only, not with a real one yet.
 - **Messages say which ingredient lines stay as text, and why:** at most two are named, in plain words, and a dry run says that nothing was changed.
 - **Clearer steps keep small details that matter:** "room temperature butter" may not become "butter", "sift the flour" not "mix the flour", and "just begin to
-  turn golden" not "golden". Such a step keeps the recipe's own words, and the Waiting page says why. For English; not for Easy to follow copies.
+  turn golden" not "golden". Also "gently stir", "cool completely", and "beaten eggs" or "grated cheese" when the ingredient line does not say it. Such a step keeps the recipe's own words, and the Waiting page says why. For English; not for Easy to follow copies.
 - **Archive tag** and **Only recipes with this tag** are under Advanced options now (Settings, General), as this file said already.
 - **A new name of a tag in the settings** can have at most 100 characters. A longer one you have already keeps working.
 - **One bad step no longer costs all clearer steps:** when a few steps of the AI's answer fail the checks, only those keep the recipe's own words, and every check runs again

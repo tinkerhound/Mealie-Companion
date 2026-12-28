@@ -808,7 +808,7 @@ The AI **suggests** clearer, better-ordered steps; nothing changes until you app
 With `CLEANUP=true`, the service asks for a suggestion on each new recipe after parsing
 it; `show` lists the ones waiting for you. Without it, use `suggest` by hand.
 A step fails the checks if it invents or changes an amount, time or temperature, drops
-an ingredient, loses a "not" or "without" or puts it with something else ("Do not stir. Add the milk." into "Stir. Do not add the milk."), swaps times or temperatures, makes a food-safety claim, or
+an ingredient, loses a "not" or "without" or puts it with something else ("Do not stir. Add the milk." into "Stir. Do not add the milk."), swaps times or temperatures, loses a small detail that matters ("room temperature butter", "beaten eggs", "gently stir", "cool completely"), makes a food-safety claim, or
 can't keep step titles, ingredient links and timers. Such a step keeps the recipe's own words, together with the steps that belong to it, and all checks run
 again on the whole. The Waiting page says which steps, and why, and with `CLEANUP_AUTO` such a suggestion waits for your OK. The whole suggestion is thrown away when that does not help,
 when more than half of the recipe's steps would have to go back, or when nothing better is left. A change that copies an amount from the ingredient list into a
