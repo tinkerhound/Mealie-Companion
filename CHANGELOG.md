@@ -43,6 +43,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Curry leaves are not curry:** a line with curry, lime, grape, celery or tomato leaves (and a few more), or with stem ginger, is no longer linked to the food without "leaves".
 - **Clearer steps:** the AI can no longer turn "25 minutes until golden" into "25 minutes, or until golden", which says that the time alone is enough. And a step with
   "a few lumps remaining" is no longer refused as if "the remaining ..." was lost.
+- **Clearer steps keep every choice:** "milk, cream or yogurt" could become "milk or cream" without a word about it. The AI is now told to keep them all. When one is
+  gone all the same, that step gets its old words back and the page says why; the other changes stay. Where that does not fit, there is a warning, and `CLEANUP_AUTO` leaves it to you.
 - **Messages through Apprise:** a long one now goes in parts (Discord, Telegram and Pushover refused or lost it), a `<` in a recipe's name
   no longer breaks Telegram or email, and errors and warnings are marked as such where the service shows it.
 - **Only recipes with one tag:** a recipe that gets the tag while Companion is stopped no longer counts as having waited for the AI all that time, and the other recipes keep their own waiting time. `status` counts only the recipes that really wait for the AI.
