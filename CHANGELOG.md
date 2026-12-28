@@ -56,6 +56,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
+- **A writer's own note titled “Ingredients in metric” stays.** Companion took it for its own list and removed it when it worked on the measurements of that recipe again.
 - **`measure <recipe-slug>` after switching smaller or bigger units on or off:** done twice, the note under the recipe could disappear and a bracket no longer followed the settings.
 - **Curry leaves are not curry:** a line with curry, lime, grape, celery or tomato leaves (and a few more), or with stem ginger, is no longer linked to the food without "leaves".
 - **Clearer steps:** the AI can no longer turn "25 minutes until golden" into "25 minutes, or until golden", which says that the time alone is enough. And a step with

@@ -15,7 +15,7 @@ from companion.config import Config
 from companion.history import describe_change, recipe_changes
 from companion.loop import Companion, _parse_settings
 from companion.mealie import MealieClient
-from companion.measure_feature import MeasureSettings, plan
+from companion.measure_feature import MeasureSettings, Wrote, plan
 from companion.measures import METRIC, US
 from companion.preview import Changed, PreviewStore, do_for_real, mark
 from companion.store import SnapshotStore
@@ -96,6 +96,15 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(plan(r, MeasureSettings(lines="amount")).empty)
         own = {"title": "Ingredients in metric", "text": "mine"}
         self.assertEqual(plan(recipe([line(1, "cup", "milk")], notes=[own]), MeasureSettings(note=True)).changes["notes"][0], own)
+
+    def test_only_the_list_that_companion_wrote_is_replaced(self):
+        settings, milk = MeasureSettings(note=True), [line(1, "cup", "milk")]
+        [ours] = plan(recipe(milk), settings).changes["notes"]
+        old = {**ours, "text": "2 cups (480 ml) milk"}  # what Companion wrote for the amounts before
+        plain, theirs = {"title": "Ingredients in metric", "text": "mine"}, {"title": "Ingredients in metric (for 4 servings)", "text": "mine too"}
+        done = {**recipe(milk, notes=[plain, theirs, old]), "extras": {MARK: json.dumps({"result": "1 added"})}}
+        self.assertEqual(plan(done, settings, Wrote(notes={(old["title"], old["text"])})).changes["notes"], [plain, theirs, ours])
+        self.assertEqual(plan(done, settings, Wrote()).changes["notes"], [plain, ours])  # the undo data is gone: the title has to tell
 
     def test_what_the_import_left_in_the_name_or_the_note(self):
         everything = MeasureSettings(lines="amount", note=True)

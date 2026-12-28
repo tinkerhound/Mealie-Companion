@@ -149,7 +149,7 @@ class Wrote:
     lines: dict[str, set[str]] = field(default_factory=dict)
     steps: dict[str, set[str]] = field(default_factory=dict)
     texts: dict[str, list[str]] = field(default_factory=dict)  # the steps as they were before that, by the same words
-    notes: set[tuple[str, str]] = field(default_factory=set)  # the notes with baker's percentages: title and text
+    notes: set[tuple[str, str]] = field(default_factory=set)  # the notes under the recipe: title and text
 
 
 def _words(text: str) -> str:
@@ -170,7 +170,7 @@ def wrote(store: SnapshotStore, recipe: dict, *, undone: bool = False) -> Wrote:
         if snap.get("feature") != FEATURE or snap.get("status") not in (WRITTEN, PENDING):
             continue
         out.notes |= {(n.get("title"), n.get("text")) for n in (snap.get("sent") or {}).get("notes") or []
-                      if n.get("title") == bakers.TITLE and n not in ((snap.get("old") or {}).get("notes") or [])}
+                      if (n.get("title") or "").startswith(sum(NOTE_TITLES, ())) and n not in ((snap.get("old") or {}).get("notes") or [])}
         for kind, name, kept, key in (("recipeIngredient", "note", out.lines, lambda x: x.get("referenceId")),
                                       ("recipeInstructions", "text", out.steps, lambda x: _words(x.get("text") or ""))):
             again = (snap.get("renewed") or {}).get(kind)  # (measure_again.py: it says itself what is ours)
@@ -288,6 +288,17 @@ def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None, un
     if settings.steps:
         out.doubts += [f"Step {n}: {said}" for n, s in enumerate(steps, 1) for said in _doubts(s["text"], what)]
     return out
+
+
+def _our_note(note: dict, ours: bool, known: Wrote | None) -> bool:
+    """Is this Companion's own list, that a new one replaces? A writer's note can have the same title. When it is not known any more what was
+    written, only one with the servings in its title counts."""
+    title, start = note.get("title") or "", tuple(TITLES.values())
+    if not ours or not title.startswith(start):
+        return False
+    if known is None or (note.get("title"), note.get("text")) in known.notes:
+        return True
+    return not any(t.startswith(start) for t, _ in known.notes) and title.startswith(tuple(f"{t} (for " for t in start))
 
 
 def _our_percents(note: dict, ours: bool, known: Wrote | None) -> bool:
@@ -452,7 +463,7 @@ def _notes(recipe: dict, lines: list[dict], notes: list[dict], what: What, ours:
             new = add_other(text, mine)
         if new != text:
             rows.append(new)
-    others = [n for n in notes if not ours or not (n.get("title") or "").startswith(tuple(TITLES.values()))]
+    others = [n for n in notes if not _our_note(n, ours, known)]
     if not rows:
         return others
     servings = recipe.get("recipeServings")
