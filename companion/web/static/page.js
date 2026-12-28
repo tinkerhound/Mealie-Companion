@@ -27,17 +27,17 @@ document.addEventListener("input", (event) => {
   const note = event.target.closest("[data-settings]")?.querySelector("[data-unsaved]");
   if (note && !note.textContent) note.textContent = "Changed, not saved yet";
 });
-// Settings, AI: the list of models comes into the page, so what is typed stays (a new AI key too).
+// Settings, AI: the list of models, and how a test of the helper went, come into the page, so what is typed stays (a new AI key too).
 document.addEventListener("submit", async (event) => {
-  const form = event.target, button = event.submitter, box = button?.closest("[data-models]");
+  const form = event.target, button = event.submitter, box = button?.closest("[data-models], [data-helper]");
   if (!box) return;
   event.preventDefault();
   const data = new URLSearchParams(new FormData(form, button));
   button.disabled = true;
-  button.textContent = "Looking…";
+  button.textContent = button.value === "helper" ? "Sending…" : "Looking…";
   try {
     const answer = await fetch(form.action, {method: "POST", body: data});
-    const next = new DOMParser().parseFromString(await answer.text(), "text/html").querySelector("[data-models]");
+    const next = new DOMParser().parseFromString(await answer.text(), "text/html").querySelector(button.value === "helper" ? "[data-helper]" : "[data-models]");
     if (!next) return location.reload(); // signed out
     box.replaceWith(next);
     next.querySelector("select, button").focus();

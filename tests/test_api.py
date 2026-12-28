@@ -18,6 +18,7 @@ from companion.options import SECRET_KEYS
 from companion.state import iso
 from companion.store import write_json
 from companion.waiting import list_waiting
+from companion.web import api
 from companion.web.api import CHECK_EVERY, KEY_TRIES, KEY_WAIT, LookingClient
 from tests.fake_ai import FakeAI
 from tests.fake_mealie import TOKEN
@@ -132,6 +133,25 @@ class LookTests(ApiTest):
         self.assertEqual([x["text"] for x in s["old"]], STEPS)
         self.assertEqual([x["text"] for x in s["new"]], [x["text"] for x in GOOD["steps"]])
         self.assertEqual(len(ask("/api/v1/waiting?limit=1").json["items"]), 1)
+
+    def test_waiting_of_one_kind(self):
+        ask = self.start()
+        self.suggestion()
+        self.assertEqual([ask(f"/api/v1/waiting?kind={k}").json["total"] for k in ("steps", "tags", "")], [1, 0, 1])
+        for kind in api.KINDS:
+            self.assertEqual(ask(f"/api/v1/waiting?kind={kind}").status_code, 200)
+        self.assertEqual(ask("/api/v1/waiting?kind=nope").json["error"], "bad_request")
+
+    def test_history_since(self):
+        ask = self.start()
+        for hours in (3, 2, 1):
+            ActivityLog(self.data).add(TAG_CREATED, now=NOW - timedelta(hours=hours), name=f"T{hours}")
+        at = [i["at"] for i in ask("/api/v1/history").json["items"]]
+        names = lambda since: [i["name"] for i in ask(f"/api/v1/history?since={since}").json["items"]]
+        self.assertEqual((len(at), names(at[1]), names(at[0])), (3, ["T1"], []))  # with its own time, so + for the zone
+        self.assertEqual(names(at[2].replace("+", "%2B")), ["T1", "T2"])
+        self.assertEqual(names("2000-01-01T00:00:00Z"), ["T1", "T2", "T3"])
+        self.assertEqual(ask("/api/v1/history?since=yesterday").json["error"], "bad_request")
 
     def test_limits_are_checked(self):
         ask = self.start()

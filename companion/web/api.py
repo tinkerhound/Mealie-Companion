@@ -30,7 +30,7 @@ from .. import __version__, actor, ai_pause, background, commands, server
 from ..access_keys import ASK_PER_DAY, CHECK, PAUSE, PREFIX, SUGGEST, TASKS, TEST, AccessKey, KeyProblem, KeysDamaged
 from ..config import Config
 from ..health import ADDRESS, HARD, TOKEN, UNREACHABLE, evaluate, read_status, status_now
-from ..history import ACCESS_KEYS, ADMIN, ActivityLog, describe_event, latest_changes, note_change
+from ..history import ACCESS_KEYS, ADMIN, ActivityLog, describe_event, latest_changes, note_change, when
 from ..log import get_logger
 from ..mealie import MealieClient
 from ..options import CLEANUP_LEVELS, OPTIONS, PARSERS, as_text
@@ -49,6 +49,7 @@ CHECK_EVERY = 30  # seconds between two checks that keys ask for
 MAX_RECIPES = 10  # in one test
 MAX_ITEMS = 100  # in one answer
 KEEP_JOBS = 20
+KINDS = (STEPS, NAMES, EASY, EASY_SYNC, TITLES, TAGS, NEW_TAG, DELETE_TAG)  # of what waits
 MAX_TEXT = 250  # Home Assistant refuses a state of more than 255 characters
 DESCRIPTION = Path(__file__).with_name("openapi.json")  # OpenAPI; a test keeps it in step with the addresses here
 _SLUG = re.compile(r"\w[\w-]{0,199}")  # no dots or slashes: it becomes part of an address in Mealie
@@ -250,8 +251,7 @@ def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
 
 def _for_the_ai(s: dict[str, Any]) -> int:
     """Recipes that Companion will ask the AI about by itself, as on Home."""
-    rows = (s.get("background") or {}).get("waits") or []
-    return sum(row["count"] for row in rows if row.get("step") in background.NEED_AI)
+    return background.for_the_ai((s.get("background") or {}).get("waits") or [])
 
 
 def settings(config: Config) -> dict[str, Any]:
@@ -260,9 +260,9 @@ def settings(config: Config) -> dict[str, Any]:
             "secrets_set": [o.key for o in OPTIONS if o.secret and config.value(o.key)]}
 
 
-def waiting(site: Site, limit: int) -> dict[str, Any]:
-    """What waits for an OK, the oldest first, with the whole suggestion."""
-    items = list_waiting(site.data_dir)
+def waiting(site: Site, limit: int, kind: str = "") -> dict[str, Any]:
+    """What waits for an OK, the oldest first, with the whole suggestion. ``kind``: only these; ``total`` then counts only these too."""
+    items = [i for i in list_waiting(site.data_dir) if not kind or i.kind == kind]
     out = []
     for item in items[:limit]:
         saved = waiting_page.saved_item(site.data_dir, item.id)
@@ -275,7 +275,7 @@ def waiting(site: Site, limit: int) -> dict[str, Any]:
     return {"total": len(items), "items": out}
 
 
-def history(site: Site, limit: int) -> dict[str, Any]:
+def history(site: Site, limit: int, since: datetime | None = None) -> dict[str, Any]:
     """Changes to recipes and tags, the newest first. Never who did it, and nothing that is only for admins or
     that needs a permission to read."""
     rows: list[tuple[str, dict[str, Any]]] = [(c.at, {
@@ -286,7 +286,7 @@ def history(site: Site, limit: int) -> dict[str, Any]:
         "type": "tag", "name": str(e.get("name") or ""), "recipe": None, "what": describe_event(e), "state": None,
         "added": [], "removed": [], "by": e.get("by")})
         for e in ActivityLog(site.data_dir).recent(limit=limit, want=lambda e: not e.get("need"))]
-    return {"items": [{"at": at, **row} for at, row in home.newest_first(rows)[:limit]]}
+    return {"items": [{"at": at, **row} for at, row in home.newest_first(rows)[:limit] if since is None or (when(at) or since) > since]}
 
 
 # --- the addresses ------------------------------------------------------------------------------------------
@@ -408,9 +408,11 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
         paused = ai_pause.current(site.data_dir, site.now())
         if paused:
             raise ApiError(409, "ai_paused", "This needs the AI, and a program said that it is paused. Try again later.", wait=60)
+        site.ai_helper.want()
         ai = (status_now(site.data_dir / STATUS_FILE) or {}).get("ai") or {}
         if ai.get("stage") == "on" and ai.get("away"):  # nobody there at the last look: don't let a job wait for its time limit
-            raise ApiError(409, "ai_away", "This needs the AI, and nobody is there. Companion looks again within 5 minutes.", wait=60)
+            raise ApiError(409, "ai_away", "This needs the AI, and nobody is there. " + ("Your AI helper is told. Try again in a minute."
+                           if g.config.ai_helper_url else "Companion looks again within 5 minutes."), wait=60)
 
     def start(task: str, kind: str, about: dict[str, Any], recipes: int, note: str, work: Callable[[KeyJob], None]):
         key = allowed(task)
@@ -474,11 +476,18 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
 
     @app.get("/api/v1/waiting")
     def api_waiting():
-        return jsonify(waiting(site, limit(20)))
+        kind = request.args.get("kind", "")
+        if kind and kind not in KINDS:
+            raise ApiError(400, "bad_request", f"kind must be one of: {', '.join(KINDS)}.")
+        return jsonify(waiting(site, limit(20), kind))
 
     @app.get("/api/v1/history")
     def api_history():
-        return jsonify(history(site, limit(20)))
+        text = request.args.get("since", "")
+        since = when(text.replace(" ", "+"))  # a + in an address arrives as a space
+        if text and since is None:
+            raise ApiError(400, "bad_request", "since must be a time such as 2026-01-31T18:00:00Z.")
+        return jsonify(history(site, limit(20), since))
 
     @app.get("/api/v1/jobs")
     def api_jobs():

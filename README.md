@@ -76,7 +76,7 @@ folder. From then on it reads only those files:
 | File | What is in it |
 |---|---|
 | `settings.yml` | every setting, with a short explanation and its default |
-| `secrets.yml` | the Mealie token, `NOTIFY_URL` and `AI_API_KEY`; readable only by Companion's user |
+| `secrets.yml` | the Mealie token, `NOTIFY_URL`, `AI_API_KEY`, `AI_HELPER_URL` and `AI_HELPER_KEY`; readable only by Companion's user |
 | `remembered.json` | sign-ins with "Remember me", encrypted; readable only by Companion's user. Deleting it is safe: after the next restart people sign in again |
 
 - Edit them with any text editor. Changes are used at the next check, without a restart.
@@ -535,8 +535,8 @@ Assistant, and a small helper program for the computer that runs the AI.
 |---|---|
 | `GET /api/v1/status` | One flat list: `state` (`ok`, `look`, `problem`, `starting`), `waiting`, `changed_today`, `last_check`, `mealie`, `ai`, `problem`, `working_on` with `working_recipe`, `working_done` and `working_total`, `background_stopped` (someone pressed Stop on Home) and more |
 | `GET /api/v1/settings` | The settings; of secrets only whether they are set |
-| `GET /api/v1/waiting` | What needs your OK, with the whole suggestion (`?limit=`, at most 100) |
-| `GET /api/v1/history` | Changes to recipes and tags, without who did it (`?limit=`) |
+| `GET /api/v1/waiting` | What needs your OK, with the whole suggestion (`?limit=`, at most 100; `?kind=`) |
+| `GET /api/v1/history` | Changes to recipes and tags, without who did it (`?limit=`, `?since=`) |
 | `GET /api/v1/` | What this key may do |
 | `GET /api/v1/openapi.json` | An [OpenAPI](https://www.openapis.org) description of all of these, for tools that build a client from one. The same file is in this repo: [`companion/web/openapi.json`](companion/web/openapi.json) |
 
@@ -741,6 +741,20 @@ Companion can only use the AI while that computer is awake and answers. Home say
 - **Let the AI listen on the network.** Ollama answers only its own computer until you set `OLLAMA_HOST=0.0.0.0` there. It
   has no password, so only do this on a home network you trust, and never open its port to the internet.
 - **Start the AI program when the computer starts**, so it is back after an update or a power cut.
+
+### A program that starts the AI when it is needed
+Companion can call a program of your own when it needs the AI and the AI is away, and again when it is done. That program can wake the computer, start
+or stop the AI, or rent a server: Home Assistant, Node-RED, n8n, a small script, a cloud function. Companion itself starts and stops nothing.
+Settings, AI, Advanced options (Mealie admins only):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AI_HELPER_URL` | empty (off) | The address Companion calls, with `needed` or `done`. No names of recipes are sent. Kept as a secret |
+| `AI_HELPER_KEY` | empty | Sent as `Authorization: Bearer`, if your helper asks for one |
+| `AI_HELPER_DONE_MINUTES` | 10 | How long nothing waited and nothing was asked before `done` |
+
+There is a button to send a test. When the helper is down, Companion goes on as without one. What is sent, a receiver in Python, and all other ways to
+start, stop or pause an AI: [docs/API.md](docs/API.md#control-your-ai).
 
 ### A program that pauses the AI
 Do you have a program or script that knows when the AI can't be used? Then it can tell Companion, whatever the reason and

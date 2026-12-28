@@ -15,6 +15,7 @@ from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
 from .. import access_keys, actor, background, backup, mealie_backup, merge, people, release, server, settings as files
 from ..loop import container_tz
 from ..ai import AiBadReply, AiClient, AiUnavailable
+from ..ai_helper import AiHelper
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
 from ..health import BACKUP_RIGHTS, read_status
 from ..history import ACCESS_KEYS, ADMIN, BACKGROUND, PEOPLE_CHANGED, TAG_LIST_CHANGED, note_change
@@ -101,6 +102,7 @@ class Site:
         self.key_limit, self.key_told = TryLimit(clock), TryLimit(clock)  # wrong keys; what the log said about them
         self.key_pace = access_keys.Pace(clock=clock)
         self.check_now = threading.Event()  # the recipe loop does not wait for its next check when this is set
+        self.ai_helper = AiHelper(now, clock)  # the owner's program that starts the AI; the recipe loop does the telling
         self.progress = background.Progress()  # what the recipe loop is busy with
         self.limit = TryLimit(clock)
         self.jobs = Jobs()
@@ -215,6 +217,8 @@ class Site:
         try:
             yield
         except AiUnavailable as exc:
+            if exc.asked and not exc.answered:
+                self.ai_helper.want(gone=True)
             raise JobFailed(exc.for_people) from None
         except AiBadReply as exc:
             raise JobFailed(f"The AI gave an answer Companion can't use ({exc}). Nothing was changed. "
@@ -238,6 +242,7 @@ class Site:
             with self.in_words():
                 return work(job, ai, client)
 
+        self.ai_helper.want()
         if not self.jobs.start(kind, run, **about):
             raise Refused(STILL_BUSY, 409)
 

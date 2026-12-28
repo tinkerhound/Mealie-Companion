@@ -1015,7 +1015,7 @@ def create_app(site: Site) -> Flask:
             abort(404)
         need(g.person.admin or group not in settings_page.ADMIN_GROUPS)
         config, typed, errors, problems, status, confirm, ends = g.config, None, {}, [], 200, "", ""
-        form, models = request.form.to_dict(), {}
+        form, models, tested = request.form.to_dict(), {}, {}
         form.update({o.key: ", ".join(filter(None, request.form.getlist(o.key))) for o in OPTIONS if o.kind in settings_page.MANY and o.key in form})
         if slug == "ai" and form.get("pick_model"):  # chosen from the list of models, not typed
             form["AI_MODEL"] = form["pick_model"]
@@ -1023,6 +1023,11 @@ def create_app(site: Site) -> Flask:
             typed, changes = settings_page.read_form(group, form, config, g.person.admin)
             models = ai_page.models(config, typed, {k: v for k, v in changes.items() if k == "AI_API_KEY"}, site.make_ai)
             g.seen = form.get("seen", "")  # saving is still about the settings this form was made from
+        elif slug == "ai" and form.get("do") == "helper":
+            need(g.person.admin)
+            typed, changes = settings_page.read_form(group, form, config, g.person.admin)
+            tested = ai_page.test_helper(config, changes, site.ai_helper)
+            g.seen = form.get("seen", "")
         elif request.method == "POST":
             typed, changes = settings_page.read_form(group, form, config, g.person.admin)
             if not changes:
@@ -1057,8 +1062,8 @@ def create_app(site: Site) -> Flask:
         return render_template(
             "settings.html", title=settings_page.NAMES.get(group, group), slug=slug, about=settings_page.ABOUT[group],
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
-                "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else ai_page.notes(config) if slug == "ai" else None,
-                people=site.people_to_choose(config) if slug == "running" else None), models=models, problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
+                "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else ai_page.notes(config, site.ai_helper if g.person.admin else None, day_and_time) if slug == "ai" else None,
+                people=site.people_to_choose(config) if slug == "running" else None), models=models, tested=tested, problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
             mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(config) if confirm == "dry-run" else None,
             offer=site.backup_offer(config, day_and_time) if confirm else None, ends=ends,
             saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status

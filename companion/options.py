@@ -80,7 +80,7 @@ MEALIE, PARSING, CLEANUP, EASY, MEASURES, TAGS, AI, NOTIFICATIONS, WEB, ADVANCED
 # lets the AI change recipes without anyone's OK.
 ADMIN_GROUPS = (NOTIFICATIONS, WEB)
 ADMIN_KEYS = ("MEALIE_URL", "MEALIE_TOKEN", "CLEANUP_AUTO", "TITLE_APPLY", "APPROVE_ALL", "EASY_SYNC", "EASY_SYNC_WHERE",
-              "MEALIE_BACKUP", "MEALIE_BACKUP_TIME", "MEALIE_BACKUP_KEEP", "MEALIE_BACKUP_CHECK")
+              "AI_HELPER_URL", "AI_HELPER_KEY", "AI_HELPER_DONE_MINUTES", "MEALIE_BACKUP", "MEALIE_BACKUP_TIME", "MEALIE_BACKUP_KEEP", "MEALIE_BACKUP_CHECK")
 
 
 class ConfigError(Exception):
@@ -339,6 +339,12 @@ OPTIONS: tuple[Option, ...] = (
            minimum=5, maximum=1440, unit="minutes"),
     Option("AI_DURING_DRY_RUN", AI, "bool", True, "AI in a dry run",
            "Also make AI suggestions while DRY_RUN is on. They change nothing in Mealie."),
+    Option("AI_HELPER_URL", AI, "text", "", "AI helper",
+           "The http:// or https:// address of a program of your own that can start and stop the AI. Companion tells it when it needs the AI and when "
+           "it is done. See docs/API.md. Empty = off.", secret=True),
+    Option("AI_HELPER_KEY", AI, "text", "", "AI helper key", "Only if your helper asks for one. Sent as Authorization: Bearer.", secret=True),
+    Option("AI_HELPER_DONE_MINUTES", AI, "int", 10, "Tell the helper it is done after",
+           "Minutes in which nothing waited for the AI and nothing was asked. Then the helper may stop it.", minimum=1, maximum=1440, unit="minutes"),
 
     Option("NOTIFY_URL", NOTIFICATIONS, "text", "", "Where to send messages",
            "ntfy, a webhook or any Apprise address. Example: ntfys://ntfy.sh/your-topic. Several (at most 5): with a space between them. "
@@ -479,6 +485,8 @@ def unseen(o: Option, value: Any) -> str:
         return f"{o.key} has a character in it that you can't see. Type it, or copy it again without what is around it"
     if o.key == "AI_API_KEY" and not can_be_sent(text):
         return f"{o.key} can't be used: {CANT_SEND}"
+    if o.key == "AI_HELPER_KEY" and not can_be_sent(text):
+        return f"{o.key} can't be used: it has a character in it that can't be sent (such as € or a curly quote). Copy it again"
     if o.key in TAG_KEYS and len(text) > TAG_CHARS:
         return f"{o.key} is too long for the name of a tag: at most {TAG_CHARS} characters"
     return ""
@@ -549,8 +557,26 @@ def check(o: Option, raw: str | None) -> Any:
         return clean_extra(raw, o.key)
     if o.key == "TITLE_REMOVE_WORDS":
         return ", ".join(phrases(raw, o.key))
+    if o.key == "AI_HELPER_URL":
+        return _check_helper_url(o.key, raw)
     if o.key == "NOTIFY_URL" and "://" not in raw:
         raise ValueError("NOTIFY_URL must start with a scheme such as ntfys://, https:// or discord://")
+    return raw
+
+
+def _check_helper_url(name: str, raw: str) -> str:
+    """The address can hold a secret (the id of a webhook), so it is never quoted."""
+    try:
+        parts = urlsplit(raw)
+        parts.port  # a bad port raises here
+    except ValueError:
+        raise ValueError(f"{name} is not a valid address") from None
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"{name} must start with http:// or https:// and name a host")
+    if "@" in parts.netloc:
+        raise ValueError(f"{name} can't have a name or password in it. Use AI_HELPER_KEY")
+    if "#" in raw or not raw.isascii() or any(c.isspace() for c in raw):
+        raise ValueError(f"{name} has a character in it that an address can't have")
     return raw
 
 

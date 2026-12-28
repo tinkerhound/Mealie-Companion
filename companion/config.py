@@ -87,6 +87,9 @@ class Config:
     ai_catch_up: bool = default("AI_CATCH_UP")
     ai_alert_minutes: int = default("AI_ALERT_MINUTES")
     ai_during_dry_run: bool = default("AI_DURING_DRY_RUN")
+    ai_helper_url: str = field(default="", repr=False)
+    ai_helper_key: str = field(default="", repr=False)
+    ai_helper_done_minutes: int = default("AI_HELPER_DONE_MINUTES")
     ai_tags: bool = default("AI_TAGS")
     tag_cleanup: str = default("TAG_CLEANUP")
     notify_level: str = default("NOTIFY_LEVEL")
@@ -221,7 +224,8 @@ class Config:
         """Values that must never be logged."""
         from .notify import addresses
         urls = addresses(self.notify_url)
-        return [s for s in (self.token, self.notify_url, *(url for url in urls if url != self.notify_url), self.ai_api_key) if s]
+        return [s for s in (self.token, self.notify_url, *(url for url in urls if url != self.notify_url), self.ai_api_key, self.ai_helper_url,
+                            self.ai_helper_key) if s]
 
     def summary(self) -> dict[str, str]:
         """Safe description for the startup log and the `config` command."""
@@ -287,6 +291,9 @@ class Config:
             "AI_CATCH_UP": str(self.ai_catch_up).lower(),
             "AI_ALERT_MINUTES": str(self.ai_alert_minutes),
             "AI_DURING_DRY_RUN": str(self.ai_during_dry_run).lower(),
+            "AI_HELPER_URL": "set (hidden)" if self.ai_helper_url else "off",
+            "AI_HELPER_KEY": "set" if self.ai_helper_key else "(none)",
+            "AI_HELPER_DONE_MINUTES": str(self.ai_helper_done_minutes),
             "AI_TAGS": str(self.ai_tags).lower(),
             "TAG_CLEANUP": self.tag_cleanup,
             "NOTIFY_LEVEL": self.notify_level,
@@ -441,6 +448,9 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
     if len(ai_key) >= 8 and holds(v["AI_EXTRA"], ai_key):
         problems.append("AI_EXTRA must not hold the AI key: it is shown on the page")
 
+    if v["AI_HELPER_KEY"] and not v["AI_HELPER_URL"] and "AI_HELPER_URL" not in bad:
+        problems.append("AI_HELPER_KEY is set but AI_HELPER_URL is not; fill in the address or remove the key")
+
     # AI (optional). Both AI_BASE_URL and AI_MODEL, or neither.
     ai_url, ai_model = v["AI_BASE_URL"], v["AI_MODEL"]
     if "AI_BASE_URL" not in bad:
@@ -520,7 +530,7 @@ class SettingsChanged(Exception):
 
 # A saved secret belongs to one address. With a new address it must be entered again, or
 # anyone who may change settings could send it to a server of their own.
-_SECRET_FOR = {"MEALIE_URL": "MEALIE_TOKEN", "AI_BASE_URL": "AI_API_KEY"}
+_SECRET_FOR = {"MEALIE_URL": "MEALIE_TOKEN", "AI_BASE_URL": "AI_API_KEY", "AI_HELPER_URL": "AI_HELPER_KEY"}
 
 
 def save_changes(data_dir: Path, changes: Mapping[str, Any], *, expected: files.Version | None = None,

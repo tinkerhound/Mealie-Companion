@@ -35,6 +35,7 @@ from .log import get_logger, hide
 log = get_logger("ai")
 
 _ONE_AT_A_TIME = threading.Lock()
+_questions = [0]  # changed only with the lock
 
 # How the form of the reply is asked for, best first, and how the status says it.
 SCHEMA, JSON_ONLY, WORDS = "schema", "json", "words"
@@ -63,6 +64,11 @@ _FORMAT_FAILED = re.compile(r"json_validate_failed|failed_generation", re.I)
 def way_of(base_url: str, model: str) -> str:
     """How this model is asked for its answers, in words; "" while nothing was asked yet."""
     return WAYS.get(_known_ways.get((base_url.rstrip("/"), model), ""), "")
+
+
+def questions() -> int:
+    """How many were asked since the start: more than before means that the AI was used."""
+    return _questions[0]
 
 
 def busy() -> bool:
@@ -246,6 +252,7 @@ class AiClient:
                 if native:
                     client, path, sent = self._own, "/api/chat", _native(sent, self.context)
                 with _ONE_AT_A_TIME:
+                    _questions[0] += 1
                     answer = client.request("POST", path, body=sent, retry=False, total=self.timeout, limit=ANSWER_BYTES)
             except HttpError as exc:
                 if native and exc.status == 404:  # no such model, or another server lives there now: look again next time

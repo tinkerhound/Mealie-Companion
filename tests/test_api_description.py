@@ -53,6 +53,7 @@ class DescriptionTests(ApiTest):
         kinds = SCHEMAS["Waiting"]["properties"]["items"]["items"]["properties"]["kind"]["enum"]
         self.assertEqual(set(kinds), {waiting.STEPS, waiting.NAMES, waiting.EASY, waiting.EASY_SYNC, waiting.TITLES, waiting.TAGS,
                                       waiting.NEW_TAG, waiting.DELETE_TAG})
+        self.assertEqual(set(DOC["paths"]["/api/v1/waiting"]["get"]["parameters"][1]["schema"]["enum"]), set(api.KINDS))
         said = json.dumps(DOC["components"]["responses"])
         for code in re.findall(r'(?:ApiError\(|error\()\d\d\d, "(\w+)"', inspect.getsource(api)):
             self.assertIn(code, said)

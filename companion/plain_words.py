@@ -184,6 +184,10 @@ HELP = {
                         "it is back. Make it shorter than “Wait for the AI”.",
     "AI_TIMEOUT_SECONDS": "How long one answer may take. The first one after a pause is slower.",
     "AI_DURING_DRY_RUN": "Also make AI suggestions while the dry run is on. They change nothing in Mealie.",
+    "AI_HELPER_URL": "For a program of your own that starts and stops the AI, such as a webhook in Home Assistant or a small script. Companion calls this "
+                     "address when it needs the AI, and when it is done. No names of recipes are sent. How to make one: docs/API.md. Empty = off.",
+    "AI_HELPER_KEY": "Only if your helper asks for one.",
+    "AI_HELPER_DONE_MINUTES": "So long nothing waited for the AI and nothing was asked. Then your helper may stop it.",
     "NOTIFY_LEVEL": "",
     "NOTIFY_SUMMARY_TIME": "24-hour time, for example 08:00.",
     "max_tags": "The most tags the AI adds. Tags already on the recipe don't count.",

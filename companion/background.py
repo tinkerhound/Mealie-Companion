@@ -40,6 +40,11 @@ NEED_AI = (AI, NAMES, EASY)
 SHOWN = 10  # names on the list, for each step
 
 
+def for_the_ai(waits: list[dict[str, Any]]) -> int:
+    """How many recipes Companion will ask the AI about by itself."""
+    return sum(row["count"] for row in waits if row.get("step") in NEED_AI)
+
+
 class Progress:
     """Each value is replaced as a whole, never changed, so a page can read it at any moment."""
 

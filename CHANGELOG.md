@@ -53,6 +53,10 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   (`again_within`). Home, and the message about waiting recipes, say why, and that nothing was heard from it.
 - **Documentation of the addresses for access keys** in `docs/API.md`, with examples and a sample helper for the computer that runs the AI.
 - **`POST /api/v1/ai` also takes `"state": "alive"`** (only that your program still runs), and its answer has `ai_waiting`: how many recipes wait for the AI.
+- **Companion can call a program of your own when it needs the AI, and when it is done** (`AI_HELPER_URL`, `AI_HELPER_KEY`, `AI_HELPER_DONE_MINUTES`; Settings, AI,
+  Advanced options, off): to wake a computer, or start and stop the AI, with Home Assistant, a script or a cloud function. With a button to send a test.
+  `docs/API.md` has a new chapter "Control your AI" with every way to do this. Tested with a made-up helper and a made-up AI only.
+- **`GET /api/v1/waiting` takes `kind`, and `GET /api/v1/history` takes `since`**, to get only what you want.
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Changed

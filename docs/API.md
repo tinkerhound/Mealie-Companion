@@ -8,6 +8,7 @@ For your own script, dashboard, Home Assistant, or a small program on the comput
 - [Addresses](#addresses)
 - [Errors](#errors)
 - [Jobs](#jobs)
+- [Control your AI](#control-your-ai): start, stop, pause or wake it
 - [A helper for the AI computer](#a-helper-for-the-ai-computer)
 - [Short examples](#short-examples)
 - [What changed](#what-changed)
@@ -266,10 +267,11 @@ Switch: none. Looking only: nothing here can approve.
 | Sent (after `?`) | Type | Range | Default | Required |
 |---|---|---|---|---|
 | `limit` | whole number | 1 or more; above 100 counts as 100 | 20 | no |
+| `kind` | text | one of the kinds below; only these | all | no |
 
 | Field | Meaning |
 |---|---|
-| `total` | How many wait in all |
+| `total` | How many wait in all; with `kind`: of that kind |
 | `items` | The oldest first. Each has the fields below |
 | `id` | An id for this suggestion |
 | `kind` | `steps`, `names`, `easy`, `easy-sync`, `titles`, `tags`, `new-tag`, `delete-tag` |
@@ -288,7 +290,7 @@ curl -H @companion-key.txt "http://companion.local:9926/api/v1/waiting?limit=1"
   "detail": "Main, Easy", "since": "2026-12-28T22:54:26.967375+00:00", "recipe": "pot-roast", "recipes": ["Pot Roast"],
   "suggestion": {"name": "Pot Roast", "model": "fake-model", "choices": [{"name": "Main", "value": "Main", "category": true}], "...": "shortened"}}]}
 ```
-Errors: `bad_request` (400) for a wrong `limit`.
+Errors: `bad_request` (400) for a wrong `limit` or `kind`.
 
 ### `GET /api/v1/history`
 
@@ -297,6 +299,7 @@ Switch: none. Changes to recipes and tags, the newest first. Never which person 
 | Sent (after `?`) | Type | Range | Default | Required |
 |---|---|---|---|---|
 | `limit` | whole number | 1 or more; above 100 counts as 100 | 20 | no |
+| `since` | time | such as `2026-01-31T18:00:00Z`; only what was changed after it | all | no |
 
 | Field | Meaning |
 |---|---|
@@ -318,7 +321,9 @@ curl -H @companion-key.txt "http://companion.local:9926/api/v1/history?limit=1"
 {"items": [{"at": "2026-12-28T22:56:53.882841Z", "type": "recipe", "name": "Potato Bread", "recipe": "potato-bread",
   "what": "Other measurements added", "state": "written", "added": [], "removed": [], "by": "service"}]}
 ```
-Errors: `bad_request` (400) for a wrong `limit`.
+To get only what is new, send the `at` of the newest one you have as `since`. If more than `limit` changed, you get the newest ones.
+
+Errors: `bad_request` (400) for a wrong `limit` or `since`.
 
 ### `GET /api/v1/jobs`
 
@@ -561,9 +566,217 @@ Suggestions and tests take a while, so they run as jobs.
 - A key only sees its own jobs.
 - Removing the key, or switching off its task, stops the job before the next recipe.
 
+## Control your AI
+
+Every way to have the AI there when it is needed, and off when it is not. It does not matter which AI it is, on your own computer or in the cloud.
+You can use more than one of these together.
+
+| What you want | Way | What it needs |
+|---|---|---|
+| Start the AI (or wake its computer) only when there is work, and stop it after | [Companion calls your helper](#companion-calls-your-helper) | Something that is always on and can receive a web request |
+| The same, but nothing can receive a request | [Your helper asks Companion](#your-helper-asks-companion) | A script on the AI computer, a key with "Say that the AI is paused" |
+| No AI while other programs run | [Pause it](#pause-it) with `in_use` | The same |
+| No AI at fixed hours, or to save power | [Pause it](#pause-it) with `schedule` or `save_energy` | A scheduled task, such a key |
+| Pause by hand, now and then | [Pause it](#pause-it) with `by_hand` | A shell, such a key |
+| Free the memory when the AI is idle | [Stop, unload or sleep](#stop-unload-or-sleep) | Often only a setting of the AI program |
+| Start the AI at the first question, without a helper | [A gateway in between](#a-gateway-in-between) | A proxy that can do that |
+| Stay inside the limits of a cloud AI | [Cloud AI](#cloud-ai) | Nothing to start |
+
+| Way | What happens when something fails |
+|---|---|
+| Companion calls your helper | Helper down: Companion goes on without it, tells it again every 5 minutes, and says so under Settings, AI. AI does not come up: recipes wait, as without a helper |
+| Your helper asks Companion | Helper down: Home says since when nothing was heard (`again_within`). Companion down: the helper leaves the AI off |
+| Pause | Script crashed: the pause ends by itself after `minutes` |
+| A gateway | AI does not start in time: the question fails, and the recipe is tried again later |
+| Nothing at all | Recipes wait until the AI answers. Companion looks every 5 minutes. You can get a message (`AI_ALERT_MINUTES`) |
+
+**Marked "not tried":** what this chapter says about other programs was not tried together with Companion. Check their own documentation.
+
+### Companion calls your helper
+
+Set it up under **Settings, AI, Advanced options** (Mealie admins only). Both the address and the key are kept as secrets.
+
+| Setting | Meaning |
+|---|---|
+| `AI_HELPER_URL` | The `http://` or `https://` address to call. A part after `?` is fine. Empty = off |
+| `AI_HELPER_KEY` | Optional. Sent as `Authorization: Bearer <key>` |
+| `AI_HELPER_DONE_MINUTES` | How long nothing must have happened before `done`; 10 |
+
+**Send a test to the helper** (the button there) sends `"event": "test"`. Companion sends one `POST` with this JSON:
+
+```json
+{"event": "needed", "ai_waiting": 3, "ai": "not_answering", "at": "2026-12-28T22:55:00Z", "version": "0.1.0"}
+```
+
+| Field | Meaning |
+|---|---|
+| `event` | `needed`, `done` or `test` |
+| `ai_waiting` | How many recipes wait for the AI. With `needed` it can be `0`: then someone pressed a button on a page, or a key asked for a job |
+| `ai` | `ready`, `not_answering` (or not known yet), `paused`, `failed` |
+| `at` | When it was sent, UTC |
+| `version` | Companion's version |
+
+No names of recipes, no addresses, nothing about people.
+
+| `event` | When | How often |
+|---|---|---|
+| `needed` | Something needs the AI, and it is away or not known to be there | At once, then every 5 minutes while that goes on (or after your `wait_seconds`, if that is longer) |
+| `done` | Nothing waits, and nothing was asked for `AI_HELPER_DONE_MINUTES` | Once, until the AI is needed or used again. Also once after Companion starts. When it does not arrive: again every 5 minutes |
+
+- **During a pause** (a program said `paused`) there is no `needed`. `done` can still come.
+- **After Stop on Home** the recipes that wait do not count. A button on a page still does.
+- `done` means that **Companion** is done. If something else uses the AI too, your helper has to look at that itself.
+- The same event can come twice. Starting what already runs must do no harm.
+- Questions from commands that you run by hand in the container are not seen by this.
+
+**Your answer:** any `2xx` within 10 seconds means "heard". So answer first, then start the AI. Redirects are not followed.
+You may send JSON of at most 64 KiB, with:
+
+| Field | Type | Range | Default |
+|---|---|---|---|
+| `wait_seconds` | number | 0 to 600; more counts as 600 | 120 |
+
+So long, Companion looks every 10 seconds whether the AI is there, and goes on as soon as it is. It can only see that if the AI server has a list of
+models. If yours has none, or to be quicker, send [`{"state": "back"}`](#post-apiv1ai) when the AI is up; and `failed` when it does not come up.
+
+**A job with a key** (`suggest`, `tests`) does not wait for the helper: you get `ai_away`, and your helper is called. Try again after `Retry-After`.
+
+#### A receiver in Python
+
+Standard library only. Runs on the AI computer, or on any device that is always on. Change the two commands. Tried with a made-up AI only.
+
+```python
+import hmac, json, os, subprocess, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+KEY = os.environ["AI_HELPER_KEY"]  # the same as in Companion
+START = ["systemctl", "--user", "start", "ollama"]  # or a script that wakes a computer or starts a cloud server
+STOP = ["systemctl", "--user", "stop", "ollama"]
+one_at_a_time = threading.Lock()
+
+def run(command):
+    with one_at_a_time:
+        subprocess.run(command, timeout=300)
+
+class Helper(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), f"Bearer {KEY}".encode()):
+            return self.answer(401, {})
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            event = json.loads(self.rfile.read(min(size, 10_000)))["event"]
+        except (ValueError, KeyError, TypeError):
+            return self.answer(400, {})
+        command = {"needed": START, "done": STOP}.get(event)
+        if command:  # in the background: the answer must not wait for it
+            threading.Thread(target=run, args=(command,), daemon=True).start()
+        self.answer(200, {"wait_seconds": 90} if event == "needed" else {})
+
+    def answer(self, status, data):
+        body = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8099))), Helper).serve_forever()
+```
+
+Only for your home network: without https, the key can be read on the way.
+
+#### Home Assistant, Node-RED, n8n, a cloud function
+
+Anything that can receive a webhook works. For **Home Assistant** (not tried), with `AI_HELPER_URL` = `http://homeassistant.local:8123/api/webhook/<a long random id>`:
+
+```yaml
+automation:
+  - alias: Companion needs the AI
+    triggers:
+      - trigger: webhook
+        webhook_id: "<a long random id>"
+        allowed_methods: [POST]
+        local_only: true
+    conditions: "{{ trigger.json.event == 'needed' }}"
+    actions:
+      - action: wake_on_lan.send_magic_packet  # needs the Wake on LAN integration
+        data:
+          mac: "aa:bb:cc:dd:ee:ff"
+```
+
+- The random id is the password there; leave `AI_HELPER_KEY` empty.
+- Home Assistant also answers "fine" for an id it does not know. So after a test, look whether the automation really ran.
+- A second automation with `'done'` can put the computer to sleep.
+- **A cloud function** needs an `https://` address and should check the key. Make sure that `done` really ends what costs money, and set a limit at the
+  provider too: if Companion or your internet is down, no `done` comes.
+
+### Your helper asks Companion
+
+The other way round: every few minutes your program sends `alive` and reads `ai_waiting` from the answer. Companion needs no way to reach that computer.
+It takes up to one round before the AI starts, and the program must run on a computer that is awake.
+Complete examples: [A helper for the AI computer](#a-helper-for-the-ai-computer).
+
+### Pause it
+
+Send `paused` with a [reason](#reasons) to [`POST /api/v1/ai`](#post-apiv1ai). Companion then does not ask the AI by itself, and Home calmly says why.
+A pause does not stop the AI itself: do that in the same script.
+
+**While other programs run:** the [helper below](#a-helper-for-the-ai-computer) does this, with a list of programs.
+
+**At fixed hours**, for example with cron. One pause lasts at most 1440 minutes (24 hours), and ends by itself:
+
+```bash
+# every day at 17:00: no AI for 6 hours
+0 17 * * * curl -s -H @/home/me/companion-key.txt --json '{"state": "paused", "reason": "schedule", "minutes": 360}' http://companion.local:9926/api/v1/ai
+```
+
+On Windows, Task Scheduler can run the same `curl` line from a script. Use `save_energy` as the reason when that is why.
+
+**By hand:**
+
+```bash
+curl -H @companion-key.txt --json '{"state": "paused", "reason": "by_hand", "minutes": 120}' http://companion.local:9926/api/v1/ai
+curl -H @companion-key.txt --json '{"state": "back"}' http://companion.local:9926/api/v1/ai
+```
+
+### Stop, unload or sleep
+
+From light to heavy. The first needs no helper at all.
+
+| What | How | Good to know |
+|---|---|---|
+| Unload the model, keep the program | Ollama does this by itself, 5 minutes after the last question. Change it there with `OLLAMA_KEEP_ALIVE`, such as `1m`. At once: `ollama stop <model>` | The next question loads it again, which takes longer. Companion's look every 5 minutes loads no model |
+| Stop the program | In your helper, at `done` or before `paused`: stop its service or process | Companion then says "not answering" while nothing needs it. That is harmless |
+| Suspend the computer | In your helper, at `done`: for example `systemctl suspend` on Linux | Check first that nobody uses the computer. A computer that wakes for any network traffic is kept awake by the look every 5 minutes: let it wake only for a Wake-on-LAN signal |
+| End a rented server | In your helper, at `done`: the provider's own command | Set a limit at the provider too |
+
+**Waking a computer** goes with Wake-on-LAN, which has to be on in its BIOS/UEFI and network card. **Companion does not send that signal**, and from a
+Docker container it usually would not get through to your network. Let something else that is always on do it at `needed`: Home Assistant, your router,
+or the receiver above on a small device or on the server itself (outside Docker). Use a network cable: over Wi-Fi it often does not work.
+
+### A gateway in between
+
+Some programs sit between Companion and the AI, speak like OpenAI, and start the AI at the first question. [llama-swap](https://github.com/mostlygeek/llama-swap)
+is one (not tried). Put the gateway's address in `AI_BASE_URL`, and the name it uses in `AI_MODEL`.
+
+- **Raise `AI_TIMEOUT_SECONDS`** (Settings, AI, Advanced options, "Longest AI answer"; 180): starting the AI, loading the model and the whole answer must fit in it.
+- The gateway itself must be on all the time. It mostly gives the list of models itself, so Companion then says `ready` while the AI is off. That is
+  fine, and `AI_HELPER_URL` is then not needed: `needed` would only come after a question that failed.
+- When to stop the AI again is a setting of the gateway.
+
+### Cloud AI
+
+- **Nothing to start or stop.** Leave `AI_HELPER_URL` empty.
+- **Costs:** only questions cost money. The look every 5 minutes only asks for the list of models. Limit what Companion asks with `ONLY_TAG`, and by
+  switching off what you don't use.
+- **A limit is reached** (`429`, or no credit): the question fails, the recipes wait, and Companion tries again every 10 minutes. If a script of yours knows
+  until when, let it say so: `{"state": "paused", "reason": "limit", "minutes": 600}`. Then nothing is asked until then.
+- Set a spending limit at the provider too.
+
 ## A helper for the AI computer
 
-A small program on the computer that runs the AI. Every few minutes it:
+A small program on the computer that runs the AI ([other ways](#control-your-ai)). Every few minutes it:
 
 - stops the AI when a program on your list runs (a game, a video editor), and says `paused`;
 - starts the AI when recipes wait and it is down, and says `back`, or `failed`;
@@ -755,4 +968,6 @@ New in this version (see also the [CHANGELOG](../CHANGELOG.md)):
 - Status: the `ai` word `failed`, and `ai_failed_reason`, `ai_failed_text`, `ai_last_seen`, `ai_waiting`.
 - `ai` in the status now goes by a look every 5 minutes, so it can say `not_answering` before any recipe needs the AI.
 - Error `ai_away`.
+- `AI_HELPER_URL`: Companion calls your own program when it needs the AI, and when it is done ([Control your AI](#control-your-ai)).
+- `kind` for `GET /api/v1/waiting`, and `since` for `GET /api/v1/history`.
 - `GET /api/v1/` also lists `ai_failed_reasons`.

@@ -238,7 +238,7 @@ def run(config, env: Mapping[str, str], not_set_up: NotSetUp | None = None) -> i
         if not can_be_sent(config.ai_api_key):
             log.warning("AI_API_KEY can't be used: %s", CANT_SEND)
         client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
-        Companion(config, client, notifier=notifier, stop=stop, check_now=site.check_now, progress=site.progress).run()
+        Companion(config, client, notifier=notifier, stop=stop, check_now=site.check_now, progress=site.progress, helper=site.ai_helper).run()
     finally:
         if web is not None:
             web.stop()

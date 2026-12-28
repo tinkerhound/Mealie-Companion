@@ -139,6 +139,14 @@ same question again, so the person goes on by themselves. #}
 </div>
 {% endmacro %}
 
+{# Under the AI helper: one call to it, after a press. Put in place by the page's script, as above. #}
+{% macro helper_test(said) %}
+<div class="models" data-helper>
+{% if said.text %}<p class="{{ 'error' if said.bad else 'good' }} sm" role="{{ 'alert' if said.bad else 'status' }}">{{ said.text }}</p>{% endif %}
+<button class="b" name="do" value="helper">Send a test to the helper</button>
+</div>
+{% endmacro %}
+
 {# Work in the background: the page loads itself again until it is done. #}
 {% macro progress(job, text, things='recipes') %}
 <div class="card" role="status"><p class="strong">{{ text }}</p>

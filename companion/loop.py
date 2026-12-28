@@ -92,7 +92,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_ma
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, cant_write, own_trouble, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, OnlyTag, VerifyError, WriteResult, has_tag, left_alone_by, name_taken, not_chosen, refuse_left_alone
-from . import ai_foods, ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
+from . import ai_foods, ai_helper, ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import EASY, NAMES, STEPS, TAGS, TagQueue
 
@@ -176,7 +176,7 @@ class Companion:
     def __init__(self, config: Config, client: MealieClient, *, notifier=None, now=utc_now,
                  stop: threading.Event | None = None, ai: AiClient | None = None, tz=None,
                  make_client=None, check_now: threading.Event | None = None, backup_run=None,
-                 progress: background.Progress | None = None):
+                 progress: background.Progress | None = None, helper: ai_helper.AiHelper | None = None):
         self.config = config
         self.check_now = check_now or threading.Event()  # set = don't wait for the next check
         self.progress = progress or background.Progress()  # for Home
@@ -254,6 +254,7 @@ class Companion:
         self._look_away = False  # the last look found nobody
         self._only_list = False  # its list works but a question failed: only a real answer proves that it is back
         self._look_now = threading.Event()
+        self.helper = helper or ai_helper.AiHelper(now)
         self.tz = tz or container_tz()  # for NOTIFY_SUMMARY_TIME
         self.backups = mealie_backup.Scheduler(self.data_dir, now, self.tz, run=backup_run)
         self._notes: list[tuple[str, str, str]] = []  # (event, recipe name, line), sent after the cycle
@@ -287,6 +288,7 @@ class Companion:
                  self.config.parser, ", DRY RUN (nothing is changed)" if self.config.dry_run else f", dry run for {self.config.dry_run_parts}" if self.config.dry_run_parts else "")
         self.write_status()
         threading.Thread(target=self._look_on, name="ai-look", daemon=True).start()
+        threading.Thread(target=self._helper_on, name="ai-helper", daemon=True).start()
         while not self.stop.is_set():
             self.check_now.clear()  # before the check: whoever asks during it gets another one
             good = self.last_good
@@ -1260,7 +1262,7 @@ class Companion:
                 self._look()
             except Exception as exc:  # never a reason to stop
                 log.warning("Could not look whether the AI is there (%s: %s)", type(exc).__name__, exc)
-            self._wait(LOOK_EVERY, self._look_now)
+            self._wait(ai_helper.LOOK_AGAIN if self.helper.starting else LOOK_EVERY, self._look_now)
 
     def _look(self) -> None:
         """Only notes what it saw: the next check uses it, and comes at once when something changed."""
@@ -1275,8 +1277,30 @@ class Companion:
         if client is not self.ai or (why and ai_busy()):  # another AI by now, or it may only be busy: that question will tell
             return
         self._looked = (at, there, why)
+        if there:
+            self.helper.arrived()
         if bool(why) != self._look_away:
             self.check_now.set()
+
+    def _helper_on(self) -> None:
+        """Tells the owner's helper when the AI is needed. A thread of its own: the helper can be slow."""
+        while not self.stop.is_set():
+            self.helper.wake.clear()
+            try:
+                if self.helper.tick(self.config, self._helper_facts()):
+                    self._look_now.set()  # look often from now on
+            except Exception as exc:  # never a reason to stop
+                log.warning("Could not look whether the AI helper is needed (%s)", type(exc).__name__)
+            self._wait(ai_helper.TICK, self.helper.wake)
+
+    def _helper_facts(self) -> ai_helper.Facts:
+        on = self._ai_stage_on
+        there = on and self.ai_down_since is None and self.ai_seen is not None
+        word = (ai_pause.PAUSED if ai_pause.current(self.data_dir, self.now()) else ai_pause.FAILED if ai_pause.failed(self.data_dir) else
+                ai_helper.READY if there else ai_helper.NOT_ANSWERING)
+        # After Stop on Home nothing is asked by itself, so nothing waits for the AI either.
+        waits = 0 if not on or background.stopped(self.data_dir) else background.for_the_ai(self.progress.waits)
+        return ai_helper.Facts(waits, word, first_look=self.ai_down_since is None and self._ai_light is None)
 
     def _use_look(self, now: datetime) -> None:
         looked, self._looked = self._looked, None

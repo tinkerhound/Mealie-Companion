@@ -175,6 +175,25 @@
        "maximum": 99999,
        "default": 20
       }
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "description": "Only this kind. total then counts only these.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "steps",
+        "names",
+        "easy",
+        "easy-sync",
+        "titles",
+        "tags",
+        "new-tag",
+        "delete-tag"
+       ]
+      }
      }
     ],
     "responses": {
@@ -221,6 +240,16 @@
        "minimum": 1,
        "maximum": 99999,
        "default": 20
+      }
+     },
+     {
+      "name": "since",
+      "in": "query",
+      "required": false,
+      "description": "Only what was changed after this time.",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
       }
      }
     ],

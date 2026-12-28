@@ -1,7 +1,7 @@
 """The settings files: ``<data>/settings.yml`` and ``<data>/secrets.yml``.
 
 ``settings.yml`` holds every option that is not secret, with its help text, and can be edited
-by hand. ``secrets.yml`` (mode 0600) holds the Mealie token, NOTIFY_URL and the AI key.
+by hand. ``secrets.yml`` (mode 0600) holds the Mealie token, NOTIFY_URL, the AI key and the AI helper.
 This module only reads and writes them; checking the values is ``config.py``'s job.
 
 Every value is read as plain text (no YAML guessing), so ``18:30`` stays a time and ``off``
@@ -168,7 +168,7 @@ def render(values: Mapping[str, object]) -> str:
         "# Mealie Companion: settings.",
         "# Edit with any text editor. Changes are used at the next check, no restart needed.",
         "# A value that is not valid is refused: the log says why and the old settings stay.",
-        f"# The Mealie token, NOTIFY_URL and AI_API_KEY are in {SECRETS_FILE}. The tag list is in tags.yml.",
+        f"# The Mealie token, NOTIFY_URL, AI_API_KEY and AI_HELPER_URL are in {SECRETS_FILE}. The tag list is in tags.yml.",
     ]
     for group in GROUPS:
         lines += ["", f"# --- {group} " + "-" * max(3, 70 - len(group))]
