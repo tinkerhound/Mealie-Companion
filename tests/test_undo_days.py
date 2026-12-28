@@ -99,6 +99,57 @@ class UndoDays(unittest.TestCase):
         self.assertEqual(bad.read_text(), "{")
         self.assertEqual(sum('"trimmed"' in p.read_text() for p in folder.iterdir()), 1)
 
+    def made(self, name, taken, before=None, after=None, feature="tags", rid="r1"):
+        """A snapshot as ``save`` names it when the clock said ``name``; the other times in days from now."""
+        at = lambda days: (self.clock() + timedelta(days=days)).isoformat()  # noqa: E731
+        return self.store.save({"feature": feature, "recipeId": rid, "slug": "r", "name": "R", "status": "written", "old": {}, "sent": {}, "takenAt": at(taken),
+                                "updatedAtBefore": at(taken if before is None else before), "updatedAtAfter": at(taken if after is None else after)}, self.clock() + timedelta(days=name))
+
+    def old(self, days=30):
+        return [p.name for p in self.store.older_than(self.clock() - timedelta(days=days), self.clock())]
+
+    def test_names_from_a_clock_that_was_far_ahead(self):
+        ahead = self.made(3000, 3000)
+        first = self.made(-50, -50, before=3000)  # Mealie's time was ahead too: this one alone proves nothing
+        self.assertGreater(first.name, ahead.name)
+        self.assertEqual(self.old(), [])
+        second = self.made(-40, -40)
+        third = self.made(-20, -20)
+        self.assertEqual(self.old(), [ahead.name, first.name, second.name])
+        self.assertEqual(self.store.older_than(self.clock() - timedelta(days=30)), [])  # by the names alone
+        self.companion(undo_days=30)._forget_undo_data(self.clock())
+        self.assertEqual([trimmed(s) for _, s in self.store.history("r1")], [True, True, True, False])
+        self.assertEqual(self.old(), [])
+        self.assertEqual(self.old(days=19), [third.name])
+
+    def test_two_changes_in_the_same_moment(self):
+        """Mealie noted the first one a second after the moment that both have."""
+        self.made(3000, 3000)
+        self.made(-40, -40, after=-40 + 1 / 86400)
+        self.made(-40, -40, before=-40 + 1 / 86400, after=-40 + 2 / 86400, feature="measure")
+        self.assertEqual(len(self.old()), 3)
+
+    def test_never_too_early(self):
+        """Each time with a name from later than now, and something that says the clock may have been wrong."""
+        cases = {"no older than the setting": [(3000, 3000), (-29, -29)], "the clock was still ahead": [(3000, 3000), (2999, 2999)],
+                 "a change before it was made later": [(-10, -10), (3000, 3000), (-9000, -9000)],
+                 "Mealie had a later time": [(3000, 3000), (-9000, -9000, -5)], "Mealie noted it later": [(3000, 3000), (-9000, -9000, None, -5)],
+                 "Mealie had a later time at the change before": [(3000, 3000), (-9000, -9000, -5), (-8999, -8999)]}
+        for n, (why, rows) in enumerate(cases.items()):
+            with self.subTest(why):
+                for row in rows:
+                    self.made(*row, rid=f"case{n}")
+                self.assertEqual(self.old(), [])
+
+    def test_a_snapshot_that_does_not_say_when_or_is_damaged(self):
+        self.made(3000, 3000)
+        path = self.made(-50, -50)
+        self.assertEqual(len(self.old()), 2)
+        good = json.loads(path.read_text())
+        for bad in ({**good, "takenAt": None}, {**good, "takenAt": 5}, {**good, "updatedAtBefore": "x"}, [], "{"):
+            path.write_text(bad if isinstance(bad, str) else json.dumps(bad))
+            self.assertEqual(self.old(), [])
+
     def test_a_lot_at_once_takes_more_cycles(self):
         from unittest import mock
         comp = self.companion()

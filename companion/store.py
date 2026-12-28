@@ -321,12 +321,16 @@ class SnapshotStore:
         write_json(path, data)
         return data
 
-    def older_than(self, limit: datetime) -> list[Path]:
-        """Snapshots from before ``limit`` that still have their undo data, oldest first."""
-        stamp, out = limit.strftime(_STAMP), []
-        for path in sorted(self.root.glob("*/*.json"), key=lambda p: p.name):
-            if path.name >= stamp:
-                break
+    def older_than(self, limit: datetime, now: datetime | None = None) -> list[Path]:
+        """Snapshots from before ``limit`` that still have their undo data, oldest first. With ``now`` also those with a name from later
+        than now, when they are certainly old: a clock that once ran ahead gave that name, and all names after it (see ``save``)."""
+        paths = sorted(self.root.glob("*/*.json"), key=lambda p: p.name)
+        stamp, ahead = limit.strftime(_STAMP), now.strftime(_STAMP) if now else "~"
+        old = {p for folder in dict.fromkeys(p.parent for p in paths if _STAMPED.match(p.name) and p.name > ahead) for p in self._certainly_old(folder, limit, now)}
+        out = []
+        for path in paths:
+            if path.name >= stamp and path not in old:
+                continue
             try:
                 snap = read_json(path)
             except (OSError, ValueError):  # damaged: not ours to throw away
@@ -334,6 +338,25 @@ class SnapshotStore:
             if isinstance(snap, dict) and not trimmed(snap):
                 out.append(path)
         return out
+
+    def _certainly_old(self, folder: Path, limit: datetime, now: datetime) -> list[Path]:
+        """The changes to one recipe up to the last one that itself says it was made before ``limit``: what came before that is older still.
+        ``takenAt`` is the clock at that moment. It only counts when nothing else says that this clock was wrong: a change before it, or
+        Mealie's own times. In doubt nothing is old."""
+        about = timedelta(minutes=1)  # what two clocks may differ, and two changes in the same moment
+        from .history import when  # here: it imports this module
+        try:
+            rows = self.history(folder.name)
+            last, newest = 0, None  # newest: the latest time up to there that can be right
+            for n, (_, snap) in enumerate(rows, 1):
+                taken, before, after = (when(snap.get(key) or "") for key in ("takenAt", "updatedAtBefore", "updatedAtAfter"))
+                times = [t for t in (taken, before, after) if t and t <= now]
+                if taken and taken + about < limit and (not newest or newest <= taken + about) and before and before <= taken + about and (not after or after < limit):
+                    last = n
+                newest = max([*times, *([newest] if newest else [])], default=None)
+            return [path for path, _ in rows[:last]]
+        except (OSError, ValueError, AttributeError, TypeError):  # damaged
+            return []
 
     def trim(self, path: Path, now: datetime) -> None:
         """Throw the undo data away; what the history shows stays. Hold the write lock."""
