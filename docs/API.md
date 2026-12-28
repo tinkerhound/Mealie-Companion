@@ -63,7 +63,7 @@ Every key may **look** (all the `GET` addresses). Each thing it may **start** is
 | Limit | How much | When it starts again |
 |---|---|---|
 | Requests of one key | 120 in any 60 seconds | As the oldest ones turn 60 seconds old. `Retry-After` says when |
-| Recipes for suggestions and tests, one key | 100 a day, together | At 00:00 **UTC**. `Retry-After` is always 3600, so just try again each hour |
+| Recipes for suggestions and tests, one key | 100 a day, together | At 00:00 **UTC**. `Retry-After` says how long that is |
 | Checks asked for, all keys together | 1 every 30 seconds | `Retry-After` |
 | Jobs, all keys together | 1 at a time | When the running one ends |
 | Wrong keys from one address | after 10, that address waits 15 minutes | `Retry-After`. Good keys keep working |
@@ -138,7 +138,7 @@ Errors: only those for every call.
 ### `GET /api/v1/openapi.json`
 
 Switch: none. Fields sent: none. Gives an [OpenAPI](https://www.openapis.org) 3.1 description of these addresses, the same file as
-[`companion/web/openapi.json`](../companion/web/openapi.json). One known slip in it: `update_available` is `true`, `false` or `null`, not text.
+[`companion/web/openapi.json`](../companion/web/openapi.json).
 
 ```bash
 curl -H @companion-key.txt http://companion.local:9926/api/v1/openapi.json
@@ -524,7 +524,7 @@ Where a wait is given, it is in the **`Retry-After` header**, in seconds. There 
 | `unknown_address` | 421 | Companion does not know the name you called it by | Use the IP address, or set `PUBLIC_ADDRESS` | none |
 | `too_many_wrong_keys` | 429 | Too many wrong keys from your address | Fix the key, then wait | up to 900 |
 | `too_many_requests` | 429 | Over 120 requests in a minute | Slow down | up to 60 |
-| `enough_for_today` | 429 | 100 recipes used today | Wait for 00:00 UTC | 3600 |
+| `enough_for_today` | 429 | 100 recipes used today | Wait for 00:00 UTC | the seconds until then |
 | `just_checked` | 429 | A check was asked for less than 30 seconds ago | Wait | up to 30 |
 | `not_set_up` | 503 | Companion is not set up yet | Finish the setup | none |
 | `keys_damaged` | 503 | The list of keys can't be read | Repair or remove `access_keys.json` | none |

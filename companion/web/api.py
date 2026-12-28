@@ -417,8 +417,9 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
 
         def count() -> None:
             if site.keys.ask(key.id, recipes) < 0:
+                now = site.now().astimezone(timezone.utc)
                 raise ApiError(429, "enough_for_today", f"This key may have at most {ASK_PER_DAY} recipes looked at in a day "
-                                                        "(UTC).", wait=3600)
+                                                        "(UTC).", wait=86400 - (now.hour * 3600 + now.minute * 60 + now.second))
 
         if site.jobs.busy():  # people go first
             raise ApiError(409, "busy", "Companion is busy with something that was started on its pages. Try again later.", wait=60)

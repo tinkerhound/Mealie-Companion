@@ -385,9 +385,9 @@ class ApiAiTest(ApiTest):
             self.assertEqual((r.status_code, r.json["error"]), (409, "ai_away"))
         self.assertEqual(self.ai.requests, [])
         self.assertEqual(self.page.keys.load()[self.key.id].asked, 0)
-        self.assertEqual(ask("/api/v1/tests", {"kind": "parse", "recipes": ["cake"]}).status_code, 202)  # needs no AI
+        self.done(ask("/api/v1/tests", {"kind": "parse", "recipes": ["cake"]}))  # needs no AI
         self.on(answering=False)  # a question failed, but it is there: trying is fine
-        self.assertEqual(ask("/api/v1/tests", {"kind": "tags", "recipes": ["cake"]}).json.get("error") in (None, "busy"), True)
+        self.done(ask("/api/v1/tests", {"kind": "tags", "recipes": ["cake"]}))
 
     def test_seen_and_waiting(self):
         ask = self.start()

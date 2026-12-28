@@ -5,7 +5,7 @@ import re
 import threading
 import time
 import unittest
-from datetime import timedelta
+from datetime import timedelta, timezone
 from unittest import mock
 
 from companion import __version__, ai_pause, release, tagsettings as ts
@@ -572,6 +572,8 @@ class StartTests(ApiTest):
         self.page.keys.ask(self.key.id, ASK_PER_DAY - 1)
         r = ask("/api/v1/tests", {"kind": "parse", "recipes": ["cake", "pie"]})
         self.assertEqual((r.status_code, r.json["error"]), (429, "enough_for_today"))
+        now = self.page.now().astimezone(timezone.utc)
+        self.assertEqual(int(r.headers["Retry-After"]), 86400 - (now.hour * 3600 + now.minute * 60 + now.second))  # until the next day
         self.assertEqual(ask("/api/v1/").json["recipes_left_today"], 1)
         self.assertEqual(self.done(ask("/api/v1/tests", {"kind": "parse", "recipes": ["cake"]}))["state"], "done")
 
