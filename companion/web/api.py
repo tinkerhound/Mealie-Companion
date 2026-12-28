@@ -521,7 +521,7 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
         """A program of the owner's own says that the AI is paused, can't be started, or is back."""
         allowed(PAUSE)
         data = body(state=True, reason=False, note=False, minutes=False, again_within=False)
-        state = one_of(data, "state", (ai_pause.PAUSED, ai_pause.FAILED, ai_pause.BACK))
+        state = one_of(data, "state", (ai_pause.PAUSED, ai_pause.FAILED, ai_pause.BACK, ai_pause.ALIVE))
         reasons = {ai_pause.PAUSED: ai_pause.REASONS, ai_pause.FAILED: ai_pause.FAILED_REASONS}.get(state, {**ai_pause.REASONS, **ai_pause.FAILED_REASONS})
         reason = one_of(data, "reason", tuple(reasons)) if data.get("reason") else ""
         note, minutes = data.get("note") or "", data.get("minutes", ai_pause.MINUTES)
@@ -532,20 +532,24 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
         again = data.get("again_within")
         if again is not None and (type(again) is not int or not 1 <= again <= ai_pause.MAX_MINUTES):
             raise ApiError(400, "bad_request", f"again_within must be a whole number of minutes from 1 to {ai_pause.MAX_MINUTES}.")
-        now = site.now()
+        now, data = site.now(), status_now(site.data_dir / STATUS_FILE)
+        work = {"ai_waiting": None if data is None else _for_the_ai(data) if g.config.ai_on else 0}  # enough to decide whether to start the AI
         try:
             expected = _time(ai_pause.expect(site.data_dir, g.key.id, again, now))
+            if state == ai_pause.ALIVE:
+                return jsonify(state=state, reason=None, text=None, until=None, expected=expected, **work,
+                               message="Noted. This changes nothing about the AI.")
             if state == ai_pause.FAILED:
                 said, new = ai_pause.fail(site.data_dir, reason, note, now)
                 if new:
                     log.info("The access key %s said that the AI can't be started", g.key.name)
-                return jsonify(state=state, reason=said.reason or None, text=said.why or None, until=None, expected=expected,
+                return jsonify(state=state, reason=said.reason or None, text=said.why or None, until=None, expected=expected, **work,
                                message="This ends when a program says back, or when Companion sees the AI answer.")
             if state == ai_pause.PAUSED:
                 pause, new = ai_pause.start(site.data_dir, reason, note, minutes, now)
                 if new:
                     log.info("The access key %s said that the AI is paused", g.key.name)
-                return jsonify(state=state, reason=pause.reason or None, text=pause.why or None, until=_time(pause.until), expected=expected,
+                return jsonify(state=state, reason=pause.reason or None, text=pause.why or None, until=_time(pause.until), expected=expected, **work,
                                message="The pause ends by itself at that time. Say paused again before then to go on.")
             if ai_pause.end(site.data_dir, now):
                 log.info("The access key %s said that the AI is back", g.key.name)
@@ -558,7 +562,7 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
                 last_back[0] = site.clock()
         if soon:
             site.check_now.set()
-        return jsonify(state=state, reason=None, text=None, until=None, expected=expected, message="Companion tries the AI at its next check"
+        return jsonify(state=state, reason=None, text=None, until=None, expected=expected, **work, message="Companion tries the AI at its next check"
                                                                    f"{', which starts in a moment' if soon else ''}.")
 
     @app.post("/api/v1/suggest")

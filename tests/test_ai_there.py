@@ -413,6 +413,18 @@ class ApiAiTest(ApiTest):
         self.assertEqual(ask("/api/v1/ai", {"state": "back"}).json["expected"], None)
         self.assertEqual(ask("/api/v1/status").json["ai"], "ready")
 
+    def test_alive_says_nothing_about_the_ai(self):
+        ask = self.start(PAUSE)
+        self.on()
+        for said in ("paused", "failed", "back"):
+            self.assertEqual(ask("/api/v1/ai", {"state": said}).json["ai_waiting"], 3)
+            before = (self.data / ai_pause.PAUSE_FILE).read_bytes()
+            r = ask("/api/v1/ai", {"state": "alive", "again_within": 10}).json
+            self.assertEqual((r["state"], r["ai_waiting"], bool(r["expected"])), ("alive", 3, True))
+            self.assertEqual((self.data / ai_pause.PAUSE_FILE).read_bytes(), before)
+        self.assertIsNone(ai_pause.silent(self.data, NOW + timedelta(minutes=9)))
+        self.assertTrue(ai_pause.silent(self.data, NOW + timedelta(minutes=11)))
+
     def test_mistakes_change_nothing(self):
         ask = self.start(PAUSE)
         for more in ({"again_within": 0}, {"again_within": 1441}, {"again_within": True}, {"again_within": "5"}, {"again_within": 1.5},

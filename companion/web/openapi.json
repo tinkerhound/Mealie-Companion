@@ -414,7 +414,7 @@
   "/api/v1/ai": {
    "post": {
     "operationId": "aiPause",
-    "summary": "Say that the AI is paused, can't be started, or is back (switch: pause)",
+    "summary": "Say that the AI is paused, can't be started, or is back, or only that your program still runs (switch: pause)",
     "requestBody": {
      "required": true,
      "content": {
@@ -430,9 +430,10 @@
           "enum": [
            "paused",
            "failed",
-           "back"
+           "back",
+           "alive"
           ],
-          "description": "failed: it can't be started. That ends with back, or when Companion sees the AI answer."
+          "description": "failed: it can't be started. That ends with back, or when Companion sees the AI answer. alive: your program still runs; this changes nothing about the AI."
          },
          "reason": {
           "type": "string",
@@ -1467,7 +1468,8 @@
      "text",
      "until",
      "expected",
-     "message"
+     "message",
+     "ai_waiting"
     ],
     "properties": {
      "state": {
@@ -1475,7 +1477,8 @@
       "enum": [
        "paused",
        "failed",
-       "back"
+       "back",
+       "alive"
       ]
      },
      "reason": {
@@ -1506,6 +1509,13 @@
      },
      "message": {
       "type": "string"
+     },
+     "ai_waiting": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Recipes that wait for the AI."
      }
     }
    }

@@ -31,7 +31,7 @@ from .store import file_lock, read_json, write_json
 log = get_logger("ai")
 
 PAUSE_FILE, SIGNS_FILE = "ai_pause.json", "ai_signs.json"
-PAUSED, FAILED, BACK = "paused", "failed", "back"  # all a program can say
+PAUSED, FAILED, BACK, ALIVE = "paused", "failed", "back", "alive"  # all a program can say; alive: only that the program itself still runs
 MINUTES, MAX_MINUTES = 15, 24 * 60  # how long a pause lasts unless it is renewed
 MAX_NOTE = 80
 # Why, as a program says it: how Home says it, after "The AI is paused: ".
