@@ -306,8 +306,10 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str,
     if put_back and check.ok:
         reply, check, notes = _with_choices(steps, ingredients, reply, check, level)
         kept = [*kept, *notes]
-    if check.ok:
-        check.warnings += [f"step {k + 1} under “Now” gives a choice that is gone: “{'”, “'.join(gone)}”" for k, gone in _lost_choices(steps, reply).items()]
+    if check.ok and (lost := _lost_choices(steps, reply)):
+        if put_back and _only_loses(steps, reply, lost):
+            raise NoChange(f"The AI's only change to {recipe.get('name')!r} loses a choice")
+        check.warnings += [f"step {k + 1} under “Now” {_CHOICE_WARNING[why].format('”, “'.join(names))}" for k, (why, names) in lost.items()]
     if check.ok and (early := _oven_too_early(steps, reply)):
         check.problems.append(early)
     linked: list[list[dict]] = [[] for _ in check.steps]
@@ -360,8 +362,24 @@ def _put_back(said: list[dict], left_out: dict[int, dict], original: list[dict])
     return out
 
 
-def _lost_choices(steps: list[dict], reply: dict) -> dict[int, list[str]]:
-    return choices.lost([s.get("text") or "" for s in steps], [s.get("text") or "" for s in reply["steps"]])
+_AMOUNT_ADDED = "the AI had put in “{}”, and an amount in a step does not change with the servings."
+_CHOICE_GONE = "the AI had left out “{}”, and that is one of the choices."
+_CHOICE_JOINED = "the AI had made it “{}”, and that is a choice between them, not both."
+_CHOICE_WARNING = {_CHOICE_GONE: "gives a choice that is gone: “{}”", _CHOICE_JOINED: "gives a choice, and now it says both: “{}”"}
+
+
+def _lost_choices(steps: list[dict], reply: dict) -> dict[int, tuple[str, list[str]]]:
+    """Place of an old step -> what is wrong with its choice now, and the words of it."""
+    texts = [s.get("text") or "" for s in steps], [s.get("text") or "" for s in reply["steps"]], [s.get("from") or [] for s in reply["steps"]]
+    gone, both = choices.lost(*texts), choices.joined(*texts)
+    return {k: (_CHOICE_GONE, gone[k]) if k in gone else (_CHOICE_JOINED, both[k]) for k in sorted(gone.keys() | both.keys())}
+
+
+def _only_loses(steps: list[dict], reply: dict, lost: dict[int, tuple[str, list[str]]]) -> bool:
+    """Is there nothing in the AI's answer but a choice that is gone? Then there is nothing to show."""
+    gone = [x for why, names in lost.values() if why == _CHOICE_GONE for x in names]
+    return (all(s["from"] == [n] for n, s in enumerate(reply["steps"], 1))
+            and choices.only_change([s.get("text") or "" for s in steps], [s.get("text") or "" for s in reply["steps"]], gone))
 
 
 def _with_choices(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, level: str) -> tuple[dict, CheckResult, list[str]]:
@@ -372,17 +390,13 @@ def _with_choices(steps: list[dict], ingredients: list[dict], reply: dict, check
     for k in list(lost):
         for whole in (False, True) if k in lost else ():  # an earlier one can have brought it back
             at = next(n for n, s in enumerate(reply["steps"], 1) if k + 1 in s["from"])
-            other, notes = _with_old_words(steps, ingredients, reply, {at: lost[k]}, _CHOICE_GONE, whole=whole)
+            other, notes = _with_old_words(steps, ingredients, reply, {at: lost[k][1]}, lost[k][0], whole=whole)
             again, left = check_suggestion(steps, ingredients, other, level=level, amounts_stay=True), _lost_choices(steps, other)
             if again.ok and not again.unchanged and k not in left and left.keys() <= lost.keys() and not _oven_too_early(steps, other):
                 reply, check, lost = other, again, left
                 kept += notes
                 break
     return reply, check, kept
-
-
-_AMOUNT_ADDED = "the AI had put in “{}”, and an amount in a step does not change with the servings."
-_CHOICE_GONE = "the AI had left out “{}”, and that is one of the choices."
 
 
 def _without_amounts(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, *, whole: bool) -> tuple[dict, list[str]]:
@@ -526,7 +540,7 @@ def chosen_steps(saved: dict, recipe: dict, only: list[str]) -> list[dict]:
         check = check_suggestion(original, recipe.get("recipeIngredient") or [], {**saved["reply"], "steps": reply},
                                  level=saved.get("level") or "normal", amounts_stay="linked" in saved)
         early = _oven_too_early(original, {"steps": reply}) if check.ok else ""
-        gone = [f"a choice would be gone: “{c}”" for k, some in _lost_choices(original, {"steps": reply}).items() for c in some if c not in known.get(k, ())]
+        gone = [f"a choice would be gone: “{c}”" for k, (_, some) in _lost_choices(original, {"steps": reply}).items() for c in some if c not in known.get(k, ("", ()))[1]]
         return copy.deepcopy(steps), [*check.problems, *([early] if early else []), *gone]
 
     steps, problems = put_together(on)

@@ -3,6 +3,7 @@
 import copy
 import tempfile
 import time
+import unicodedata
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -58,8 +59,6 @@ NOT_LOST = [
     ("Do not stir or shake the pan.","Leave the pan.",[]),
     ("Cook until brown or golden.","Cook until done.",[]),
     ("Add more or less water, or else it burns.","Add water.",[]),
-    ("Grill the fish or bake it in the oven.","Grill the fish.",[]),
-    ("Serve now, or you can chill it overnight.","Serve now.",[]),
     ("Stir, whether or not it is thick, w/ a spoon.","Stir with a spoon.",[]),
     ("See www.a.com/milk/cream or https://b.org/x/y for more.","See more.",[]),
     ("Cook in the air fryer or oven.","Use the oven or airfryer.",[]),
@@ -73,8 +72,83 @@ NOT_LOST = [
     ("Simmer for longer or shorter.","Simmer.",[]),
 ]
 
+# "|" between steps. Each new step is made of the old one in its place, or all of the only one.
+KEPT_PAIRS = [
+    ("Fry in butter or oil.|Grease the pan with oil.", "Fry in oil or butter.|Grease the pan with the oil."),
+    ("Add the ham or bacon.|Fry the onion.", "Get out the ham or bacon.|Fry the onion with it."),
+    ("Whisk the eggs.|Pour in the stock or wine.", "Whisk the eggs, then pour in the stock.|Or use the wine."),
+    ("Once the oil shimmers, add the leek or onion.", "Add the onion or leek once the oil shimmers."),
+    ("If you don't have a rack, use foil or a plate.", "No rack? Use a plate or foil."),
+    ("Add 3 eggs or ½ cup applesauce.", "Add ½ cup applesauce or 3 eggs."),
+    ("Use 1 1/2 cups milk or 1 1/4 cups cream.", "Pour in 1 1/2 cups of milk or 1 1/4 cups of cream."),
+    ("Roast in the oven or cook on the grill.", "Cook on the grill, or roast in the oven."),
+    ("Grill the corn or boil it.", "Boil or grill the corn."),
+    ("Spread with butter or, for less fat, quark.", "Spread with quark (less fat) or butter."),
+    ("Top with feta, or you can use goat cheese.", "Top with feta or goat cheese."),
+    ("Bake in the oven. Or use a pizza stone on the grill.", "Bake in the oven, or on a pizza stone on the grill."),
+    ("Add the peas or corn, and the rice.", "Add the rice and the peas or corn."),
+    ("Season with thyme or sage and rosemary.", "Season with rosemary and either sage or thyme."),
+    ("Do not add the salt, soy sauce or lemon yet.", "Wait with the salt, soy sauce and lemon."),
+    ("Turn the slices or shake the basket halfway.", "Halfway, shake the basket or turn the slices."),
+    ("Serve right away or keep it warm in the oven.", "Serve at once, or keep warm in the oven."),
+    ("Use a whisk or fork to beat the eggs and milk.", "Beat the eggs and milk with a fork or whisk."),
+    ("Taste, and add more vinegar or sugar if you like.", "Taste it. If you like, add more sugar or vinegar."),
+    ("Add water if it looks dry or cracks.", "If it is dry or cracked, add water."),
+    ("Add the beans and simmer, or transfer to a slow cooker.", "Add the beans. Simmer, or move everything to a slow cooker."),
+    ("Cook until the onions soften or start to brown.", "Cook until the onions are soft or starting to brown."),
+]
+LOST_PAIRS = [
+    ("Knead by hand for 10 minutes or use a mixer for 5.", "Knead by hand for 10 minutes."),
+    ("Brush with egg or milk.|Warm the milk.", "Brush with egg.|Warm the milk."),
+    ("Use a wok or skillet.|Wipe the skillet clean.", "Use a wok.|Wipe the skillet clean."),
+    ("Mash the beans.|Stir in lime or lemon.|Serve with lemon.", "Mash the beans.|Stir in lime.|Serve with lemon."),
+    ("When the water boils, add the penne or fusilli.", "When the water boils, add the penne."),
+    ("If you don't have a rack, use foil or a plate.", "If you don't have a rack, use foil."),
+    ("Without a mixer, use a whisk or fork.", "Without a mixer, use a whisk."),
+    ("Add 3 eggs or ½ cup applesauce.", "Add 3 eggs."),
+    ("Use 1 cup milk or 1 1/4 cups cream.", "Use 1 cup milk."),
+    ("Add 2 eggs or 1.5 cups pumpkin.", "Add 2 eggs."),
+    ("Roast in the oven or cook on the grill.", "Roast in the oven."),
+    ("Grill the corn, or boil it.", "Grill the corn."),
+    ("Fry the tofu or bake it until crisp.", "Fry the tofu until crisp."),
+    ("Spread with butter or, for less fat, quark.", "Spread with butter."),
+    ("Top with feta, or you can use goat cheese.", "Top with feta."),
+    ("Bake in the oven. Or use a pizza stone on the grill.", "Bake in the oven."),
+    ("Simmer in stock. Or in water.", "Simmer in stock."),
+]
+NOW_BOTH = [
+    ("Add the peas or corn.", "Add the peas and corn."),
+    ("Top with cream, yogurt or fruit.", "Top with cream, yogurt and fruit."),
+    ("Season with thyme or sage.", "Season with thyme & sage."),
+    ("Fold in nuts/raisins.", "Fold in the nuts and raisins."),
+]
+
+
+def pair(old, new):
+    old, new = old.split("|"), new.split("|")
+    return old, new, [[n] for n in range(1, len(new) + 1)] if len(old) == len(new) else [[1]] * len(new)
+
 
 class ReadTests(unittest.TestCase):
+    def test_pairs(self):
+        for old, new in KEPT_PAIRS:
+            self.assertEqual((choices.lost(*pair(old, new)), choices.joined(*pair(old, new))), ({}, {}), (old, new))
+        for old, new in LOST_PAIRS:
+            self.assertTrue(choices.lost(*pair(old, new)), (old, new))
+        for old, new in NOW_BOTH:
+            self.assertEqual(choices.lost(*pair(old, new)), {}, (old, new))
+            self.assertTrue(choices.joined(*pair(old, new)), (old, new))
+
+    def test_both_when_the_recipe_says_both(self):
+        for old, new in (("Add milk or cream. Whisk the milk and cream.", "Add milk or cream. Whisk the milk and cream."), ("Add milk or cream.", "Milk and cream both work here."),
+                         ("Get milk or cream and pour it in.", "Get the milk and cream. Pour in the milk or cream."), ("Add milk or cream.", "Add milk or cream, and stir.")):
+            self.assertEqual(choices.joined([old], [new]), {}, new)
+
+    def test_another_way_to_write_accents(self):
+        old = "Add crème fraîche or jalapeño."
+        self.assertEqual(choices.lost([old], [unicodedata.normalize("NFD", old)]), {})
+        self.assertEqual(choices.lost([unicodedata.normalize("NFD", old)], [old]), {})
+
     def test_a_choice_that_is_gone(self):
         for old, new, gone in LOST:
             self.assertEqual(choices.lost([old], [new]), {0: gone}, (old, new))
@@ -100,9 +174,10 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(choices.lost(["Stir.", "Add milk or cream."], ["Stir.", "Add milk."]), {1: ["cream"]})
 
     def test_long_text(self):
-        for part in ("milk or ", "milk, ", "milk/", ") or ", "or ", "a or b, ", "and /", "milk", "in the , ", "not milk or , ", ".aa/"):
+        for part in ("milk or ", "milk, ", "milk/", ") or ", "or ", "a or b, ", "and /", "milk", "in the , ", "not milk or , ", ".aa/", "milk or cream. ", "bake it or fry it. ", "or, a ", "for a or, "):
             text, start = part * (40_000 // len(part)), time.perf_counter()
-            choices.lost([text], ["b"])
+            for new in ("b", text.replace(" or ", " and ")):
+                choices.lost([text], [new]), choices.joined([text], [new])
             self.assertLess(time.perf_counter() - start, 5, part)
 
 
@@ -173,11 +248,25 @@ class SuggestionTests(unittest.TestCase):
         self.assertEqual((self.texts(saved)[:2], len(saved["kept"]), saved["warnings"]), (STEPS[:2], 2, []))
 
     def test_a_warning_when_nothing_else_would_be_left(self):
-        saved = self.save(answer((ONE["steps"][0]["text"], 1), *((t, n) for n, t in enumerate(STEPS[1:], 2))))
+        saved = self.save(answer(("Combine the flour with milk or cream.", 1), *((t, n) for n, t in enumerate(STEPS[1:], 2))))
         self.assertEqual((saved["warnings"], saved["kept"]), (["step 1 under “Now” gives a choice that is gone: “yogurt”"], []))
         self.assertFalse(nothing_to_check(saved))
         with self.assertRaises(NoChange):
             self.save(answer(*((t, n) for n, t in enumerate(STEPS, 1))))
+
+    def test_no_suggestion_when_all_it_does_is_lose_a_choice(self):
+        with self.assertRaisesRegex(NoChange, "loses a choice"):
+            self.save(answer((ONE["steps"][0]["text"], 1), *((t, n) for n, t in enumerate(STEPS[1:], 2))))
+
+    def test_and_in_place_of_or(self):
+        both = copy.deepcopy(ONE)
+        both["steps"][0]["text"] = "Mix the flour with milk, cream and yogurt."
+        saved = self.save(both)
+        self.assertEqual(self.texts(saved)[0], STEPS[0])
+        self.assertEqual(saved["kept"], ["Step 1 under “Now” keeps the old words: the AI had made it “cream and yogurt”, and that is a choice between them, not both."])
+        saved = self.save(both, put_back=False)
+        self.assertEqual(saved["warnings"], ["step 1 under “Now” gives a choice, and now it says both: “cream and yogurt”"])
+        self.assertFalse(nothing_to_check(saved))
 
     def test_a_saved_suggestion_only_gets_the_warning(self):
         old = self.save(ONE, put_back=False)
