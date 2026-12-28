@@ -55,6 +55,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   the words stay in the note. Only what the recipe says itself, and only foods that Mealie has. "Salt and pepper" no longer gets pepper as a substitute for the salt: such a
   line stays as text. Needs a Mealie that has substitutes (seen in v3.33); without them only the note. Tested with a made-up Mealie only, not with a real one yet.
 - **Messages say which ingredient lines stay as text, and why:** at most two are named, in plain words, and a dry run says that nothing was changed.
+- **Clearer steps keep small details that matter:** "room temperature butter" may not become "butter", "sift the flour" not "mix the flour", and "just begin to
+  turn golden" not "golden". Such a step keeps the recipe's own words, and the Waiting page says why. For English; not for Easy to follow copies.
 - **One bad step no longer costs all clearer steps:** when a few steps of the AI's answer fail the checks, only those keep the recipe's own words, and every check runs again
   on the result. The Waiting page says which steps and why, and such a suggestion always waits for your OK. It is still refused as a whole when more than half of the steps would have to go back.
 - **Easier to set up, with all settings in one place:** the Unraid template and `compose.yaml` only have the port, the data folder and the user that owns it (for Compose also the time zone).

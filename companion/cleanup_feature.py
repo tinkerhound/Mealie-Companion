@@ -543,6 +543,7 @@ def _twice(steps: list[dict], ingredients: list[dict], reply: dict, other: dict,
 _ACTS = frozenset(nots.root(w) for w in (*_VERBS, *_ALSO_NOUNS, "sit", "dump")) - {nots.root(w) for w in (  # (the others are more often something else)
     "let continue finish use enjoy make separate butter cream flour oil salt core grill heat line measure pinch plate form layer").split()}
 _NO_FOOD = frozenset("all both each every first get let now until you your".split())
+_NO_ACT = re.compile(r"\bpreheated\b|\bturn(?:s|ing)?\s+(?=(?:\w+\s+)?(?:golden|brown)\b)", re.I)  # nothing to do in "the preheated oven", "until they turn golden"
 MOST_TRIES, _MOST_READ = 40, 60_000  # how often the whole recipe is checked for one suggestion, and fewer times for a long one: this many letters
 MOST_TOGETHER, _MOST_AT_ONCE = 16, 4  # changes that are tried together, and how many of them at once
 _WHAT_WAS_WRONG = [(re.compile(pattern), words) for pattern, words in (
@@ -555,7 +556,9 @@ _WHAT_WAS_WRONG = [(re.compile(pattern), words) for pattern, words in (
     (r"numbers not in the recipe: (.+)", "the AI had written a number that is not in the recipe ({})"),
     (r"heat ", "the AI had lost, added or changed how high the heat is"),
     (r"\"each\" or \"per\"", "the AI had left out “each” or “per” beside an amount"),
-    (r"ingredient no longer mentioned: (.+)", "the AI had left out “{}”"))]
+    (r"ingredient no longer mentioned: (.+)", "the AI had left out “{}”"),
+    (r"detail lost: (.+)", "the AI had left out “{}”"),
+    (r"sign of doneness changed: (.+) became (.+)", "the AI had made {} into {}"))]
 
 
 def _was_wrong(problems: list[str]) -> str:
@@ -629,7 +632,7 @@ def _with_good_steps(steps: list[dict], ingredients: list[dict], reply: dict, ch
 
     def differs(part: dict, skip: tuple[set[int], set[int]]) -> tuple[set[str], set[str]]:
         """The words that the AI left out of it, and those it put in."""
-        was, now = (_content(t for n, t in enumerate(some, 1) if n in part[which] and n not in gone)
+        was, now = (_content(_NO_ACT.sub("", t) for n, t in enumerate(some, 1) if n in part[which] and n not in gone)
                     for some, which, gone in ((texts, "old", skip[0]), ([x.get("text") or "" for x in said], "new", skip[1])))
         return was - now, now - was
 

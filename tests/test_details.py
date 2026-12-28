@@ -1,0 +1,164 @@
+"""Small details that clearer steps may not lose: see companion/details.py."""
+
+import unittest
+import unittest.mock
+
+from companion import details
+from companion.cleanup_checks import check_suggestion
+from companion.cleanup_feature import _checked
+from tests.clear_steps import CLEAR
+
+# (old step, new step) that say the same, as far as this check goes
+SAME = [
+    ("Cream the room temperature butter and the sugar.", "Beat the softened butter with the sugar."),
+    ("Beat the butter, softened, with the sugar.", "Beat the softened butter with the sugar."),
+    ("Make sure the butter is at room temperature. Beat the butter and sugar.", "Bring the butter to room temperature. Beat it with the sugar."),
+    ("Add the room temperature butter and eggs.", "Add the eggs and butter, both at room temperature."),
+    ("Add the melted butter to the milk.", "Melt the butter and add it to the milk."),
+    ("Stir until the butter is melted.", "Stir until the butter melts."),
+    ("Stir until the butter is melted.", "Stir until melted."),
+    ("Heat the milk until the milk is warm.", "Warm the milk."),
+    ("Pour the hot milk over the chocolate.", "Heat the milk. Pour it over the chocolate."),
+    ("Cut the cold butter into cubes.", "Cut the chilled butter into cubes."),
+    ("Roll out the chilled dough.", "Take the dough out of the fridge and roll it out."),
+    ("Add the ice-cold water.", "Add iced water."),
+    ("Sift the flour and cocoa.", "Sieve the flour and cocoa."),
+    ("Sift the flour. Sift the cocoa.", "Sift the flour and cocoa."),
+    ("Pass the flour through a sieve.", "Sift the flour."),
+    ("Gently fold in the berries.", "Fold in the berries."),
+    ("Fold the berries into the batter.", "Gently stir the berries into the batter."),
+    ("Fold the omelette in half.", "Flip one half of the omelette over the other."),
+    ("Drain the pasta.", "Pour the pasta into a colander."),
+    ("Drain the pasta and rinse.", "Tip off the water and rinse the pasta."),
+    ("Bake until golden brown.", "Bake until golden."),
+    ("Bake until lightly golden.", "Bake until light golden brown."),
+    ("Bake until just golden.", "Bake until it begins to turn golden."),
+    ("Bake until the edges are just beginning to brown.", "Bake until the edges start to brown."),
+    ("Bake until deep golden brown.", "Bake until dark golden."),
+    ("Bake until the center is barely set.", "Bake until the center is just set."),
+    ("Mix until just combined.", "Mix just until combined."),
+    ("Mix until just combined.", "Mix until combined. Do not overmix."),
+    ("Mix until just combined.", "Stir only until combined, don't over-mix."),
+    ("Mix until well combined.", "Mix until combined."),
+    ("Mix until combined.", "Mix until just combined."),
+    ("Just brown the beef in the pan.", "Brown the beef in the pan."),
+    ("Then just melt the butter.", "Melt the butter."),
+    ("Add the light brown sugar and set aside.", "Add the brown sugar. Set aside."),
+    ("Add the dark brown sugar.", "Add the sugar."),
+    ("Place cookies on a cold baking sheet.", "Place cookies on a cold tray."),
+    ("Preheat a hot oven.", "Preheat the oven."),
+    ("Add the hot sauce and butter.", "Add the sauce and butter."),
+    ("Bake until crisp-tender.", "Cook until tender-crisp."),
+    ("Cook until the onions are softened.", "Cook until the onions are soft."),
+    ("Bring to a boil.", "Heat until it starts to boil."),
+    ("Let the water just come to a simmer.", "Bring the water to a simmer."),
+    ("Serve warm.", "Serve while still warm."),
+    ("Dissolve the yeast in the warm water.", "Put the yeast in the water, which should be warm."),
+    ("Dissolve the yeast in warm water with the sugar.", "Dissolve the yeast and sugar in lukewarm water."),
+    ("Set the oven to 350°F. Bake until set.", "Heat the oven to 350°F. Bake until set."),
+]
+
+WRONG = [
+    ("Cream the room temperature unsalted butter and sugar.", "Beat the butter and sugar."),
+    ("Rub the cold butter into the flour.", "Rub the butter into the flour."),
+    ("Add the cold butter and milk.", "Add the butter and cold milk."),
+    ("Add ice-cold water a little at a time.", "Add water a little at a time."),
+    ("Add the melted butter.", "Add the butter."),
+    ("Dissolve the yeast in the warm water.", "Dissolve the yeast in the water."),
+    ("Dissolve the yeast in the warm water.", "Dissolve the yeast in the hot water."),
+    ("Sift the all-purpose flour.", "Mix the flour."),
+    ("Fold the whipped cream into the chocolate.", "Mix the whipped cream into the chocolate."),
+    ("Knead the dough for 5 minutes.", "Mix the dough for 5 minutes."),
+    ("Drain the beans and add them.", "Add the beans."),
+    ("Bake until the cookies just begin to turn golden.", "Bake until golden."),
+    ("Bake until the cookies just begin to turn golden.", "Bake until lightly golden."),
+    ("Bake until golden.", "Bake until deep golden."),
+    ("Bake until golden.", "Bake until lightly golden."),
+    ("Bake until barely set.", "Bake until set."),
+    ("Bake until almost set.", "Bake until set."),
+    ("Mix until just combined.", "Mix until combined."),
+    ("Cook until slightly thickened.", "Cook until thick."),
+    ("Cook until crisp-tender.", "Cook until tender."),
+    ("Eggs should be at room temperature. Beat the eggs.", "Beat the eggs."),
+]
+
+
+def lost(old, new, sources=None, foods=("flour", "beans")):
+    return details.lost(old, new, sources or [[n] for n in range(len(new))], list(foods))
+
+
+class DetailTests(unittest.TestCase):
+    def test_the_same_in_other_words(self):
+        for old, new in SAME:
+            with self.subTest(old, new=new):
+                self.assertEqual(lost([old], [new]), [])
+
+    def test_a_lost_detail(self):
+        for old, new in WRONG:
+            with self.subTest(old, new=new):
+                self.assertTrue(lost([old], [new]))
+
+    def test_unchanged_and_upper_case(self):
+        for step in [*CLEAR, *(x for pair in SAME + WRONG for x in pair)]:
+            with self.subTest(step):
+                self.assertEqual(lost([step], [step + " "]), [])
+                self.assertEqual(lost([step], [step.upper()]), [])
+
+    def test_another_step_says_it_for_the_same_food(self):
+        for old, new in [(["Melt the butter.", "Add the melted butter."], ["Melt the butter.", "Add the butter."]),
+                         (["Chill the dough.", "Roll the cold dough."], ["Chill the dough.", "Roll the dough."]),
+                         (["Sift the flour.", "Add the sifted flour."], ["Sift the flour.", "Add the flour."])]:
+            with self.subTest(old):
+                self.assertEqual(lost(old, new), [])
+        self.assertEqual(lost(["Melt the chocolate.", "Add the melted butter."], ["Melt the chocolate.", "Add the butter."]), ["detail lost: melted butter"])
+        self.assertEqual(lost(["Sift the cocoa.", "Sift the flour."], ["Sift the cocoa.", "Mix the flour."]), ["detail lost: sift"])
+
+    def test_split_and_joined_steps(self):
+        self.assertEqual(lost(["Sift the flour. Bake until just golden."], ["Sift the flour.", "Bake until just golden."], [[0], [0]]), [])
+        self.assertEqual(lost(["Sift the flour.", "Add the cold butter."], ["Sift the flour and add the cold butter."], [[0, 1]]), [])
+        self.assertEqual(lost(["Sift the flour.", "Add the cold butter."], ["Sift the flour and add the butter."], [[0, 1]]), ["detail lost: cold butter"])
+
+    def test_a_food_that_is_called_that(self):
+        self.assertEqual(lost(["Add the frozen peas."], ["Add the peas."], foods=["frozen peas"]), [])
+        self.assertEqual(lost(["Add the frozen berries."], ["Add the berries."], foods=["berries"]), ["detail lost: frozen berry"])
+
+
+class SuggestionTests(unittest.TestCase):
+    OLD = ["Preheat your oven to 350°F and go ahead and line a sheet with paper.", "Cream together the room temperature unsalted butter and the sugar until light.",
+           "In a separate bowl, sift the flour. Then add the salt and go ahead and mix.", "Mix the flour into the butter, and keep on mixing until it is a smooth dough.",
+           "Bake for 8 minutes, or until the cookies just begin to turn golden at the base."]
+    NEW = ["Preheat the oven to 350°F. Line a sheet with paper.", "Beat the butter and sugar until light.", "In a separate bowl, mix the flour and salt.",
+           "Mix the flour into the butter until smooth.", "Bake for 8 minutes, until lightly golden at the base."]
+    FOODS = [{"note": x} for x in ("1 cup unsalted butter", "1 cup sugar", "2 cups flour", "1 tsp salt")]
+
+    def made(self, new):
+        recipe = {"id": "r", "slug": "r", "name": "Cookies", "updatedAt": "x", "recipeIngredient": self.FOODS, "recipeInstructions": [{"text": t} for t in self.OLD]}
+        reply = {"steps": [{"text": t, "from": [n]} for n, t in enumerate(new, 1)], "additions": []}
+        return _checked(recipe, reply, "m", "normal", "now", [], put_back=True).data
+
+    def test_only_that_step_gets_its_words_back(self):
+        for n, why in ((1, "the AI had left out “room temperature butter”."), (2, "the AI had left out “sift”."),
+                       (4, "the AI had made “just begin to turn golden” into “lightly golden”.")):
+            with self.subTest(n):
+                new = [t if k in (n, 0, 3) else self.OLD[k] for k, t in enumerate(self.NEW)]
+                data = self.made(new)
+                self.assertEqual([s["text"] for s in data["newSteps"]], [self.OLD[k] if k == n else t for k, t in enumerate(new)])
+                self.assertEqual(data["kept"], [f"Step {n + 1} under “Now” keeps the old words: {why}"])
+
+    def test_words_that_are_nothing_to_do_do_not_stand_in_the_way(self):
+        """The step beside it says more to do ("shape"), and this one had "preheated" and "turn golden"."""
+        old = [*self.OLD[:3], "Flatten each ball gently using a fork, pressing in a crisscross pattern to create the classic design.",
+               "Bake in the preheated oven for 8 minutes, or until the cookies just begin to turn golden at the base."]
+        new = [*self.OLD[:3], "Gently press each ball with a fork in a crisscross pattern to flatten and shape it.", self.NEW[4]]
+        with unittest.mock.patch.object(self, "OLD", old):
+            self.assertEqual([s["text"] for s in self.made(new)["newSteps"]], [*new[:4], old[4]])
+
+    def test_not_for_easy_copies(self):
+        reply = {"steps": [{"text": t, "from": [n]} for n, t in enumerate(self.NEW, 1)], "additions": []}
+        old = [{"text": t} for t in self.OLD]
+        self.assertEqual(check_suggestion(old, self.FOODS, reply).problems, [])
+        self.assertEqual(len(check_suggestion(old, self.FOODS, reply, amounts_stay=True).problems), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

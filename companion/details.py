@@ -1,0 +1,172 @@
+"""Small details that change the result, and that the AI likes to leave out of clearer steps.
+
+- The state of a food: "room temperature unsalted butter" may not become "butter". "Softened" says the same.
+- An action that is more than mixing: "sift the flour" may not become "mix the flour".
+- How far a sign of doneness goes: "just begin to turn golden" is not "golden", and not "lightly golden".
+
+Each old step is read beside the new steps made of it. What another new step still says about the same food is not lost. English, and
+only what is certain: a detail in words that this file does not know is not noticed. A state or sign that is gone as a whole with its food or
+its sentence is for the other checks. ``cleanup_checks.check_suggestion`` uses it for clearer steps, not for Easy to follow copies.
+"""
+
+from __future__ import annotations
+
+import re
+
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
+_WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
+
+# --- the state of a food ---
+
+# (as the old step says it, what says the same in the new ones: also the work that makes it so)
+_STATES = {name: (re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?:{same})\b")) for name, said, same in (
+    ("soft", r"room[\s-]+temp(?:erature)?|softened", r"room[\s-]+temp(?:erature)?|soft(?:en\w*)?"),
+    ("melted", r"melted", r"melt\w*"),
+    ("cold", r"(?:ice[\s-]+)?cold|chilled|refrigerated", r"cold|chill\w*|refrigerat\w*|fridge|refrigerator|iced?|icy|ice-cold"),
+    ("frozen", r"frozen", r"frozen|freez\w*"),
+    ("thawed", r"thawed|defrosted", r"thaw\w*|defrost\w*"),
+    ("warm", r"(?:luke)?warm|tepid", r"(?:luke)?warm\w*|tepid|heat\w*"),
+    ("hot", r"hot|boiling", r"hot|boil\w*|simmer\w*|scald\w*|heat\w*|steaming"))}
+# Foods that steps name although no ingredient line does, or not with this word.
+_FOODS = frozenset("butter margarine shortening egg yolk white milk buttermilk cream cheese yogurt water broth stock coffee chocolate dough batter oil".split())
+_STATE_OF_A_NAME = re.compile(r"\bhot\s+(?:dogs?|sauce|pepper\w*|chil\w+|paprika|fudge|mustard|chocolate|cocoa|cross)\b|\bcold[\s-]+(?:brew|cuts?|press\w*|smoked)\b|\bfrozen\s+yogurt\b")
+_LINK = frozenset("is are was be being should must at to has have come comes reach reaches fully very well completely nice until".split())
+_STOP = frozenset("and or in into on onto with to for from until over then but of the a an at is are it them".split())
+
+# --- actions ---
+
+_ACTIONS = {name: (re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?:{same})\b")) for name, said, same in (
+    ("sift", r"sift(?:ed|ing)?", r"sift\w*|siev\w*|strainer"),
+    ("fold in", r"fold(?:ed|ing)?(?:\s+[a-z-]+){0,6}?\s+(?:in(?!\s+(?:half|thirds|quarters))|into|together)", r"fold\w*|(?:gently|lightly|carefully)\s+(?:stir|mix|combine|blend)\w*|(?:stir|mix|combine|blend)\w*(?:\s+[a-z-]+){0,6}\s+(?:gently|lightly|carefully)"),
+    ("drain", r"drain(?:ed|ing)?|strain(?:ed|ing)?", r"drain\w*|strain\w*|siev\w*|colander|(?:pour|tip|spoon)\w*\s+(?:off|out|away)|discard\w*|squeez\w*"),
+    ("knead", r"knead(?:ed|ing)?", r"knead\w*|work\s+the\s+dough"))}
+
+# --- how far a sign of doneness goes ---
+
+_SIGNS = {name: rf"(?:{words})" for name, words in (
+    ("golden", r"golden(?:[\s-]+brown(?:ed)?)?(?!\s+(?:raisins?|syrup|sugar|caster|potato\w*|delicious|beets?))|brown(?:ed|ing|s)?(?!\s+(?:sugars?|rice|lentils?|bread|eggs?|mustard|paper|parchment|sauce|gravy|butter))"),
+    ("set", r"set(?!\s+(?:aside|the|an?|up|over|to|it|them|in|on|your|for|out|at)\b)"),
+    ("firm", r"firm"), ("tender", r"tender"), ("crisp", r"crisp(?:y|ed|s)?(?![\s-]+tender)"), ("melted", r"melt(?:ed|s|ing)?"), ("thick", r"thick(?:en(?:ed|s|ing)?)?"),
+    ("soft", r"soft(?:en(?:ed|s|ing)?)?"), ("wilted", r"wilt(?:ed|s|ing)?"), ("translucent", r"translucent"),
+    ("combined", r"combined?|incorporated|mixed|blended|moistened"))}
+_LEVELS = (("just", r"(?<!not )just|only\s+just|barely|(?:begin|start)(?:s|ning|ing)?|began|started|crisp(?=[\s-]+tender)"),
+           ("almost", r"almost|nearly|not\s+quite"),
+           ("lightly", r"light|lightly|slightly|pale"),
+           ("deep", r"deep|deeply|dark|richly|very|well(?=[\s-]+brown)"))
+_BETWEEN = r"(?:[\s-]+(?:to|be|turn(?:s|ing)?|get(?:s|ting)?|become|becoming|becomes|until|till|it|they|is|are|a|the|very|and|light|lightly|begin(?:s|ning)?|start(?:s|ing)?)){0,5}[\s-]+"
+_FAR = {sign: [(level, re.compile(rf"\b(?:{words}){_BETWEEN}{pattern}\b")) for level, words in _LEVELS] for sign, pattern in _SIGNS.items()}
+_SIGN = {sign: re.compile(rf"\b{pattern}\b") for sign, pattern in _SIGNS.items()}
+_JUST_IT = re.compile(r"just\s+[a-z]+$")
+_SIMPLY = re.compile(r"(?:^|[.!?;,:]\s*|\b(?:and|then|can|or|to|you|now)\s+)$")  # "just brown the beef" is not "just brown"
+_NOT_TOO_MUCH = re.compile(r"\bover-?\s?(?:mix|work|beat|stir|blend)\w*")
+
+
+def _plain(text: str) -> str:
+    return (text or "").replace("’", "'").lower()
+
+
+def _one(word: str) -> str:
+    """"Yolks" is "yolk", "tomatoes" is "tomato", "berries" is "berry"."""
+    if len(word) < 4 or word.endswith("ss"):
+        return word
+    return word[:-3] + "y" if word.endswith("ies") else word[:-2] if word.endswith("oes") else word[:-1] if word.endswith("s") else word
+
+
+def _heads(foods: list[str]) -> frozenset[str]:
+    """"Unsalted butter" is butter in a step."""
+    return _FOODS | {_one(words[-1]) for f in foods if (words := _WORD.findall(_plain(f)))}
+
+
+def _after(text: str) -> list[str]:
+    """The next words, up to one that ends a name."""
+    out: list[str] = []
+    for word in re.findall(r"[a-z]+|[^\sa-z-]", text)[:5]:
+        if not word.isalpha() or word in _STOP:
+            break
+        out.append(_one(word))
+    return out
+
+
+def _states(text: str, foods: frozenset[str]) -> list[tuple[str, str, str]]:
+    """(state, food, as written) for "cold butter", "butter, softened" and "the butter should be at room temperature"."""
+    out = []
+    for sentence in _SENTENCE.split(text):
+        names = [m.span() for m in _STATE_OF_A_NAME.finditer(sentence)]
+        for state, (said, _) in _STATES.items():
+            for m in said.finditer(sentence):
+                if any(a <= m.start() < b for a, b in names):
+                    continue
+                found = [w for w in _after(sentence[m.end():]) if w in foods]
+                if not found:
+                    before = _WORD.findall(sentence[:m.start()])
+                    while before and before[-1] in _LINK:
+                        before.pop()
+                    found = [w for w in map(_one, before[-1:]) if w in foods]
+                if found:
+                    out.append((state, found[-1], m[0]))
+    return out
+
+
+def _still(state: str, food: str, text: str, foods: frozenset[str], *, here: bool) -> bool:
+    """Does the new text say this state of this food? ``here``: in the steps made of the old one, where "until melted" is enough."""
+    for sentence in _SENTENCE.split(text):
+        there = {w for w in map(_one, _WORD.findall(sentence)) if w in foods}
+        for m in _STATES[state][1].finditer(sentence):
+            whose = [w for w in _after(sentence[m.end():]) if w in foods]
+            if food in whose or not whose and (food in there or here and not there):
+                return True
+            # "room temperature butter and eggs"
+            if whose and re.match(rf"[^.,;:]*\b{whose[-1]}\w*(?:,?\s+and|,)\s+(?:the\s+)?(?:\w+\s+)?{food}", sentence[m.end():]):
+                return True
+    return False
+
+
+def _far(text: str) -> dict[str, dict[frozenset[str], str]]:
+    """Sign -> how far it goes (empty = just the sign) -> as written. "Very lightly beginning to brown" is two of them."""
+    out: dict[str, dict[frozenset[str], str]] = {}
+    text = re.sub(r"\btender[\s-]+crisp\b", "crisp-tender", text)
+    for sign, pattern in _SIGN.items():
+        for m in pattern.finditer(text):
+            front = text[max(m.start() - 80, 0):m.end()]
+            hits = [(name, front[x.start():]) for name, found in _FAR[sign] for x in found.finditer(front)
+                    if x.end() == len(front) and not (_JUST_IT.match(x[0]) and _SIMPLY.search(front[:x.start()]))]
+            out.setdefault(sign, {}).setdefault(frozenset(name for name, _ in hits), max((said for _, said in hits), key=len, default=m[0]))
+    if _NOT_TOO_MUCH.search(text):
+        out.setdefault("combined", {}).setdefault(frozenset(("just",)), "overmix")
+    return out
+
+
+def lost(old_texts: list[str], new_texts: list[str], sources: list[list[int]], foods: list[str]) -> list[str]:
+    """What is wrong. ``sources``: for each new step the old ones (from 0) it is made of. ``foods``: the names of the ingredients."""
+    old, new, heads = [_plain(t) for t in old_texts], [_plain(t) for t in new_texts], _heads(foods)
+    everywhere, before, named = "\n".join(new), "\n".join(old), [_plain(f) for f in foods]
+    out = []
+    for k, text in enumerate(old):
+        mine = "\n".join(t for t, of in zip(new, sources) if k in of)
+        if not mine or mine == text:
+            continue
+        for state, food, said in _states(text, heads):
+            if (food in map(_one, _WORD.findall(mine)) and not _still(state, food, mine, heads, here=True) and not _still(state, food, everywhere, heads, here=False)
+                    and not any(said in f and food in map(_one, _WORD.findall(f)) for f in named)):  # frozen peas are called that
+                out.append(f"detail lost: {said} {food}")
+        for action, (said, same) in _ACTIONS.items():
+            if len(same.findall(everywhere)) >= len(same.findall(before)):  # it went to another step: "then tip it into a colander"
+                continue
+            for sentence in _SENTENCE.split(text):
+                if same.search(mine) or not said.search(sentence):
+                    continue
+                words = set(map(_one, _WORD.findall(sentence)))
+                about = words & heads or {w for w in words if len(w) > 3 and not said.search(w)}
+                if not any(same.search(s) and about & set(map(_one, _WORD.findall(s))) for s in _SENTENCE.split(everywhere)):
+                    out.append(f"detail lost: {action}")
+        was, now = _far(text), _far(mine)
+        for sign, levels in was.items():
+            has = now.get(sign)
+            if not has:
+                continue
+            for far, said in levels.items():
+                if far and not any(far & x for x in has) and (sign != "combined" or "just" in far):
+                    out.append(f"sign of doneness changed: “{said}” became “{next(iter(has.values()))}”")
+            if sign != "combined" and not any(levels):
+                out += [f"sign of doneness changed: “{next(iter(levels.values()))}” became “{said}”" for far, said in has.items() if far]
+    return list(dict.fromkeys(out))
