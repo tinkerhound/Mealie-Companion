@@ -17,6 +17,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from itertools import groupby
 from pathlib import Path
 from typing import Any, Callable
 
@@ -267,6 +268,28 @@ class Renames:
 _STAMP, _STAMPED = "%Y%m%dT%H%M%S.%fZ", re.compile(r"\d{8}T\d{6}\.\d{6}Z")  # how the name of a snapshot starts
 
 
+def _moment(path: Path) -> str:
+    return m[0] if (m := _STAMPED.match(path.name)) else path.name
+
+
+def _as_made(rows: list[tuple[Path, dict]]) -> list[tuple[Path, dict]]:
+    """Changes to one recipe that were saved in the same moment, in the order they were made. Before ``save`` took care of that, "measure" came
+    before "parse". Only when all of them prove it: each found the recipe just as the one before had left it. Else they stay in the order of their names."""
+    try:
+        found = {snap["updatedAtBefore"]: (path, snap) for path, snap in rows if snap["status"] in (WRITTEN, UNDONE) and snap["updatedAtBefore"]}
+        left = {snap["updatedAtAfter"] for _, snap in rows}
+        first = [at for at in found if at not in left]
+        if len(found) != len(rows) or len(left) != len(rows) or len(first) != 1:
+            return rows
+        out, at = [], first[0]
+        while at in found:
+            out.append(found.pop(at))
+            at = out[-1][1]["updatedAtAfter"]
+        return rows if found else out
+    except (KeyError, TypeError):
+        return rows
+
+
 class SnapshotStore:
     def __init__(self, data_dir: Path):
         self.root = Path(data_dir) / "snapshots"
@@ -298,12 +321,16 @@ class SnapshotStore:
         write_json(path, data)
         return data
 
-    def older_than(self, limit: datetime) -> list[Path]:
-        """Snapshots from before ``limit`` that still have their undo data, oldest first."""
-        stamp, out = limit.strftime(_STAMP), []
-        for path in sorted(self.root.glob("*/*.json"), key=lambda p: p.name):
-            if path.name >= stamp:
-                break
+    def older_than(self, limit: datetime, now: datetime | None = None) -> list[Path]:
+        """Snapshots from before ``limit`` that still have their undo data, oldest first. With ``now`` also those with a name from later
+        than now, when they are certainly old: a clock that once ran ahead gave that name, and all names after it (see ``save``)."""
+        paths = sorted(self.root.glob("*/*.json"), key=lambda p: p.name)
+        stamp, ahead = limit.strftime(_STAMP), now.strftime(_STAMP) if now else "~"
+        old = {p for folder in dict.fromkeys(p.parent for p in paths if _STAMPED.match(p.name) and p.name > ahead) for p in self._certainly_old(folder, limit, now)}
+        out = []
+        for path in paths:
+            if path.name >= stamp and path not in old:
+                continue
             try:
                 snap = read_json(path)
             except (OSError, ValueError):  # damaged: not ours to throw away
@@ -311,6 +338,25 @@ class SnapshotStore:
             if isinstance(snap, dict) and not trimmed(snap):
                 out.append(path)
         return out
+
+    def _certainly_old(self, folder: Path, limit: datetime, now: datetime) -> list[Path]:
+        """The changes to one recipe up to the last one that itself says it was made before ``limit``: what came before that is older still.
+        ``takenAt`` is the clock at that moment. It only counts when nothing else says that this clock was wrong: a change before it, or
+        Mealie's own times. In doubt nothing is old."""
+        about = timedelta(minutes=1)  # what two clocks may differ, and two changes in the same moment
+        from .history import when  # here: it imports this module
+        try:
+            rows = self.history(folder.name)
+            last, newest = 0, None  # newest: the latest time up to there that can be right
+            for n, (_, snap) in enumerate(rows, 1):
+                taken, before, after = (when(snap.get(key) or "") for key in ("takenAt", "updatedAtBefore", "updatedAtAfter"))
+                times = [t for t in (taken, before, after) if t and t <= now]
+                if taken and taken + about < limit and (not newest or newest <= taken + about) and before and before <= taken + about and (not after or after < limit):
+                    last = n
+                newest = max([*times, *([newest] if newest else [])], default=None)
+            return [path for path, _ in rows[:last]]
+        except (OSError, ValueError, AttributeError, TypeError):  # damaged
+            return []
 
     def trim(self, path: Path, now: datetime) -> None:
         """Throw the undo data away; what the history shows stays. Hold the write lock."""
@@ -330,8 +376,25 @@ class SnapshotStore:
         return {p.parent.name for p in self.root.glob(f"*/*-{feature}.json")}
 
     def history(self, recipe_id: str) -> list[tuple[Path, dict]]:
-        """All snapshots for a recipe, oldest first."""
+        """All snapshots for a recipe, oldest first. (The names alone are not always the order, see ``_as_made``.)"""
         folder = self._dir(recipe_id)
         if not folder.is_dir():
             return []
-        return [(p, read_json(p)) for p in sorted(folder.glob("*.json"))]
+        rows = [(p, read_json(p)) for p in sorted(folder.glob("*.json"))]
+        return [row for _, some in groupby(rows, key=lambda row: _moment(row[0])) for row in _as_made(list(some))]
+
+    def newest_first(self) -> list[Path]:
+        """The snapshots of all recipes. Reads only those that were saved in the same moment as another one of that recipe."""
+        paths = sorted(self.root.glob("*/*.json"), key=lambda p: p.name, reverse=True)
+        same: dict[tuple[Path, str], list[int]] = {}
+        for n, path in enumerate(paths):
+            same.setdefault((path.parent, _moment(path)), []).append(n)
+        for places in same.values():
+            if len(places) > 1:
+                try:
+                    rows = _as_made([(paths[n], read_json(paths[n])) for n in reversed(places)])
+                except (OSError, ValueError):
+                    continue
+                for n, (path, _) in zip(reversed(places), rows):
+                    paths[n] = path
+        return paths

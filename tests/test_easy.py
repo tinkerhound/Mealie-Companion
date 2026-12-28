@@ -649,6 +649,29 @@ class EasyTest(test_loop_ai.AiStageTest):
                 self.assertEqual(self.chats() - asked, 1)
                 self.assertIn(kept, " ".join(i["text"] for i in made["items"]).lower())
 
+    def test_a_small_detail_that_is_gone_is_a_warning(self):
+        comp = self.easy_only()
+        text = "Warm the pan. Add the beaten eggs and stir gently."
+        for style in ("standard", "adhd"):
+            for said, lines, warned in ((["Warm the pan.", "Add the beaten eggs.", "Stir the eggs gently."], ["2 eggs"], []),
+                                        (["Warm the pan.", "Add the eggs.", "Stir the eggs gently."], ["2 eggs"], ["The recipe says “beaten egg”, and this version does not"]),
+                                        (["Warm the pan.", "Add the eggs.", "Stir the eggs gently."], ["2 eggs, beaten"], [])):
+                with self.subTest(said, style=style, lines=lines):
+                    asked = self.chats()
+                    self.ai.replies.append(answer({1: said}))
+                    made = easy.make(comp.ai, recipe([text], lines), style)
+                    self.assertEqual(self.chats() - asked, 1)  # never a reason to ask again
+                    self.assertEqual(made["ownWords"], [])
+                    if style == "standard":
+                        self.assertEqual([i["text"] for i in made["items"] if i["from"]], said)
+                        self.assertEqual(made["warnings"], warned)
+
+    def test_what_the_warning_about_a_detail_says(self):
+        items = [{"text": "Get the butter to room temperature.", "from": 0}, {"text": "Beat the butter.", "from": 1}, {"text": "Mix the flour.", "from": 2}, {"text": "Bake until golden.", "from": 2}]
+        steps = [{"text": "Beat the room temperature butter."}, {"text": "Sift the flour. Bake until just golden."}]
+        self.assertEqual(easy._check_whole(steps, [], items, "en")[0], ["The recipe says “sift”, and this version does not", "The recipe says “just golden”, and this version says “golden”"])
+        self.assertEqual(easy._check_whole(steps, [], items, "de")[0], [])
+
     def test_edited_recipe_is_refused_and_rejected_is_remembered(self):
         comp, r = self.made()
         self.fake.recipes[r["slug"]]["recipeInstructions"][0]["text"] = "Something else."

@@ -518,6 +518,57 @@ class DryRunTests(ServiceTest):
                 self.real(entry, measure=MeasureSettings.of(self.config))
             self.assertEqual(SnapshotStore(self.data).history(entry["recipeId"]), [])
 
+    def as_noted_before(self, store, rid):
+        """The two changes with the same moment in their names, as older versions saved them."""
+        (parse, _), (measure, _) = store.history(rid)
+        parse.rename(new := parse.with_name(measure.name.replace("-measure", "-parse")))
+        self.assertLess(measure.name, new.name)
+
+    def test_undo_of_a_pair_noted_in_the_wrong_order(self):
+        slug, start, store, rid = self.bread_for_real()
+        self.as_noted_before(store, rid)
+        before = {p.name: p.read_bytes() for p in (store.root / rid).iterdir()}
+        self.assertEqual([s["feature"] for _, s in store.history(rid)], ["parse", "measure"])
+        self.assertEqual(before, {p.name: p.read_bytes() for p in (store.root / rid).iterdir()})
+        undo(self.client, store, slug, only=store.history(rid)[-1][0].name)
+        undo(self.client, store, slug)
+        self.assertEqual(self.now(slug), start)
+
+    def test_undo_of_such_a_pair_still_asks_about_every_edit(self):
+        def edit(slug):
+            steps = self.client.get_recipe(slug)["recipeInstructions"]
+            self.client.patch_recipe(slug, {"recipeInstructions": [{**steps[0], "text": steps[0]["text"] + " Mine."}, *steps[1:]]})
+            lines = self.client.get_recipe(slug)["recipeIngredient"]
+            self.client.patch_recipe(slug, {"recipeIngredient": [{**lines[0], "note": "mine"}, *lines[1:]]})
+
+        with self.subTest("after"):
+            slug, _, store, rid = self.bread_for_real()
+            self.as_noted_before(store, rid)
+            edit(slug)
+            with self.assertRaises(EditedSince):
+                undo(self.client, store, slug)
+        with self.subTest("between the undo of one and the other"):
+            self.setUp()
+            slug, _, store, rid = self.bread_for_real()
+            self.as_noted_before(store, rid)
+            undo(self.client, store, slug)
+            edit(slug)
+            with self.assertRaises(EditedSince):
+                undo(self.client, store, slug)
+        with self.subTest("between the two writes: no proof, so the old order and the old question"):
+            self.setUp()
+            real = measure_feature.write
+
+            def late(client, store, suggestions, recipe, *a, **kw):
+                edit(recipe["slug"])
+                return real(client, store, suggestions, client.get_recipe(recipe["id"]), *a, **kw)
+            with mock.patch("companion.measure_feature.write", late):
+                slug, _, store, rid = self.bread_for_real()
+            self.as_noted_before(store, rid)
+            self.assertEqual([s["feature"] for _, s in store.history(rid)], ["measure", "parse"])
+            with self.assertRaises(EditedSince):
+                undo(self.client, store, slug)
+
     def test_two_sizes_that_do_not_match_are_shown(self):
         comp = self.companion(dry_run=True)
         slug = self.add(comp, steps=("Bake at 350°F.", "Brown 3 pounds (905 g) beef."))

@@ -1,12 +1,14 @@
 """Small details that change the result, and that the AI likes to leave out of clearer steps.
 
 - The state of a food: "room temperature unsalted butter" may not become "butter". "Softened" says the same.
+- What was done to a food before: "the beaten egg" may not become "the egg", unless its ingredient line says "beaten".
 - An action that is more than mixing: "sift the flour" may not become "mix the flour".
+- How it is done: "gently stir" may not become "stir", and "cool completely" not "cool". Folding is gentle by itself.
 - How far a sign of doneness goes: "just begin to turn golden" is not "golden", and not "lightly golden".
 
 Each old step is read beside the new steps made of it. What another new step still says about the same food is not lost. English, and
 only what is certain: a detail in words that this file does not know is not noticed. A state or sign that is gone as a whole with its food or
-its sentence is for the other checks. ``cleanup_checks.check_suggestion`` uses it for clearer steps, not for Easy to follow copies.
+its sentence is for the other checks. For clearer steps it is a fault (``cleanup_checks.check_suggestion``), for an Easy to follow copy a warning.
 """
 
 from __future__ import annotations
@@ -27,19 +29,45 @@ _STATES = {name: (re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?:{same})\b")
     ("thawed", r"thawed|defrosted", r"thaw\w*|defrost\w*"),
     ("warm", r"(?:luke)?warm|tepid", r"(?:luke)?warm\w*|tepid|heat\w*"),
     ("hot", r"hot|boiling", r"hot|boil\w*|simmer\w*|scald\w*|heat\w*|steaming"))}
+# The work done to a food before. (The new steps may say any of these ways to do it: only that it was done is certain.)
+_CUT = r"chop\w*|dic(?:e|ed|es|ing)|minc\w*|cut\w*|slic\w*|cub(?:e|ed|es|ing)|julienn\w*|halv\w*|hal(?:f|ves)|quarter\w*|grat(?:e|ed|er|ing)|shred\w*|zest\w*|crush\w*|pieces?|chunks?|strips?|bits|wedges|processor|blender|pulse\w*"
+_DONE_BEFORE = {name: (re.compile(rf"\b(?:(?:finely|coarsely|roughly|thinly|freshly|lightly|well|very)[\s-]+)*(?:{said})\b"), re.compile(rf"\b(?:{same})\b")) for name, said, same in (
+    ("whipped", r"whipped", r"whip\w*|beat\w*|whisk\w*|peaks?|fluffy"),
+    ("beaten", r"beaten", r"beat\w*|whisk\w*|whip\w*|scrambl\w*|mixed|fork|egg\s+wash"),
+    ("cut", r"chopped|diced|minced|sliced|cubed|julienned|grated|shredded", _CUT),
+    ("mashed", r"mashed|crushed|crumbled", _CUT + r"|mash\w*|smash\w*|crumb\w*|puree\w*|ground|fork|rolling\s+pin"),
+    ("toasted", r"toasted", r"toast\w*|roast\w*|brown\w*|golden"),
+    ("peeled", r"peeled", r"peel\w*|skin\w*"))}
+_MIXED = frozenset("mixture mix topping sauce".split())  # "the beaten egg mixture" only says which one
+_STATES |= _DONE_BEFORE
 # Foods that steps name although no ingredient line does, or not with this word.
 _FOODS = frozenset("butter margarine shortening egg yolk white milk buttermilk cream cheese yogurt water broth stock coffee chocolate dough batter oil".split())
-_STATE_OF_A_NAME = re.compile(r"\bhot\s+(?:dogs?|sauce|pepper\w*|chil\w+|paprika|fudge|mustard|chocolate|cocoa|cross)\b|\bcold[\s-]+(?:brew|cuts?|press\w*|smoked)\b|\bfrozen\s+yogurt\b")
+_STATE_OF_A_NAME = re.compile(r"\bhot\s+(?:dogs?|sauce|pepper\w*|chil\w+|paprika|fudge|mustard|chocolate|cocoa|cross)\b|\bcold[\s-]+(?:brew|cuts?|press\w*|smoked)\b|\bfrozen\s+yogurt\b"
+                              r"|\bwhipped\s+cream\s+cheese\b|\bcrushed\s+(?:red|tomato\w*|ice)\b|\btoasted\s+sesame\b|\bmashed\s+potato\w*|\b(?:minced|sliced)\s+(?:meat|bread)\b")
 _LINK = frozenset("is are was be being should must at to has have come comes reach reaches fully very well completely nice until once when it that which".split())
 _STOP = frozenset("and or in into on onto with to for from until over then but of the a an at is are it them".split())
 
 # --- actions ---
 
-_ACTIONS = {name: (re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?:{same})\b")) for name, said, same in (
-    ("sift", r"sift(?:ed|ing)?", r"sift\w*|siev\w*|strainer"),
-    ("fold in", r"fold(?:ed|ing)?(?:\s+[a-z-]+){0,6}?\s+(?:in(?!\s+(?:half|thirds|quarters))|into|together)", r"fold\w*|(?:gently|lightly|carefully)\s+(?:stir|mix|combine|blend)\w*|(?:stir|mix|combine|blend)\w*(?:\s+[a-z-]+){0,6}\s+(?:gently|lightly|carefully)"),
-    ("drain", r"drain(?:ed|ing)?|strain(?:ed|ing)?", r"drain\w*|strain\w*|siev\w*|colander|(?:pour|tip|spoon)\w*\s+(?:off|out|away)|discard\w*|squeez\w*"),
-    ("knead", r"knead(?:ed|ing)?", r"knead\w*|work\s+the\s+dough"))}
+_FULLY = r"(?:completely|fully|entirely|totally|thoroughly|all\s+the\s+way|to\s+room[\s-]+temp\w*)"
+_SOFTLY = r"gent\w+|careful\w*|lightly|softly|slowly|delicate\w*|fold\w*"
+
+
+def _gently(verbs: str) -> str:
+    return rf"(?:gent(?:ly|le)|carefully)\s+(?:(?:and|but)\s+\w+\s+)?(?:{verbs})\w*|(?:{verbs})\w*(?:\s+[a-z-]+){{0,6}}\s+(?:gently|carefully)"
+
+
+# (as the old step says it, what says the same, and for how it is done: the action that must still be there, else that is what is gone)
+_ACTIONS = {name: (re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?:{same})\b"), there and re.compile(rf"\b(?:{there})\b")) for name, said, same, there in (
+    ("sift", r"sift(?:ed|ing)?", r"sift\w*|siev\w*|strainer", ""),
+    ("fold in", r"fold(?:ed|ing)?(?:\s+[a-z-]+){0,6}?\s+(?:in(?!\s+(?:half|thirds|quarters))|into|together)", r"fold\w*|(?:gently|lightly|carefully)\s+(?:stir|mix|combine|blend)\w*|(?:stir|mix|combine|blend)\w*(?:\s+[a-z-]+){0,6}\s+(?:gently|lightly|carefully)", ""),
+    ("drain", r"drain(?:ed|ing)?|strain(?:ed|ing)?", r"drain\w*|strain\w*|siev\w*|colander|(?:pour|tip|spoon)\w*\s+(?:off|out|away)|discard\w*|squeez\w*", ""),
+    ("knead", r"knead(?:ed|ing)?", r"knead\w*|work\s+the\s+dough", ""),
+    ("stir gently", _gently("stir|mix"), _SOFTLY, r"(?:stir|mix|combin|blend|whisk|beat)(?:e|ed|ing|s|es)?"),
+    ("simmer gently", _gently("simmer|boil"), _SOFTLY + r"|low|barely|small\s+bubbles", r"(?:simmer|boil)\w*"),
+    ("press gently", _gently("press|pat|push|flatten"), _SOFTLY, r"(?:press|pat|push|flatten)(?:ed|es|s|ing|ting)?"),
+    ("cool completely", rf"cool(?:ed|ing|s)?(?:\s+(?!until|before|and|then|or)[a-z-]+){{0,6}}?\s+{_FULLY}|{_FULLY}\s+cool(?:ed)?",
+     rf"cool\w*[^.;]{{0,60}}\b{_FULLY}|{_FULLY}\s+(?:cool|cold)\w*|(?:stone[\s-]+)?cold|(?:at|reach\w*|to)\s+room[\s-]+temp\w*|(?:no\s+longer|not)\s+warm", r"cool(?:ed|s)?|cooling(?!\s+rack)"))}
 
 # --- how far a sign of doneness goes ---
 
@@ -96,7 +124,10 @@ def _states(text: str, foods: frozenset[str]) -> list[tuple[str, str, str]]:
             for m in said.finditer(sentence):
                 if any(a <= m.start() < b for a, b in names):
                     continue
-                found = [w for w in _after(sentence[m.end():]) if w in foods]
+                after = _after(sentence[m.end():])
+                found = [w for w in after if w in foods]
+                if state in _DONE_BEFORE and after and (not found or _MIXED & set(after)):
+                    continue  # "onions, sliced kohlrabi": it is about something else
                 if not found:
                     before = _WORD.findall(sentence[:m.start()])
                     while before and before[-1] in _LINK:
@@ -136,10 +167,12 @@ def _far(text: str) -> dict[str, dict[frozenset[str], str]]:
     return out
 
 
-def lost(old_texts: list[str], new_texts: list[str], sources: list[list[int]], foods: list[str]) -> list[str]:
-    """What is wrong. ``sources``: for each new step the old ones (from 0) it is made of. ``foods``: the names of the ingredients."""
+def lost(old_texts: list[str], new_texts: list[str], sources: list[list[int]], foods: list[str], lines: list[str] = ()) -> list[str]:
+    """What is wrong. ``sources``: for each new step the old ones (from 0) it is made of. ``foods``: the names of the ingredients.
+    ``lines``: all that the ingredient lines say, so "beaten" that stands there is not lost."""
     old, new, heads = [_plain(t) for t in old_texts], [_plain(t) for t in new_texts], _heads(foods)
     everywhere, before, named = "\n".join(new), "\n".join(old), [_plain(f) for f in foods]
+    listed = [(line, set(map(_one, _WORD.findall(line)))) for line in map(_plain, [*foods, *lines])]
     out = []
     for k, text in enumerate(old):
         mine = "\n".join(t for t, of in zip(new, sources) if k in of)
@@ -147,18 +180,19 @@ def lost(old_texts: list[str], new_texts: list[str], sources: list[list[int]], f
             continue
         for state, food, said in _states(text, heads):
             if (food in map(_one, _WORD.findall(mine)) and not _still(state, food, mine, heads, here=True) and not _still(state, food, everywhere, heads, here=False)
-                    and not any(said in f and food in map(_one, _WORD.findall(f)) for f in named)):  # frozen peas are called that
+                    and not any(said in f and food in map(_one, _WORD.findall(f)) for f in named)  # frozen peas are called that
+                    and not (state in _DONE_BEFORE and any(food in words and _STATES[state][1].search(line) for line, words in listed))):
                 out.append(f"detail lost: {said} {food}")
-        for action, (said, same) in _ACTIONS.items():
+        for action, (said, same, there) in _ACTIONS.items():
             if len(same.findall(everywhere)) >= len(same.findall(before)):  # it went to another step: "then tip it into a colander"
                 continue
             for sentence in _SENTENCE.split(text):
-                if same.search(mine) or not said.search(sentence):
+                if same.search(mine) or not (written := said.search(sentence)) or there and not there.search(mine):
                     continue
                 words = set(map(_one, _WORD.findall(sentence)))
                 about = words & heads or {w for w in words if len(w) > 3 and not said.search(w)}
                 if not any(same.search(s) and about & set(map(_one, _WORD.findall(s))) for s in _SENTENCE.split(everywhere)):
-                    out.append(f"detail lost: {action}")
+                    out.append(f"detail lost: {written[0] if there else action}")
         was, now = _far(text), _far(mine)
         for sign, levels in was.items():
             has = now.get(sign)

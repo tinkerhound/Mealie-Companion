@@ -214,7 +214,7 @@ def latest_changes(data_dir: Path, limit: int, *, since: datetime | None = None)
     ``undo_next`` is not filled in."""
     out: list[Change] = []
     slugs = Renames(data_dir).all()
-    for path in sorted(SnapshotStore(data_dir).root.glob("*/*.json"), key=lambda p: p.name, reverse=True):
+    for path in SnapshotStore(data_dir).newest_first():
         if len(out) >= limit:
             at = when(_stamp(path.name))
             if since is None or at is None or at < since:
@@ -241,7 +241,7 @@ def browse_each(data_dir: Path, *, features: tuple[str, ...] = (), find: str = "
     """The same, one at a time: going through all of them never holds every snapshot at once."""
     wanted = find.casefold()
     slugs = Renames(data_dir).all()
-    for path in sorted(SnapshotStore(data_dir).root.glob("*/*.json"), key=lambda p: p.name, reverse=True):
+    for path in SnapshotStore(data_dir).newest_first():
         if features and _feature_of(path.name) not in features:
             continue
         try:

@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from companion import history as h
-from companion.store import UNDONE, WRITTEN, SnapshotStore
+from companion.store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore, write_json
 from companion.tag_cleanup import deleted_names
 
 T0 = datetime(2026, 12, 14, 23, 0, tzinfo=timezone.utc)
@@ -102,6 +102,41 @@ class Changes(unittest.TestCase):
         self.assertEqual([s["feature"] for _, s in self.store.history(RID)], order)
         self.assertEqual([c.feature for c in h.recipe_changes(self.data) if c.undo_next], ["archive"])
         self.assertTrue(self.snap(RID2, "parse", WRITTEN, T0).name.startswith("20261214T230000.000000Z-"))  # each recipe on its own
+
+    def old_pair(self, *rows, rid=RID):
+        """As an older version saved them: the same moment, so the names are in the order of the alphabet. (feature, found, left)"""
+        folder = self.store.root / rid
+        folder.mkdir(parents=True, exist_ok=True)
+        for feature, before, after, *more in rows:
+            write_json(folder / f"20261214T230000.500000Z-{feature}.json", {"feature": feature, "recipeId": rid, "slug": "r", "name": "R", "status": WRITTEN,
+                                                                             "updatedAtBefore": before, "updatedAtAfter": after, **(more[0] if more else {})})
+
+    def orders(self):
+        return ([s["feature"] for _, s in self.store.history(RID)], [c.feature for c in reversed(h.recipe_changes(self.data))],
+                [c.feature for c in reversed(h.latest_changes(self.data, 9))], [c.feature for c, _ in reversed(h.browse(self.data))])
+
+    def test_an_old_pair_is_read_in_the_order_it_proves(self):
+        self.old_pair(("measure", "t2", "t3"), ("parse", "t1", "t2"))
+        names = sorted(p.name for p in (self.store.root / RID).iterdir())
+        self.assertEqual(self.orders(), (["parse", "measure"],) * 4)
+        self.assertEqual([c.feature for c in h.recipe_changes(self.data) if c.undo_next], ["measure"])
+        self.assertEqual(h.undoable(self.data, RID), {f"{RID}/20261214T230000.500000Z-measure.json"})
+        self.assertEqual(sorted(p.name for p in (self.store.root / RID).iterdir()), names)
+        self.old_pair(("cleanup", "t3", "t4"))
+        self.snap(RID, "archive", WRITTEN, T0 - timedelta(days=1))  # comes after them, and has no such times
+        self.assertEqual(self.orders(), (["parse", "measure", "cleanup", "archive"],) * 4)
+
+    def test_an_old_pair_that_proves_nothing_keeps_its_order(self):
+        for rows in ((("measure", "t9", "t3"), ("parse", "t1", "t2")),  # someone edited it in between
+                     (("measure", "t2", "t3"), ("parse", "t1", None)), (("measure", None, "t3"), ("parse", "t1", "t2")),
+                     (("measure", "t2", "t3", {"status": PENDING}), ("parse", "t1", "t2")), (("measure", "t2", "t3", {"status": FAILED}), ("parse", "t1", "t2")),
+                     (("measure", "t2", "t1"), ("parse", "t1", "t2")), (("measure", "t1", "t1"), ("parse", "t1", "t1")),
+                     (("measure", ["t2"], "t3"), ("parse", "t1", ["t2"]))):
+            with self.subTest(rows):
+                self.old_pair(*rows)
+                self.assertEqual(self.orders(), (["measure", "parse"],) * 4)
+        self.old_pair(("cleanup", "t8", "t9"), ("measure", "t2", "t3"), ("parse", "t1", "t2"))  # not all of them hang together
+        self.assertEqual(self.orders()[0], ["cleanup", "measure", "parse"])
 
     def test_newest_first_and_undo_next(self):
         self.snap(RID, "parse", WRITTEN, T0)

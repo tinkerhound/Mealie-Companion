@@ -20,7 +20,7 @@ strict and dumb: they don't trust the model's own list of what it changed.
 - No amount in a step that its original step did not have ("the sugar" may not become "1 cup sugar"): step text does not
   scale when the servings change. An amount that came along from another step is a warning. (Suggestions from before this
   rule, and Easy to follow copies, get a warning for both: ``amounts_stay``.)
-- "Room temperature butter", "sift" and "just begin to turn golden" keep what they say (``details``; also only with ``amounts_stay``).
+- "Room temperature butter", "beaten egg", "sift", "cool completely" and "just begin to turn golden" keep what they say (``details``; also only with ``amounts_stay``).
 - Every original step is used; links, titles and durations can be carried over safely:
   a step with a title, links or a duration may not be split over several new steps, and
   two titled (or two timed) steps may not be merged into one.
@@ -372,6 +372,11 @@ def ingredient_text(ingredients: list[dict]) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def ingredient_lines(ingredients: list[dict]) -> list[str]:
+    """All that each line says, for ``details``."""
+    return [ingredient_text([ing]).replace("\n", " ") for ing in ingredients or []]
+
+
 def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply: dict, *,
                      level: str = "normal", amounts_stay: bool = False) -> CheckResult:
     """Check the AI's ``reply`` (shape: SUGGESTION_SCHEMA) against the recipe.
@@ -491,7 +496,7 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
     if amounts_stay:
         r.added_amounts, about_amounts = _amounts_not_there(original_steps, new, _all_names(ingredients))
         p += [f"step {n}: amount added to the step text: {written}" for n, all_ in r.added_amounts.items() for written in all_]
-        p += details.lost(old_texts, new_texts, [_sources(s, n_old) for s in new], foods or _food_guesses(ingredients))
+        p += details.lost(old_texts, new_texts, [_sources(s, n_old) for s in new], foods or _food_guesses(ingredients), ingredient_lines(ingredients))
     else:
         about_amounts = _added_amounts(original_steps, new, foods)
     r.warnings = (about_amounts + _moved_facts(old_texts, new)

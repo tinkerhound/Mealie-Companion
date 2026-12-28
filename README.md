@@ -814,10 +814,10 @@ The AI **suggests** clearer, better-ordered steps; nothing changes until you app
 With `CLEANUP=true`, the service asks for a suggestion on each new recipe after parsing
 it; `show` lists the ones waiting for you. Without it, use `suggest` by hand.
 A step fails the checks if it invents or changes an amount, time or temperature, drops
-an ingredient, loses a "not" or "without" or puts it with something else ("Do not stir. Add the milk." into "Stir. Do not add the milk."), swaps times or temperatures, makes a food-safety claim, or
+an ingredient, loses a "not" or "without" or puts it with something else ("Do not stir. Add the milk." into "Stir. Do not add the milk."), swaps times or temperatures, loses a small detail that matters ("room temperature butter", "beaten eggs", "gently stir", "cool completely"), makes a food-safety claim, or
 can't keep step titles, ingredient links and timers. Such a step keeps the recipe's own words, together with the steps that belong to it, and all checks run
 again on the whole. The Waiting page says which steps, and why, and with `CLEANUP_AUTO` such a suggestion waits for your OK. The whole suggestion is thrown away when that does not help,
-when more than half of the recipe's steps would have to go back, or when nothing better is left. A change that copies an amount from the ingredient list into a
+when more than half of the recipe's steps would have to go back (steps that the AI joined count as one when only a small detail is lost), or when nothing better is left. A change that copies an amount from the ingredient list into a
 step ("add 1 cup sugar" or "add a handful of sugar" for "add the sugar") is left out, and that step stays as it was: step text does not scale when you change
 the servings in Mealie. The Waiting page says so. Foods that end up together with other foods than
 before are shown as a warning.
@@ -904,6 +904,7 @@ A second copy of a recipe where every step is one thing to do, for reading while
   come along.
 - Ask for a recipe on the page **Easy to follow**, or go through older ones 10 at a time. `EASY_FOR=new` also does every
   new recipe. Or use `easy suggest <slug>`, `easy show`, `easy apply`, `easy reject` and `easy list`.
+- When a new copy lost a small detail ("beaten eggs", "sift", "just golden"), the Waiting page says so under “Check”. You decide: it is never refused for that.
 - Undo on the History page removes a copy, but only while nobody has edited it.
 - `EASY_STYLE=adhd` ("ADHD Friendly") uses as few words as possible: "Pour into pan and bake 25-30 minutes, until golden."
   Small things that belong together are one step, and "the", explanations and small talk go. Amounts, times,

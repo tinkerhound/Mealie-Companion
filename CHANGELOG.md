@@ -62,18 +62,21 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **One unknown alternative no longer hides the others:** "butter, ghee or schmaltz" gets ghee as a substitute, also when Mealie has no schmaltz. All the words stay in the note.
 - **Messages say which ingredient lines stay as text, and why:** at most two are named, in plain words, and a dry run says that nothing was changed.
 - **Clearer steps keep small details that matter:** "room temperature butter" may not become "butter", "sift the flour" not "mix the flour", and "just begin to
-  turn golden" not "golden". Such a step keeps the recipe's own words, and the Waiting page says why. For English; not for Easy to follow copies.
+  turn golden" not "golden". Also "gently stir", "cool completely", and "beaten eggs" or "grated cheese" when the ingredient line does not say it. Such a step keeps the recipe's own words, and the Waiting page says why. For English. A new Easy to follow copy that lost one gets a line under “Check” on the Waiting page.
 - **Archive tag** and **Only recipes with this tag** are under Advanced options now (Settings, General), as this file said already.
 - **A new name of a tag in the settings** can have at most 100 characters. A longer one you have already keeps working.
 - **One bad step no longer costs all clearer steps:** when a few steps of the AI's answer fail the checks, only those keep the recipe's own words, and every check runs again
-  on the result. The Waiting page says which steps and why, and such a suggestion always waits for your OK. It is still refused as a whole when more than half of the steps would have to go back.
+  on the result. The Waiting page says which steps and why, and such a suggestion always waits for your OK. It is still refused as a whole when more than half of the steps would have to go back. When one step made of several old ones only
+  lost a small detail ("sift", "room temperature butter"), those count as one, so the rest of the suggestion stays in short recipes too.
 - **Easier to set up, with all settings in one place:** the Unraid template and `compose.yaml` only have the port, the data folder and the user that owns it (for Compose also the time zone).
   Everything else is on the web page. Compose uses the ready-made image and needs no `.env` file any more. The settings you have stay as they are.
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
 - **Undo after “Do this one for real”** no longer says that someone edited the recipe when nobody did. With the other measurements on, Companion's two changes were noted in the
-  wrong order, so Undo began with the ingredients. Now it begins with the measurements. A real edit still gets the warning. Changes noted before this version keep their order.
+  wrong order, so Undo began with the ingredients. Now it begins with the measurements. A real edit still gets the warning. Changes noted before this version are read in the right order too, when what
+  they say proves it. In doubt they keep their order, and Undo asks as before.
+- **Undo data after a clock that ran far ahead** is thrown away after `UNDO_DAYS` again, not years later. Only when the changes themselves prove how old they are; in doubt it is kept.
 - **What a recipe gets is named as it is:** the Dry run page and the log said "and baker's percentages" for every recipe when that setting was on.
   Now they, and the history, only name what this recipe gets.
 - **Approve all** leaves out what can't be approved (outdated, or about an archived recipe) and says how many. What came of it is shown once, not on every visit.

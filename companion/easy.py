@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import choices, easy_notes, easy_prep, easy_words, nots, step_links, until
+from . import choices, details, easy_notes, easy_prep, easy_words, nots, step_links, until
 from .ai import AiBadReply, AiClient
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, has_step, ingredient_line
 from .httpclient import NOT_FOUND, HttpError
@@ -1322,21 +1322,29 @@ def make(ai: AiClient, recipe: dict, style: str = "standard") -> dict:
         raise SuggestionRejected(f"The AI's version of {recipe.get('name')!r} failed the checks: "
                                  + "; ".join(problems), problems)
     items = assemble(recipe, per_step, tools, prepare, style)
-    reply = {"steps": [{"text": i["text"], "from": [i["from"]]} for i in items if i["from"]], "additions": []}
-    warnings, new_words = _check_whole(steps, ingredients, reply, lang)
+    warnings, new_words = _check_whole(steps, ingredients, items, lang)
     order = [f"Step {n}: {w}" for n, actions in sorted(per_step.items())
              for w in order_warnings(steps[n - 1].get("text") or "", ingredients, actions)]
     return {"items": items, "model": model, "language": lang, "warnings": warnings + order, "newWords": new_words,
             "orderWarnings": order, "ownWords": sorted(failed)}
 
 
-def _check_whole(steps: list[dict], ingredients: list[dict], reply: dict, lang: str) -> tuple[list, list]:
+def _lost_details(steps: list[dict], ingredients: list[dict], items: list[dict]) -> list[str]:
+    """"The beaten eggs" that are just "the eggs" now. Only a warning: a copy is always read before it is made, and the recipe itself stays."""
+    lost = details.lost([_more_last(s.get("text") or "") for s in steps], [i["text"] for i in items], [[i["from"] - 1] if i["from"] else [] for i in items],
+                        checks.ingredient_names(ingredients) or checks._food_guesses(ingredients), checks.ingredient_lines(ingredients))
+    return [f"The recipe says “{x.removeprefix('detail lost: ')}”, and this version does not" if x.startswith("detail lost: ")
+            else f"The recipe says {x.partition(': ')[2].replace(' became ', ', and this version says ')}" for x in lost]
+
+
+def _check_whole(steps: list[dict], ingredients: list[dict], items: list[dict], lang: str) -> tuple[list, list]:
     """The checks over the whole recipe: (warnings, words that are new)."""
+    reply = {"steps": [{"text": i["text"], "from": [i["from"]]} for i in items if i["from"]], "additions": []}
     whole = checks.check_suggestion([{"text": _more_last(s.get("text") or "")} for s in steps], ingredients, reply,
                                     level="thorough")
     ours = TEXTS.get(lang, TEXTS["en"])
     marker = set(_words(f"{ours['same']} {ours['preheat']} meanwhile"))  # the code's own words are not news
-    return whole.warnings, [w for w in whole.new_words if w not in marker]
+    return whole.warnings + (_lost_details(steps, ingredients, items) if lang == "en" else []), [w for w in whole.new_words if w not in marker]
 
 
 # --- Companion's own changes while a version waits --------------------------------------------------------
@@ -1366,10 +1374,9 @@ def followed(saved: dict, before: dict, after: dict) -> dict | None:
     if saved.get("remake") or saved.get("remakeFailed"):
         return new
     plain = _plain_recipe(after)
-    reply = {"steps": [{"text": i["text"], "from": [i["from"]]} for i in saved["items"] if i["from"]], "additions": []}
     try:
         warnings, words = _check_whole(plain.get("recipeInstructions") or [], after.get("recipeIngredient") or [],
-                                       reply, saved.get("language") or language(plain))
+                                       saved["items"], saved.get("language") or language(plain))
     except SuggestionRejected:
         return {**new, "remake": True}
     return {**new, "warnings": warnings + (saved.get("orderWarnings") or []), "newWords": words}

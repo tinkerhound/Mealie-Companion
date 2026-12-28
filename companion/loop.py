@@ -733,7 +733,7 @@ class Companion:
                 or (self._next_forget is not None and now < self._next_forget)):
             return
         try:
-            old = self.store.older_than(now - timedelta(days=self.config.undo_days))
+            old = self.store.older_than(now - timedelta(days=self.config.undo_days), now)
             for path in old[:FORGET_PER_CYCLE]:
                 with write_lock(self.data_dir, timeout=WRITE_LOCK_WAIT):
                     self.store.trim(path, now)
