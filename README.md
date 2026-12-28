@@ -291,7 +291,7 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 | Setting | Default | What it does |
 |---|---|---|
 | `PARSER` | `nlp` | Which of Mealie's parsers: `nlp`, `brute` or `openai` (Mealie's AI parser) |
-| `MIN_CONFIDENCE` | `0.85` | A line the parser is less sure about (0 to 1) stays as text and gets the review tag |
+| `MIN_CONFIDENCE` | `0.85` | A line the parser is less sure about (0 to 1) stays as text and gets the review tag. Just under it, a line with words in brackets at the end is parsed once more without them (not with the `openai` parser) |
 | `REVIEW_TAG` | `Needs review` | The tag for recipes that need a look. Empty = no tag |
 | `DONE_TAG` | *(empty)* | A tag for each recipe whose ingredients Companion has done from now on, for example `Parsed by Companion`, to find them in Mealie. A tag of its own, not one of the others here. Empty = no tag |
 | `CREATE_FOODS` | `false` | Add foods Mealie does not know yet. Needs "User can manage group data"; without it the name stays in the note, and Home says so |

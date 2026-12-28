@@ -22,7 +22,7 @@ import copy
 import math
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import food_names, line_check
 from .amounts import amount
@@ -545,6 +545,44 @@ def decide_lines(picks: list[Pick], parsed: list[dict], old_lines: list[dict],
     if len(picks) != len(parsed):
         raise ValueError(f"{len(picks)} lines sent to the parser but {len(parsed)} results")
     return [decide_line(p, old_lines[p.index], r, catalog, rules) for p, r in zip(picks, parsed)]
+
+
+# --- a second proof for a line just under the limit ------------------------------------------------
+
+NEARLY = 0.05  # so far under MIN_CONFIDENCE a second proof can still help
+_LAST_BRACKET = re.compile(r"([^()]*[^()\s])\s*\(\s*([^()]*[^\W\d_][^()]*?)\s*\)[\s.,;*]*")
+
+
+def without_bracket(d: Decision, result: dict, catalog: Catalog, rules: Rules) -> tuple[Pick, str] | None:
+    """The line to parse once more, without the words in brackets at its end, and those words: "2 Tbsp sour cream (or Greek yogurt)".
+    None when a second proof can't help: only for a line that has nothing against it but a confidence just under the limit."""
+    average = ((result if isinstance(result, dict) else {}).get("confidence") or {}).get("average")
+    if d.status != REJECTED or _wrong_type(result) or average is None or not rules.min_confidence - NEARLY <= average < rules.min_confidence:
+        return None
+    m = _LAST_BRACKET.fullmatch(d.text)
+    if not m:
+        return None
+    words = set(normalize(m[2]).split())
+    # An amount in the bracket is one the cook needs: a person has to look at it.
+    if _HAS_NUMBER.search(m[2]) or line_check.numbers(m[2]) or words & NUMBER_WORDS or any(catalog.units_at_start(w) for w in m[2].split()):
+        return None
+    return Pick(d.index, m[1]), m[2]
+
+
+def second_proof(d: Decision, result: dict, short: Pick, bracket: str, again: dict, old: dict, catalog: Catalog, rules: Rules) -> Decision:
+    """The line as accepted when the parser is sure of it without its bracket (``again``), and both answers pass every other check with
+    the same amount, unit and food in Mealie. The words in brackets go to the note as they are. Else ``d``."""
+    clear = decide_line(short, old, again, catalog, rules)
+    ing = result.get("ingredient") or {}
+    # The bracket is kept in the note anyway, so what the first answer made of it does not matter.
+    unsure = {**result, "ingredient": {**ing, "note": _join_note(ing.get("note"), bracket), "substitutions": []}}
+    first = decide_line(Pick(d.index, d.text), old, unsure, catalog, replace(rules, min_confidence=0))
+    if any(x.status != ACCEPTED or x.review or x.create_food or not x.line["quantity"] or not x.line["food"] for x in (clear, first)):
+        return d
+    if any(clear.line[k] != first.line[k] for k in ("quantity", "unit", "food")):
+        return d
+    line = {**clear.line, "note": _join_note(clear.line["note"], bracket)}
+    return replace(clear, text=d.text, line=line, reason="ok: just as clear without the words in brackets", parsed=d.parsed)
 
 
 def limit_new_foods(decisions: list[Decision], catalog: Catalog, rules: Rules, made_today: int) -> list[Decision]:

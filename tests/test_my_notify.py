@@ -435,7 +435,8 @@ class LoopTests(unittest.TestCase):
         self.comp.cycle()
         (title, text, level, _), = self.box.to("boss")
         self.assertEqual((title, level), ("1 recipe", "review"))
-        self.assertIn("Range Cake: 1 of 2 ingredient lines linked.", text), self.assertIn("Range Cake needs a look: ", text)
+        self.assertIn("Range Cake: 1 of 2 ingredient lines linked.", text), self.assertIn(
+            "Range Cake needs a look: 1 of 2 ingredient lines stays as written: “2-3 cups sugar” (Mealie was not sure enough). You can link it by hand in Mealie.", text)
         self.clock.advance(86400)
         self.comp.cycle()
         self.assertIn("1 recipe done, 1 needs a look", self.box.to("boss")[1][1])

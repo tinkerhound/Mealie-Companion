@@ -7,7 +7,7 @@ from companion.line_check import numbers
 from companion.lines import (ACCEPTED, REJECTED, SKIPPED, UNCHANGED, BuildError, Decision, Pick, Rules,
                              build_ingredients, choose_range_amount, decide_line, decide_lines, is_range,
                              needs_parsing, parsed_line_text, range_amounts,
-                             needs_review, select_lines, _find_known_food)
+                             needs_review, second_proof, select_lines, without_bracket, _find_known_food)
 
 
 def uid():
@@ -467,6 +467,84 @@ class BuildTests(unittest.TestCase):
                     build_ingredients(self.old, tampered(change), CATALOG, {})
                 self.assertIn(message, str(ctx.exception))
 
+
+
+CREAM, YOGURT = food("sour cream"), food("Greek yogurt")
+BUTTER, UNSALTED = food("butter"), food("unsalted butter")
+SECOND = Catalog([CREAM, YOGURT, BUTTER, UNSALTED, FLOUR, EGG], [CUP, TBSP, TSP, GRAM, CAN])
+
+
+class SecondProofTests(unittest.TestCase):
+    """A line just under the limit, and the parser's answer for the same line without its bracket."""
+
+    def look(self, text, first, again=None, rules=Rules()):
+        old = text_line(text)
+        d = decide_line(Pick(0, text), old, first, SECOND, rules)
+        found = without_bracket(d, first, SECOND, rules)
+        if not found:
+            return d
+        self.assertIsNotNone(again, "it would be parsed once more")
+        return second_proof(d, first, *found, again, old, SECOND, rules)
+
+    LINE = "2 Tbsp sour cream (or Greek yogurt)"
+
+    def test_the_real_case(self):
+        said = [dict(note="or Greek yogurt"), dict(note=""), dict(subs=[{"substituteFood": {"name": "Greek yogurt"}, "note": None}]),
+                dict(subs=[{"substituteFoodId": YOGURT["id"], "note": None}])]
+        for first in said:
+            with self.subTest(first):
+                d = self.look(self.LINE, result(2, TBSP, CREAM, avg=0.83, **first), result(2, TBSP, CREAM))
+                self.assertEqual((d.status, d.text, d.line["note"], d.line["originalText"]), (ACCEPTED, self.LINE, "or Greek yogurt", self.LINE))
+                self.assertEqual((d.line["quantity"], d.line["unit"]["id"], d.line["food"]["id"], d.line["substitutions"]), (2, TBSP["id"], CREAM["id"], []))
+                self.assertFalse(d.review)
+
+    def test_words_outside_and_inside_both_stay(self):
+        d = self.look("2 cups sour cream, chilled (Or Greek   yogurt!).", result(2, CUP, CREAM, note="chilled", avg=0.84), result(2, CUP, CREAM, note="chilled"))
+        self.assertEqual(d.line["note"], "chilled, Or Greek   yogurt!")
+
+    def test_the_two_answers_must_agree_and_the_second_be_sure(self):
+        first = result(2, TBSP, CREAM, note="or Greek yogurt", avg=0.83)
+        for again in (result(2, TBSP, CREAM, avg=0.84), result(2, TBSP, YOGURT), result(2, TSP, CREAM), result(1, TBSP, CREAM), result(2, None, CREAM),
+                      result(2, TBSP, None, note="sour cream"), result(2, TBSP, {"name": "sour cream x"}), {}, None or {"ingredient": 3}):
+            with self.subTest(again):
+                self.assertEqual(self.look(self.LINE, first, again).status, REJECTED)
+        for wrong in (result(2, TBSP, YOGURT, avg=0.83), result(1, TBSP, CREAM, avg=0.83), result(2, TSP, CREAM, avg=0.83)):
+            with self.subTest(wrong):
+                d = self.look(self.LINE, wrong, result(2, TBSP, CREAM))
+                self.assertEqual((d.status, d.reason), (REJECTED, "confidence 0.83 is below 0.85"))
+
+    def test_not_even_tried(self):
+        """No ``again`` here, so a second look would fail the test."""
+        for text, first in [
+                ("2 Tbsp sour cream or Greek yogurt", result(2, TBSP, CREAM, avg=0.84)),
+                (self.LINE, result(2, TBSP, CREAM, avg=0.79)),  # really unclear
+                (self.LINE, result(2, TBSP, CREAM, avg=None)),
+                ("1/2 cup flour (plus 2 Tbsp)", result(0.5, CUP, FLOUR, note="plus 2 Tbsp", avg=0.84)),
+                ("1/2 cup flour (plus two spoons)", result(0.5, CUP, FLOUR, avg=0.84)),
+                ("1/2 cup flour (plus a tablespoon)", result(0.5, CUP, FLOUR, avg=0.84)),
+                ("1/2 cup flour (plus tablespoon for the pan)", result(0.5, CUP, FLOUR, avg=0.84)),
+                ("1/2 cup flour (plus ½)", result(0.5, CUP, FLOUR, avg=0.84)),
+                ("1 can sour cream (14 oz)", result(1, CAN, CREAM, avg=0.84)),
+                ("1 (large) egg", result(1, None, EGG, avg=0.84)),
+                ("1 cup sour cream (cold) (or yogurt)", result(1, CUP, CREAM, avg=0.84)),
+                ("1 cup sour cream ((or yogurt))", result(1, CUP, CREAM, avg=0.84)),
+                ("1 cup sour cream (or yogurt", result(1, CUP, CREAM, avg=0.84)),
+                ("(or yogurt)", result(0, None, YOGURT, avg=0.84))]:
+            with self.subTest(text):
+                self.assertEqual(self.look(text, first).status, REJECTED)
+
+    def test_every_other_check_stays(self):
+        for text, first, again in [
+                ("3 Tbsp salted butter (melted*)", result(3, TBSP, UNSALTED, note="melted", avg=0.84), result(3, TBSP, UNSALTED)),
+                ("3 Tbsp salted butter (melted*)", result(3, TBSP, BUTTER, note="melted", avg=0.84), result(3, TBSP, BUTTER)),  # "salted" lost
+                ("3 Tbsp salted butter (not unsalted butter)", result(3, TBSP, UNSALTED, avg=0.84), result(3, TBSP, UNSALTED)),
+                ("2-3 cups flour (sifted)", result(2, CUP, FLOUR, note="sifted", avg=0.84), result(2, CUP, FLOUR)),
+                ("2 cups flour (sifted)", result(0, CUP, FLOUR, note="sifted", avg=0.84), result(0, CUP, FLOUR)),
+                ("2 cups flour (sifted)", result(2, None, FLOUR, note="sifted", avg=0.84), result(2, None, FLOUR)),
+                ("flour (sifted)", result(0, None, FLOUR, note="sifted", avg=0.84), result(0, None, FLOUR))]:
+            for mode in ("text", "low"):
+                with self.subTest(text, mode=mode):
+                    self.assertEqual(self.look(text, first, again, Rules(ranges=mode, create_foods=True)).status, REJECTED)
 
 if __name__ == "__main__":
     unittest.main()

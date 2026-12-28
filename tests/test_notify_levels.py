@@ -147,7 +147,7 @@ class LoopNotifyTest(unittest.TestCase):
         title, message, level = self.notes.sent[0]
         self.assertEqual(title, "Mealie Companion: 2 recipes")
         self.assertIn("Parsed Plain Cake: 1 of 1 lines linked", message)
-        self.assertIn("Tagged Range Cake 'Needs review'", message)
+        self.assertIn("Tagged Range Cake 'Needs review': 1 of 2 ingredient lines stays as written: “2-3 cups sugar” (Mealie was not sure enough)", message)
         self.assertEqual(level, "review")  # the highest in the message
 
     def test_activity_per_recipe(self):
@@ -213,6 +213,7 @@ class LoopNotifyTest(unittest.TestCase):
         self.assertIn("(dry run, nothing changed)", title)
         self.assertIn("Would parse Plain Cake", message)
         self.assertIn("Would tag Range Cake", message)
+        self.assertIn("Dry run: nothing was changed.", message)
 
     def test_version_warning_can_be_switched_off(self):
         self.fake.version = "v9.9.9"

@@ -126,6 +126,29 @@ class EndToEnd(unittest.TestCase):
         self.run_parse(slug, review_tag="")
         self.assertEqual([t["name"] for t in self.fake.recipes[slug]["tags"]], ["Dessert"])
 
+    def test_a_line_just_under_the_limit_is_parsed_once_more_without_its_bracket(self):
+        cream, line = self.fake.add_food("sour cream"), "2 tbsp sour cream (or Greek yogurt)"
+        self.fake.parse_results[line] = {"input": line, "confidence": {"average": 0.83, "food": 0.9}, "ingredient": {
+            "quantity": 2, "unit": copy.deepcopy(self.tbsp), "food": copy.deepcopy(cream), "note": "or Greek yogurt", "substitutions": []}}
+        slug = self.add("Small Bread", ["2 cups flour", line, "1 tbsp sugar"])
+        before = copy.deepcopy(self.fake.recipes[slug])
+
+        def asked():
+            return [r["body"]["ingredients"] for r in self.fake.requests if r["path"] == "/api/parser/ingredients"]
+
+        out = self.run_parse(slug, dry_run=True)
+        self.assertEqual((out.counts()["accepted"], out.review, self.fake.recipes[slug]), (3, False, before))
+        self.assertEqual(asked(), [["2 cups flour", line, "1 tbsp sugar"], ["2 tbsp sour cream"]])
+        self.run_parse(slug)
+        new = self.fake.recipes[slug]["recipeIngredient"][1]
+        self.assertEqual((new["quantity"], new["unit"]["id"], new["food"]["id"], new["note"], new["originalText"], new["referenceId"]),
+                         (2, self.tbsp["id"], cream["id"], "or Greek yogurt", line, before["recipeIngredient"][1]["referenceId"]))
+        undo(self.client, self.store, slug)
+        self.assertEqual(self.fake.recipes[slug]["recipeIngredient"], before["recipeIngredient"])
+        self.fake.requests.clear()
+        self.assertEqual(self.run_parse(self.add("Other Bread", [line]), parser="openai").counts()["rejected"], 1)
+        self.assertEqual(asked(), [[line]])  # no second question to the AI
+
     def test_marker_only_when_nothing_changes(self):
         slug = self.add("Tea", ["hot water"])
         # parser is confident but finds no amount, unit or known food: nothing to change

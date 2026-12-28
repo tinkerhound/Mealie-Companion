@@ -49,6 +49,9 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Changed
+- **A clear line with words in brackets is no longer left as text:** when the parser is just not sure enough of "2 Tbsp sour cream (or Greek yogurt)", Companion
+  asks it once more without the bracket. Only when that is sure, with the same amount, unit and food, the line is linked, with "or Greek yogurt" in the note.
+- **Messages say which ingredient lines stay as text, and why:** at most two are named, in plain words, and a dry run says that nothing was changed.
 - **One bad step no longer costs all clearer steps:** when a few steps of the AI's answer fail the checks, only those keep the recipe's own words, and every check runs again
   on the result. The Waiting page says which steps and why, and such a suggestion always waits for your OK. It is still refused as a whole when more than half of the steps would have to go back.
 - **Easier to set up, with all settings in one place:** the Unraid template and `compose.yaml` only have the port, the data folder and the user that owns it (for Compose also the time zone).

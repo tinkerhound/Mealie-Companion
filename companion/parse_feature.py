@@ -15,7 +15,7 @@ from .config import Config
 from .food_fit import use
 from .httpclient import FORBIDDEN, HttpError
 from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingredients, decide_lines,
-                    limit_new_foods, needs_review, select_lines)
+                    limit_new_foods, needs_review, second_proof, select_lines, without_bracket)
 from .log import get_logger
 from .mealie import MealieClient
 from .new_foods import NewFoods
@@ -105,6 +105,7 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
     parsed = client.parse_ingredients([p.sent for p in picks], settings.parser)
     foods, began = NewFoods(store.root.parent), now()
     decisions = decide_lines(picks, parsed, old_lines, catalog, settings.rules)
+    decisions = _look_again(client, decisions, parsed, old_lines, catalog, settings)
     if chosen:
         decisions = use(chosen, decisions, picks, parsed, old_lines, catalog, settings.rules)
     # Before ``leave``: a line that is left out must not make room for another one than the person saw.
@@ -188,6 +189,17 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
              "Would update" if settings.dry_run else "Updated", name, counts[ACCEPTED], counts[REJECTED],
              counts[UNCHANGED], " (review tag added)" if review and settings.review_tag else "")
     return outcome
+
+
+def _look_again(client: MealieClient, decisions: list[Decision], parsed: list[dict], old_lines: list[dict], catalog: Catalog,
+                settings: ParseSettings) -> list[Decision]:
+    """Lines just under MIN_CONFIDENCE get a second proof. Not with the AI as the parser: that would be one more question to it."""
+    if settings.parser == "openai":
+        return decisions
+    found = {n: x for n, (d, r) in enumerate(zip(decisions, parsed)) if (x := without_bracket(d, r, catalog, settings.rules))}
+    again = dict(zip(found, client.parse_ingredients([short.sent for short, _ in found.values()], settings.parser))) if found else {}
+    return [second_proof(d, parsed[n], *found[n], again[n], old_lines[d.index], catalog, settings.rules) if n in found else d
+            for n, d in enumerate(decisions)]
 
 
 def _needs_look(decisions: list[Decision], failed: list[str]) -> list[dict]:

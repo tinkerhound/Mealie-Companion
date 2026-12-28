@@ -77,7 +77,7 @@ from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, 
 from .ai import AiBadReply, AiClient, AiUnavailable, way_of
 from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, follow_recipe,
                               is_cleaned, nothing_to_check, suggest, suggestions_after_parse)
-from .report import review_reason
+from .report import message_reason
 from .log import add_secrets, get_logger
 from .mealie import MealieClient
 from .measure_feature import MeasureSettings
@@ -2468,12 +2468,18 @@ class Companion:
                                       "lines linked")
         if outcome.review and self.config.review_tag:
             self._note("review", name, f"{'Would tag' if dry else 'Tagged'} {name} {self.config.review_tag!r}: "
-                                       f"{review_reason(outcome)}")
+                                       f"{message_reason(outcome, dry_run=dry)}")
         if outcome.created_foods:
             self._note("foods", name, f"New foods {'that would come ' if dry else ''}from {name}: {', '.join(outcome.created_foods)}")
-        self._tell(PROCESSED, recipe, f"{name}: {accepted} of {total} ingredient lines {'would be ' if dry else ''}linked.")
-        if outcome.review and self.config.review_tag:
-            self._tell(REVIEW, recipe, f"{name} needs a look: {review_reason(outcome)}.")
+        look = outcome.review and self.config.review_tag
+        done = f"{name}: {accepted} of {total} ingredient lines {'would be ' if dry else ''}linked."
+        if outcome.review and not look:  # no review tag, so no message of its own
+            done += f" {message_reason(outcome, dry_run=dry)}"
+        elif dry and not look:
+            done += " Dry run: nothing was changed."
+        self._tell(PROCESSED, recipe, done)
+        if look:
+            self._tell(REVIEW, recipe, f"{name} needs a look: {message_reason(outcome, dry_run=dry)}")
         if outcome.created_foods:
             self._tell(FOODS, recipe, f"New foods {'that would come ' if dry else ''}from {name}: {', '.join(outcome.created_foods)}.")
         if not dry:
