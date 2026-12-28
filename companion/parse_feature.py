@@ -6,7 +6,7 @@ marker and the shared write path (``writer``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable
 
@@ -15,7 +15,7 @@ from .config import Config
 from .food_fit import use
 from .httpclient import FORBIDDEN, HttpError
 from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingredients, decide_lines,
-                    limit_new_foods, needs_review, second_proof, select_lines, without_bracket)
+                    limit_new_foods, link_second_lines, needs_review, second_proof, select_lines, without_bracket)
 from .log import get_logger
 from .mealie import MealieClient
 from .new_foods import NewFoods
@@ -32,7 +32,7 @@ DONE = "done"
 
 
 def rules_of(config: Config) -> Rules:
-    return Rules(config.min_confidence, config.create_foods, config.ranges, config.new_foods_per_recipe, config.new_foods_per_day)
+    return Rules(config.min_confidence, config.create_foods, config.ranges, config.new_foods_per_recipe, config.new_foods_per_day, config.split_two_foods)
 
 
 @dataclass
@@ -102,6 +102,8 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
     if not picks:
         return ParseOutcome(name, NOTHING_TO_DO, skipped=skipped)
 
+    if settings.rules.split_two and _has_copy(store, recipe):
+        settings = replace(settings, rules=replace(settings.rules, split_two=False))
     parsed = client.parse_ingredients([p.sent for p in picks], settings.parser)
     foods, began = NewFoods(store.root.parent), now()
     decisions = decide_lines(picks, parsed, old_lines, catalog, settings.rules)
@@ -151,6 +153,9 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
     changes: dict = {"extras": with_marker(recipe.get("extras"), FEATURE, marker_value(summary, now()))}
     if new_lines != old_lines:
         changes["recipeIngredient"] = new_lines
+    old_steps = recipe.get("recipeInstructions") or []
+    if (new_steps := link_second_lines(old_steps, decisions)) != old_steps:
+        changes["recipeInstructions"] = new_steps
     if failed and not review:  # a food name that stayed in the note needs a look too
         review = True
         try:
@@ -189,6 +194,15 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
              "Would update" if settings.dry_run else "Updated", name, counts[ACCEPTED], counts[REJECTED],
              counts[UNCHANGED], " (review tag added)" if review and settings.review_tag else "")
     return outcome
+
+
+def _has_copy(store: SnapshotStore, recipe: dict) -> bool:
+    """It has an Easy to follow copy, where the line is still one: with two here, a later edit of one of them could not be handed on well."""
+    from .easy import EasyStore  # here: it imports the parts that import this module
+    try:
+        return recipe["id"] in EasyStore(store.root.parent).pairs()
+    except (OSError, ValueError):  # not known: the line stays as it is
+        return True
 
 
 def _look_again(client: MealieClient, decisions: list[Decision], parsed: list[dict], old_lines: list[dict], catalog: Catalog,

@@ -31,6 +31,8 @@ def describe_line(line: dict | None, new_food: str | None = None) -> str:
 def describe(d: Decision) -> str:
     """What becomes of a line, or why nothing does."""
     text = describe_line(d.line, d.create_food) if d.status == ACCEPTED else d.reason
+    if d.second and d.status == ACCEPTED:
+        text += f"  and a second line: {describe_line(d.second)}" + (f"  (linked in {d.steps} step{'' if d.steps == 1 else 's'} too)" if d.steps else "")
     return text + (f"  ({d.no_food})" if d.no_food else "") + ("  (food chosen by the AI)" if d.ai_food else "") + (
         f"  (substitute in Mealie: {', '.join(d.instead)})" if d.instead and d.status == ACCEPTED else "")
 

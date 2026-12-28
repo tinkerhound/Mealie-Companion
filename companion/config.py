@@ -62,6 +62,7 @@ class Config:
     new_foods_per_recipe: int = default("NEW_FOODS_PER_RECIPE")
     new_foods_per_day: int = default("NEW_FOODS_PER_DAY")
     ai_foods: bool = default("AI_FOODS")
+    split_two_foods: bool = default("SPLIT_TWO_FOODS")
     ranges: str = default("RANGES")
     review_tag: str = default("REVIEW_TAG")
     done_tag: str = default("DONE_TAG")
@@ -239,6 +240,7 @@ class Config:
             "NEW_FOODS_PER_RECIPE": str(self.new_foods_per_recipe),
             "NEW_FOODS_PER_DAY": str(self.new_foods_per_day),
             "AI_FOODS": str(self.ai_foods).lower(),
+            "SPLIT_TWO_FOODS": str(self.split_two_foods).lower(),
             "RANGES": self.ranges,
             "REVIEW_TAG": self.review_tag or "(off)",
             "DONE_TAG": self.done_tag or "(off)",

@@ -13,7 +13,8 @@ Safety rules (BRIEF "Per recipe"):
 - Every number and word of an accepted line is in its amount, unit, food or note (``line_check``).
 - Only food and unit records the server returned are ever sent, never a bare name or an
   id the server did not give us (Mealie would create a row for it).
-- Line order, count, `title`, `referenceId` and `originalText` are kept.
+- Line order, count, `title`, `referenceId` and `originalText` are kept. One exception: a decision with a ``second`` line
+  ("Salt and pepper to taste") adds exactly that one, right behind its own.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import copy
 import math
 import re
 import unicodedata
+import uuid
 from dataclasses import dataclass, field, replace
 
 from . import food_names, line_check
@@ -106,6 +108,7 @@ class Rules:
     ranges: str = "text"  # one of RANGE_MODES
     foods_per_recipe: int = 0  # with create_foods: so many new ones at most; 0 = no limit
     foods_per_day: int = 0
+    split_two: bool = False  # "Salt and pepper to taste" becomes two lines
 
 
 # Short forms Mealie's parser does not know, written out before the line is sent to it. Only
@@ -150,6 +153,8 @@ class Decision:
     unknown_food: str = ""  # the name in the line that is no food in Mealie; what AI_FOODS may ask about
     ai_food: dict | None = None  # the food was chosen by the AI (``ai_foods``)
     instead: tuple[str, ...] = ()  # names of the foods that the line got as substitutes
+    second: dict | None = None  # a line to add right behind this one: the pepper of "Salt and pepper to taste"
+    steps: int = 0  # so many steps that link to the line get a link to the second one too
 
 
 # --- choosing lines ------------------------------------------------------------------
@@ -386,6 +391,14 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
     problem = _quantity_problem(text, ing.get("quantity"))
     if problem:
         d.reason = problem
+        return d
+
+    if rules.split_two and not known and not ing.get("quantity") and not ing.get("unit") and not old.get("substitutions") and (two := _two_foods(text, catalog)):
+        original = old.get("originalText") or old.get("note")
+        same = {"quantity": 0, "unit": None, "display": "", "referencedRecipe": None, "originalText": original}
+        d.line, d.second = ({**copy.deepcopy(old), **same, "food": copy.deepcopy(food), "note": note} for food, note in two)
+        d.second.update(referenceId=str(uuid.uuid4()), title=None)
+        d.status, d.reason = ACCEPTED, "ok: two foods, so two lines"
         return d
 
     # unit: must be a known record, and visibly in the line
@@ -667,6 +680,52 @@ def _alternatives(text: str, food: dict | None, names: list[str], ing: dict, cat
     return [f for f in out if not mine & {normalize(n) for n in catalog.food_names(f)}], [words for words, _ in said]
 
 
+# Behind two foods, for both of them: "to taste", ", as needed", "(for serving)".
+_FOR_TWO = re.compile(r"\s*[,(]?\s*\b((?:to taste|(?:as|if) (?:needed|desired|required)|to (?:serve|garnish|season|finish)|"
+                      r"for (?:serving|garnish|garnishing|seasoning|sprinkling|finishing|dusting|frying|greasing|the pan))(?: and (?:serving|garnish))?)\s*\)?$", re.I)
+# What may stand in front of salt and of pepper, and says only which kind. Not "freshly ground salt and pepper": that is about both.
+_SALT_KINDS = frozenset("kosher sea table coarse fine flaky".split())
+_PEPPER_KINDS = frozenset("black ground cracked fresh freshly coarse coarsely fine finely".split())
+# One dish or one taste, although Mealie may have both as foods.
+_ONE_THING = frozenset(frozenset(x.split()) for x in (
+    "macaroni cheese", "mac cheese", "salt vinegar", "oil vinegar", "rice bean", "pork bean", "frank bean", "fish chip", "biscuit gravy", "spaghetti meatball",
+    "cookie cream", "ham cheese", "bacon egg", "sausage egg", "bread butter", "chicken waffle", "chicken dumpling", "lemon pepper", "garlic herb"))
+
+
+def _two_foods(text: str, catalog: Catalog) -> list[tuple[dict, str]] | None:
+    """"Salt and freshly ground black pepper, to taste" -> [(salt, "to taste"), (pepper, "freshly ground black, to taste")]. None unless it is
+    certain: no amount, two names that are each exactly one food in Mealie, and salt is one of them or the end says that both are for the same."""
+    text = " ".join(text.split()).rstrip(" .*")
+    end = _FOR_TWO.search(text)
+    both = re.split(r"\s+and\s+|\s*&\s*", text[:end.start()] if end else text, flags=re.I)
+    if len(both) != 2 or not all(re.fullmatch(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*", x) for x in both):
+        return None
+    if set(normalize(text).split()) & NUMBER_WORDS or any(catalog.units_at_start(w) for x in both for w in x.split()):
+        return None
+    if any(catalog.find_food_by_name(x) for whole in (text, " and ".join(both)) for x in (whole, re.sub(r" and ", " ", whole))):  # one food in Mealie
+        return None
+    found: list[tuple[dict, str, str]] = []
+    for name in both:
+        words = name.split()
+        kinds = next((k for word, k in (("salt", _SALT_KINDS), ("pepper", _PEPPER_KINDS)) if normalize(words[-1]) == word), frozenset())
+        for n in range(len(words)):  # the longest name first: "sea salt" may be a food of its own
+            if food := catalog.find_food_by_name(" ".join(words[n:])):
+                break
+        else:
+            return None
+        if not _same_food(food, catalog) or not set(map(normalize, words[:n])) <= kinds:
+            return None
+        found.append((food, " ".join(words[:n]), normalize(words[-1])))
+    (a, front_a, last_a), (b, front_b, last_b) = found
+    if a["id"] == b["id"] or not end and "salt" not in (last_a, last_b):
+        return None
+    if any(all(word_variants(w) & {last_a, last_b} for w in pair) for pair in _ONE_THING):
+        return None
+    out = [(food, _join_note(front, end[1] if end else "")) for food, front in ((a, front_a), (b, front_b))]
+    checked = line_check.check(text, qty=0, unit=None, food_names=[*catalog.food_names(a), *catalog.food_names(b)], notes=[note for _, note in out], catalog=catalog)
+    return None if checked.problem or checked.lost_words else out
+
+
 def _with_words(note: str, words: list[str]) -> str:
     """The note with these words too, unless it has them already."""
     for some in words:
@@ -788,7 +847,44 @@ def build_ingredients(old_lines: list[dict], decisions: list[Decision], catalog:
                 raise BuildError(f"line {i + 1}: {key} without an id would be created by Mealie")
             if obj["id"] not in allowed:
                 raise BuildError(f"line {i + 1}: {key} id {obj['id']} is not known to Mealie")
-    return new
+    return _with_second_lines(new, decisions, food_ids)
+
+
+def _with_second_lines(new: list[dict], decisions: list[Decision], food_ids: set[str]) -> list[dict]:
+    """The only way a line is ever added: one behind the line of each accepted decision that has a ``second``."""
+    second = {d.index: d.second for d in decisions if d.status == ACCEPTED and d.second}
+    refs = {line.get("referenceId") for line in new}
+    out = []
+    for i, line in enumerate(new):
+        out.append(line)
+        if not (more := second.get(i)):
+            continue
+        if not more.get("referenceId") or more["referenceId"] in refs:
+            raise BuildError(f"line {i + 1}: its second line has no referenceId of its own")
+        if (more.get("food") or {}).get("id") not in food_ids or not line.get("food") or more["food"]["id"] == line["food"]["id"]:
+            raise BuildError(f"line {i + 1}: its second line is not another food that Mealie knows")
+        if more.get("quantity") or more.get("unit") or more.get("title") or more.get("referencedRecipe") or more.get("originalText") != line.get("originalText"):
+            raise BuildError(f"line {i + 1}: its second line has more than a food and a note")
+        refs.add(more["referenceId"])
+        out.append(copy.deepcopy(more))
+    if len(out) != len(new) + len(second):
+        raise BuildError(f"line count changed ({len(new)} to {len(out)})")
+    return out
+
+
+def link_second_lines(steps: list[dict], decisions: list[Decision]) -> list[dict]:
+    """The steps, where each link to a line that became two is followed by a link to the second one. Counts them in ``Decision.steps``."""
+    steps = copy.deepcopy(steps)
+    for d in decisions:
+        if d.status != ACCEPTED or not d.second or not d.line.get("referenceId"):
+            continue
+        for step in steps:
+            links = step.get("ingredientReferences") or []
+            at = next((n for n, x in enumerate(links) if x.get("referenceId") == d.line["referenceId"]), None)
+            if at is not None:
+                step["ingredientReferences"] = [*links[:at + 1], {"referenceId": d.second["referenceId"]}, *links[at + 1:]]
+                d.steps += 1
+    return steps
 
 
 def needs_review(decisions: list[Decision]) -> bool:

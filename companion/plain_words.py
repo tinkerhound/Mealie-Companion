@@ -138,6 +138,8 @@ HELP = {
                          "more. 0 = no limit.",
     "AI_FOODS": "For a line such as “dry lavender buds”: the AI may pick a food that Mealie has already (lavender), and the other words go in the "
                 "note. It never makes a food. If the AI is not sure or does not answer, the line is done without it. Needs the AI (Settings, AI).",
+    "SPLIT_TWO_FOODS": "“Salt and pepper to taste” becomes a line for salt and a line for pepper, both linked, each with “to taste”. Only without an "
+                       "amount, and only when Mealie has both foods. Undo makes it one line again. Off = such a line stays as text.",
     "CLEANUP_LEVEL": "",
     "TITLE_REMOVE_WORDS": "With commas, for example: Recipe, Easy, The Best. Empty = names stay. Mealie makes a new web "
                           "address from a new name, so old links and bookmarks to that recipe stop working.",

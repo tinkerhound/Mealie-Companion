@@ -49,11 +49,14 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Changed
+- **"Salt and pepper to taste" becomes two lines** (`SPLIT_TWO_FOODS`, Settings, Ingredients, Advanced options, on): one for salt and one for pepper, both linked, each with "to taste".
+  Only without an amount and when Mealie has both foods; the dry run shows both lines, and undo makes it one line again. A step that links to the line links to both.
+  Tested with a made-up Mealie only, not with a real one yet.
 - **A clear line with words in brackets is no longer left as text:** when the parser is just not sure enough of "2 Tbsp sour cream (or Greek yogurt)", Companion
   asks it once more without the bracket. Only when that is sure, with the same amount, unit and food, the line is linked, with "or Greek yogurt" in the note.
 - **An alternative in the recipe becomes a substitute in Mealie:** "2 Tbsp sour cream (or Greek yogurt)" is linked to sour cream, with Greek yogurt behind Mealie's swap icon, and
-  the words stay in the note. Only what the recipe says itself, and only foods that Mealie has. "Salt and pepper" no longer gets pepper as a substitute for the salt: such a
-  line stays as text. Needs a Mealie that has substitutes (seen in v3.33); without them only the note. Tested with a made-up Mealie only, not with a real one yet.
+  the words stay in the note. Only what the recipe says itself, and only foods that Mealie has. "Salt and pepper" no longer gets pepper as a substitute for the salt.
+  Needs a Mealie that has substitutes (seen in v3.33); without them only the note. Tested with a made-up Mealie only, not with a real one yet.
 - **"2 cups chicken or beef stock" is linked now:** to chicken stock, with beef stock as the substitute and "or beef stock" in the note. Also "lemon or lime juice" and "red or white wine".
   Only when Mealie has exactly one food with the whole name; else the line stays as text, as before. Stock and broth are the same only if Mealie's own names say so.
 - **One unknown alternative no longer hides the others:** "butter, ghee or schmaltz" gets ghee as a substitute, also when Mealie has no schmaltz. All the words stay in the note.

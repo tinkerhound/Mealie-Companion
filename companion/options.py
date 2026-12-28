@@ -181,6 +181,9 @@ OPTIONS: tuple[Option, ...] = (
     Option("AI_FOODS", PARSING, "bool", False, "Let the AI find the food",
            "For a food name that Mealie does not have like that, such as dry lavender buds: the AI may pick a food that is in Mealie already "
            "(lavender), and the other words go in the note. It never makes a food. Needs the AI; without it this does nothing."),
+    Option("SPLIT_TWO_FOODS", PARSING, "bool", True, "Two foods in one line become two lines",
+           "Salt and pepper to taste becomes a line for salt and a line for pepper. Only without an amount, and only when Mealie has both foods. "
+           "Off = such a line stays as text."),
     Option("BACKFILL", PARSING, "bool", False, "Include older recipes",
            "Also work on recipes that were in Mealie before Companion."),
 

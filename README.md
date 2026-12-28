@@ -298,11 +298,17 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 | `NEW_FOODS_PER_RECIPE` | `20` | With `CREATE_FOODS`: so many new foods at most from one recipe. Lines above it stay as text and get the review tag. 0 = no limit |
 | `NEW_FOODS_PER_DAY` | `100` | The same for all recipes together in 24 hours. 0 = no limit |
 | `AI_FOODS` | `false` | Let the AI pick a food that is already in Mealie when Companion finds none. See below. Needs the AI |
+| `SPLIT_TWO_FOODS` | `true` | "Salt and pepper to taste" becomes a line for salt and a line for pepper. See below |
 | `BACKFILL` | `false` | Also work on recipes that were in Mealie before Companion. That can be your whole library: look at the dry run first |
 
 With `CREATE_FOODS` on, Companion does not add a food whose name looks like a piece of a line: with an amount or brackets in it, only a unit, a
 part of a sentence, very long, or with a word about preparing it ("crushed cookies"). Names of products such as "crushed tomatoes" and "hot sauce"
 are fine. Such a line keeps its amount and unit, and the name stays in the note, as with `CREATE_FOODS` off. The dry run says why. The page [New foods](#new-foods) shows what was added.
+
+**Two foods in one line** (`SPLIT_TWO_FOODS`, on by default, under Advanced options): "Salt and freshly ground black pepper, to taste" becomes two lines, salt and pepper, both linked,
+each with "to taste" in the note. Only when it is certain: two foods with "and" or "&" between them, each exactly one food in Mealie, no amount, and either salt is one of them or
+the line ends with words such as "to taste" or "for serving". "1 tsp salt and pepper" and "macaroni and cheese" stay as they are, and so does the line when Mealie has one food called
+"salt and pepper", or when the recipe has an Easy to follow copy already. A step that links to the old line links to both. Undo makes it one line again.
 
 **Foods chosen by the AI** (`AI_FOODS`): with "lavender" in Mealie, "1 tbsp dry lavender buds" becomes 1 tablespoon lavender, with "dry, buds" in the note.
 - Companion makes a short list of foods whose whole name is in the line, and the AI only says which one, or none. It never writes text and never makes a food.
