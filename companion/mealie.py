@@ -12,6 +12,7 @@ Mealie already created it, so the caller looks it up again on the next cycle ins
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from typing import Any, Callable, Iterator, NamedTuple
 
 from .httpclient import BAD_RESPONSE, HttpError, JsonClient, path_part
@@ -20,6 +21,7 @@ PAGE_SIZE = 100
 BACKUP_TIMEOUT = 600  # a full backup of a large server takes minutes
 MERGE_TIMEOUT = 120  # a food in very many recipes
 SCRAPE_TIMEOUT = 90  # Mealie tries a slow web site a few times before it gives up
+IMPORT_TIMEOUT = 15 * 60  # the AI in Mealie reads every page
 FETCH_TOTAL = 35 * 60  # a whole backup file; backup_check stops after 30 minutes itself, unless the answer stalls in a way it can't see
 LIST_WAITS = 10  # one page of a list may take this many times the client's timeout
 
@@ -269,6 +271,18 @@ class MealieClient:
     def delete_photo(self, slug: str) -> None:
         """Only for writer.undo, which makes sure whose photo it is."""
         self.http.request("DELETE", f"/api/recipes/{path_part(slug)}/image", retry=False)
+
+    # --- recipes from files --------------------------------------------------------------
+
+    def create_from_files(self, images: list[tuple[str, str, Path]], documents: list[tuple[str, str, Path]], *, new_organizers: bool) -> str:
+        """Mealie's own AI makes ONE recipe of all these files, (name, type, path) each, and gives its address. The first image becomes the
+        picture. Only for web/import_page.py. Never retried: it would make two. After an error 400 there is no recipe; without a clear
+        answer there may be one. Older versions of Mealie don't have this (404 or 405)."""
+        data = self.http.send_files("/api/recipes/create/ai", {"createNewOrganizers": "true" if new_organizers else "false"},
+                                    [("images", *f) for f in images] + [("documents", *f) for f in documents], total=IMPORT_TIMEOUT)
+        if not isinstance(data, str) or not data or "/" in data:
+            raise HttpError(BAD_RESPONSE, "recipe from files: no address")
+        return data
 
     # --- foods, units, tags ---------------------------------------------------------
 

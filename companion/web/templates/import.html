@@ -1,0 +1,65 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro n(count, thing) %}{{ count }} {{ thing }}{{ 's' if count != 1 }}{% endmacro %}
+{% macro files(r) %}{% if r.files | length == 1 %}<div class="strong">{{ r.label }}</div><div class="soft sm">{{ r.files[0].size }}{% if r.tags %} · may make new tags{% endif %}</div>{% else %}<div class="strong">One recipe from {{ r.files | length }} files</div><div class="soft sm">{% for f in r.files %}{{ f.name }}{{ ', ' if not loop.last }}{% endfor %}{% if r.tags %} · may make new tags{% endif %}</div>{% endif %}{% endmacro %}
+{% macro one(r, do, text, about) %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ r.id }}"><button class="b" name="do" value="{{ do }}" aria-label="{{ about }} {{ r.label }}"{% if busy and do != 'remove' %} disabled{% endif %}>{{ text }}</button></form>{% endmacro %}
+{% block head %}{% if running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ here if ask else url_for('home_page') }}">{{ 'Import files' if ask else 'Home' }}</a></p>{% endblock %}
+{% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% elif ask %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ ask.id }}"><input type="hidden" name="seen" value="{{ ask.seen }}"><input type="hidden" name="sure" value="{{ sure }}">
+<h2>Did you look in Mealie?</h2>
+{{ files(ask) }}
+<p>{{ ask.why }} {% if mealie %}<a href="{{ mealie }}" target="_blank" rel="noopener noreferrer">Open Mealie</a> and look for it. {% endif %}If the recipe is there already, trying again makes it a second time.</p>
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a><button class="b p" name="do" value="again">It is not there, put it back on the list</button></div>
+</form>
+{% else %}
+<p class="soft">Make recipes from PDFs and photos. The AI that is set up in Mealie itself reads them, so check each recipe afterwards. It can cost money with a paid AI. Choosing files only makes a list: nothing goes to Mealie before you say yes to it. The new recipes belong to Companion's own account in Mealie.</p>
+{% if running %}
+{{ parts.progress(job, 'Stopping after this recipe' if job.about.stop else 'Mealie is making the recipes') }}
+{{ parts.stop(job) }}
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result %}{{ parts.outcome(job.result) }}{% endif %}
+{% if block %}<p><span class="pill">{{ 'Dry run' if dry_run else 'Note' }}</span> {{ block }} You can make the list, but nothing is sent to Mealie.</p>{% endif %}
+{% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can go on here when that is done.</p>{% endif %}
+{% if view.waiting %}
+<h2>Make {{ n(view.waiting | length, 'recipe') }}?</h2>
+<div class="card list">
+{% for r in view.waiting %}<div class="row"><div class="grow">{{ files(r) }}</div>{{ one(r, 'remove', 'Remove', 'Remove') }}</div>
+{% endfor %}
+<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="seen" value="{{ view.seen }}">
+<p class="soft sm">Mealie sends the files to its AI provider, one recipe at a time. That can cost money there, and take a few minutes for each. To undo a recipe, delete it in Mealie: open it, then Delete in its menu.</p>
+<div class="row end"><button class="b p" name="do" value="start"{% if busy or block %} disabled{% endif %}>Yes, make {{ n(view.waiting | length, 'recipe') }}</button></div></form>
+</div>
+{% endif %}
+{% if view.done %}
+<h2>Results</h2>
+<div class="card list">
+{% for r in view.done %}<div class="row"><div class="grow">{% if r.state == 'made' %}<span class="pill ok">Made</span> <span class="strong">{% if r.link %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</span><div class="soft sm">From {{ r.label }}</div>
+{% else %}<span class="pill{{ ' bad' if r.state == 'failed' }}">{{ 'Not made' if r.state == 'failed' else 'Not sure' }}</span>{{ files(r) }}<div class="sm">{{ r.why }}{% if r.state == 'unsure' %} Look in Mealie first.{% endif %}</div>{% endif %}</div>
+{% if r.state == 'failed' %}{{ one(r, 'again', 'Try again', 'Try again:') }}{% elif r.state == 'unsure' %}{{ one(r, 'ask', 'Try again…', 'Try again:') }}{% endif %}</div>
+{% endfor %}
+{% if view.failed > 1 %}<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b" name="do" value="again"{% if busy %} disabled{% endif %}>Try all {{ view.failed }} again that were not made</button></div></form>{% endif %}
+</div>
+{% endif %}
+{% if view.old %}<div class="card">{{ n(view.old, 'recipe') }} on your list {{ 'was' if view.old == 1 else 'were' }} for the Mealie that Companion was connected to before. Nothing of that is sent any more. Remove the files, and choose them again if you want them here.</div>{% endif %}
+{% if view.any %}<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b" name="do" value="remove">{{ 'Remove these files' if view.waiting or view.old or view.done | rejectattr('state', 'equalto', 'made') | list else 'Clear this list' }}</button></div></form>
+<p class="soft sm">That empties the list here. Recipes in Mealie stay. Companion deletes a file by itself when its recipe is made, and else after {{ days }} days.</p>{% endif %}
+<form class="card" method="post" action="{{ here }}" enctype="multipart/form-data" data-files="{{ most.files }}" data-one="{{ most.one }}" data-all-files="{{ most.all }}">{{ parts.token() }}
+<h2>Choose files</h2>
+<p><input type="file" name="file" multiple required accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.pdf" aria-label="Photos or PDFs" aria-describedby="limits"></p>
+<p class="soft sm" id="limits">JPG, PNG, WebP, HEIC or PDF. {{ limits }}</p>
+<div class="opts" role="radiogroup" aria-label="What the files are">
+<label><input type="radio" name="how" value="each" checked><span><span class="strong">Each file is a recipe</span></span></label>
+<label><input type="radio" name="how" value="together"><span><span class="strong">All files together are one recipe</span><span class="soft sm">For photos of several pages. The first photo becomes the picture of the recipe.</span></span></label>
+</div>
+<label class="check"><input type="checkbox" name="tags" value="yes"><span>Let Mealie make new tags and categories<br><span class="soft sm">Off: it only uses those that are there.</span></span></label>
+<p class="error" role="alert" data-too-much hidden></p>
+<div class="row end"><button class="b{{ ' p' if not view.waiting }}" name="do" value="add">Add to the list</button></div>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

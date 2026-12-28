@@ -7,6 +7,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **Import files:** a new page, linked on Home, that makes recipes from many PDFs or photos at once, with the AI that is set up in Mealie (v3.33.0 can do this). Each file is a
+  recipe, or all together are one. You say yes to a list first, can stop in between, and see for each file how it went. Nothing is ever sent twice by itself.
+  Tested with a made-up Mealie only, not with a real one yet. It has its own permission, “Import files”: only admins have it at first.
 - **Archive old or failed recipes** (`ARCHIVE_TAG`, under Advanced options, empty = off): the page of one recipe gets a button that puts a tag on it, or takes
   it off, with a question first and Undo. Companion leaves archived recipes alone and out of its lists of things to do. Mealie's own list of all recipes and its
   search still show them; a cookbook in Mealie can leave the tag out. Tested with a made-up Mealie only, not with a real one yet.

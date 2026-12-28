@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import secrets
 import socket
 import ssl
 import sys
@@ -24,7 +25,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Callable, Mapping
+from pathlib import Path
+from typing import Any, Callable, Iterator, Mapping
 from urllib.parse import quote, urlencode, urlsplit
 
 from . import __version__
@@ -132,6 +134,46 @@ def path_part(value: str) -> str:
     return quote(str(value), safe="")
 
 
+def _pieces(path: Path) -> Iterator[bytes]:
+    with open(path, "rb") as f:
+        while piece := f.read(256 * 1024):
+            yield piece
+
+
+def _occurs(what: bytes, path: Path) -> bool:
+    end = b""
+    for piece in _pieces(path):
+        if what in end + piece:
+            return True
+        end = piece[-len(what):]
+    return False
+
+
+def multipart(fields: Mapping[str, str], files: list[tuple[str, str, str, Path]]) -> tuple[str, int, Iterator[bytes]]:
+    """A web form with files, (field, name, type, path) each: (its content type, its size, its bytes piece by piece)."""
+    while True:
+        boundary = f"companion-{secrets.token_hex(24)}"
+        if not any(boundary in value for value in fields.values()) and not any(_occurs(boundary.encode(), path) for *_, path in files):
+            break
+
+    def quoted(text: str) -> str:  # as browsers do it
+        return text.replace('"', "%22").replace("\r", "%0D").replace("\n", "%0A")
+    heads = [f'--{boundary}\r\nContent-Disposition: form-data; name="{quoted(k)}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
+    parts = [(f'--{boundary}\r\nContent-Disposition: form-data; name="{quoted(field)}"; filename="{quoted(name)}"\r\nContent-Type: {kind}\r\n\r\n'.encode("utf-8", "replace"), path)
+             for field, name, kind, path in files]
+    last = f"--{boundary}--\r\n".encode()
+
+    def body() -> Iterator[bytes]:
+        yield from heads
+        for head, path in parts:
+            yield head
+            yield from _pieces(path)
+            yield b"\r\n"
+        yield last
+    size = sum(map(len, heads)) + sum(len(head) + path.stat().st_size + 2 for head, path in parts) + len(last)
+    return f"multipart/form-data; boundary={boundary}", size, body()
+
+
 class JsonClient:
     def __init__(self, base_url: str, headers: Mapping[str, str] | None = None, *,
                  timeout: float = 30, retries: int = 3, backoff: float = 2.0,
@@ -201,9 +243,13 @@ class JsonClient:
             raise HttpError(exc.kind, f"HTTP {exc.status}" if exc.status else "no whole answer", status=exc.status,
                             method="GET", path=path) from None
 
+    def send_files(self, path: str, fields: Mapping[str, str], files: list[tuple[str, str, str, Path]], *, total: float) -> Any:
+        """POST a web form with files (see ``multipart``), never tried again, and return the decoded JSON."""
+        return self._once("POST", path, None, None, total, total=total, upload=multipart(fields, files))
+
     def _once(self, method: str, path: str, params, body, timeout: float, form=None, total: float | None = None,
-              limit: int | None = None) -> Any:
-        raw = self._in_time(method, path, params, body, timeout, form, total=total, limit=limit)
+              limit: int | None = None, upload: tuple[str, int, Iterator[bytes]] | None = None) -> Any:
+        raw = self._in_time(method, path, params, body, timeout, form, total=total, limit=limit, upload=upload)
         if limit is not None and len(raw) > limit:
             raise HttpError(TOO_BIG, f"the answer is bigger than {limit} bytes", method=method, path=path)
         if not raw.strip():
@@ -249,7 +295,7 @@ class JsonClient:
         return text if len(text) <= limit else text[:limit] + "..."
 
     def _send(self, method: str, path: str, params, body, timeout: float, form=None, *, line: list, until: float,
-              limit: int | None = None, take: Callable[[Any], Any] | None = None) -> Any:
+              limit: int | None = None, take: Callable[[Any], Any] | None = None, upload: tuple[str, int, Iterator[bytes]] | None = None) -> Any:
         """The answer's body; with ``limit`` at most one byte more than that; with ``take`` what that makes of the answer.
         ``line`` and ``until`` are for ``_in_time``."""
         url = self.base_url + path
@@ -263,6 +309,9 @@ class JsonClient:
         elif form is not None:
             data = urlencode(form).encode("ascii")
             headers["Content-Type"] = "application/x-www-form-urlencoded"
+        elif upload is not None:
+            headers["Content-Type"], size, data = upload
+            headers["Content-Length"] = str(size)
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
 
         def fail(kind: str, message: str, **kw) -> HttpError:

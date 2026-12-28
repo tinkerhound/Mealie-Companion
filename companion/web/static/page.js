@@ -117,3 +117,14 @@ document.addEventListener("change", (e) => { // Fill in the blanks: who chooses 
   const box = e.target.closest("div").previousElementSibling?.querySelector('input[type="checkbox"]');
   if (box) box.checked = Boolean(e.target.value);
 });
+document.addEventListener("submit", (event) => { // Import files: say it before a long upload that would be refused
+  const form = event.target;
+  if (!form.matches("[data-files]")) return;
+  const files = [...form.querySelector("[type=file]").files], note = form.querySelector("[data-too-much]"), {one, allFiles} = form.dataset;
+  const big = files.find((f) => f.size > Number(one)), all = files.reduce((sum, f) => sum + f.size, 0);
+  const why = files.length > Number(form.dataset.files) ? "These are too many files." : big ? `${big.name} is too big.` : all > Number(allFiles) ? "These files are too big together." : "";
+  note.hidden = !why;
+  note.textContent = why;
+  if (why) event.preventDefault();
+  else event.submitter.textContent = "Sending the files…";
+});

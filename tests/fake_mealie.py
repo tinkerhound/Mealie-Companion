@@ -17,6 +17,8 @@ It copies the behaviours of Mealie v3.33.0 that matter to Companion (see BRIEF.m
   Mealie v3.33.0 does it like that (tests/real_merge.py). ``merge_touches``: the recipes get a new ``updatedAt`` too (v3.33.0 does not);
   ``merge_does``: something else happens instead (a function that gets the first and the second). A PUT of a food or unit replaces
   all of it: what is not sent is empty after it. ``put_does``: a function that gets it after the save.
+- Recipes from files (.../create/ai): one recipe of everything in the call, named after the text "name=..." in its first file, and the answer is only its
+  address. ``old``: a Mealie from before that (405). ``during_import``: called while its AI is busy, before the recipe is there.
 - A wrong token gets 401 on everything except /api/app/about.
 - Signing in: 5 wrong passwords lock an account (423), and only a good sign-in sets the count
   back. Username or email, capitals don't matter. Accounts with single sign-on get 401.
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import email
 import io
 import json
 import re
@@ -109,6 +112,8 @@ class FakeMealie:
         self.pages: dict[str, object] = {}  # web address -> its schema.org recipe data, whatever the site made of it
         self.patch_mutator = None  # callable(recipe) run after a PATCH: simulates a wrong save
         self.merge_touches = False
+        self.old = False
+        self.during_import = lambda: None
         self.merge_does = None
         self.put_does = None
         self.merges: list[tuple[str, str, str]] = []  # (kind, name of the first, name of the second) that were really done
@@ -244,6 +249,10 @@ class FakeMealie:
                 raw = self.rfile.read(length) if length else b""
                 if self.headers.get("Content-Type") == "application/x-www-form-urlencoded":
                     body = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
+                elif (self.headers.get("Content-Type") or "").startswith("multipart/form-data"):
+                    form = email.message_from_bytes(b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + raw).get_payload()
+                    named = [(p.get_param("name", header="Content-Disposition"), p.get_filename(), p.get_content_type(), p.get_payload(decode=True)) for p in form]
+                    body = {"fields": {n: v.decode() for n, f, _, v in named if f is None}, "files": [x for x in named if x[1] is not None]}
                 else:
                     body = json.loads(raw) if raw else None
                 with fake._lock:
@@ -287,6 +296,8 @@ class FakeMealie:
                     kind, value = fault
                     if kind == "delay":
                         time.sleep(value)
+                    elif kind == "answer":
+                        return self._send(*value)
                     elif kind == "body":
                         return self._send_raw(200, value)
                     elif kind == "redirect":
@@ -301,6 +312,8 @@ class FakeMealie:
                         self.send_header("Content-Length", "0")
                         self.end_headers()
                         return
+                if parts.path == "/api/recipes/create/ai":
+                    fake.during_import()
                 if parts.path == "/api/utils/download":
                     return self._download(parse_qs(parts.query).get("token", [""])[0])
                 with fake._lock:
@@ -406,6 +419,11 @@ class FakeMealie:
             return 200, self._page([_summary(r) for r in items], q)
         if method == "POST" and path == "/api/recipes":  # like Mealie: it starts with one line and one step, and the answer is only its address
             return 201, self.add_recipe(body["name"], ["1 Cup Flour"], steps=["Recipe steps as well as other fields in the recipe page support markdown syntax."])["slug"]
+        if method == "POST" and path == "/api/recipes/create/ai":
+            if self.old:
+                return 405, {"detail": "Method Not Allowed"}
+            found = re.search(rb"name=([\w ]+)", body["files"][0][3])
+            return 201, self.add_recipe(found[1].decode() if found else f"Imported {len(self.recipes)}", ["1 cup flour"], steps=["Mix."])["slug"]
         if method == "POST" and path == "/api/recipes/test-scrape-url":
             if body.get("useOpenAI") is not False:
                 return 422, {"detail": "the fake only reads pages without AI"}

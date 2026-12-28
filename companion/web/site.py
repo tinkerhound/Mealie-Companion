@@ -30,7 +30,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import author_page, blanks_page, easy_page, history_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
+from . import author_page, blanks_page, easy_page, history_page, import_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -582,6 +582,48 @@ class Site:
 
     def ask_about_blanks(self, config: Config) -> None:
         self._ask_ai(blanks_page.JOB, config, lambda job, ai, client: blanks_page.ask(config, ai, client, job, self.now), what=blanks_page.ASK, stop=False)
+
+    # --- recipes from files -------------------------------------------------------------------------
+
+    def may_send_files(self, sid: str) -> bool:
+        """Before a big upload is read. Never asks Mealie, because the web server waits for this: the page itself looks again."""
+        try:
+            config, person = self.config(), self.sessions.get(sid)
+            return bool(config and person and person.mealie_url == config.mealie_url and import_page.NEED in self.access(person))
+        except Exception as exc:  # a damaged file: then the page says so, and there is no room for files
+            log.warning("Can't tell whether someone may send files (%s)", type(exc).__name__)
+            return False
+
+    def import_files(self, config: Config, person: Session, seen: str) -> None:
+        """Yes to the list: Mealie makes the recipes, one at a time."""
+        who = person.user_id
+
+        def blocked() -> str:  # asked again before each one: someone may have switched the dry run on, or taken the permission away
+            now = self.config()
+            if import_page.NEED not in self.access(person):
+                return "Your permission to import files was taken away."
+            return blanks_page.why_not(now) or (import_page.OTHER_MEALIE if (now.mealie_url, now.token) != (config.mealie_url, config.token) else "")
+
+        if why := blocked():
+            raise Refused(f"Nothing was sent. {why}", 409)
+        ids = import_page.ready(self.data_dir, who, seen)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+
+        def run(job: Job) -> Any:
+            with self.in_words():
+                return import_page.send(config, client, job, ids, self.now, blocked)
+
+        if not self.jobs.start(import_page.JOB, run, who=who, stop=False):
+            raise Refused(STILL_BUSY, 409)
+        log.info("On the web page%s: make %d recipes from files", self._by(), len(ids))
+
+    def importing(self, who: str = "") -> bool:
+        """Are files being sent now (of this person)?"""
+        job = self.jobs.of(import_page.JOB)
+        return bool(job and job.running and who in ("", job.about["who"]))
+
+    def clean_files(self) -> None:
+        import_page.clean(self.data_dir, self.now(), busy=self.importing)
 
     # --- source links ------------------------------------------------------------------------------
 

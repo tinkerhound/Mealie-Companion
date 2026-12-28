@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import threading
 from typing import Mapping
 
 from ..log import get_logger, route_library_logger
+from . import import_page
 from .site import Site
 
 log = get_logger("web")
@@ -31,8 +33,32 @@ def web_port(env: Mapping[str, str]) -> int | None:
 class WebServer:
     def __init__(self, site: Site, port: int, host: str = "0.0.0.0"):
         from waitress import create_server
+        from waitress.channel import HTTPChannel
+        from waitress.parser import HTTPRequestParser
+        from waitress.utilities import RequestEntityTooLarge
+        from werkzeug.http import parse_cookie
 
-        from .app import create_app
+        from .app import SESSION_COOKIE, create_app
+
+        class Parser(HTTPRequestParser):
+            """MAX_BODY for everything, but room for files on the one page that takes them, for who may use it. Decided when the headers are in,
+            before the rest is read."""
+
+            def parse_header(self, header_plus):
+                super().parse_header(header_plus)
+                if self.command == "POST" and self.path == import_page.PATH and site.may_send_files(
+                        parse_cookie(self.headers.get("COOKIE", "")).get(SESSION_COOKIE, "")):
+                    self.adj = copy.copy(self.adj)
+                    self.adj.max_request_body_size = import_page.MAX_BODY
+
+            def received(self, data):
+                used = super().received(data)
+                if isinstance(self.error, RequestEntityTooLarge) and self.adj.max_request_body_size == import_page.MAX_BODY:
+                    self.error.body = import_page.TOO_MUCH
+                return used
+
+        class Channel(HTTPChannel):
+            parser_class = Parser
 
         for name in ("waitress", "waitress.queue"):
             route_library_logger(name, "ERROR")
@@ -42,6 +68,7 @@ class WebServer:
             channel_timeout=30, max_request_header_size=32 * 1024, max_request_body_size=MAX_BODY,
             # guard.visitor reads the forwarding headers itself: TRUSTED_PROXY can change while running.
             clear_untrusted_proxy_headers=False)
+        self._server.channel_class = Channel
         self.port = int(self._server.effective_port)
         self._stopping = False
         self._thread = threading.Thread(target=self._run, name="web", daemon=True)
@@ -59,12 +86,20 @@ class WebServer:
 
     def _renew(self) -> None:
         self._look_for_update()  # so that the page is right soon after an update
+        self._clean_files()
         while not self._stop.wait(RENEW_EVERY):
             try:
                 self.site.renew_sign_ins()
             except Exception:  # try again next time
                 log.exception("Renewing the remembered sign-ins failed")
             self._look_for_update()
+            self._clean_files()
+
+    def _clean_files(self) -> None:
+        try:
+            self.site.clean_files()
+        except Exception:
+            log.exception("Deleting old files of Import files failed")
 
     def _look_for_update(self) -> None:
         try:
