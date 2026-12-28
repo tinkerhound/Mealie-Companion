@@ -620,6 +620,13 @@ class CommandTests(ServiceTest):
             undo(self.client, SnapshotStore(self.data), slug)
         self.assertEqual(self.now(slug), before)
 
+    def test_a_smaller_unit_on_and_off_later(self):
+        slug = self.fake.add_recipe("Old", ["x"])["slug"]
+        self.fake.recipes[slug]["recipeIngredient"][0].update(quantity=2, unit=self.fake.add_unit("quart", "quarts"), food=self.fake.foods[0], note="", display="")
+        for smaller, want in ((False, "(1.9 l)"), (True, "(8 cups / 1.9 l)"), (True, "(8 cups / 1.9 l)"), (False, "(1.9 l)")):
+            self.run_it(slug, measure_smaller=smaller)
+            self.assertEqual((self.now(slug)[0], len(self.now(slug)[2])), ([want], 1))
+
     def test_refused_when_there_is_nothing_to_add(self):
         slug = self.fake.add_recipe("Old", [], steps=["Bake at 350°F."])["slug"]
         code, text = self.run_it(slug, measure_other=False)

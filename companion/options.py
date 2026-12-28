@@ -282,6 +282,13 @@ OPTIONS: tuple[Option, ...] = (
     Option("MEASURE_BIGGER", MEASURES, "bool", False, "Bigger units",
            "The same amount in a bigger unit of its own system, metric or US: 1500 g (1.5 kg), 2000 ml (2 l), 32 oz (2 lb), "
            "4 cups (1 quart). Only where people say it like that: not 200 g or 17 oz."),
+    Option("MEASURE_GRAMS", MEASURES, "bool", False, "Cups to grams for known foods",
+           "Add what cups weigh, for common baking foods: 2 cups flour (480 ml / about 250 g). Needs the ingredient lines (amount) or the note "
+           "above to be on, and Volumes; not with us as the only one to add. From a fixed table, not the AI, so it is always about. Never in the steps, and nothing "
+           "for a food that is not in the table or a line that says a weight already."),
+    Option("BAKERS_PERCENT", MEASURES, "bool", False, "Baker's percentages",
+           "For bread and other yeast or sourdough doughs, a note under the recipe with what each ingredient weighs against the flour: Flour 100%, water 65%, salt 2%. "
+           "Only when every flour and the water or milk have a certain weight. Works without the other measurements."),
     Option("MEASURE_WEIGHTS", MEASURES, "bool", True, "Weights", "Add something to grams, kilograms, ounces and pounds."),
     Option("MEASURE_VOLUMES", MEASURES, "bool", True, "Volumes", "Add something to millilitres, litres, cups, pints and quarts."),
     Option("MEASURE_TEMPERATURES", MEASURES, "bool", True, "Temperatures", "Add °C to °F and °F to °C. Only with the other system."),

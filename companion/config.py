@@ -128,6 +128,8 @@ class Config:
     measure_volumes: bool = default("MEASURE_VOLUMES")
     measure_temperatures: bool = default("MEASURE_TEMPERATURES")
     measure_lengths: bool = default("MEASURE_LENGTHS")
+    measure_grams: bool = default("MEASURE_GRAMS")
+    bakers_percent: bool = default("BAKERS_PERCENT")
     cleanup_level: str = default("CLEANUP_LEVEL")
     cleanup_links: bool = default("CLEANUP_LINKS")
     cleanup_keep_clear: bool = default("CLEANUP_KEEP_CLEAR")
@@ -179,7 +181,7 @@ class Config:
         """These settings for one part of DRY_PARTS: ``dry_run`` says whether that part is in a dry run. What a person starts for ingredients
         does the measurements in one go: those are left out while only they are in one."""
         dry = self.dry_parts
-        off = {"measure_steps": False, "measure_lines": "off", "measure_note": False, "step_times": False}
+        off = {"measure_steps": False, "measure_lines": "off", "measure_note": False, "step_times": False, "bakers_percent": False}
         return replace(self, dry_run=name in dry, **(off if name == "ingredients" and name not in dry and "measurements" in dry else {}))
 
     @property
@@ -317,6 +319,8 @@ class Config:
             "MEASURE_VOLUMES": str(self.measure_volumes).lower(),
             "MEASURE_TEMPERATURES": str(self.measure_temperatures).lower(),
             "MEASURE_LENGTHS": str(self.measure_lengths).lower(),
+            "MEASURE_GRAMS": str(self.measure_grams).lower(),
+            "BAKERS_PERCENT": str(self.bakers_percent).lower(),
         }
 
 

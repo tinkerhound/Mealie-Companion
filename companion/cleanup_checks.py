@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import lru_cache
 
-from . import nots, step_times
+from . import food_weights, nots, step_times
 from .easy_words import _VERBS
 from .mixed_numbers import unmarked
 
@@ -363,7 +363,7 @@ def ingredient_names(ingredients: list[dict]) -> list[str]:
 
 def ingredient_text(ingredients: list[dict]) -> str:
     parts = []
-    for ing in ingredients or []:
+    for ing in map(food_weights.unweighed, ingredients or []):
         q = ing.get("quantity")
         parts += [str(q) if q not in (None, 0) else "", (ing.get("unit") or {}).get("name") or "",
                   (ing.get("food") or {}).get("name") or "", ing.get("note") or "", ing.get("originalText") or "",

@@ -609,6 +609,7 @@ front. Companion does the math itself; no AI is needed. It is off until you say 
 | `MEASURE_SMALLER` | `false` | A smaller unit: `1.4 kg (1400 g)`, `1.5 l (1500 ml)`, `2 lb (32 oz)`, `1 quart (4 cups)` |
 | `MEASURE_BIGGER` | `false` | A bigger unit: `1500 g (1.5 kg)`, `2000 ml (2 l)`, `32 oz (2 lb)`, `4 cups (1 quart)` |
 | all three on | | `2 lb (32 oz / 905 g)`, `1.4 kg (1400 g / 3.1 lb)`, `1500 g (1.5 kg / 3.3 lb)` |
+| `MEASURE_GRAMS` | `false` | What cups of a known food weigh: `2 cups (480 ml / about 250 g) flour`, see below |
 | `MEASURE_WEIGHTS`, `MEASURE_VOLUMES`, `MEASURE_TEMPERATURES`, `MEASURE_LENGTHS` | `true` | Which measurements it is for |
 
 - **Why under the ingredient, and not right behind the amount?** Mealie always shows amount, unit and food together, and the
@@ -639,12 +640,32 @@ front. Companion does the math itself; no AI is needed. It is off until you say 
   you did with `measure <recipe-slug>` or on the page Older recipes: Companion looks every 10 minutes whether one of those was edited, and
   changes nothing else in them.
 - Left alone too: teaspoons and tablespoons, and what is not certain (`350 degrees`
-  without F or C, `9x13 pan` without inches). Cups become millilitres, not grams: that is different for each food.
+  without F or C, `9x13 pan` without inches). Cups become millilitres; grams are different for each food, see `MEASURE_GRAMS`.
 - With step clean-up on, the brackets in the steps come after the new steps have your OK.
 - Undo works, and a recipe you undid is not done again. An older recipe:
 ```bash
 docker exec mealie-companion companion measure <recipe-slug>
 ```
+
+### Cups to grams for known foods
+`MEASURE_GRAMS=true` adds what a cup weighs, from a fixed table of common baking foods (flours, sugars, butter, oats, honey, milk and such). It needs
+`MEASURE_LINES=amount` or `MEASURE_NOTE=true`, and `MEASURE_VOLUMES`. With `MEASURE_ADD=us` it does nothing.
+- **A missing weight is better than a wrong one.** Only the whole name counts: `almond flour`, `peanut butter` or `rice vinegar` get nothing, and neither does
+  a line with words such as `cooked`, `heaping` or `or milk`. Brown sugar only when the line says `packed`. A line that says a weight already gets nothing.
+- It is always **about**: flour is counted as spooned in the cup and leveled (125 g). Dipping the cup in the flour gives more.
+- Spoons get one from about 10 grams: `3 tablespoons (about 43 g) butter`. Only for ingredients with an amount, a unit and a food in Mealie, never in the steps.
+- An ingredient that Mealie converts itself gets only the weight: `(about 250 g)`. As with `amount`, watch the servings.
+- The AI does not get to see these weights as amounts of the recipe.
+
+### Baker's percentages
+`BAKERS_PERCENT=true` puts a note under bread and other doughs with yeast or sourdough starter: `Flour 100%, water 65%, salt 2%, yeast 1%.` All wheat, rye and
+spelt flour together is 100%. It works without the other measurements, and does not depend on the servings.
+- **Only when it is certain:** each flour and the water or milk need a weight, their own or one from the table above. A recipe with parts, a filling, a glaze or a
+  topping gets nothing, and so does one with an ingredient that is only text, with a food that Companion does not know as part of a dough, with the same food
+  twice, or a pizza or a dough that something is rolled up in.
+- What else has no certain weight is left out and named: `Not counted: seeds.` Salt counts as 6 g for a teaspoon and dry yeast as 3 g. What came from
+  cups or spoons says `about`. A sourdough starter has its own percentage and is not split.
+- Change an amount later and the note follows. Undo works as for the other measurements.
 
 ## AI on or AI off
 Companion works fully **without AI**: leave `AI_BASE_URL` and `AI_MODEL` empty.

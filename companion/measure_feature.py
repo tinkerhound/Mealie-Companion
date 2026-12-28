@@ -14,6 +14,11 @@ Mealie has its own switch for units, for each browser. It converts the amount an
 value, and leaves the note alone: "480 ml (480 ml)". So such a line gets nothing either, unless MEASURE_LINES_ALWAYS says so.
 What is there already stays, and what this put there itself is still made right when the amount changes.
 
+What cups of a known food weigh (``food_weights.py``, MEASURE_GRAMS) goes in the same bracket of a line and of the note: "(480 ml / about 250 g)".
+Never in a step. Mealie does not convert to a weight, so a line that it converts itself can have that part alone.
+
+Baker's percentages (``bakers.py``, BAKERS_PERCENT) have a note of their own.
+
 The time a step says (``step_times.py``, STEP_TIMES) goes in the same write: it is about the same steps, at the same moment.
 """
 
@@ -26,13 +31,13 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable, Mapping
 
-from . import step_times
+from . import bakers, food_weights, step_times
 from .cleanup_feature import SuggestionStore, ingredient_line
 from .config import Config
 from .easy_values import mismatch
 from .log import get_logger
 from .mealie import MealieClient
-from .measures import (BOTH, KINDS, METRIC, US, What, add_other, in_own_bracket, is_amount, measured, other_amount, own_pairs, pairs, put_in, renewed, rule_for,
+from .measures import (BOTH, KINDS, METRIC, US, What, _both, add_other, in_own_bracket, is_amount, measured, other_amount, own_pairs, pairs, put_in, renewed, rule_for,
                        says_other, says_own, unread_doubts, without)
 from .mixed_numbers import FRACTION, NUMBER_WORDS, V, joined, unmarked
 from .store import PENDING, WRITTEN, SnapshotStore, utc_now
@@ -41,9 +46,11 @@ from .writer import MARKERS, WriteResult, apply_change, marker_value, with_marke
 log = get_logger("measure")
 FEATURE = "measure"
 TITLES = {METRIC: "Ingredients in metric", US: "Ingredients in US measures", BOTH: "Ingredients in the other measurements"}
+NOTE_TITLES = (tuple(TITLES.values()), (bakers.TITLE,))  # each kind of note under the recipe
 # What this wrote behind a line before: replaced when it is done again, with another setting or other amounts.
-_SIZE = r"[\d./ ]+ (?:g|kg|ml|l|oz|lb|fl oz|cups?|pints?|quarts?|gallons?|dl|tsp|tbsp)"
+_SIZE = r"(?:about )?[\d./ ]+ (?:g|kg|ml|l|oz|lb|fl oz|cups?|pints?|quarts?|gallons?|dl|tsp|tbsp)"
 _OURS = re.compile(rf"\s*\({_SIZE}(?:(?: / {_SIZE})*|(?: = {_SIZE}){{1,2}})\)$")
+ONLY_GRAMS = re.compile(rf"\({food_weights.SAYS}\)$")
 
 
 # Someone has to look at it: which of the two is wrong can't be known.
@@ -62,16 +69,18 @@ class MeasureSettings:
     kinds: tuple[str, ...] = KINDS
     always: bool = False  # also a line that Mealie can convert itself
     times: bool = False  # the time a step says, in Mealie's field for it
+    grams: bool = False  # what cups of a known food weigh
+    bakers: bool = False  # baker's percentages, in a note of their own
 
     @classmethod
     def of(cls, config: Config) -> "MeasureSettings":
         kinds = zip(KINDS, (config.measure_weights, config.measure_volumes, config.measure_temperatures, config.measure_lengths))
         return cls(config.measure_steps, config.measure_lines, config.measure_note, config.measure_add, config.measure_other,
-                   config.measure_smaller, config.measure_bigger, tuple(kind for kind, on in kinds if on), config.measure_lines_always, config.step_times)
+                   config.measure_smaller, config.measure_bigger, tuple(kind for kind, on in kinds if on), config.measure_lines_always, config.step_times, config.measure_grams, config.bakers_percent)
 
     @property
     def what(self) -> What:
-        return What(self.add, self.other, self.smaller, self.bigger, self.kinds)
+        return What(self.add, self.other, self.smaller, self.bigger, self.kinds, self.grams)
 
     @property
     def somewhere(self) -> bool:
@@ -79,11 +88,11 @@ class MeasureSettings:
 
     @property
     def brackets(self) -> bool:
-        return self.somewhere and not self.what.nothing
+        return self.somewhere and not self.what.nothing or self.what.weighs and (self.lines == "amount" or self.note)
 
     @property
     def on(self) -> bool:
-        return self.brackets or self.times
+        return self.brackets or self.times or self.bakers
 
     @property
     def in_steps(self) -> bool:
@@ -97,13 +106,14 @@ class MeasureSettings:
     @property
     def name(self) -> str:
         """What this adds, for people."""
-        return "other measurements and step times" if self.brackets and self.times else "step times" if self.times else "other measurements"
+        names = [name for name, on in (("other measurements", self.brackets), ("step times", self.times), (bakers.TITLE.lower(), self.bakers)) if on]
+        return " and ".join([", ".join(names[:-1]), names[-1]] if names[1:] else names or ["other measurements"])
 
     @property
     def why_nothing(self) -> str:
         """Which settings are why nothing is added, or ""."""
         if not self.somewhere:
-            return "MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE are all off, and STEP_TIMES too"
+            return "MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE are all off, and STEP_TIMES and BAKERS_PERCENT too"
         if not (self.other or self.smaller or self.bigger):
             return "MEASURE_OTHER, MEASURE_SMALLER and MEASURE_BIGGER are all off"
         if not self.kinds:
@@ -139,6 +149,7 @@ class Wrote:
     lines: dict[str, set[str]] = field(default_factory=dict)
     steps: dict[str, set[str]] = field(default_factory=dict)
     texts: dict[str, list[str]] = field(default_factory=dict)  # the steps as they were before that, by the same words
+    notes: set[tuple[str, str]] = field(default_factory=set)  # the notes with baker's percentages: title and text
 
 
 def _words(text: str) -> str:
@@ -158,6 +169,8 @@ def wrote(store: SnapshotStore, recipe: dict, *, undone: bool = False) -> Wrote:
     for _, snap in history:
         if snap.get("feature") != FEATURE or snap.get("status") not in (WRITTEN, PENDING):
             continue
+        out.notes |= {(n.get("title"), n.get("text")) for n in (snap.get("sent") or {}).get("notes") or []
+                      if n.get("title") == bakers.TITLE and n not in ((snap.get("old") or {}).get("notes") or [])}
         for kind, name, kept, key in (("recipeIngredient", "note", out.lines, lambda x: x.get("referenceId")),
                                       ("recipeInstructions", "text", out.steps, lambda x: _words(x.get("text") or ""))):
             again = (snap.get("renewed") or {}).get(kind)  # (measure_again.py: it says itself what is ours)
@@ -172,7 +185,7 @@ def wrote(store: SnapshotStore, recipe: dict, *, undone: bool = False) -> Wrote:
 
 def _put_in(was: str, now: str, before: set[str]) -> set[str]:
     """What this added to a text. ``before``: what it had added to ``was`` already."""
-    was = without(was, before)
+    was = without(f" {was}", before).removeprefix(" ")  # a piece starts with a space, also when it is all there is in a note
     new = put_in(was, now if was else f" {now}")
     if new is None:  # should not be: then only what is certain
         new = [x for x in re.findall(r"\([^()/]*\)", now) if x not in was]
@@ -254,17 +267,36 @@ def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None, un
             out.changes["recipeInstructions"] = timed
             out.said += [f"Step {n}, its time: {step_times.words(new['durationSeconds'])}"
                          for n, (old, new) in enumerate(zip(before, timed), 1) if new != old]
+    percents, notes = [n for n in old_notes if _our_percents(n, ours, known)], old_notes
     if settings.note:
-        notes = _notes(recipe, old_lines, old_notes, what, ours, known)
+        notes = _notes(recipe, old_lines, [n for n in old_notes if n not in percents], what, ours, known)
+        if [n for n in old_notes if n not in percents] != notes:
+            if len(notes) >= len(old_notes) - len(percents):
+                out.said.append(f"Note “{notes[-1]['title']}”: " + "; ".join(notes[-1]["text"].split("\n\n")))
+    if settings.bakers or percents or settings.note:
+        others, new = [n for n in notes if n not in percents], None
+        if settings.bakers and not any(bakers.is_title(n.get("title")) for n in others):  # the writer's own is enough
+            new = _percents(recipe, [_bare(x, ours, known) for x in old_lines])
+            new = next((n for n in percents if new and n["text"] == new["text"]), new)
+        notes = others + ([new] if new else [])
         if notes != old_notes:
             out.changes["notes"] = notes
-            if len(notes) >= len(old_notes):
-                out.said.append(f"Note “{notes[-1]['title']}”: " + "; ".join(notes[-1]["text"].split("\n\n")))
+        if new and new not in percents:
+            out.said.append(f"Note “{new['title']}”: {new['text']}")
     if settings.lines != "off" or settings.note:
         out.doubts += [said for x in old_lines for said in _line_doubts(_bare(x, ours, known), what)]
     if settings.steps:
         out.doubts += [f"Step {n}: {said}" for n, s in enumerate(steps, 1) for said in _doubts(s["text"], what)]
     return out
+
+
+def _our_percents(note: dict, ours: bool, known: Wrote | None) -> bool:
+    return ours and note.get("title") == bakers.TITLE and (known is None or (note["title"], note.get("text")) in known.notes)
+
+
+def _percents(recipe: dict, lines: list[dict]) -> dict | None:
+    text = bakers.text(recipe, lines, lambda line: _in_two_places(line) or _there_already(line) is not None)
+    return {"title": bakers.TITLE, "text": text} if text else None
 
 
 def _in_english(recipe: dict) -> bool:
@@ -322,6 +354,11 @@ def _own_already(line: dict) -> str | None:
     return says_own(line.get("quantity"), line.get("unit"), (line.get("food") or {}).get("name") or "", line.get("note") or "")
 
 
+def _weight(line: dict, what: What) -> str:
+    """"about 250 g" for 2 cups of flour, or "". ``line``: without what this put behind it."""
+    return food_weights.about(line) if what.weighs else ""
+
+
 def _for_line(line: dict, what: What) -> What:
     return what if not what.same or _own_already(line) is None else replace(what, smaller=False, bigger=False)
 
@@ -375,7 +412,10 @@ def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None
         return line
     bare = _bare(line, ours, known)
     old = bare.get("note") or ""
-    if not settings.always and old == (line.get("note") or "") and converts(line, units):  # (one of ours is there: that stays right)
+    grams = _weight(bare, settings.what) if settings.lines == "amount" else ""
+    # Mealie shows the other size itself: then only the weight. (One of ours with that size is there: that stays right.)
+    alone = not settings.always and (old == (line.get("note") or "") or ONLY_GRAMS.search(line.get("note") or "")) and converts(line, units)
+    if alone and not grams and old == (line.get("note") or ""):
         return line
     if _in_two_places(bare):  # one of ours from before that was known goes
         return line if not known or old == (line.get("note") or "") else {**copy.deepcopy(line), "note": old, "display": ""}
@@ -383,7 +423,10 @@ def _line(line: dict, settings: MeasureSettings, ours: bool, known: Wrote | None
         return line
     what = _for_line(bare, settings.what)
     quantity, unit = line["quantity"], line.get("unit")
-    text = rule_for(unit, what, quantity) if settings.lines == "rule" and is_amount(quantity) else other_amount(quantity, unit, what)
+    if alone:
+        note = f"{old} ({grams})".strip() if grams and in_own_bracket(quantity, unit, old, what) is None else old
+        return line if note == (line.get("note") or "") else {**copy.deepcopy(line), "note": note, "display": ""}
+    text = rule_for(unit, what, quantity) if settings.lines == "rule" and is_amount(quantity) else _both(other_amount(quantity, unit, what), grams)
     if not text and not unit and _GOES_ON.match(joined(old)):
         return line
     if not text:
@@ -401,7 +444,7 @@ def _notes(recipe: dict, lines: list[dict], notes: list[dict], what: What, ours:
         if _there_already(line) is not None or line.get("quantity") and _in_two_places(line):
             continue
         mine = _for_line(line, what)
-        other = other_amount(line.get("quantity"), line.get("unit"), mine)
+        other = _both(other_amount(line.get("quantity"), line.get("unit"), mine), _weight(line, what))
         line = _with_comma(line)
         text = as_read(line)
         new = as_read(line, other) if other else add_other(text, mine)  # no other: only text, or a unit such as a can

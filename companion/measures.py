@@ -8,7 +8,7 @@ Only text and numbers, nothing about Mealie: ``measure_feature.py`` puts the res
   not depend on each other. All in one bracket, the same system first, and never the same size twice. An amount has a smaller
   or a bigger unit, not both, so there are at most two in the bracket.
 - Teaspoons and tablespoons are the same everywhere, so they get nothing.
-- Cups become millilitres, never grams: that needs the weight of each food.
+- Cups become millilitres, never grams: that needs the weight of each food (``food_weights.py``).
 - Rounded as in a kitchen: ovens to 5 degrees. Below 300°F (150°C) to 1 degree, because there it can be the inside of
   meat or a sugar syrup, where a few degrees matter.
 """
@@ -35,6 +35,11 @@ class What:
     smaller: bool = False
     bigger: bool = False
     kinds: tuple[str, ...] = KINDS
+    grams: bool = False  # cups of a known food, only of an ingredient: ``food_weights.py``
+
+    @property
+    def weighs(self) -> bool:
+        return self.grams and "volume" in self.kinds and self.add != US
 
     @property
     def same(self) -> bool:
@@ -111,6 +116,7 @@ _ONE = re.compile(
     rf"|(?P<n1>{_NUM})(?:(?:[\s-]*(?P<u1>{_UNITS})\.?-(?=\d|{_V})|(?P<to>{_TO}))(?P<n2>{_NUM}))?[\s-]*(?P<unit>{_UNITS})(?![\w°º˚])"
     rf")", re.I)
 _UNIT_BEFORE = re.compile(rf"\b({_UNITS})\.?\s*[(\[/=][\s(\[]*(?:about\s+|approx(?:imately)?\.?\s+|roughly\s+|[~≈]\s*)?$", re.I)
+_WEIGHS = re.compile(r"about \d+(?:\.\d+)? k?g")  # (``food_weights.said``)
 _URL = re.compile(r"(?:https?://|www\.)\S+", re.I)
 _TOGETHER = re.compile(r"(?:\s|[()\[/=~≈+]|\bplus\b|\babout\b|\bapprox(?:imately)?\b\.?|\broughly\b)*", re.I)
 _ABOUT = r"(?:\s|\babout\b|\bapprox(?:imately)?\b\.?|\broughly\b)*"
@@ -677,7 +683,7 @@ def _pieces_at(text: str, at: int) -> list[int]:
 
 def _only_sizes(piece: str) -> bool:
     """No words of the writer in it. "(1 lb = 454 g)" counts too."""
-    return all(_ONE.fullmatch(size) for size in re.split(r" / | = ", piece.strip("/ ()")))
+    return all(_ONE.fullmatch(size) or _WEIGHS.fullmatch(size) for size in re.split(r" / | = ", piece.strip("/ ()")))
 
 
 def unmeasured(text: str) -> str:

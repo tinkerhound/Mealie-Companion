@@ -22,7 +22,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import choices, clear_steps, nots, step_links, until
+from . import choices, clear_steps, food_weights, nots, step_links, until
 from .ai import AiBadReply, AiClient
 from .amounts import amount
 from .cleanup_checks import ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, CheckResult, _facts, _food_guesses, _words, check_suggestion, ingredient_names, single_changes
@@ -149,6 +149,8 @@ def ingredient_line(ing: dict, *, fractions: bool = False) -> str:
     """One ingredient line as a person would read it. ``fractions``: for the web page; the AI gets decimals."""
     if ing.get("title") and not (ing.get("food") or ing.get("note")):
         return f"[{ing['title']}]"
+    if not fractions:
+        ing = food_weights.unweighed(ing)
     display = (ing.get("display") or "").strip()
     if display:
         return display

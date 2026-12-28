@@ -11,17 +11,18 @@ the writer, one a person changed, an amount that is gone, a step that can't be r
 from __future__ import annotations
 
 import copy
+import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from . import step_times
+from . import food_weights, step_times
 from .cleanup_feature import SuggestionStore
 from .easy_sync import CLEAR, SOURCE, TARGET, _alike, _by_text, line_facts, step_facts
 from .log import get_logger
 from .mealie import MealieClient
-from .measure_feature import (FEATURE, TITLES, MeasureSettings, Wrote, _bare, _done_by_us, _line, _notes, _put_in, _with_comma, _words,
+from .measure_feature import (FEATURE, NOTE_TITLES, ONLY_GRAMS, TITLES, MeasureSettings, _percents, Wrote, _bare, _done_by_us, _line, _notes, _put_in, _with_comma, _words,
                               as_read, marker, still_fits, wrote)
 from .measures import behind, followed, holds, is_amount, taken_back, unmeasured, wording
 from .store import FAILED, PENDING, WRITTEN, SnapshotStore, trimmed, utc_now
@@ -86,7 +87,7 @@ def known(store: SnapshotStore, recipe: dict) -> Known:
             if pieces:
                 out.lines.setdefault(line["referenceId"], []).append((line, pieces))
         out.notes += [(n["title"], _text(n)) for n in sent.get(NOTES) or []
-                      if n not in (old.get(NOTES) or []) and _text(n, "title").startswith(tuple(TITLES.values()))]
+                      if n not in (old.get(NOTES) or []) and _text(n, "title").startswith(sum(NOTE_TITLES, ()))]
     return out
 
 
@@ -191,6 +192,10 @@ def _line_again(was: dict, now: dict, pieces: set[str], settings: MeasureSetting
 
     # As set now; as usual, when that says nothing. Always: it is there, so it has to be right, also when Mealie converts the line.
     ways = replace(settings, always=True), MeasureSettings(lines=settings.lines, always=True)
+    if weighed := [x for x in mine if re.search(food_weights.SAYS, x)]:  # it can be wrong now by another food too, also when it was switched off since
+        ways = ways[0], replace(ways[1], lines="amount", grams=True)
+    if weighed and all(ONLY_GRAMS.fullmatch(x) for x in mine):  # Mealie converts this line: no other size
+        ways = tuple(replace(how, other=False, smaller=False, bigger=False) for how in ways)
     then = [made(was, how)[1] for how in ways]
     # "(8 oz) (240 ml)", from before ``measures.in_own_bracket``: made again it is not there, and it can be wrong now
     beside = any(x.startswith("(") and not any(x in y for y in then) for x in mine)
@@ -207,13 +212,23 @@ def _notes_again(recipe: dict, settings: MeasureSettings, notes: list[tuple], li
     """The note under the recipe, when it is just as Companion wrote it and an ingredient in it is not. ``lines``: without
     the pieces of ours."""
     old = recipe.get(NOTES) or []
-    at = [n for n, x in enumerate(old) if (_text(x, "title"), _text(x)) in notes]
+    at = [n for n, x in enumerate(old) if (_text(x, "title"), _text(x)) in notes and _text(x, "title").startswith(tuple(TITLES.values()))]
     if len(at) != 1:
         return old
     there = {unmeasured(as_read(_with_comma(x))) for x in lines}
     if all(unmeasured(row) in there for row in _text(old[at[0]]).split("\n\n")):
         return old
     return old[:at[0]] + _notes(recipe, lines, [], settings.what, False) + old[at[0] + 1:]
+
+
+def _percents_again(recipe: dict, notes: list[tuple], lines: list[dict]) -> list[dict]:
+    """The same for baker's percentages. When they are not certain any more, the note goes."""
+    old = recipe.get(NOTES) or []
+    at = [n for n, x in enumerate(old) if (_text(x, "title"), _text(x)) in notes and _text(x, "title") in NOTE_TITLES[1]]
+    new = _percents(recipe, lines) if len(at) == 1 else None
+    if len(at) != 1 or new and new["text"] == _text(old[at[0]]):
+        return old
+    return old[:at[0]] + ([new] if new else []) + old[at[0] + 1:]
 
 
 def plan(recipe: dict, settings: MeasureSettings, mine: Known, there: Known | None = None, pair: dict | None = None,
@@ -234,9 +249,12 @@ def plan(recipe: dict, settings: MeasureSettings, mine: Known, there: Known | No
             out.said += [as_read(new) for (new, _), old in zip(rows, now) if new != old]
     if settings.in_steps:
         _steps(recipe, settings, mine, there, base, side, out)
-    if settings.note:
+    if settings.note or settings.bakers:
         bare = [_bare(x, True, Wrote(lines={x.get("referenceId"): states.get(x.get("referenceId"), (None, set()))[1]})) for x in now]
-        notes = _notes_again(recipe, settings, mine.notes + there.notes, bare)
+        written = mine.notes + there.notes
+        notes = _notes_again(recipe, settings, written, bare) if settings.note else recipe.get(NOTES) or []
+        if settings.bakers:
+            notes = _percents_again({**recipe, NOTES: notes}, written, bare)
         if notes != (recipe.get(NOTES) or []):
             out.changes[NOTES] = notes
             out.said.append("The note with the measurements")
@@ -304,13 +322,18 @@ def undo_around(store: SnapshotStore, recipe: dict, path: Path, snap: dict) -> d
                 items[n][_TIME] = old[kind][k].get(_TIME)
         out[kind] = items
     if NOTES in sent:
-        now = recipe.get(NOTES) or []
+        out[NOTES] = copy.deepcopy(recipe.get(NOTES) or [])
+    for titles in NOTE_TITLES if NOTES in sent else ():
+        now = out[NOTES]
         put, back = ([x for x in rows if (_text(x, "title"), _text(x)) not in {(_text(y, "title"), _text(y)) for y in others}
-                      and _text(x, "title").startswith(tuple(TITLES.values()))]
+                      and _text(x, "title").startswith(titles)]
                      for rows, others in ((sent[NOTES], old.get(NOTES) or []), (old.get(NOTES) or [], sent[NOTES])))
         said = [(_text(x, "title"), _text(x)) for x in now]
         at = next((said.index((_text(x, "title"), _text(x))) for x in put if (_text(x, "title"), _text(x)) in said), None)
-        out[NOTES] = copy.deepcopy(now if at is None else now[:at] + back + now[at + 1:])
+        if at is not None:
+            out[NOTES] = now[:at] + copy.deepcopy(back) + now[at + 1:]
+        elif back and not put:  # the renewal took the note away
+            out[NOTES] = now + copy.deepcopy(back)
     if "extras" in old:
         out["extras"] = copy.deepcopy(old["extras"])
     return out

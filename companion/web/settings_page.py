@@ -48,7 +48,8 @@ MORE = {"DRY_RUN_PARTS", "ONLY_USERS", "NEW_FOODS_PER_RECIPE", "NEW_FOODS_PER_DA
 
 # Headings between the fields of a page.
 PARTS = {**dict.fromkeys(("MEASURE_STEPS", "MEASURE_LINES", "MEASURE_NOTE"), "Where to show it"),
-         **dict.fromkeys(("MEASURE_OTHER", "MEASURE_ADD", "MEASURE_SMALLER", "MEASURE_BIGGER"), "What to add (any mix, all in one bracket)")}
+         **dict.fromkeys(("MEASURE_OTHER", "MEASURE_ADD", "MEASURE_SMALLER", "MEASURE_BIGGER", "MEASURE_GRAMS"), "What to add (any mix, all in one bracket)"),
+         "BAKERS_PERCENT": "For bread"}
 
 MANY_DAYS = 180  # UNDO_DAYS above this gets a warning
 
@@ -106,7 +107,7 @@ def dry_run_ends(config: Config, changes: Mapping[str, str]) -> str:
 def nothing_added(config: Config) -> str:
     """Why the measurements do nothing with the saved settings, or ""."""
     measure = MeasureSettings.of(config)
-    if measure.brackets:
+    if measure.brackets or measure.bakers:
         return ""
     if not measure.somewhere:
         return "Nothing is added now: everything under “Where to show it” is off."

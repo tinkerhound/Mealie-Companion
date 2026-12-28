@@ -35,6 +35,10 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Cooking words explained in easy copies:** `EASY_WORDS` (off) puts a line above the step of a new easy copy where a cooking word is used first, such as
   "Simmer: small bubbles, not a full boil". A fixed list of 40 words, no AI, and no line when the word may mean something else there. The text of the step
   stays as it is, copies you already have get no lines, and when steps change the line goes along with the word.
+- **Cups to grams for known foods** (`MEASURE_GRAMS`, Settings, Measurements, off): "2 cups flour (480 ml / about 250 g)" in the ingredient lines and the note under the recipe.
+  From a fixed table of common baking foods, not the AI. Any other food, and any line that is not certain, gets nothing.
+- **Baker's percentages** (`BAKERS_PERCENT`, Settings, Measurements, off): a note under a bread dough, "Flour 100%, water 65%, salt 2%, yeast 1%". Only when every flour and the water or milk
+  have a certain weight.
 - **Download the history as a file** (History page, at the bottom): as CSV for a spreadsheet, or as JSON with the steps and ingredients before and after. It follows the filter and the search, and shows each person only what the page shows them.
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
@@ -46,6 +50,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
+- **`measure <recipe-slug>` after switching smaller or bigger units on or off:** done twice, the note under the recipe could disappear and a bracket no longer followed the settings.
 - **Curry leaves are not curry:** a line with curry, lime, grape, celery or tomato leaves (and a few more), or with stem ginger, is no longer linked to the food without "leaves".
 - **Clearer steps:** the AI can no longer turn "25 minutes until golden" into "25 minutes, or until golden", which says that the time alone is enough. And a step with
   "a few lumps remaining" is no longer refused as if "the remaining ..." was lost.
