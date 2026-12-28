@@ -30,7 +30,7 @@ _STATES = {name: (re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?:{same})\b")
 # Foods that steps name although no ingredient line does, or not with this word.
 _FOODS = frozenset("butter margarine shortening egg yolk white milk buttermilk cream cheese yogurt water broth stock coffee chocolate dough batter oil".split())
 _STATE_OF_A_NAME = re.compile(r"\bhot\s+(?:dogs?|sauce|pepper\w*|chil\w+|paprika|fudge|mustard|chocolate|cocoa|cross)\b|\bcold[\s-]+(?:brew|cuts?|press\w*|smoked)\b|\bfrozen\s+yogurt\b")
-_LINK = frozenset("is are was be being should must at to has have come comes reach reaches fully very well completely nice until".split())
+_LINK = frozenset("is are was be being should must at to has have come comes reach reaches fully very well completely nice until once when it that which".split())
 _STOP = frozenset("and or in into on onto with to for from until over then but of the a an at is are it them".split())
 
 # --- actions ---
@@ -45,7 +45,7 @@ _ACTIONS = {name: (re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?:{same})\b"
 
 _SIGNS = {name: rf"(?:{words})" for name, words in (
     ("golden", r"golden(?:[\s-]+brown(?:ed)?)?(?!\s+(?:raisins?|syrup|sugar|caster|potato\w*|delicious|beets?))|brown(?:ed|ing|s)?(?!\s+(?:sugars?|rice|lentils?|bread|eggs?|mustard|paper|parchment|sauce|gravy|butter))"),
-    ("set", r"set(?!\s+(?:aside|the|an?|up|over|to|it|them|in|on|your|for|out|at)\b)"),
+    ("set", r"set(?!\s+(?:aside|the|an?|up|over|to|it|them|on|your|for|out|at|in(?!\s+the\s+(?:middle|cent(?:er|re))))\b)"),
     ("firm", r"firm"), ("tender", r"tender"), ("crisp", r"crisp(?:y|ed|s)?(?![\s-]+tender)"), ("melted", r"melt(?:ed|s|ing)?"), ("thick", r"thick(?:en(?:ed|s|ing)?)?"),
     ("soft", r"soft(?:en(?:ed|s|ing)?)?"), ("wilted", r"wilt(?:ed|s|ing)?"), ("translucent", r"translucent"),
     ("combined", r"combined?|incorporated|mixed|blended|moistened"))}

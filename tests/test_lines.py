@@ -520,6 +520,22 @@ class AlternativeTests(unittest.TestCase):
                 d, got = self.of(text, result(1, CUP, main, subs=subs))
                 self.assertEqual((d.status, got, d.line and d.line["note"]), (ACCEPTED, names, note))
 
+    def test_a_word_that_belongs_to_both_names(self):
+        chicken, beef, veg, lemon = food("chicken"), food("beef stock"), food("vegetable broth"), food("lemon", "lemons")
+        catalog = Catalog([chicken, beef, veg, lemon, WATER, BROTH, STOCK], [CUP])
+        for text, main, subs in (("1 cup chicken or beef stock", chicken, [beef]), ("1 cup chicken (or beef) stock", chicken, []), ("1 cup lemon or lime juice", lemon, []),
+                                 ("1 cup chicken, beef or vegetable broth", chicken, [veg])):
+            with self.subTest(text):  # it is not chicken
+                d = decide_line(Pick(0, text), text_line(text), result(1, CUP, main, subs=self.by_parser(*subs)), catalog, Rules())
+                self.assertEqual((d.status, "only a part of the name" in d.reason), (REJECTED, True), d.reason)
+        for text, main, subs, names in (("1 cup water or chicken or vegetable broth", WATER, [BROTH, veg], []), ("1 cup water, chicken or vegetable broth", WATER, [BROTH, veg], []),
+                                        ("1 cup water (or chicken or vegetable broth)", WATER, [], []), ("1 cup water or vegetable broth", WATER, [veg], [veg["id"]]),
+                                        ("1 cup chicken (or lemon)", chicken, [], [lemon["id"]])):
+            with self.subTest(text):  # and no chicken in place of water
+                d = decide_line(Pick(0, text), text_line(text), result(1, CUP, main, subs=self.by_parser(*subs)), catalog, Rules())
+                self.assertEqual((d.status, [x["substituteFoodId"] for x in (d.line or {}).get("substitutions") or []]), (ACCEPTED, names), d.reason)
+                self.assertIn("or ", d.line["note"])
+
     def test_salt_and_pepper(self):
         """Mealie's parser says that pepper can replace the salt."""
         for text in ("salt and pepper", "salt & pepper", "salt, pepper", "salt plus pepper", "salt and pepper or water", "salt and/or pepper"):

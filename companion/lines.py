@@ -455,6 +455,10 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
                     pending_note = _join_note(taken, note)
                 note_food = name
 
+    if (food or note_food) and (whole := _part_of_a_name(text, catalog.food_names(food) if food else [pending_name or "", note_food])):
+        d.reason = f"food {food['name'] if food else note_food!r} may be only a part of the name: “or … {whole}” can belong to both"
+        return d
+
     base = copy.deepcopy(old)
     base.update({
         "quantity": qty,
@@ -531,6 +535,9 @@ _OR_BRACKET = re.compile(r"\(\s*(?:or\s+(?:(?:use|try|substitute|with)\s+)?(?P<a
 _OR_BEHIND = re.compile(rf"(?:[\s,]+(?:{'|'.join(sorted(DETAIL_WORDS))})\b)*(?P<all>(?:\s*,\s*(?!or\b)[^,;()/]+?(?=\s*,|\s+or\b))*\s*,?\s*\bor\s+[^,;()]+)", re.I)
 _SPLIT = re.compile(r"\s*,\s*(?:or\s+)?|\s+or\s+|\s*/\s*", re.I)
 _TOKEN = re.compile(r"[^\W_]+")
+# "chicken or beef stock" is not chicken, "lemon or lime juice" is no lemon. But "water or beef stock" is water.
+_FOR_BOTH = re.compile(r"\s*(?:,[^,;\d]+)*,?\s*\bor\s+(?:[^\W\d_][\w'’-]*\s+){1,2}(stock|broth|bouillon|juice|zest|peel|rind|wine|vinegar)\b", re.I)
+_WHOLE = frozenset("water milk cream buttermilk wine beer ale cider sherry vermouth brandy rum vinegar stock broth bouillon juice zest peel rind butter margarine oil".split())
 
 
 def _end_of(names: list[str], text: str) -> int | None:
@@ -547,6 +554,15 @@ def _end_of(names: list[str], text: str) -> int | None:
         return max(found)[1]
     first = {v for name in names if (words := normalize(name or "").split()) for v in word_variants(words[0])}
     return next((end for word, end in tokens if word in first), None)
+
+
+def _part_of_a_name(text: str, names: list[str]) -> str:
+    """The word behind another food that may be the end of this one's name too: "stock" in "chicken or beef stock". Else ""."""
+    names = [n for n in names if n]
+    if any(_WHOLE & set(normalize(n).split()) for n in names) or (end := _end_of(names, text)) is None:
+        return ""
+    m = _FOR_BOTH.match(re.sub(r"[()]", " ", text[end:]))
+    return m[1].lower() if m else ""
 
 
 def _one_food(name: str, catalog: Catalog) -> dict | None:
@@ -574,7 +590,10 @@ def _alternatives(text: str, food: dict | None, names: list[str], ing: dict, cat
         said.append((m["all"].strip(" ,"), re.sub(r"^\s*,?\s*(?:or\s+)?", "", m["all"], flags=re.I)))
     out: list[dict] = []
     for _, what in said:
-        foods = [_one_food(x, catalog) for x in _SPLIT.split(what.strip()) if x.strip()]
+        parts = [x for x in _SPLIT.split(what.strip()) if x.strip()]
+        if any(len(x.split()) < len(parts[-1].split()) and not _WHOLE & set(normalize(x).split()) for x in parts):  # "chicken or vegetable broth": that chicken is broth too
+            continue
+        foods = [_one_food(x, catalog) for x in parts]
         if all(foods):
             out += [f for f in foods if f["id"] not in {x["id"] for x in out} | {(food or {}).get("id")}]
     mine = {normalize(n) for n in names}

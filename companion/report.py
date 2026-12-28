@@ -81,10 +81,10 @@ NAMED, LETTERS = 2, 60  # lines named in a message, and the most of each
 
 
 def _quoted(text: str) -> str:
-    """A line of a recipe, short and safe in any message: no line breaks or odd signs, and no "@everyone"."""
+    """A line of a recipe, short and safe in any message: no line breaks or odd signs, and no "@everyone" or "<!channel>"."""
     text = " ".join("".join(" " if unicodedata.category(c)[0] in "CZ" else c for c in text).split())
     text = text if len(text) <= LETTERS else text[:LETTERS - 1].rstrip() + "…"
-    return "“" + re.sub(r"@(?=\w)", "@ ", text) + "”"
+    return "“" + re.sub(r"@(?=\w)|<(?=[!@#])", r"\g<0> ", text) + "”"
 
 
 def lines_left(outcome: ParseOutcome, *, dry_run: bool) -> str:

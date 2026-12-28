@@ -153,6 +153,16 @@ class SuggestionTests(unittest.TestCase):
         with unittest.mock.patch.object(self, "OLD", old):
             self.assertEqual([s["text"] for s in self.made(new)["newSteps"]], [*new[:4], old[4]])
 
+    def test_other_ways_to_say_it(self):
+        for old, new in (("Bake until just set in the middle.", "Bake until set in the middle."), ("Add the butter once it has softened.", "Add the butter."),
+                         ("Add the milk that is lukewarm.", "Add the milk.")):
+            with self.subTest(old):
+                self.assertEqual(len(details.lost([old], [new], [[0]], ["butter", "milk"])), 1)
+        for old, new in (("Set in the fridge.", "Put it in the fridge."), ("Add the butter once it has softened.", "Let the butter soften, then add it."),
+                         ("Stir the chocolate until it has melted.", "Stir until the chocolate melts.")):
+            with self.subTest(old):
+                self.assertEqual(details.lost([old], [new], [[0]], ["butter", "milk", "chocolate"]), [])
+
     def test_not_for_easy_copies(self):
         reply = {"steps": [{"text": t, "from": [n]} for n, t in enumerate(self.NEW, 1)], "additions": []}
         old = [{"text": t} for t in self.OLD]

@@ -53,6 +53,9 @@ class MessageTest(unittest.TestCase):
         self.assertIn("“salt @ everyone xxx", text), self.assertIn("x…” (it was not clear)", text)
         self.assertLess(len(text), 180), self.assertNotIn("\n", text)
 
+    def test_nobody_is_called(self):
+        self.assertIn("“< !channel> salt < @ here>”", self.said(("<!channel> salt <@here>", "odd")))
+
     def test_reasons_in_plain_words(self):
         for why, words in {"amount is a range; Mealie would keep only the low number": "the amount is a range",
                            "the line adds two amounts and Mealie would keep only the first": "it has two amounts",
