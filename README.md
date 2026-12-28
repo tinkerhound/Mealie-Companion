@@ -898,6 +898,7 @@ A second copy of a recipe where every step is one thing to do, for reading while
   come along.
 - Ask for a recipe on the page **Easy to follow**, or go through older ones 10 at a time. `EASY_FOR=new` also does every
   new recipe. Or use `easy suggest <slug>`, `easy show`, `easy apply`, `easy reject` and `easy list`.
+- When a new copy lost a small detail ("beaten eggs", "sift", "just golden"), the Waiting page says so under “Check”. You decide: it is never refused for that.
 - Undo on the History page removes a copy, but only while nobody has edited it.
 - `EASY_STYLE=adhd` ("ADHD Friendly") uses as few words as possible: "Pour into pan and bake 25-30 minutes, until golden."
   Small things that belong together are one step, and "the", explanations and small talk go. Amounts, times,

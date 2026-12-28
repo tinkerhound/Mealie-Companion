@@ -220,7 +220,7 @@ class SuggestionTests(unittest.TestCase):
             with self.subTest(old):
                 self.assertEqual(details.lost([old], [new], [[0]], ["butter", "milk", "chocolate"]), [])
 
-    def test_not_for_easy_copies(self):
+    def test_no_fault_in_easy_copies(self):
         reply = {"steps": [{"text": t, "from": [n]} for n, t in enumerate(self.NEW, 1)], "additions": []}
         old = [{"text": t} for t in self.OLD]
         self.assertEqual(check_suggestion(old, self.FOODS, reply).problems, [])

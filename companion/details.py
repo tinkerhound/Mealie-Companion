@@ -8,7 +8,7 @@
 
 Each old step is read beside the new steps made of it. What another new step still says about the same food is not lost. English, and
 only what is certain: a detail in words that this file does not know is not noticed. A state or sign that is gone as a whole with its food or
-its sentence is for the other checks. ``cleanup_checks.check_suggestion`` uses it for clearer steps, not for Easy to follow copies.
+its sentence is for the other checks. For clearer steps it is a fault (``cleanup_checks.check_suggestion``), for an Easy to follow copy a warning.
 """
 
 from __future__ import annotations
