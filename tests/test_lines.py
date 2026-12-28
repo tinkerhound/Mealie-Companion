@@ -589,6 +589,29 @@ class AlternativeTests(unittest.TestCase):
                 self.assertNotIn(((d.line or {}).get("food") or {}).get("name"), ("chicken stock", "lemon juice", "red wine vinegar", "chicken"))
                 self.assertIsNone(d.create_food)
 
+    def test_two_words_that_may_belong_to_both(self):
+        """"White or red wine vinegar" is no white vinegar, and "chicken or beef bone broth" no plain broth."""
+        plain = [food(n) for n in ("chicken", "white wine", "white vinegar", "red wine vinegar", "rice wine vinegar", "chicken broth", "beef bone broth", "chicken stock", "beef stock")]
+        whole = [food("white wine vinegar"), food("chicken bone broth")]
+        for text, unit_, parsed, name, names in (
+                ("2 Tbsp white or red wine vinegar", TBSP, ("white vinegar", "white wine", "white"), "white wine vinegar", ("red wine vinegar",)),
+                ("2 Tbsp white or rice wine vinegar", TBSP, ("white vinegar", "white"), "white wine vinegar", ("rice wine vinegar",)),
+                ("2 cups chicken or beef bone broth", CUP, ("chicken broth", "chicken"), "chicken bone broth", ("beef bone broth",))):
+            for said in parsed:
+                for known in (True, False):
+                    with self.subTest(text, parser=said, known=known):
+                        catalog = Catalog([*plain, *(whole if known else [])], [CUP, TBSP])
+                        main = next((f for f in catalog.foods.values() if f["name"] == said), {"name": said})
+                        d = decide_line(Pick(0, text), text_line(text), result(2, unit_, main), catalog, Rules(create_foods=True))
+                        self.assertIsNone(d.create_food)
+                        if known:
+                            self.assertEqual((d.status, d.line["food"]["name"], d.instead), (ACCEPTED, name, names), d.reason)
+                        else:
+                            self.assertIsNone((d.line or {}).get("food"), d.reason)
+        text = "2 cups chicken or low-sodium beef stock"
+        d = decide_line(Pick(0, text), text_line(text), result(2, CUP, plain[0]), Catalog(plain, [CUP]), Rules())
+        self.assertEqual((d.status, d.line["food"]["name"]), (ACCEPTED, "chicken stock"), d.reason)
+
     def test_three_names_with_the_same_last_word(self):
         catalog = Catalog([food("chicken"), BROTH, food("beef broth"), food("vegetable broth")], [CUP])
         for text, words in (("1 cup chicken, beef or vegetable broth", "beef or vegetable broth"), ("1 cup chicken, beef, or vegetable broth", "beef, or vegetable broth")):

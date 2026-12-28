@@ -614,15 +614,20 @@ def _shared_ending(text: str, parsed_name: str, catalog: Catalog) -> _Both | Non
     before = [w for w in _TOKEN.findall(first) if normalize(w)]
     if _WHOLE & set(normalize(first).split()) or last & (_MORE_THAN_A_FOOD | NUMBER_WORDS) or any(catalog.units_at_start(w) for w in m["last"].split()):
         return None
-    for n in range(len(before)):  # the longest name first
-        if food := _same_food(catalog.find_food_by_name(" ".join([*before[n:], shared])), catalog):
+    # "white or red wine vinegar": "wine" belongs to both too. Without that name in Mealie, white vinegar would be a guess.
+    kind, *more = m["last"].split()
+    endings = [" ".join([*more, shared])] if more else [shared]
+    if more and set(normalize(kind).split()) <= _BEFORE_BOTH:  # "chicken or homemade beef stock"
+        endings.append(shared)
+    for ending, n in ((e, n) for e in endings for n in range(len(before))):  # the longest name first
+        if food := _same_food(catalog.find_food_by_name(" ".join([*before[n:], ending])), catalog):
             break
     else:
         return None
     front = [w for w in before[:n] if not (_HAS_NUMBER.search(w) or normalize(w) in NUMBER_WORDS | {"of", "about", "to"} or catalog.units_at_start(w))]
     if set(normalize(" ".join(front)).split()) - _BEFORE_BOTH or set(normalize(" ".join(before[n:])).split()) & last:  # "1 lemon or bottled lemon juice"
         return None
-    others = [_one_food(f"{x} {shared}", catalog) for x in between]
+    others = [_one_food(f"{x} {ending}", catalog) for x in between]
     if not all(others):  # "chicken, skinless, or beef stock"
         return None
     words = " ".join([*([text[len(first):m.start()].strip(" ")[1:].strip()] if between else []), f"or {m['last']} {shared}"])

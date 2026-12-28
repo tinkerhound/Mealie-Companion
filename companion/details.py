@@ -64,7 +64,7 @@ _ACTIONS = {name: (re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?:{same})\b"
     ("drain", r"drain(?:ed|ing)?|strain(?:ed|ing)?", r"drain\w*|strain\w*|siev\w*|colander|(?:pour|tip|spoon)\w*\s+(?:off|out|away)|discard\w*|squeez\w*", ""),
     ("knead", r"knead(?:ed|ing)?", r"knead\w*|work\s+the\s+dough", ""),
     ("stir gently", _gently("stir|mix"), _SOFTLY, r"(?:stir|mix|combin|blend|whisk|beat)(?:e|ed|ing|s|es)?"),
-    ("simmer gently", _gently("simmer|boil"), _SOFTLY + r"|low|barely|small\s+bubbles", r"(?:simmer|boil)\w*"),
+    ("simmer gently", _gently("simmer|boil"), _SOFTLY + r"|low|bare(?:ly)?|small\s+bubbles", r"(?:simmer|boil)\w*"),
     ("press gently", _gently("press|pat|push|flatten"), _SOFTLY, r"(?:press|pat|push|flatten)(?:ed|es|s|ing|ting)?"),
     ("cool completely", rf"cool(?:ed|ing|s)?(?:\s+(?!until|before|and|then|or)[a-z-]+){{0,6}}?\s+{_FULLY}|{_FULLY}\s+cool(?:ed)?",
      rf"cool\w*[^.;]{{0,60}}\b{_FULLY}|{_FULLY}\s+(?:cool|cold)\w*|(?:stone[\s-]+)?cold|(?:at|reach\w*|to)\s+room[\s-]+temp\w*|(?:no\s+longer|not)\s+warm", r"cool(?:ed|s)?|cooling(?!\s+rack)"))}

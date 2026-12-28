@@ -61,6 +61,7 @@ SAME = [
     ("Gently stir in the berries.", "Fold in the berries."),
     ("Gently stir in the berries.", "Add the berries."),  # the action itself is gone: not for this check
     ("Bring to a gentle simmer.", "Simmer over low heat."),
+    ("Simmer gently for 10 minutes.", "Keep at a bare simmer for 10 minutes."),
     ("Gently press the dough into the pan.", "Press the dough lightly into the pan."),
     ("Carefully remove the pan from the oven.", "Remove the pan from the oven."),
     ("Let the cake cool completely.", "Let the cake cool fully."),
