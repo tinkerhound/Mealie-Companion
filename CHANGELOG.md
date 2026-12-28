@@ -68,7 +68,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 
 ### Fixed
 - **Undo after “Do this one for real”** no longer says that someone edited the recipe when nobody did. With the other measurements on, Companion's two changes were noted in the
-  wrong order, so Undo began with the ingredients. Now it begins with the measurements. A real edit still gets the warning. Changes noted before this version keep their order.
+  wrong order, so Undo began with the ingredients. Now it begins with the measurements. A real edit still gets the warning. Changes noted before this version are read in the right order too, when what
+  they say proves it. In doubt they keep their order, and Undo asks as before.
 - **What a recipe gets is named as it is:** the Dry run page and the log said "and baker's percentages" for every recipe when that setting was on.
   Now they, and the history, only name what this recipe gets.
 - **Approve all** leaves out what can't be approved (outdated, or about an archived recipe) and says how many. What came of it is shown once, not on every visit.
