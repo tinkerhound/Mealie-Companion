@@ -109,6 +109,21 @@ class DryRunPageTests(WebTest):
         self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][0]["note"], "(480 ml)")
         self.assertIn("2 cups flour (480 ml)", b.get("/history?kind=measurements").text)
 
+    def test_only_what_the_recipe_gets_is_named_and_a_dough_without_percentages_says_why(self):
+        b = self.start(MEASURE_LINES="amount", MEASURE_LINES_ALWAYS="true", STEP_TIMES="true", BAKERS_PERCENT="true")
+        self.fake.add_food("water")
+        self.recipe("Weekend Bread", ["4 cups flour", "1 cup water", "1 teaspoon dry yeast"])
+        self.loop.cycle()
+        page = html.unescape(b.get("/dry-run").text)
+        question = self.press(b, do="ask", **self.button(page))
+        for text in (page, question):
+            self.assertIn("With the other measurements</span>", text)
+            self.assertEqual(text.count("No baker's percentages: “"), 1)
+            self.assertIn("yeast” is not linked to a food.", text)
+        self.recipe("Muffins", ["2 cups flour", "1 cup water"])
+        self.loop.cycle()
+        self.assertEqual(html.unescape(b.get("/dry-run").text).count("No baker's percentages"), 1)  # that is no dough
+
     def test_the_question_says_that_measurements_wait_for_new_steps(self):
         b = self.start(MEASURE_LINES="amount", MEASURE_LINES_ALWAYS="true")
         slug = self.recipe()

@@ -27,6 +27,7 @@
 {% endfor %}
 </div>
 {% endif %}
+{% if no_percents %}<p class="soft sm">{{ no_percents }}</p>{% endif %}
 {% if archive %}
 <form class="card row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="inside" value="{{ 'yes' if archive.inside else '' }}"><input type="hidden" name="seen" value="{{ archive.seen }}">
 <div class="grow"><div class="strong">Archive</div><div class="soft sm">{% if archive.why %}{{ archive.why }}{% elif archive.inside %}This recipe is in the archive: it has the tag “{{ archive.tag }}”.{% else %}For an old or failed recipe. It gets the tag “{{ archive.tag }}”, and Companion leaves it alone.{% endif %}</div></div>

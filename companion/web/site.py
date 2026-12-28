@@ -25,7 +25,7 @@ from ..my_notify import (SIGNIN, Changed, Courier, MySettings, Note, check_addre
 from ..notify import notify_policy
 from ..options import BY_KEY, check, default
 from ..people import People, PeopleDamaged, PeopleError
-from ..state import STATUS_FILE
+from ..state import STATUS_FILE, State
 from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
@@ -620,16 +620,18 @@ class Site:
 
     # --- approving all of a kind --------------------------------------------------------------
 
-    def waiting_of(self, config: Config, kind: str) -> tuple[list, str]:
-        """(the items of a kind that may be approved all at once, what stands for this list)."""
+    def waiting_of(self, config: Config, kind: str) -> tuple[list, str, int]:
+        """(the items of a kind that can be approved all at once, what stands for this list, how many are left out)."""
         if kind not in waiting_page.all_at_once(config):
             raise Refused("Approving all of these at once is switched off. You can change that under Settings, General.", 409)
-        items = [i for i in list_waiting(self.data_dir) if i.kind == kind]
-        return items, waiting_page.mark_all(self.data_dir, items)
+        there = [i for i in list_waiting(self.data_dir) if i.kind == kind]
+        away = waiting_page.archived(config, MealieClient(config.mealie_url, config.token, timeout=5, retries=0)) if config.archive_tag else set()
+        items = waiting_page.can_approve(self.data_dir, there, self.outdated, State.load(self.data_dir).versions(), away)
+        return items, waiting_page.mark_all(self.data_dir, items), len(there) - len(items)
 
     def approve_all(self, config: Config, kind: str, seen: str) -> None:
         """Approve everything of one kind, in the background."""
-        items, now = self.waiting_of(config, kind)
+        items, now, _ = self.waiting_of(config, kind)
         if not items or now != seen:
             raise Refused("Nothing was changed: the list is different now from what you saw. Please look again.", 409)
         marked = [(i.id, waiting_page.mark(waiting_page.saved_item(self.data_dir, i.id) or {})) for i in items]
@@ -642,13 +644,13 @@ class Site:
                 job.done += 1
 
             try:
-                return waiting_page.approve_all(config, client, marked, step, self._mealie_trouble, lambda: bool(job.about["stop"]))
+                return waiting_page.approve_all(config, client, marked, step, self._mealie_trouble, lambda: bool(job.about["stop"]), self.outdated)
             except waiting_page.CantDo as exc:
                 raise JobFailed(str(exc)) from None
             except HttpError as exc:
                 raise JobFailed(self._mealie_trouble(exc)) from None
 
-        if not self.jobs.start("all", work, what=kind, stop=False):
+        if not self.jobs.start("all", work, what=kind, stop=False, told=set()):
             raise Refused(STILL_BUSY, 409)
 
     def stop_job(self, kind: str) -> None:

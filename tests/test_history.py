@@ -94,6 +94,15 @@ class Changes(unittest.TestCase):
     def test_empty(self):
         self.assertEqual(h.recipe_changes(self.data), [])
 
+    def test_the_order_is_the_order_of_writing(self):
+        """Also in the same moment, or when the clock was set back."""
+        order = ["parse", "measure", "cleanup", "easy-sync", "archive"]
+        for feature, at in zip(order, (T0, T0, T0 - timedelta(seconds=5), T0, T0 + timedelta(microseconds=2))):
+            self.snap(RID, feature, WRITTEN, at)
+        self.assertEqual([s["feature"] for _, s in self.store.history(RID)], order)
+        self.assertEqual([c.feature for c in h.recipe_changes(self.data) if c.undo_next], ["archive"])
+        self.assertTrue(self.snap(RID2, "parse", WRITTEN, T0).name.startswith("20261214T230000.000000Z-"))  # each recipe on its own
+
     def test_newest_first_and_undo_next(self):
         self.snap(RID, "parse", WRITTEN, T0)
         self.snap(RID, "cleanup", UNDONE, T0 + timedelta(minutes=1))

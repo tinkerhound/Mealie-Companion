@@ -29,9 +29,9 @@ from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from ..lines import select_lines
 from ..log import get_logger
 from ..mealie import MealieClient
-from ..measure_feature import MeasureSettings, steps_wait
+from ..measure_feature import MeasureSettings, name_of, steps_wait
 from ..parse_feature import DONE, NOTHING_TO_DO, ParseOutcome, SaveFailed, is_locked_for, is_marked, process_recipe
-from ..preview import MAX_RECIPES, PreviewStore, after_real, entry_of, measures_of
+from ..preview import MAX_RECIPES, PreviewStore, after_real, entry_of, measures_of, no_percents_of
 from ..state import State
 from ..store import SnapshotStore, read_checked, write_json
 from ..writer import EditedMeanwhile, LeftAlone, VerifyError, left_alone_by, not_chosen
@@ -163,7 +163,7 @@ def _next(config: Config, client: MealieClient, job: Job, book: Book, todo: list
             lines.append(f"{name}: locked by its owner, so Companion may not edit it.")
         elif not reads and steps_wait(suggestions, rid, measure):
             book.later[rid] = upd
-            lines.append(f"{name}: {ONLY_LATER.format(measure.name)}.")
+            lines.append(f"{name}: {ONLY_LATER.format(name_of(measures))}.")
         else:
             yield recipe
 
@@ -212,7 +212,7 @@ def look(config: Config, client: MealieClient, job: Job, same: Callable[[], bool
                     continue
                 if not same() or server.fresh_mark(config.data_dir) != fresh:
                     raise CantDo("Stopped: the settings were changed in the meantime. What was found before that is on the Dry run list.")
-                previews.save({**entry_of(recipe, outcome, now(), measures_of(recipe, outcome, MeasureSettings.of(config), catalog.units)), "older": True})
+                previews.save({**entry_of(recipe, outcome, now(), measures_of(recipe, outcome, MeasureSettings.of(config), catalog.units), no_percents_of(recipe, outcome, MeasureSettings.of(config))), "older": True})
             found.append({"id": recipe["id"], "name": recipe["name"], "updatedAt": recipe["updatedAt"]})
             job.done += 1
             if job.done >= job.total:
@@ -264,7 +264,7 @@ def change(config: Config, client: MealieClient, job: Job, items: list[dict], sa
             if exc.stop:
                 ended, bad = f" It stopped at {item['name']}: {exc}{'' if str(exc).endswith(('.', '?')) else '.'}", True
                 if item["id"] in changed:  # one part was done before it went wrong
-                    said.append(f"its ingredients are done, but adding the {MeasureSettings.of(config).name} did not work.")
+                    said.append(f"its ingredients are done, but adding the {item.get('adds') or name_of(())} did not work.")
                 break
             book.later[item["id"]] = item["updatedAt"]
             said.append(str(exc))
@@ -329,10 +329,11 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
             said.append(f"new foods in Mealie: {', '.join(outcome.created_foods)}.")
         if outcome.failed_foods:
             said.append(f"Mealie did not take these new foods, so they stay in the note: {', '.join(outcome.failed_foods)}.")
-        if measures_of(recipe, outcome, measure, catalog.units):
+        if measures := measures_of(recipe, outcome, measure, catalog.units):
+            item["adds"] = name_of(measures)
             if steps_wait(suggestions, rid, measure):
                 book.later[rid] = (written or recipe)["updatedAt"]
-                return said.append(f"{ONLY_LATER.format(measure.name)}. After that, do the older recipes again.")
+                return said.append(f"{ONLY_LATER.format(item['adds'])}. After that, do the older recipes again.")
             _, result = measure_feature.write(client, store, suggestions, written or recipe, measure, now=now)
             if result:
                 written = result.recipe
@@ -353,4 +354,5 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
         log.exception("Doing the older recipe %r failed", item["name"])
         why = "something went wrong, the log of the container says more"
     book.later[rid] = (written or item)["updatedAt"]
-    said.append(f"{f'the {measure.name} were not added' if written else 'not changed'}, because {why}.")
+    not_done = f"the {item.get('adds') or name_of(())} were not added" if written else "not changed"
+    said.append(f"{not_done}, because {why}.")

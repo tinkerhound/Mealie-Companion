@@ -18,8 +18,8 @@ from typing import Any, Callable, Iterator
 from .. import author, own_times, page_data, photo, server, step_times
 from ..cleanup_feature import ingredient_line
 from ..config import Config
-from ..history import (FEATURE_WORDS, OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, browse_each, by_words, change_and_snapshot,
-                       describe_event, undoable, when)
+from ..history import (OWN_KINDS, STATUS_WORDS, ActivityLog, Change, browse, browse_each, by_words, change_and_snapshot,
+                       describe_event, feature_words, undoable, when)
 from ..httpclient import NOT_FOUND, HttpError
 from ..log import get_logger
 from ..mealie import MealieClient
@@ -58,9 +58,9 @@ def _first_big(text: str) -> str:
 
 def what(c: Change) -> str:
     """"Steps made clearer", or "Undone: steps made clearer"."""
-    words = FEATURE_WORDS.get(c.feature, c.feature)
+    words = feature_words(c, c.feature)
     if c.feature == "undo":
-        words = "undo taken back" if c.undoes == "undo" else f"undone: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undone"
+        words = "undo taken back" if c.undoes == "undo" else f"undone: {feature_words(c, c.undoes)}" if c.undoes else "undone"
     return _first_big(words)
 
 

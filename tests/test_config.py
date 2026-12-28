@@ -114,6 +114,14 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(ConfigError, f"ARCHIVE_TAG must be a tag of its own: it is the same as {key}"):
                 load_config({**BASE, "ARCHIVE_TAG": "old recipes", key: "Old-Recipes"})
 
+    def test_a_new_name_of_a_tag_is_not_too_long(self):
+        from companion.options import BY_KEY, OPTIONS, TAG_CHARS, TAG_KEYS, unseen
+        self.assertEqual(set(TAG_KEYS), {o.key for o in OPTIONS if o.key.endswith("_TAG")})
+        for key in TAG_KEYS:
+            self.assertEqual(unseen(BY_KEY[key], "a" * TAG_CHARS), "")
+            self.assertEqual(unseen(BY_KEY[key], "a" * (TAG_CHARS + 1)), f"{key} is too long for the name of a tag: at most 100 characters")
+        self.assertEqual(load_config({**BASE, "ARCHIVE_TAG": "a" * 400}).archive_tag, "a" * 400)  # one from before does not stop the service
+
     def test_review_tag_empty_disables(self):
         self.assertEqual(load_config({**BASE, "REVIEW_TAG": ""}).review_tag, "")
         self.assertEqual(load_config({**BASE, "REVIEW_TAG": " Check me "}).review_tag, "Check me")

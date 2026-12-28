@@ -65,6 +65,12 @@ class RecipeWeb(WebTest):
 
 
 class AskTests(RecipeWeb):
+    def test_a_dough_without_percentages_says_why(self):
+        b = self.start(ai=False, BAKERS_PERCENT="true")
+        self.assertNotIn("percentages", b.get(self.path).text)  # cookies
+        bread = self.fake.add_recipe("Bread", ["500 g flour", "300 g water", "5 g yeast"], steps=["Knead and bake."])
+        self.assertIn("No baker's percentages: “500 g flour” is not linked to a food.", html.unescape(b.get(f"/recipe/{bread['id']}").text))
+
     def test_opening_it_starts_nothing(self):
         b = self.start()
         before = {m: self.fake.count(m) for m in ("POST", "PATCH", "PUT", "DELETE")}

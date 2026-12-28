@@ -49,17 +49,24 @@ def _by_the_service(config: Config, recipe: dict) -> bool:
     return bool(made and cutoff) and made > cutoff
 
 
+def _has(store: SnapshotStore, recipe: dict) -> str:
+    """What Companion added to it. From before that was noted: any of these."""
+    return next((s["measured"] for _, s in reversed(store.history(recipe["id"])) if s.get("feature") == measure_feature.FEATURE and s.get("measured")),
+                "other measurements or step times")
+
+
 def _measures(config: Config, client: MealieClient, recipe: dict, after: dict) -> str:
     """What comes later because these steps are settled: the measurements and times that waited for them. Nothing in a dry run."""
     measure, store = MeasureSettings.of(config), SnapshotStore(config.data_dir)
     if not measure.in_steps or AsIsStore(config.data_dir).holds(recipe):
         return ""
     if there := measure_feature.marker(recipe):
-        return "" if "undone" in there else (f"This recipe has {measure.name} from Companion. Once the dry run is off, Companion may correct those "
+        return "" if "undone" in there else (f"This recipe has {_has(store, recipe)} from Companion. Once the dry run is off, Companion may correct those "
                                              "by itself so that they fit the new steps.")
-    if not measure_feature.write(client, store, SuggestionStore(config.data_dir), after, measure, dry_run=True)[0].said:
+    said = measure_feature.write(client, store, SuggestionStore(config.data_dir), after, measure, dry_run=True)[0].said
+    if not said:
         return ""
-    return f"Not yet: the {measure.name}. " + ("They waited for your OK on these steps. Companion adds them by itself once the dry run is off."
+    return f"Not yet: the {measure_feature.name_of(said)}. " + ("They waited for your OK on these steps. Companion adds them by itself once the dry run is off."
                                               if _by_the_service(config, recipe) else "They come when you do the older recipes again.")
 
 

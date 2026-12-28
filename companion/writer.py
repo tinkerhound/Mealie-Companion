@@ -697,7 +697,7 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
         changes["extras"] = {**(extras or {}), feature_key: marker_value("undone", now())}
 
     result = apply_change(client, store, recipe, changes, feature="undo",
-                          note={"undoes": path.name, **({"forced": True} if edited else {})}, now=now)
+                          note={"undoes": path.name, **({"forced": True} if edited else {}), **({"measured": snap["measured"]} if snap.get("measured") else {})}, now=now)
     _note(store, path, recipe, status=UNDONE, undoneAt=now().isoformat())
     created = snap.get("createdFoods") or []
     if created:

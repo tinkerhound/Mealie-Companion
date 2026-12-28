@@ -42,7 +42,12 @@ def measures_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings, 
     return todo.said + todo.doubts if todo.said else []  # only doubts: there is nothing to write
 
 
-def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime, measures: list[str] | None = None) -> dict:
+def no_percents_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings) -> str:
+    """See ``measure_feature.no_percents``. Not with new foods: they are only made for real, and then the line is linked."""
+    return "" if outcome.created_foods else measure_feature.no_percents(outcome.write.recipe if outcome.write else recipe, settings)
+
+
+def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime, measures: list[str] | None = None, no_percents: str = "") -> dict:
     lines = [{"status": d.status, "text": d.text or "",
               "result": describe(d)}
              for d in all_decisions(outcome)]
@@ -51,13 +56,13 @@ def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime, measures: list[
     return {"recipeId": recipe["id"], "slug": recipe["slug"], "name": outcome.recipe_name,
             "updatedAt": recipe["updatedAt"], "at": iso(now), "lines": lines, "linked": counts[ACCEPTED],
             "asText": counts[REJECTED], "of": len(outcome.decisions), "foods": outcome.created_foods,
-            "review": review_reason(outcome) if outcome.review else "", **({"measures": measures} if measures else {}),
+            "review": review_reason(outcome) if outcome.review else "", **({"measures": measures} if measures else {}), **({"noPercents": no_percents} if no_percents else {}),
             **({"aiFoods": by_ai} if by_ai else {})}
 
 
 def mark(entry: dict) -> str:
-    """Stands for what the person saw."""
-    seen = {k: v for k, v in entry.items() if k not in ("at", "older")}
+    """Stands for what would be written, as the person saw it."""
+    seen = {k: v for k, v in entry.items() if k not in ("at", "older", "noPercents")}
     return hashlib.sha256(json.dumps(seen, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 
@@ -148,7 +153,7 @@ def do_for_real(client: MealieClient, data_dir: Path, recipe_id: str, seen: str,
     if again.outcome != DONE and not measures:
         previews.remove(recipe_id)
         raise Changed("there is nothing to do for it any more")
-    fresh = entry_of(recipe, again, now(), measures)
+    fresh = entry_of(recipe, again, now(), measures, no_percents_of(recipe, again, measure))
     if mark(fresh) != seen:
         previews.save({**fresh, "older": True} if entry.get("older") else fresh)
         raise Changed("the result would be different now. Please look at it again")

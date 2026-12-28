@@ -22,7 +22,7 @@ from .lines import ACCEPTED, REJECTED, SKIPPED, UNCHANGED
 from .log import get_logger
 from .loop import container_tz, run_self_test
 from .mealie import MealieClient
-from .measure_feature import MeasureSettings, plan as plan_measures, steps_wait, write as write_measures, wrote
+from .measure_feature import MeasureSettings, name_of, no_percents, plan as plan_measures, steps_wait, write as write_measures, wrote
 from .parse_feature import ALREADY_DONE, NOTHING_TO_DO, ParseSettings, process_recipe, rules_of
 from .report import all_decisions, describe, legend, outcome_lines
 from .state import (CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, resume_writes, service_running, stop_writes,
@@ -94,9 +94,11 @@ def dry_run(config: Config, slug: str, out: TextIO, client: MealieClient | None 
     after = outcome.write.recipe if outcome.write else recipe
     more = plan_measures(after, MeasureSettings.of(config), wrote(SnapshotStore(config.data_dir), after), catalog.units)
     if more.said:
-        print(f"The {MeasureSettings.of(config).name} that would be added:", file=out)
+        print(f"The {name_of(more.said)} that would be added:", file=out)
         for text in more.said:
             print(f"  {text}", file=out)
+    if why := "" if outcome.created_foods else no_percents(after, MeasureSettings.of(config)):
+        print(why, file=out)
     _print_doubts(more.doubts, out)
     return OK
 
