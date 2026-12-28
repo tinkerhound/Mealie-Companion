@@ -408,6 +408,9 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
         paused = ai_pause.current(site.data_dir, site.now())
         if paused:
             raise ApiError(409, "ai_paused", "This needs the AI, and a program said that it is paused. Try again later.", wait=60)
+        ai = (status_now(site.data_dir / STATUS_FILE) or {}).get("ai") or {}
+        if ai.get("stage") == "on" and ai.get("away"):  # nobody there at the last look: don't let a job wait for its time limit
+            raise ApiError(409, "ai_away", "This needs the AI, and nobody is there. Companion looks again within 5 minutes.", wait=60)
 
     def start(task: str, kind: str, about: dict[str, Any], recipes: int, note: str, work: Callable[[KeyJob], None]):
         key = allowed(task)

@@ -252,6 +252,7 @@ class Companion:
         self._ai_light: bool | None = None  # does this server have a light question? None: not known
         self._looked: tuple[datetime, bool, str] | None = None  # the last look, for the next check: (when, there or no light question, why it is away)
         self._look_away = False  # the last look found nobody
+        self._only_list = False  # its list works but a question failed: only a real answer proves that it is back
         self._look_now = threading.Event()
         self.tz = tz or container_tz()  # for NOTIFY_SUMMARY_TIME
         self.backups = mealie_backup.Scheduler(self.data_dir, now, self.tz, run=backup_run)
@@ -591,7 +592,7 @@ class Companion:
             self.ai_down_since = self._ai_next_try = None  # try the new one at once
             self.ai_last_error = ""
             self.ai_seen = self._ai_light = self._looked = None
-            self._look_away = False
+            self._look_away = self._only_list = False
             self._look_now.set()
         self.client.leave_alone = new.leave_alone_tags
         self._next_tidy = self._next_forget = None
@@ -1241,7 +1242,7 @@ class Companion:
                 try:
                     self.ai.check()
                 except Exception as exc:
-                    self._ai_failed(str(exc) or type(exc).__name__, now)
+                    self._ai_failed(str(exc) or type(exc).__name__, now, exc)
                 else:
                     self._ai_answered(now)
         return False
@@ -1291,11 +1292,13 @@ class Companion:
         if not there and self._ai_light is not False:
             log.info("The AI server has no list of models to look at: only a question for a recipe tells whether it answers")
         self._ai_light = there
+        if there and self.ai_down_since is not None and not self._look_away:
+            self._only_list = True
         if there:
             self._ai_is_seen(at)
         if self._look_away:
             self._look_away = False
-            if there and self._nothing_for_ai():
+            if there and self._nothing_for_ai() and not self._only_list:
                 self._ai_answered(now)
             else:  # a recipe tells whether it really works: only then "the AI is back" is sent
                 log.info("The AI server is there again")
@@ -1303,6 +1306,8 @@ class Companion:
 
     def _ai_is_seen(self, at: datetime) -> None:
         self.ai_seen = at
+        if self._only_list:  # what a program said about not starting still counts
+            return
         try:
             over = ai_pause.seen(self.data_dir, at, self.now())
         except (Busy, OSError) as exc:
@@ -1382,7 +1387,7 @@ class Companion:
             made = suggest(self.ai, self.suggestions, recipe, level=self.config.cleanup_level,
                            links=self.config.cleanup_links, keep_clear=self.config.cleanup_keep_clear, now=self.now)
         except AiUnavailable as exc:
-            self._ai_failed(str(exc), now)
+            self._ai_failed(str(exc), now, exc)
             return False
         except (CleanupRefused, SuggestionRejected, AiBadReply) as exc:
             # NoChange is a CleanupRefused. Logged by suggest; no retry for this version.
@@ -1445,7 +1450,7 @@ class Companion:
                 step_names.suggest(self.ai, self.name_suggestions, recipe, mode=mode, sections=sections, now=self.now)
             except AiUnavailable as exc:
                 self.state.name_later(rid, name)  # only the names are left to do
-                self._ai_failed(str(exc), now)
+                self._ai_failed(str(exc), now, exc)
                 return False
             except (CleanupRefused, AiBadReply) as exc:
                 log.info("Step names for %r: %s", name, exc)
@@ -1530,7 +1535,7 @@ class Companion:
                 self._mealie_failed(exc)
                 raise _Abort() from None
             except AiUnavailable as exc:
-                self._ai_failed(str(exc), now)
+                self._ai_failed(str(exc), now, exc)
                 return
             except Exception as exc:  # the AI's version did not pass, or a bug: not again and again
                 if self._own_trouble(exc, rid):
@@ -1556,7 +1561,7 @@ class Companion:
                 easy.suggest(self.ai, self.easy, recipe, style=self.config.easy_style, notes=self.config.easy_notes, now=self.now)
             except AiUnavailable as exc:
                 self.state.ease_later(rid, name)
-                self._ai_failed(str(exc), now)
+                self._ai_failed(str(exc), now, exc)
                 return False
             except (CleanupRefused, SuggestionRejected, AiBadReply) as exc:
                 log.info("Easy to follow version of %r: %s", name, exc)
@@ -2057,7 +2062,7 @@ class Companion:
             picks, model = tagging.make_picks(self.ai, recipe, settings, own_tags=own,
                                               auto_left=self.tag_queue.auto_left(settings.new_names_per_day, now))
         except AiUnavailable as exc:
-            self._ai_failed(str(exc), now)
+            self._ai_failed(str(exc), now, exc)
             return None
         except AiBadReply as exc:
             log.info("AI tags for %r: %s", name, exc)
@@ -2145,7 +2150,9 @@ class Companion:
         self.state.ai_failed(recipe["id"], name=recipe.get("name") or recipe["slug"], slug=recipe["slug"],
                              updated_at=recipe["updatedAt"], reason=f"{what}: {exc}", now=self.now(), said=said)
 
-    def _ai_failed(self, error: str, now: datetime) -> None:
+    def _ai_failed(self, error: str, now: datetime, exc: Exception | None = None) -> None:
+        if getattr(exc, "answered", False):  # someone is there, but it does not work
+            self._only_list = True
         if self.ai_down_since is None:
             self.ai_down_since = now
             log.warning("The AI is not working (%s). Recipes wait for it (AI_UNAVAILABLE=%s); "
@@ -2158,7 +2165,7 @@ class Companion:
         if self.ai_down_since is not None:
             log.info("The AI is answering again")
         self.ai_down_since = self._ai_next_try = self._looked = None
-        self._look_away = False
+        self._look_away = self._only_list = False
         self._ai_is_seen(self.now())
         self._ai_trouble, self._ai_known = None, True
         if self.state.ai_alert and self.alerts.event(
@@ -2754,6 +2761,7 @@ class Companion:
             "lastError": self.ai_last_error if self.ai_down_since else None,
             "lastSeen": iso(self.ai_seen) if self.ai_seen else None,
             "light": self._ai_light,
+            "away": self._look_away,
             "waiting": waits,
             "catchUp": later,
             "whenDown": self.config.ai_unavailable,

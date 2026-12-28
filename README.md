@@ -827,7 +827,8 @@ curl -H @companion-key.txt --json '{"state": "back"}' http://<your server>:9926/
 - **After `back`**, or when the pause ends, Companion tries the AI at once. If it doesn't answer, Home says so.
 - **`failed`** is for a program that tried to start the AI and could not, for example because it is stuck in an update. Home says so,
   and so does the message "recipes wait for the AI" when that is sent. It holds nothing up and sends no message of its own. It ends
-  with `back`, or by itself when Companion sees the AI answer.
+  with `back`, or by itself when Companion sees the AI answer. A list of models alone does not count while questions still fail.
+- **When the last look found nobody**, suggestions and tests that need the AI are refused at once with `ai_away`.
 - **A sign of life:** with `again_within` your program promises to speak again in time, whatever it says then. When it
   doesn't, Home says since when nothing was heard from it, and so does the message about waiting recipes. Send something
   without `again_within`, or remove its access key, to end that. A program that never sends it changes nothing.

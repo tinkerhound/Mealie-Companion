@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from companion import ai, ai_pause, background
-from companion.access_keys import KEYS_FILE, PAUSE, AccessKeys
+from companion.access_keys import KEYS_FILE, PAUSE, SUGGEST, TEST, AccessKeys
 from companion.ai import AiClient, AiUnavailable
 from companion.state import iso
 from companion.store import write_json
@@ -131,6 +131,27 @@ class LookTest(test_loop_ai.AiStageTest):
             self.assertFalse(self.look(comp)["answering"])
         self.assertEqual(self.notes.titles(), [WAIT_TITLE])
         self.assertLessEqual(self.chats(), 13)
+
+    def test_only_the_list_works(self):
+        """Every question fails, but the list is there: what a program said stays, and nobody says that the AI is back."""
+        self.ai.down = True
+        comp = self.companion(ai_unavailable="wait-then-continue", ai_catch_up=False, ai_wait_hours=1)
+        self.new_recipe(comp)
+        comp.cycle()
+        ai_pause.fail(self.data, "low_memory", "", self.clock())
+        self.assertFalse(self.look(comp)["answering"])
+        self.assertTrue(ai_pause.failed(self.data))
+        self.look(comp, 31), self.look(comp, 40)  # the message was sent, and nothing waits any more
+        for self.there in (None, True, None, True):
+            self.look(comp)
+        self.assertFalse([t for t in self.notes.titles() if "back" in t])
+        self.assertTrue(ai_pause.failed(self.data))
+        self.ai.down = False
+        self.new_recipe(comp, "Another")
+        self.clock.advance(3600)
+        comp.cycle()
+        self.assertEqual(len([t for t in self.notes.titles() if "back" in t]), 1)
+        self.assertFalse(ai_pause.failed(self.data))
 
     def test_coming_and_going_is_one_outage_until_it_answers(self):
         self.ai.down = True
@@ -355,6 +376,18 @@ class ApiAiTest(ApiTest):
             "lastGoodCycle": iso(NOW), "lastCycle": {"at": iso(NOW)}, "staleSeconds": 1800, "problems": [],
             "ai": {"stage": "on", "answering": True, **ai_status},
             "background": {"waits": [{"step": "ai", "count": 2}, {"step": "names", "count": 1}, {"step": "titles", "count": 4}]}})
+
+    def test_a_job_does_not_wait_for_an_ai_that_is_away(self):
+        ask = self.start(SUGGEST, TEST)
+        self.on(answering=False, away=True)
+        for path, body in (("suggest", {"recipe": "cake", "what": "steps"}), ("tests", {"kind": "tags", "recipes": ["cake"]})):
+            r = ask(f"/api/v1/{path}", body)
+            self.assertEqual((r.status_code, r.json["error"]), (409, "ai_away"))
+        self.assertEqual(self.ai.requests, [])
+        self.assertEqual(self.page.keys.load()[self.key.id].asked, 0)
+        self.assertEqual(ask("/api/v1/tests", {"kind": "parse", "recipes": ["cake"]}).status_code, 202)  # needs no AI
+        self.on(answering=False)  # a question failed, but it is there: trying is fine
+        self.assertEqual(ask("/api/v1/tests", {"kind": "tags", "recipes": ["cake"]}).json.get("error") in (None, "busy"), True)
 
     def test_seen_and_waiting(self):
         ask = self.start()

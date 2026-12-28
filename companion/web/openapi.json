@@ -722,7 +722,7 @@
     }
    },
    "E409": {
-    "description": "busy, ai_off or ai_paused.",
+    "description": "busy, ai_off, ai_paused or ai_away.",
     "content": {
      "application/json": {
       "schema": {
