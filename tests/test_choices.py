@@ -355,5 +355,31 @@ class SuggestionTests(unittest.TestCase):
         self.assertEqual(len(chosen_steps(warned, self.recipe(), ["0", "1"])), 4)  # the page said that it is gone
 
 
+class FoundByTheTesterTest(unittest.TestCase):
+    def test_what_works_too_is_not_a_must(self):
+        chili = "Stir in the cumin, paprika and chili powder (a chopped fresh chili works too)."
+        for old, new in ((chili, ["Stir in the cumin, paprika and chili powder.", "Add a chopped fresh chili."]),
+                         ("Pour in the stock (water works too).", ["Pour in the stock and water."])):
+            self.assertTrue(choices.lost([old], new, [[1]] * len(new)), new)
+        for old, new in ((chili, ["Stir in the cumin, paprika and chili powder.", "You can add a chopped fresh chili instead."]),
+                         (chili, [chili]),
+                         ("Pour in the stock (water works too).", ["Pour in the stock or water."]),
+                         ("Pour in the stock (water works too).", ["Pour in the stock. Water is fine."]),
+                         ("Boil the water. Pour in the stock (water works too).", ["Boil the water.", "Pour in the stock or water."])):
+            self.assertEqual(choices.lost([old], new, [[1]] * len(new)), {}, new)
+
+    def test_nothing_at_all(self):
+        old = "Top with nuts, or leave them out."
+        self.assertEqual(choices.lost([old], ["Top with nuts. Or don't add any."]), {})
+        self.assertEqual(choices.lost(["Top with nuts or nothing at all."], ["Top with nuts or serve without."]), {})
+        for new in ("Top with nuts. No need to stir.", "Top with nuts without stirring."):
+            self.assertTrue(choices.lost(["Top with nuts or nothing at all."], [new]), new)
+
+    def test_both_and_then_a_choice(self):
+        old = "Season with salt and pepper."
+        self.assertEqual(choices.made_a_choice([old], ["Season with salt and pepper. Add more salt or pepper if needed."]), {})
+        self.assertTrue(choices.made_a_choice([old], ["Season with salt or pepper."]))
+
+
 if __name__ == "__main__":
     unittest.main()

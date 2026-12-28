@@ -342,10 +342,11 @@ def lost(old_texts: list[str], new_texts: list[str], froms: list[list[int]] | No
 # "or nothing at all": leaving it out is a choice too. And what says the same.
 _OR_NOT = re.compile(r"\bor\s+(?:just\s+|simply\s+)?((?:nothing|none)(?:\s+at\s+all)?|leave\s+(?:it|them|that|this)\s+(?:out|off)|(?:skip|omit)\s+(?:it|them|that|this))"
                      r"(?=\s*(?:[.,;:!?)\n]|$|(?:if|altogether|completely|entirely)\b))", re.I)
-_NEED_NOT = re.compile(r"\b(?:nothing|none|skip\w*|omit\w*|(?:leav\w+|left)\s+(?:\w+\s+){0,4}(?:out|off)|optional\w*|without|no|plain|as\s+is|or\s+not"
+_NEED_NOT = re.compile(r"\b(?:nothing|none|skip\w*|omit\w*|(?:leav\w+|left)\s+(?:\w+\s+){0,4}(?:out|off)|optional\w*|or\s+(?:\w+\s+){0,3}(?:without|no)|(?:don't|do\s+not)\s+(?:add|use)\s+(?:any|it|them)|plain|as\s+is|or\s+not"
                        r"|if\s+(?:desired|(?:you\s+|you'd\s+)?(?:like|want|wish|prefer|using)))\b", re.I)
 _WORKS_TOO = re.compile(r"\(\s*(?:or\s+)?([^\W\d_][^().;:!?\n]{1,40}?)\s+(?:also\s+works?|works?\s+(?:just\s+)?(?:as\s+well|too|also|fine|great|well)(?:\s+too)?"
                         r"|(?:will|would)\s+(?:also\s+work|(?:work|do)\s+(?:as\s+well|too|fine))|(?:is|are)\s+(?:fine|ok|okay|good|great)\s+(?:as\s+well|too|also))\s*[.!]?\s*\)", re.I)
+_STILL_A_CHOICE = re.compile(r"\b(?:or|works?|instead|substitut\w*|swap\w*|replac\w*|too|also|well|fine|okay|ok|can|could|may|might|optional\w*|if|alternativ\w*)\b|/", re.I)
 _NO_THING = frozenset("it this that they these those which both either one you we i".split())
 _TO = r"[\s,(]*(?:(?:-|–|—|\b(?:to|or|maybe|perhaps|even|up)\b)[\s,]*){1,3}"
 _ONE_OR_TWO = re.compile(rf"(?<![\w.,/-])({_MIXED}){_TO}({_MIXED})(?![\d/])", re.I)
@@ -371,11 +372,17 @@ def _others_lost(old_texts: list[str], new_texts: list[str], froms: list[list[in
         said, found = here + ((now_all - here) - (was_all - was[n])), []
         if (m := _OR_NOT.search(text)) and not any(_NEED_NOT.search(new[i]) for i in mine) and sum(bool(_OR_NOT.search(t)) for t in new) < sum(bool(_OR_NOT.search(t)) for t in old):
             found.append(m[1])
-        for m in _WORKS_TOO.finditer(text):
+        parts = None
+        for m in {m[0]: m for m in _WORKS_TOO.finditer(text)}.values():
             words = [p for p in _parts(m[1].split()) if p not in _STOP]
             keys = [_key(p) for p in words if not _describes(p)] or [_key(p) for p in words]
-            if len(words) < 5 and keys and not _NO_THING & set(m[1].lower().split()) and not any(said[k] > was[n][k] - 1 for k in keys):
-                found.append(m[1])
+            if len(words) > 4 or not keys or _NO_THING & set(m[1].lower().split()):
+                continue
+            if any(said[k] > was[n][k] - 1 for k in keys):
+                parts = parts or [(set(_said(x)), bool(_STILL_A_CHOICE.search(x))) for i in mine for x in re.split(r"[.;!?\n]", new[i])]
+                if not _now_a_must({_key(p) for p in words}, was[n], parts):
+                    continue
+            found.append(m[1])
         if _ONE_OR_TWO.search(text) or _A_FEW_OR_TWO.search(text):
             ranges = ranges or ([_amounts(t) for t in old], [_amounts(t) for t in new])
             both, ones = ranges[0][n]
@@ -387,6 +394,13 @@ def _others_lost(old_texts: list[str], new_texts: list[str], froms: list[list[in
         if found:
             out[n] = found
     return out
+
+
+def _now_a_must(keys: set[str], old: Counter, parts: list[tuple[set, bool]]) -> bool:
+    """Do the new steps say "Add a fresh chili." for "(a fresh chili works too)"? Not when the step asks for one as well. ``parts``: what each
+    new sentence says, and whether it still sounds like a choice."""
+    there = [i for i, (said, _) in enumerate(parts) if keys <= said]
+    return bool(there) and any(old[k] < 2 for k in keys) and not any(choice for i in there for _, choice in parts[i:i + 2])
 
 
 def _amounts(text: str) -> tuple[list[tuple[frozenset, set[str], str]], Counter]:
@@ -485,7 +499,8 @@ def made_a_choice(old_texts: list[str], new_texts: list[str], froms: list[list[i
     old = [_Step(t) for t in old_texts]
     choice = [_keys(s, part) for s in old for g in _groups(s)[0] for part in g]
     for n, step in enumerate(old):
-        ands = [x for x in _ands(step) if not x[3]]
+        still = [x[:2] for i, s in enumerate(new) if froms is None or n + 1 in froms[i] for x in _ands(s)]  # "salt and pepper. Add more salt or pepper if needed"
+        ands = [x for x in _ands(step) if not x[3] and x[:2] not in still]
         for s, group, keys in (g for i, some in enumerate(groups) if froms is None or n + 1 in froms[i] for g in some) if ands else ():
             if (_NOT | _SIGN | {"if", "any", "whether"}) & set(s.low[max(0, group[0][0] - 8):group[0][0]]):
                 continue  # "if you see lumps or bubbles"
