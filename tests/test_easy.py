@@ -394,7 +394,12 @@ class ChoiceTests(unittest.TestCase):
         ("Swap the butter for margarine and stir.", ["Stir in the butter."], '"margarine" got lost: keep the whole choice "Swap the butter for margarine"'),
         ("Add the milk, cream or yogurt and cook for 5 minutes or until thick.", ["Add the milk or cream.", "Cook for 5 minutes or until thick."], '"yogurt" got lost'),
         ("Chill the dough for 2 hours or overnight.", ["Chill the dough for 2 hours or so."], '"overnight" got lost: keep the whole choice "2 hours or overnight"'),
-        ("Add the milk or cream.", ["Add the milk and cream."], '"milk and cream" is a choice in the step, not both'))
+        ("Add the milk or cream.", ["Add the milk and cream."], '"milk and cream" is a choice in the step, not both'),
+        ("Add one or two eggs. Mix with one fork.", ["Add two eggs.", "Mix with one fork."], 'keep the whole choice "Add one or two eggs"'),
+        ("Top it with nuts, sprinkles or nothing at all.", ["Top it with nuts or sprinkles."], 'keep the whole choice "Top it with nuts, sprinkles or nothing at all"'),
+        ("Whisk in the maple syrup (honey works as well).", ["Whisk in the maple syrup."], 'keep the whole choice "Whisk in the maple syrup (honey works as well)"'),
+        ("Bake until a toothpick or knife comes out clean.", ["Bake until a toothpick comes out clean."], '"knife" got lost'),
+        ("Season with salt and pepper.", ["Season with salt or pepper."], '"salt or pepper" is no choice in the step'))
     KEPT = (
         ("Add the milk, cream or yogurt.", ["Add the yogurt, milk or cream."]),
         ("Add the milk, cream or yogurt.", ["Add the milk/cream/yogurt."]),

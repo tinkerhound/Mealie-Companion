@@ -159,6 +159,30 @@ class ReadTests(unittest.TestCase):
         for old, *_ in LOST + NOT_LOST:
             self.assertEqual(choices.lost([old], [old]), {}, old)
 
+    def test_choices_written_in_another_way(self):
+        for old, new, gone in OTHERS_LOST:
+            self.assertEqual(choices.lost([old], [new]), {0: gone}, (old, new))
+        for old, new in OTHERS_KEPT:
+            self.assertEqual(choices.lost([old], [new]), {}, (old, new))
+        for old, *_ in OTHERS_LOST + OTHERS_KEPT:
+            self.assertEqual(choices.lost([old], [old]), {}, old)
+        self.assertEqual(choices.lost(["Add one or two eggs.", "Stir."], ["Beat the flour.", "Stir in one or two eggs."]), {})  # it moved
+
+    def test_or_in_place_of_and(self):
+        for old, new, said in (("Season with salt and pepper.", "Season with salt or pepper.", "salt or pepper"),
+                               ("Great to stack, store, transport, and gift.", "Great to stack, store, transport, or gift.", "stack, store, transport, or gift")):
+            self.assertEqual(choices.made_a_choice([old], [new]), {0: [said]})
+            self.assertEqual(choices.made_a_choice([old], [old]), {})
+        for old, new in (("Do not add salt and pepper.", "Do not add salt or pepper."), ("Leave out the milk and eggs.", "Do not use milk or eggs."), ("Milk and cream both work.", "Use milk or cream."),
+                         ("Add salt and pepper or chili.", "Add salt and pepper, or chili."), ("If you see lumps and bubbles, stir.", "If you see any lumps or bubbles, stir."),
+                         ("Add milk or cream. Whisk the milk and cream.", "Add milk or cream, and whisk the milk or cream.")):
+            self.assertEqual(choices.made_a_choice([old], [new]), {}, (old, new))
+
+    def test_a_comma_is_no_change_of_a_choice(self):
+        for old, new, wrong in (("so chill it for 2 hours or overnight", "Chill it for 2 hours, or overnight.", {}), ("so swap the butter for margarine if you want", "If you want, swap the butter for margarine.", {}),
+                                ("so chill it for 2 hours or overnight", "Chill it for 2 hours.", {0: ["overnight"]}), ("so swap the butter for margarine if you want", "Swap the butter for margarine.", {0: []})):
+            self.assertEqual(choices.put_right([old], [new], [[1]]), ([new], wrong))
+
     def test_each_place_in_a_list(self):
         for start, end, *names in (("Melt the ", ".", "chocolate", "candy melt", "almond bark"), ("Add the ", " and stir.", "milk", "cream", "yogurt"),
                                    ("Bake in a ", " for 20 minutes.", "loaf pan", "muffin tin")):
@@ -174,11 +198,38 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(choices.lost(["Stir.", "Add milk or cream."], ["Stir.", "Add milk."]), {1: ["cream"]})
 
     def test_long_text(self):
-        for part in ("milk or ", "milk, ", "milk/", ") or ", "or ", "a or b, ", "and /", "milk", "in the , ", "not milk or , ", ".aa/", "milk or cream. ", "bake it or fry it. ", "or, a ", "for a or, "):
+        for part in ("milk or ", "milk, ", "milk/", ") or ", "or ", "a or b, ", "and /", "milk", "in the , ", "not milk or , ", ".aa/", "milk or cream. ", "bake it or fry it. ", "or, a ", "for a or, ", "1 or 2 eggs ", "a cup or two ", "or skip it. ", "(honey works too) ", "until a or b is ", "salt and pepper "):
             text, start = part * (40_000 // len(part)), time.perf_counter()
             for new in ("b", text.replace(" or ", " and ")):
-                choices.lost([text], [new]), choices.joined([text], [new])
+                choices.lost([text], [new]), choices.joined([text], [new]), choices.made_a_choice([text], [new])
             self.assertLess(time.perf_counter() - start, 5, part)
+
+
+SIGN = "Bake until a toothpick or knife inserted into the center comes out clean."
+OTHERS_LOST = [
+    ("add one or two eggs and whisk with one fork", "Add two eggs and whisk with one fork.", ["one or two eggs"]),
+    ("Add 1 or 2 eggs.", "Add 1 egg.", ["1 or 2 eggs"]),
+    ("Fry two or three cloves of garlic.", "Fry three cloves of garlic.", ["two or three cloves"]),
+    ("Stir in a tablespoon or two of water.", "Stir in a tablespoon of water.", ["a tablespoon or two"]),
+    ("Add 2 to 3 large eggs.", "Add 3 eggs.", ["2 to 3 large eggs"]),
+    ("Top it with nuts, or sprinkles, or nothing at all.", "Top it with nuts or sprinkles.", ["nothing at all"]),
+    ("Add the raisins, or leave them out.", "Add the raisins.", ["leave them out"]),
+    ("Whisk in the maple syrup (honey works as well).", "Whisk in the maple syrup.", ["honey"]),
+    ("Use a whisk (a fork is fine too).", "Use a whisk.", ["a fork"]),
+    (SIGN, "Bake until a toothpick inserted into the center comes out clean.", ["knife"]),
+    ("Bake until a toothpick or knife comes out clean.", "Bake until a toothpick comes out clean.", ["knife"]),
+    (SIGN, "Bake until a knife inserted into the center comes out clean.", ["toothpick"]),
+]
+OTHERS_KEPT = [
+    ("Add one or two eggs.", "Add 1-2 eggs."), ("Add one or two eggs.", "Add 1 or 2 eggs."), ("Add one or two eggs.", "Add an egg or two."), ("Add one or two eggs.", "Add one egg, maybe two."),
+    ("Add 1 or 2 eggs. Whisk 2 eggs.", "Whisk 2 eggs."), ("Stir in a tablespoon or two of water.", "Stir in 1-2 tablespoons of water."), ("Cook a minute or two.", "Cook 1 to 2 minutes."),
+    ("Add the eggs one or two at a time.", "Add 2 eggs at a time."), ("Add a banana or two eggs.", "Add 2 eggs or a banana."), ("Divide over 8 to 10 muffin cups.", "Divide over the muffin cups."),
+    ("Add 1 to 1 1/2 cups water.", "Add 1-1½ cups water."),
+    ("Stir, or nothing will rise.", "Stir well."), ("Top it with nuts or nothing at all.", "Top with nuts if you like."), ("Add nuts, or leave them out.", "Add nuts (optional)."),
+    ("Mix (this works too).", "Mix."), ("Bake it (the smell is good).", "Bake it."), ("Whisk in the maple syrup (honey works as well).", "Whisk in the maple syrup or honey."),
+    (SIGN, "Bake until a knife or toothpick comes out clean."), ("Bake until soft or tender.", "Bake until soft."), ("Bake until golden or 5 minutes.", "Bake until golden, 5 minutes."),
+    ("Bake until the edges brown or pull away.", "Bake until the edges brown."), ("When the butter or oil is hot, add the garlic.", "When the oil or butter is hot, add the garlic."),
+]
 
 
 STEPS = ["mix the flour with milk, cream or yogurt", "put it in a loaf pan or muffin tin", "bake 12 minutes at 350°F", "let cool"]
@@ -267,6 +318,23 @@ class SuggestionTests(unittest.TestCase):
         saved = self.save(both, put_back=False)
         self.assertEqual(saved["warnings"], ["step 1 under “Now” gives a choice, and now it says both: “cream and yogurt”"])
         self.assertFalse(nothing_to_check(saved))
+
+    def test_the_other_forms_come_back_too(self):
+        for old, new, why in (("so now add one or two eggs", "Add two eggs.", "left out “one or two eggs”"), ("so now season it with salt and pepper", "Season with salt or pepper.", "made it “salt or pepper”, and the recipe says all of them")):
+            self.fake.recipes[self.slug]["recipeInstructions"][0]["text"] = old
+            for level in TASKS:
+                saved = self.save(answer((new, 1), *((s["text"], *s["from"]) for s in ONE["steps"][1:])), level=level)
+                self.assertEqual((self.texts(saved)[0], saved["warnings"]), (old, []))
+                self.assertIn(why, saved["kept"][0])
+
+    def test_only_then_does_not_keep_a_clear_step_from_coming_back(self):
+        clear = "Let cool on the sheet for 5 minutes before transferring to a wire rack."
+        for k, text in enumerate((STEPS[0], "so now you want to go ahead and put it in a pan and then you just wait a bit", STEPS[2], clear)):
+            self.fake.recipes[self.slug]["recipeInstructions"][k]["text"] = text
+        r = self.recipe()
+        reply = answer((STEPS[0], 1), ("Put it in a pan and wait a bit.", 2), ("Bake for 12 minutes at 350°F.", 3), ("Let cool on the sheet for 5 minutes, then transfer to a wire rack.", 4))
+        saved = _checked(r, reply, "m", "normal", "2026-01-01T00:00:00+00:00", [i["referenceId"] for i in r["recipeIngredient"]], put_back=True, keep_clear=True).data
+        self.assertEqual(self.texts(saved)[3], clear)
 
     def test_a_saved_suggestion_only_gets_the_warning(self):
         old = self.save(ONE, put_back=False)

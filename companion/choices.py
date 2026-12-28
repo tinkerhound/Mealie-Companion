@@ -5,6 +5,8 @@
 cake pan", and in another step when it moved there. Numbers, times, sizes, "or until" and "or so" are not read. When it is not
 certain there is no alarm.
 
+Also read: "one or two eggs", "or nothing at all", "(honey works as well)" and "until a toothpick or knife comes out clean".
+
 ``put_right`` is stricter, for CLEANUP_KEEP_CLEAR: there a choice stays word for word, also "2 hours or overnight" and "swap a for b".
 """
 
@@ -15,7 +17,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
-from .cleanup_checks import MEASURE_UNITS, NUMBER_WORDS, TIME_UNITS, times
+from .cleanup_checks import _MIXED, MEASURE_UNITS, NUMBER_WORDS, TIME_UNITS, _range_key, _whole, times
 from .easy_words import _ALSO_NOUNS, _VERBS
 from .nots import root
 
@@ -199,11 +201,31 @@ def _groups(step: _Step) -> tuple[list[list[tuple[int, int]]], list[tuple[tuple[
                 group.insert(0, item)
                 start = item[0]
             whole = not _forbids(step, start, first)
+            if not whole and (end := _things_of_a_sign(step, group)):
+                group[-1], whole = (group[-1][0], end), True
         if whole and (len(group) > 1 or alone and group and left[0] == left[1]):
             out.append(group)
         i = max(at, i + 1)
         first = i if group else first
     return out, clauses
+
+
+_SIGN_VERBS = frozenset("is are has have can comes come looks look feels feel turns turn reaches reach reads registers starts start begins begin runs run slides slide".split())
+
+
+def _things_of_a_sign(step: _Step, group: list[tuple[int, int]]) -> int:
+    """"until a toothpick or knife inserted into the center comes out clean": two things in front of the verb, so a choice. Where the last
+    one ends ("knife"), or 0. Not for "until soft or tender" or "until golden or 5 minutes"."""
+    sign, (start, end) = group[0][0] - 1, group[-1]
+    if sign < 1 or step.low[sign] not in ("a", "an", "the", "your") or step.low[sign - 1] not in _SIGN:
+        return 0
+    verb = next((i for i in range(start, min(end + 8, len(step.low))) if step.low[i] in _SIGN_VERBS or i >= end and step.low[i] in _CLAUSE_ENDS - {"at", "to"} | {")"}), start)
+    if verb == start or step.low[verb] not in _SIGN_VERBS:
+        return 0
+    end = min(end, verb)
+    while end - start > 1 and _describes(step.low[end - 1]):
+        end -= 1
+    return end
 
 
 def _forbids(step: _Step, start: int, first: int) -> bool:
@@ -307,10 +329,95 @@ def lost(old_texts: list[str], new_texts: list[str], froms: list[list[int]] | No
                     continue
             found += [group[m] for m in gone if fewer or len(group) > 2 or step.low[group[m][0]] not in _ACTIONS]
         if fewer:
-            found += [pair[m] for pair in clauses if (m := _clause_gone(step, pair, old, new)) is not None]
+            need_not = any(_NEED_NOT.search(t) for t in mine)  # "or leave it out", now "optional"
+            found += [pair[m] for pair in clauses if (m := _clause_gone(step, pair, old, new)) is not None
+                      and not (need_not and _OR_NOT.fullmatch("or " + " ".join(step.words[slice(*pair[m])])))]
         if found:
             out[n] = list(dict.fromkeys(" ".join(step.words[slice(*part)]) for part in found))
+    for n, more in _others_lost(old_texts, new_texts, froms).items():
+        out[n] = list(dict.fromkeys([*out.get(n, []), *more]))
     return out
+
+
+# "or nothing at all": leaving it out is a choice too. And what says the same.
+_OR_NOT = re.compile(r"\bor\s+(?:just\s+|simply\s+)?((?:nothing|none)(?:\s+at\s+all)?|leave\s+(?:it|them|that|this)\s+(?:out|off)|(?:skip|omit)\s+(?:it|them|that|this))"
+                     r"(?=\s*(?:[.,;:!?)\n]|$|(?:if|altogether|completely|entirely)\b))", re.I)
+_NEED_NOT = re.compile(r"\b(?:nothing|none|skip\w*|omit\w*|(?:leav\w+|left)\s+(?:\w+\s+){0,4}(?:out|off)|optional\w*|without|no|plain|as\s+is|or\s+not"
+                       r"|if\s+(?:desired|(?:you\s+|you'd\s+)?(?:like|want|wish|prefer|using)))\b", re.I)
+_WORKS_TOO = re.compile(r"\(\s*(?:or\s+)?([^\W\d_][^().;:!?\n]{1,40}?)\s+(?:also\s+works?|works?\s+(?:just\s+)?(?:as\s+well|too|also|fine|great|well)(?:\s+too)?"
+                        r"|(?:will|would)\s+(?:also\s+work|(?:work|do)\s+(?:as\s+well|too|fine))|(?:is|are)\s+(?:fine|ok|okay|good|great)\s+(?:as\s+well|too|also))\s*[.!]?\s*\)", re.I)
+_NO_THING = frozenset("it this that they these those which both either one you we i".split())
+_TO = r"[\s,(]*(?:(?:-|–|—|\b(?:to|or|maybe|perhaps|even|up)\b)[\s,]*){1,3}"
+_ONE_OR_TWO = re.compile(rf"(?<![\w.,/-])({_MIXED}){_TO}({_MIXED})(?![\d/])", re.I)
+# "a tablespoon or two", but not "a banana or two eggs"
+_A_FEW_OR_TWO = re.compile(rf"\b(?:an?|one|1)\s+([^\W\d_]+)[\s,(]+(?:or|maybe|perhaps)(?:\s+even)?\s+(two|three|2|3)(?=\s*(?:[^\w\s]|$|(?:{'|'.join(sorted(_STOP))})\b))", re.I)
+_ONE_AMOUNT = re.compile(rf"(?<![\w.,/-])({_MIXED}|an?\b)(?![\d/])", re.I)
+_NO_COUNT = frozenset(TIME_UNITS) | frozenset("degree degrees night nights week weeks month months".split())
+_NEXT_WORDS = re.compile(r"[\s-]*((?:[^\W\d_]+[\s-]*){1,3})")
+
+
+def _others_lost(old_texts: list[str], new_texts: list[str], froms: list[list[int]] | None) -> dict[int, list[str]]:
+    """As ``lost``, for the choices that are not "a or b" between two things."""
+    out: dict[int, list[str]] = {}
+    old = [_clean(t) for t in old_texts]
+    if not any(p.search(t) for t in old for p in (_OR_NOT, _WORKS_TOO, _ONE_OR_TWO, _A_FEW_OR_TWO)):
+        return out
+    new = [_clean(t) for t in new_texts]
+    was, now = [_said(t) for t in old], [_said(t) for t in new]
+    was_all, now_all, ranges = _sum(was), _sum(now), None
+    for n, text in enumerate(old):
+        mine = [i for i in range(len(new)) if froms is None or n + 1 in froms[i]]
+        here = _sum([now[i] for i in mine])
+        said, found = here + ((now_all - here) - (was_all - was[n])), []
+        if (m := _OR_NOT.search(text)) and not any(_NEED_NOT.search(new[i]) for i in mine) and sum(bool(_OR_NOT.search(t)) for t in new) < sum(bool(_OR_NOT.search(t)) for t in old):
+            found.append(m[1])
+        for m in _WORKS_TOO.finditer(text):
+            words = [p for p in _parts(m[1].split()) if p not in _STOP]
+            keys = [_key(p) for p in words if not _describes(p)] or [_key(p) for p in words]
+            if len(words) < 5 and keys and not _NO_THING & set(m[1].lower().split()) and not any(said[k] > was[n][k] - 1 for k in keys):
+                found.append(m[1])
+        if _ONE_OR_TWO.search(text) or _A_FEW_OR_TWO.search(text):
+            ranges = ranges or ([_amounts(t) for t in old], [_amounts(t) for t in new])
+            both, ones = ranges[0][n]
+            left = _sum([ranges[1][i][1] for i in mine])
+            for values, words, written in both:
+                there, before = (sum(values == v and bool(words & w) for some, _ in side for v, w, _ in some) for side in (ranges[1], ranges[0]))
+                if there < before and not any(values == v and words & w for i in mine for v, w, _ in ranges[1][i][0]) and any(left[v, w] > ones[v, w] for v in values for w in words):
+                    found.append(next((m[0] for m in _A_FEW_OR_TWO.finditer(text) if _key(m[1]) in words), written))
+        if found:
+            out[n] = found
+    return out
+
+
+def _amounts(text: str) -> tuple[list[tuple[frozenset, set[str], str]], Counter]:
+    """(Each "one or two eggs": its numbers, what it is of, as written; how often each other number stands before each thing). Without times
+    and temperatures: cleanup_checks looks after those."""
+    text = _whole(_A_FEW_OR_TWO.sub(r"one or \2 \1", text))
+    both, ones, taken = [], Counter(), []
+
+    def of(end: int) -> list[str]:
+        words = _NEXT_WORDS.match(text, end)
+        words = re.findall(r"[^\W\d_]+", words[1].lower()) if words else []
+        words = words[:next((i for i, w in enumerate(words) if w in _STOP), len(words))]
+        return [] if words and words[0] in _NO_COUNT else words
+
+    def things(words: list[str]) -> set[str]:
+        return {_key(w) for w in words if not _describes(w)}
+
+    for m in _ONE_OR_TWO.finditer(text):
+        taken.append(m.span())
+        words, values = of(m.end()), frozenset(_range_key(m[1]) + _range_key(m[2]))
+        if things(words) and len(values) == 2 and len(both) < _MOST_LISTS:
+            both.append((values, things(words), f"{m[0]} {' '.join(words)}"))
+    at = 0
+    for m in _ONE_AMOUNT.finditer(text):
+        while at < len(taken) and taken[at][1] <= m.start():
+            at += 1
+        if at < len(taken) and taken[at][0] <= m.start():
+            continue
+        value = 1 if m[1].lower() in ("a", "an") else _range_key(m[1])[0]
+        ones.update((value, w) for w in things(of(m.end())))
+    return both, ones
 
 
 def only_change(old_texts: list[str], new_texts: list[str], gone: list[str]) -> bool:
@@ -366,6 +473,28 @@ def joined(old_texts: list[str], new_texts: list[str], froms: list[list[int]] | 
             if (said := both(now)) and said not in out.setdefault(n, []):
                 out[n].append(said)
     return {n: some for n, some in out.items() if some}
+
+
+def made_a_choice(old_texts: list[str], new_texts: list[str], froms: list[list[int]] | None = None) -> dict[int, list[str]]:
+    """The other way round than ``joined``: place of an old step -> what was both there and is a choice now, "salt and pepper", now "salt or pepper"."""
+    out: dict[int, list[str]] = {}
+    new = [_Step(t) for t in new_texts]
+    groups = [[[s, g, [_keys(s, part) for part in g]] for g in _groups(s)[0] if len(g) > 1] for s in new]
+    if not any(groups):
+        return out
+    old = [_Step(t) for t in old_texts]
+    choice = [_keys(s, part) for s in old for g in _groups(s)[0] for part in g]
+    for n, step in enumerate(old):
+        ands = [x for x in _ands(step) if not x[3]]
+        for s, group, keys in (g for i, some in enumerate(groups) if froms is None or n + 1 in froms[i] for g in some) if ands else ():
+            if (_NOT | _SIGN | {"if", "any", "whether"}) & set(s.low[max(0, group[0][0] - 8):group[0][0]]):
+                continue  # "if you see lumps or bubbles"
+            for left, right, *_ in ands:
+                a, b = ([m for m, some in enumerate(keys) if some == side] for side in (left, right))
+                if a and b and a != b and not any(left & x or right & x for x in choice):
+                    out.setdefault(n, []).append(" ".join(s.words[group[0][0]:group[-1][1]]).replace(" ,", ","))
+                    break
+    return {n: list(dict.fromkeys(x)) for n, x in out.items()}
 
 
 # --- word for word -------------------------------------------------------------------------
@@ -447,7 +576,13 @@ def options(text: str) -> list[str]:
 def whole(text: str, part: str) -> str:
     """The choice that ``part`` belongs to, as the step writes it: "milk, cream or yogurt" for "yogurt"."""
     clean = _clean(text)
-    return next((clean[p.start:p.end] for p in _phrases(text) if any(part.startswith(x) for x in p.parts)), part)
+    if found := next((clean[p.start:p.end] for p in _phrases(text) if any(part.startswith(x) for x in p.parts)), ""):
+        return found
+    end = clean.find(part) + len(part)  # "top it with nuts or nothing at all"
+    start = max(clean.rfind(sign, 0, end - len(part)) + 1 for sign in ".;!?\n")
+    if clean.count("(", start, end) > clean.count(")", start, end):
+        end = max(end, clean.find(")", end, end + 40) + 1)  # "(honey works as well)"
+    return clean[start:end].strip() if part in clean and end - start < 120 else part
 
 
 def slashes(text: str) -> int:
@@ -475,10 +610,18 @@ def _tokens(text: str) -> list[tuple[str, int, int]]:
     return [(m[0].lower(), *m.span()) for m in _TOKEN.finditer(text.replace("’", "'")) if m[0] != "\n"]
 
 
-def _stands_in(phrase: str, text: str) -> bool:
-    """Word for word: only capitals and spaces may differ."""
-    want, there = [t[0] for t in _tokens(phrase)], [t[0] for t in _tokens(text)]
+def _stands_in(phrase: str, text: str, commas: bool = True) -> bool:
+    """Word for word: only capitals and spaces may differ, and without ``commas`` those as well."""
+    want, there = ([t[0] for t in _tokens(x) if commas or t[0] != ","] for x in (phrase, text))
     return any(there[i:i + len(want)] == want for i in range(len(there) - len(want) + 1))
+
+
+def _is_there(phrase: _Phrase, words: str, text: str) -> bool:
+    """A comma more or less is the same choice, and so is "If you want, swap a for b" for "swap a for b if you want"."""
+    if _stands_in(words, text, False):
+        return True
+    front = phrase.kind == "swap" and phrase.tail.strip(" ,").lower().startswith("if ") and words.endswith(phrase.tail)
+    return front and any(_stands_in(f"{phrase.tail} {can} {words.removesuffix(phrase.tail)}", text, False) for can in ("", "you can"))
 
 
 def _bag(phrase: str) -> Counter:
@@ -555,7 +698,7 @@ def put_right(old_texts: list[str], new_texts: list[str], froms: list[list[int]]
                 new[there[0][0]] = better
         for phrase in phrases:
             words = text[phrase.start:phrase.end]
-            if not any(_stands_in(words, new[i]) for i in mine) and not 0 < sum(_stands_in(words, t) for t in old_texts) <= sum(_stands_in(words, t) for t in new):  # it moved
+            if not any(_is_there(phrase, words, new[i]) for i in mine) and not 0 < sum(_is_there(phrase, words, t) for t in old_texts) <= sum(_is_there(phrase, words, t) for t in new):  # it moved
                 wrong.setdefault(n, []).extend(_missing(phrase, " ".join(new[i] for i in mine)))
     return [now if now != unicodedata.normalize("NFC", t) else t for now, t in zip(new, new_texts)], {n: list(dict.fromkeys(x)) for n, x in wrong.items()}
 

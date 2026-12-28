@@ -49,6 +49,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   gone or it says "and" all the same, that step gets its old words back and the page says why; the other changes stay. Where that does not fit, there is a warning, and `CLEANUP_AUTO` leaves it to you.
 - **Easy to follow copies keep every choice:** "milk, cream or yogurt" could become "milk or cream" there too, or be cut up into "Add the milk." and "Add the cream or yogurt."; "butter/oil" and
   "swap the butter for margarine" could lose a part. The AI is now asked again with the choice it lost, and if it stays wrong, the step keeps the recipe's own words. For English.
+- **More choices are seen**, in clearer steps and easy copies: "one or two eggs" that became "two eggs", "or nothing at all", "(honey works as well)", "until a toothpick or knife comes out clean",
+  and "salt and pepper" that became "salt or pepper". A comma more in "2 hours, or overnight" no longer brings the old step back. For English.
 - **Messages through Apprise:** a long one now goes in parts (Discord, Telegram and Pushover refused or lost it), a `<` in a recipe's name
   no longer breaks Telegram or email, and errors and warnings are marked as such where the service shows it.
 - **Only recipes with one tag:** a recipe that gets the tag while Companion is stopped no longer counts as having waited for the AI all that time, and the other recipes keep their own waiting time. `status` counts only the recipes that really wait for the AI.

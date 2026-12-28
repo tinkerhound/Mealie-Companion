@@ -375,16 +375,18 @@ def _put_back(said: list[dict], left_out: dict[int, dict], original: list[dict])
 _AMOUNT_ADDED = "the AI had put in “{}”, and an amount in a step does not change with the servings."
 _CHOICE_GONE = "the AI had left out “{}”, and that is one of the choices."
 _CHOICE_JOINED = "the AI had made it “{}”, and that is a choice between them, not both."
-_CHOICE_WARNING = {_CHOICE_GONE: "gives a choice that is gone: “{}”", _CHOICE_JOINED: "gives a choice, and now it says both: “{}”"}
+_CHOICE_MADE = "the AI had made it “{}”, and the recipe says all of them, not a choice."
+_CHOICE_WARNING = {_CHOICE_MADE: "says all of them in the recipe, and now it is a choice: “{}”", _CHOICE_GONE: "gives a choice that is gone: “{}”", _CHOICE_JOINED: "gives a choice, and now it says both: “{}”"}
 
 
 def _lost_choices(steps: list[dict], reply: dict, keep_clear: bool = False) -> dict[int, tuple[str, list[str]]]:
     """Place of an old step -> what is wrong with its choice now, and the words of it. ``keep_clear``: also "2 hours or overnight" and "swap a for b"."""
     texts = [s.get("text") or "" for s in steps], [s.get("text") or "" for s in reply["steps"]], [s.get("from") or [] for s in reply["steps"]]
-    gone, both = choices.lost(*texts), choices.joined(*texts)
+    gone, both, made = choices.lost(*texts), choices.joined(*texts), choices.made_a_choice(*texts)
     if keep_clear:
         gone = {**{k: some for k, some in choices.put_right(*texts)[1].items() if some and k not in both}, **gone}
-    return {k: (_CHOICE_GONE, gone[k]) if k in gone else (_CHOICE_JOINED, both[k]) for k in sorted(gone.keys() | both.keys())}
+    return {k: next((why, some[k]) for why, some in ((_CHOICE_GONE, gone), (_CHOICE_JOINED, both), (_CHOICE_MADE, made)) if k in some)
+            for k in sorted(gone.keys() | both.keys() | made.keys())}
 
 
 def _only_loses(steps: list[dict], reply: dict, lost: dict[int, tuple[str, list[str]]]) -> bool:
@@ -426,7 +428,7 @@ def _fits(steps: list[dict], ingredients: list[dict], before: tuple[dict, CheckR
 
 def _content(texts: Iterable[str]) -> set[str]:
     """The words of some steps that say something, "stirring" as "stir"."""
-    return {nots.root(w) for t in texts for w in _words(t) if w not in choices.FILLER and not w.endswith("ly")} - nots._SMALL
+    return {nots.root(w) for t in texts for w in _words(t) if w not in choices.FILLER and w != "then" and not w.endswith("ly")} - nots._SMALL
 
 
 def _moved(said: list[dict], n: int, k: int, added: set[int]) -> bool:

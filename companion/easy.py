@@ -631,7 +631,7 @@ def said_elsewhere(step: int, steps: list[dict], per_step: dict[int, list[str]])
 
 
 def _choice_problems(step_text: str, actions: list[str]) -> list[str]:
-    """The choices of a step that its actions do not give as it does: a part is gone, "or" is now "and", or a list is cut up. The words are
+    """The choices of a step that its actions do not give as it does: a part is gone, "or" is now "and" or the other way round, or a list is cut up. The words are
     those of the step, for the AI to use. English only, as choices.py is."""
     texts = [step_text], actions, [[1]] * len(actions)
     both = choices.joined(*texts).get(0, [])
@@ -641,6 +641,7 @@ def _choice_problems(step_text: str, actions: list[str]) -> list[str]:
         parts.setdefault(choices.whole(step_text, part), []).append(part)
     return ([f"\"{', '.join(some)}\" got lost: keep the whole choice \"{whole[:160]}\" in one action" for whole, some in parts.items()]
             + [f"\"{said[:80]}\" is a choice in the step, not both: keep its \"or\"" for said in both]
+            + [f"\"{said[:80]}\" is no choice in the step: keep its \"and\"" for said in choices.made_a_choice(*texts).get(0, [])]
             + [f"a choice was cut up: keep the whole choice \"{whole[:160]}\" in one action"
                for whole in choices.cut_up(step_text, actions) if whole not in parts])
 
