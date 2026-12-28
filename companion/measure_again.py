@@ -288,9 +288,7 @@ def undo_around(store: SnapshotStore, recipe: dict, path: Path, snap: dict) -> d
     the edit stays. None: there was no such edit."""
     if snap.get("feature") != FEATURE or trimmed(snap):
         return None
-    history = store.history(recipe["id"])
-    at = next((n for n, (p, _) in enumerate(history) if p.name == path.name), 0)
-    later = [x for _, x in history[at:] if x["status"] != FAILED]
+    later = [x for _, x in store.since(recipe["id"], path) if x["status"] != FAILED]
     if not any("renewed" in x for x in later) or all(
             a.get("updatedAtAfter") == b.get("updatedAtBefore") for a, b in zip(later, later[1:])):
         return None

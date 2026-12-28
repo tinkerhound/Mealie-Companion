@@ -122,6 +122,9 @@ class Changes(unittest.TestCase):
         self.assertEqual([c.feature for c in h.recipe_changes(self.data) if c.undo_next], ["measure"])
         self.assertEqual(h.undoable(self.data, RID), {f"{RID}/20261214T230000.500000Z-measure.json"})
         self.assertEqual(sorted(p.name for p in (self.store.root / RID).iterdir()), names)
+        measure, parse = (self.store.root / RID / f"20261214T230000.500000Z-{f}.json" for f in ("measure", "parse"))
+        self.assertEqual([s["feature"] for _, s in self.store.since(RID, measure)], ["measure"])  # by place, not by name
+        self.assertEqual([s["feature"] for _, s in self.store.since(RID, parse)], ["parse", "measure"])
         self.old_pair(("cleanup", "t3", "t4"))
         self.snap(RID, "archive", WRITTEN, T0 - timedelta(days=1))  # comes after them, and has no such times
         self.assertEqual(self.orders(), (["parse", "measure", "cleanup", "archive"],) * 4)

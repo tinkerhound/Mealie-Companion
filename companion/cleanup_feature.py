@@ -583,7 +583,7 @@ def _with_good_steps(steps: list[dict], ingredients: list[dict], reply: dict, ch
     """The AI's answer with the old words for as few steps as possible, when some of its steps fail the checks: all checks count again for
     the result. Fewest old steps first, then the earliest. None: nothing is wrong, only amounts were added (see _without_amounts), it can't be
     done, or more than half of the recipe's steps would have to come back (then the AI did not understand the recipe). When only small details
-    are lost, steps that the AI joined count as one there: the whole suggestion is not wrong because of one joined step."""
+    are lost there is no such limit: the AI did understand it, and what stays of the suggestion passes every check."""
     said = reply.get("steps") or []
 
     def look(other: dict) -> tuple[CheckResult, list[str]]:
@@ -622,7 +622,7 @@ def _with_good_steps(steps: list[dict], ingredients: list[dict], reply: dict, ch
 
     def too_many(some: tuple[int, ...]) -> bool:
         back = {k for u in some for k in olds[u]}
-        return 2 * len(back) > len(steps) and not (small and 2 * len(set().union(*(news[u] for u in some))) <= len(said))
+        return 2 * len(back) > len(steps) and not small
 
     def moved_between(some: tuple[int, ...]) -> bool:
         """Would something be there twice or not at all, because it went from a step that comes back to one that stays, or the other way?"""

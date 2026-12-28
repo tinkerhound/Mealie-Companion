@@ -383,6 +383,11 @@ class SnapshotStore:
         rows = [(p, read_json(p)) for p in sorted(folder.glob("*.json"))]
         return [row for _, some in groupby(rows, key=lambda row: _moment(row[0])) for row in _as_made(list(some))]
 
+    def since(self, recipe_id: str, first: Path) -> list[tuple[Path, dict]]:
+        """That change and all later ones, oldest first."""
+        rows = self.history(recipe_id)
+        return rows[next((n for n, (path, _) in enumerate(rows) if path.name == first.name), 0):]
+
     def newest_first(self) -> list[Path]:
         """The snapshots of all recipes. Reads only those that were saved in the same moment as another one of that recipe."""
         paths = sorted(self.root.glob("*/*.json"), key=lambda p: p.name, reverse=True)

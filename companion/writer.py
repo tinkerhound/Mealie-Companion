@@ -719,14 +719,14 @@ def _still_there(snap: dict, recipe: dict) -> bool:
 
 def _chain_broken(store: SnapshotStore, recipe_id: str, first: Path) -> bool:
     """From that change on, the recipe was not always as Companion had left it the time before, or that is not known."""
-    writes = [snap for path, snap in store.history(recipe_id) if path.name >= first.name and snap["status"] != FAILED]
+    writes = [snap for _, snap in store.since(recipe_id, first) if snap["status"] != FAILED]
     return any(not a.get("updatedAtAfter") or a["updatedAtAfter"] != b.get("updatedAtBefore") for a, b in zip(writes, writes[1:]))
 
 
 def _edited_between(store: SnapshotStore, recipe_id: str, first: Path) -> bool:
     """Someone edited the recipe between that change and a later one by Companion. Asked for where changes of an easy
     copy were carried over (there are several of those in a row), and where a photo was added: undoing that asks nothing."""
-    writes = [snap for path, snap in store.history(recipe_id) if path.name >= first.name and snap["status"] != FAILED]
+    writes = [snap for _, snap in store.since(recipe_id, first) if snap["status"] != FAILED]
     return any(snap.get("feature") in ("easy-sync", PHOTO) for snap in writes) and any(
         a.get("updatedAtAfter") and b.get("updatedAtBefore") and a["updatedAtAfter"] != b["updatedAtBefore"]
         for a, b in zip(writes, writes[1:]))
@@ -736,8 +736,8 @@ def _remove_copy(client: MealieClient, store: SnapshotStore, recipe: dict, made:
                  now: Callable[[], datetime]) -> WriteResult:
     """Undoing the making of a copy deletes it, but only while nobody has edited it since."""
     expected = None
-    for path, snap in store.history(recipe["id"]):
-        if path.name < made.name or snap["status"] == FAILED:
+    for _, snap in store.since(recipe["id"], made):
+        if snap["status"] == FAILED:
             continue
         if expected is not None and snap.get("updatedAtBefore") != expected:
             expected = None  # someone edited it between two of Companion's changes

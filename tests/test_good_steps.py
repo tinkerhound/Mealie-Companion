@@ -117,7 +117,8 @@ class OneBadStepTest(unittest.TestCase):
         self.refused(steps, answer((FIRST_NEW, 1), ("Beat the butter, then bake for 12 minutes.", 2, 3)), lines=["1 cup butter"])
         self.refused(steps[1:], answer(("Beat the butter, then bake for 10 minutes.", 1, 2)), lines=["1 cup butter"])  # nothing else is left
         three = [FIRST, "Cream the room temperature butter.", "Now sift the flour."]
-        self.refused(three, answer((FIRST_NEW, 1), ("Beat the butter.", 2), ("Mix the flour.", 3)), lines=["1 cup butter", "1 cup flour"])  # not joined: two of three
+        made = check(three, answer((FIRST_NEW, 1), ("Beat the butter.", 2), ("Mix the flour.", 3)), ["1 cup butter", "1 cup flour"])
+        self.assertEqual(texts(made), [FIRST_NEW, *three[1:]])  # only details: also when it is two of three
 
     def test_titles_links_and_timers_stay(self):
         steps = [{"text": FIRST, "title": "Start"}, {"text": "Now let it cook for 10 minutes and stir.", "title": "Pan", "durationSeconds": 900,
