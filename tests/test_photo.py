@@ -18,7 +18,7 @@ from companion.config import load_config, load_saved, save_changes
 from companion.health import HARD
 from companion.history import recipe_changes, undoable
 from companion.httpclient import HttpError
-from companion.mealie import MealieClient
+from companion.mealie import LeaveAlone, MealieClient
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, person_mark
 from companion.photo import published, usable
 from companion.state import stop_writes, writes_stopped
@@ -96,7 +96,7 @@ class WriterTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.data = Path(tmp.name)
         self.store = SnapshotStore(self.data)
-        self.client = MealieClient(self.fake.url, TOKEN, timeout=1, backoff=0, sleep=lambda s: None, leave_alone="hands off")
+        self.client = MealieClient(self.fake.url, TOKEN, timeout=1, backoff=0, sleep=lambda s: None, leave_alone=LeaveAlone("hands off"))
         self.live = self.fake.recipes[self.fake.add_recipe("Apple Pie", ["2 cups flour"], steps=["Bake."], extras={"mine": "stays"})["slug"]]
         self.rid = self.live["id"]
 

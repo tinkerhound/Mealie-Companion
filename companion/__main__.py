@@ -237,7 +237,7 @@ def run(config, env: Mapping[str, str], not_set_up: NotSetUp | None = None) -> i
             log.info("  %-15s %s", key, value)
         if not can_be_sent(config.ai_api_key):
             log.warning("AI_API_KEY can't be used: %s", CANT_SEND)
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
         Companion(config, client, notifier=notifier, stop=stop, check_now=site.check_now, progress=site.progress).run()
     finally:
         if web is not None:
@@ -498,7 +498,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
         if command == "tags" and args.action == "reject":
             return c.tags_reject_any_cmd(config, target, out)
     except LeftAlone as exc:
-        print(f"Nothing was changed: {exc}. Take the tag off in Mealie first.")
+        print(f"Nothing was changed: {exc}. {exc.way_out}.")
         return 1
     except HttpError as exc:
         get_logger().error("%s", exc)

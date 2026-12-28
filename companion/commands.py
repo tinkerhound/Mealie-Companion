@@ -62,7 +62,7 @@ def _part(name: str) -> Callable[[Callable[..., int]], Callable[..., int]]:
 
 
 def client_for(config: Config) -> MealieClient:
-    return MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+    return MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
 
 def settings_for(config: Config, *, dry_run: bool | None = None, parser: str | None = None) -> ParseSettings:
@@ -570,7 +570,7 @@ def eval_parse(config: Config, file: Path | None, out: TextIO, *, report_path: P
         "",
         f"- Recipes: {counts['recipes']} read, {counts['recipes failed']} could not be read, "
         f"{counts['recipes needing review']} would get the review tag"
-        + (f", {counts['left alone']} left alone (LEAVE_ALONE_TAG)" if counts["left alone"] else ""),
+        + (f", {counts['left alone']} left alone (LEAVE_ALONE_TAG, ARCHIVE_TAG)" if counts["left alone"] else ""),
         f"- Lines: {lines_total} — parsed {counts[ACCEPTED]}, left as text {counts[REJECTED]}, "
         f"nothing to gain {counts[UNCHANGED]}, not sent {counts[SKIPPED]}",
         "",
@@ -1334,7 +1334,7 @@ def titles_check_cmd(config: Config, slug: str | None, out: TextIO, client: Meal
     """Show which names the rules would change. Changes and saves nothing."""
     from .titles import TAKEN, new_title
     from .easy import EasyStore
-    from .writer import is_left_alone, name_taken
+    from .writer import left_alone_by, name_taken
     if not config.titles_on:
         print("Nothing to check: TITLE_REMOVE_WORDS is empty and TITLE_TIDY is off.", file=out)
         return REFUSED
@@ -1350,7 +1350,8 @@ def titles_check_cmd(config: Config, slug: str | None, out: TextIO, client: Meal
                 print(f"{name!r} stays as it is.", file=out)
             continue
         found += 1
-        note = "  (left alone: it has your leave alone tag)" if is_left_alone(r, config.leave_alone_tag) else ""
+        tag = left_alone_by(r, config.leave_alone_tags)
+        note = f"  (left alone: it has your {'archive' if tag == config.archive_tag else 'leave alone'} tag)" if tag else ""
         if not note and name_taken(client, r, new):
             note = f"  ({TAKEN.lower()})"
         print(f"  {r['slug']}: {name} -> {new}{note}", file=out)

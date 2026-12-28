@@ -232,7 +232,7 @@ class Site:
         """Ask the AI in the background; the page shows how far it is."""
         if not config.ai_on:
             raise Refused("This needs the AI. Set it up under Settings, AI.", 409)
-        ai, client = self.make_ai(config), MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        ai, client = self.make_ai(config), MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
         def run(job: Job) -> Any:
             with self.in_words():
@@ -319,7 +319,7 @@ class Site:
             elif do == "ask":
                 note = waiting_page.ask_again(config, item_id)
             else:
-                client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+                client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
                 note = (waiting_page.leave_as_is(config, client, item_id, seen) if do == "as-is" else
                         real_steps.approve(config, client, item_id, seen, chosen, card, left) if card else
                         waiting_page.approve(config, client, item_id, seen, chosen))
@@ -353,6 +353,24 @@ class Site:
             raise Refused("Companion can't ask for that. Was it switched off in the settings?")
         self._ask_ai(recipe_page.JOB, config, lambda job, ai, client: recipe_page.ask(config, ai, client, kind, recipe_id),
                      id=recipe_id, name=recipe_page.KINDS[kind][0])
+
+    def archive(self, config: Config, recipe_id: str, inside: bool, seen: str) -> dict:
+        """Into the archive, or out of it when it is ``inside``."""
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+        try:
+            note = recipe_page.move(config, client, recipe_id, inside, seen)
+        except waiting_page.CantDo as exc:
+            return {"text": str(exc), "lines": [], "bad": True}
+        except HttpError as exc:
+            return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
+        log.info("On the web page%s: %s", self._by(), note["text"])
+        if not inside and not config.dry_run and not self.jobs.busy():  # a look that is on its way writes its own list
+            try:
+                missing_page.drop(config, recipe_id)
+                same_page.drop(config, recipe_id)
+            except OSError as exc:  # the next look leaves it out too
+                log.warning("Could not take an archived recipe off a list: %s", exc)
+        return note
 
     def easy_older(self, config: Config) -> None:
         self._ask_ai(easy_page.JOB, config, lambda job, ai, client: easy_page.batch(config, ai, client, job),
@@ -399,7 +417,7 @@ class Site:
 
     def _older(self, config: Config, work: Callable[[Job, MealieClient, Callable[[], bool]], Any], what: str) -> None:
         config = config.part("ingredients")
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
         mark = older_page.settings_mark(config)
 
         def same() -> bool:
@@ -432,7 +450,7 @@ class Site:
     # --- what is missing ----------------------------------------------------------------------
 
     def look_for_missing(self, config: Config) -> None:
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
         def run(job: Job) -> Any:
             with self.in_words():
@@ -445,7 +463,7 @@ class Site:
         if self.jobs.busy():  # a look that is on its way would write its own list over this
             return {"text": STILL_BUSY, "lines": [], "bad": True}
         try:
-            note = missing_page.fill(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), recipe_id, field, value, seen, real=real)
+            note = missing_page.fill(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), recipe_id, field, value, seen, real=real)
         except waiting_page.CantDo as exc:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
@@ -456,7 +474,7 @@ class Site:
     # --- who wrote a recipe ---------------------------------------------------------------------
 
     def look_up_author(self, config: Config, recipe_id: str) -> None:
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
         def run(job: Job) -> Any:
             with self.in_words():
@@ -467,7 +485,7 @@ class Site:
 
     def keep_author(self, config: Config, recipe_id: str, seen: str, on: list[str] | None = None, *, real: bool = False) -> dict:
         """``on``: not the author, but these other things the page says. ``real``: also in a dry run, someone said yes to the question."""
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
         left: list[str] = []  # new tags that stay although it went wrong
         try:
             note = author_page.keep(config, client, recipe_id, seen, real=real) if on is None else author_page.add(config, client, recipe_id, seen, on, self.now, real=real, left=left)
@@ -481,7 +499,7 @@ class Site:
     # --- a missing photo --------------------------------------------------------------------------
 
     def look_up_photo(self, config: Config, recipe_id: str) -> None:
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
         def run(job: Job) -> Any:
             with self.in_words():
@@ -494,7 +512,7 @@ class Site:
         if self.jobs.busy():  # a look at what is missing would write its own list over this
             return {"text": STILL_BUSY, "lines": [], "bad": True}
         try:
-            note = photo_page.add(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), self.pictures, recipe_id, seen, real=real)
+            note = photo_page.add(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), self.pictures, recipe_id, seen, real=real)
         except waiting_page.CantDo as exc:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:
@@ -510,7 +528,7 @@ class Site:
     # --- foods that may be the same -----------------------------------------------------------------
 
     def _merge_job(self, config: Config, what: str, work: Callable[[Job, MealieClient], Any]) -> None:
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
         def run(job: Job) -> Any:
             with self.in_words():
@@ -546,7 +564,7 @@ class Site:
 
         if why := blocked():
             raise Refused(f"Nothing was changed. {why}", 409)
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
         def run(job: Job) -> Any:
             with self.in_words():
@@ -568,7 +586,7 @@ class Site:
     # --- source links ------------------------------------------------------------------------------
 
     def look_at_links(self, config: Config) -> None:
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
         def run(job: Job) -> Any:
             with self.in_words():
@@ -586,7 +604,7 @@ class Site:
     # --- recipes that are possibly the same -----------------------------------------------------
 
     def look_for_same_recipes(self, config: Config) -> None:
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
         def run(job: Job) -> Any:
             with self.in_words():
@@ -615,7 +633,7 @@ class Site:
         if not items or now != seen:
             raise Refused("Nothing was changed: the list is different now from what you saw. Please look again.", 409)
         marked = [(i.id, waiting_page.mark(waiting_page.saved_item(self.data_dir, i.id) or {})) for i in items]
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
         def work(job: Job) -> dict:
             job.total = len(marked)
@@ -641,7 +659,7 @@ class Site:
 
     def do_for_real(self, config: Config, recipe_id: str, seen: str, chosen: list[str] | None = None) -> dict:
         """One recipe of the dry run list, really. Returns what to tell the person."""
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
         try:
             note = preview_page.for_real(config, client, recipe_id, seen, chosen)
         except waiting_page.CantDo as exc:
@@ -656,7 +674,7 @@ class Site:
     def undo(self, config: Config, change_id: str, force: bool) -> dict:
         """Undo one change. Returns what to tell the person. Raises history_page.NeedsForce."""
         try:
-            note = history_page.undo_change(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), change_id, force=force)
+            note = history_page.undo_change(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), change_id, force=force)
         except waiting_page.CantDo as exc:
             return {"text": str(exc), "lines": [], "bad": True}
         except HttpError as exc:

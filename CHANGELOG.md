@@ -7,6 +7,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **Archive old or failed recipes** (`ARCHIVE_TAG`, under Advanced options, empty = off): the page of one recipe gets a button that puts a tag on it, or takes
+  it off, with a question first and Undo. Companion leaves archived recipes alone and out of its lists of things to do. Mealie's own list of all recipes and its
+  search still show them; a cookbook in Mealie can leave the tag out. Tested with a made-up Mealie only, not with a real one yet.
 - **Fill in the blanks:** a new page, linked on Home and on What's missing, for units without a standard value (so that Mealie can convert them) and foods without a
   shop label (for the shopping list). Rules suggest what is certain, and the AI can suggest a label for the other foods, only from your own labels. You tick what you
   want and say yes to a question. Only blanks are filled, with Undo on the same page. Tested with a made-up Mealie only, not with a real one yet.

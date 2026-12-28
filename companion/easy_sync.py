@@ -52,7 +52,7 @@ from .mealie import MealieClient
 from .mixed_numbers import spoken, unmarked
 from .store import _SAFE_ID, SnapshotStore, file_lock, read_checked, utc_now, write_json
 from .step_names import _words
-from .writer import apply_change, refuse_left_alone
+from .writer import apply_change, has_tag, refuse_left_alone
 
 log = get_logger("easy")
 FEATURE = "easy-sync"
@@ -2746,6 +2746,8 @@ def approve(client: MealieClient, snapshots: SnapshotStore, store: easy.EasyStor
     plan, side = offer["ways"][way], TARGET[way]
     target = recipes[side]
     refuse_left_alone(client, target)
+    if other := next((r for r in recipes.values() if has_tag(r, client.leave_alone.archive)), None):  # one archived, and neither changes
+        refuse_left_alone(client, other)
     done = {**item, "way": way, "targetSlug": target["slug"], "targetName": target.get("name") or target["slug"]}
     if dry_run:
         return done

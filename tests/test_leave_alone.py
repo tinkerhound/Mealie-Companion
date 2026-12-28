@@ -16,7 +16,7 @@ from companion.mealie import MealieClient
 from companion.store import SnapshotStore
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
 from companion.web import waiting_page
-from companion.writer import LeftAlone, apply_change, is_left_alone, undo
+from companion.writer import LeftAlone, apply_change, left_alone_by, undo
 from tests.fake_ai import FakeAI
 from tests.fake_mealie import TOKEN, FakeMealie
 from tests.test_loop import Clock
@@ -37,7 +37,7 @@ class LeaveAlone(unittest.TestCase):
         self.client = self.make(self.config)
 
     def make(self, config):
-        return MealieClient(config.mealie_url, config.token, timeout=2, retries=0, sleep=lambda s: None, leave_alone=config.leave_alone_tag)
+        return MealieClient(config.mealie_url, config.token, timeout=2, retries=0, sleep=lambda s: None, leave_alone=config.leave_alone_tags)
 
     def companion(self, ai=None, **changes):
         config = dataclasses.replace(self.config, **changes)
@@ -114,7 +114,7 @@ class LeaveAlone(unittest.TestCase):
     def test_off_by_default(self):
         c = load_config({"MEALIE_URL": "http://m:1", "MEALIE_TOKEN": "a"})
         self.assertEqual(c.leave_alone_tag, "")
-        self.assertFalse(is_left_alone({"tags": [{"name": ""}]}, ""))
+        self.assertEqual(left_alone_by({"tags": [{"name": ""}]}, c.leave_alone_tags), "")
 
 
 if __name__ == "__main__":

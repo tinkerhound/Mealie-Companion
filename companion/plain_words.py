@@ -190,6 +190,10 @@ HELP = {
     "DRY_RUN_PARTS": "While the dry run is off, what you tick here still only shows what it would do. Approve on the Waiting page then changes nothing "
                      "either for that part. Ingredients: Companion lists them on the Dry run page. Undo always works.",
     "LEAVE_ALONE_TAG": "The name of a tag, for example Hands off. Companion never touches a recipe that has it.",
+    "ARCHIVE_TAG": "The name of a tag for old or failed recipes, for example Archive. The page of one recipe, opened with the button Send to Companion in "
+                   "Mealie, then has a button to archive it. Companion leaves archived recipes alone and out of its lists of things to do. Mealie's own list "
+                   "of all recipes and its search still show them: to keep them out of a cookbook, give the cookbook in Mealie a filter that leaves out this "
+                   "tag. Another name here, or none, changes nothing in Mealie: the old tag stays on its recipes.",
     "ONLY_TAG": "The name of a tag. While it is set, Companion by itself only works on recipes that have it: handy to try it on a few. "
                 "The others wait. An easy copy goes by the tags of its original. Older recipes still need a press on their page. "
                 "Empty = all recipes.",

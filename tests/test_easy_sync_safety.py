@@ -10,6 +10,7 @@ from unittest import mock
 from companion import easy_sync, mealie_backup
 from companion.history import ActivityLog, EASY_PAIR
 from companion.httpclient import NETWORK, HttpError
+from companion.mealie import LeaveAlone
 from companion.store import SnapshotStore
 from companion.writer import apply_change, undo
 from tests.test_easy import answer
@@ -200,7 +201,7 @@ class SafetyTest(SyncTest):
         self.original()["tags"].append(self.fake.add_tag("Leave alone"))
         comp = self.easy_only(easy_sync="auto", mealie_backup="daily", easy_sync_where="both",
                               leave_alone_tag="Leave alone")
-        comp.client.leave_alone = "Leave alone"  # as the service makes its client
+        comp.client.leave_alone = LeaveAlone("Leave alone")  # as the service makes its client
         self.set_flour(self.original(), 3)
         self.asked_why(comp, "leave")
 

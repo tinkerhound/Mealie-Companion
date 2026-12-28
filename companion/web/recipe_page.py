@@ -1,11 +1,13 @@
 """The page of one recipe, opened with a button in Mealie (a recipe action of the type Link): ask the AI about it.
 
-What the AI suggests waits on the Waiting page like every other suggestion. Nothing here changes Mealie, and opening the
-page starts nothing: another web site can open a link too.
+What the AI suggests waits on the Waiting page like every other suggestion. Opening the page starts nothing: another web site can open a
+link too. One thing here changes the recipe in Mealie, after a question: ``move`` puts ARCHIVE_TAG on it, or takes it off.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from typing import Any
 
@@ -16,11 +18,16 @@ from ..cleanup_feature import CleanupRefused, NoChange, SuggestionRejected
 from ..config import Config
 from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
+from ..store import SnapshotStore
 from ..tagging import NothingToAdd
+from ..tagsettings import name_key
 from ..waiting import EASY, NAMES, NEW_TAG, STEPS, TAGS, TagQueue
-from ..writer import is_left_alone
+from ..writer import ARCHIVE, UNARCHIVE, EditedMeanwhile, apply_change, find_or_create_tag, has_tag, left_alone_by, with_tag, without_tag
 from . import easy_page, waiting_page
+from .author_page import _refuse_locked
 from .jobs import Job
+from .preview_page import DIFFERENT
+from .waiting_page import CantDo, _changing
 
 JOB = "recipe"
 GONE = "This recipe is not in Mealie. Was it deleted, or is it from another Mealie?"
@@ -55,8 +62,10 @@ def read(client: MealieClient, rid: str) -> dict | None:
 
 def why_not(config: Config, recipe: dict, as_is: bool) -> str:
     """Why the AI is not asked about this recipe, or ""."""
-    if is_left_alone(recipe, config.leave_alone_tag):
-        return f"This recipe has the tag “{config.leave_alone_tag}”, so Companion leaves it alone. Take the tag off in Mealie first."
+    if tag := left_alone_by(recipe, config.leave_alone_tags):
+        if tag == config.archive_tag:
+            return "This recipe is archived, so Companion leaves it alone. Take it out of the archive first."
+        return f"This recipe has the tag “{tag}”, so Companion leaves it alone. Take the tag off in Mealie first."
     if easy.EasyStore(config.data_dir).is_copy(recipe):
         return ("This is an Easy to follow copy, and Companion leaves those alone: no clearer steps, step names, tags or another copy. "
                 "Open the original recipe instead.")
@@ -137,3 +146,64 @@ def _ask(config: Config, ai: AiClient, kind: str, recipe: dict) -> dict:
         why = f"The AI has nothing to suggest for {name}" if isinstance(exc, (NoChange, NothingToAdd)) else f"Nothing to do: {exc}"
         return _said(f"{why}.{' The suggestion from before still waits.' if had else ''}", waits=kind if had else "")
     return _said(f"{KINDS[kind][0]} for {name}: a suggestion waits for your OK.", waits=kind)
+
+
+# --- the archive ----------------------------------------------------------------------------------
+
+
+def archive_card(config: Config, recipe: dict) -> dict[str, Any] | None:
+    """For the template; None when there is no ARCHIVE_TAG. ``why``: why there is no button. ``seen``: this version of the recipe."""
+    tag = config.archive_tag
+    if not tag:
+        return None
+    inside, why = has_tag(recipe, tag), ""
+    if (other := left_alone_by(recipe, config.leave_alone_tags)) and other != tag:
+        why = f"This recipe has the tag “{other}”, and that goes first: Companion changes nothing in it, also not the archive tag. Take that tag off in Mealie first."
+    elif easy.EasyStore(config.data_dir).is_copy(recipe):
+        why = f"This is an Easy to follow copy, and Companion does not change those here. You can put the tag “{tag}” on it, or take it off, in Mealie."
+    seen = hashlib.sha256(json.dumps([recipe["id"], recipe["updatedAt"], tag, inside]).encode()).hexdigest()[:16]
+    return {"tag": tag, "inside": inside, "why": why, "seen": seen}
+
+
+def _to_move(config: Config, client: MealieClient, rid: str, inside: bool, seen: str) -> dict:
+    """The recipe, when it is still what the page showed. Raises CantDo or HttpError."""
+    if why := server.confirm(config.data_dir, client):
+        raise CantDo(why)
+    recipe = read(client, rid)
+    if recipe is None:
+        raise CantDo(f"Nothing was changed. {GONE}")
+    card = archive_card(config, recipe)
+    if card is None or (card["seen"], card["inside"]) != (seen, inside):
+        raise CantDo(DIFFERENT)
+    if card["why"]:
+        raise CantDo(f"Nothing was changed. {card['why']}")
+    _refuse_locked(client, recipe)
+    return recipe
+
+
+def move_question(config: Config, client: MealieClient, rid: str, inside: bool, seen: str) -> dict[str, Any]:
+    """The card that asks first. ``inside``: it is in the archive now. Raises CantDo or HttpError."""
+    if not config.dry_run:
+        waiting_page.refuse_stopped(config)
+    recipe = _to_move(config, client, rid, inside, seen)
+    return {"name": recipe["name"] or recipe["slug"], "tag": config.archive_tag, "inside": inside, "seen": seen}
+
+
+def move(config: Config, client: MealieClient, rid: str, inside: bool, seen: str) -> dict[str, Any]:
+    """Put the recipe in the archive, or take it out when it is ``inside``: {"text", "lines", "bad"}. Raises CantDo or HttpError."""
+    tag, dry = config.archive_tag, config.dry_run
+    with _changing(config):
+        recipe = _to_move(config, client, rid, inside, seen)
+        name = recipe["name"] or recipe["slug"]
+        if inside:
+            tags = without_tag(recipe, tag)
+        else:  # one that Mealie has, however it is written there, as has_tag sees it
+            there = next((t for t in client.list_tags() if name_key(t["name"]) == name_key(tag)), None) or find_or_create_tag(client, tag, create=not dry)
+            tags = with_tag(recipe.get("tags") or [], there or {"id": None, "name": tag, "slug": None})
+        try:
+            apply_change(client, SnapshotStore(config.data_dir), recipe, {"tags": tags}, feature=UNARCHIVE if inside else ARCHIVE, dry_run=dry)
+        except EditedMeanwhile:
+            raise CantDo("Someone edited the recipe in Mealie at the same moment, so nothing was changed. Please look again.") from None
+    if dry:
+        return _said(f"The dry run is on, so nothing was changed. {name} would {'lose' if inside else 'get'} the tag “{tag}”.")
+    return _said(f"{name} is {'out of' if inside else 'in'} the archive now. Undo is on the History page.")

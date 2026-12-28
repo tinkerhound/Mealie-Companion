@@ -26,7 +26,7 @@ from typing import Callable
 from . import __version__, actor
 from .httpclient import FORBIDDEN, NOT_FOUND, HttpError
 from .log import get_logger
-from .mealie import MealieClient
+from .mealie import LeaveAlone, MealieClient
 from .store import FAILED, PENDING, UNDONE, WRITTEN, Renames, SnapshotStore, read_json, utc_now, trimmed
 
 log = get_logger("writer")
@@ -36,6 +36,7 @@ MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup",
            "names": "mealieCompanionNames", "titles": "mealieCompanionTitle",
            "easy": "mealieCompanionEasyOf"}  # in an Easy to follow copy: the id of the original
 PHOTO = "photo"  # the feature of add_photo
+ARCHIVE, UNARCHIVE = "archive", "unarchive"  # ARCHIVE_TAG on or off, by a person
 WRITABLE = ("name", "recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes", "recipeServings", "nutrition", "prepTime", "performTime")
 
 # Fields that a PATCH of other fields must leave exactly as they were.
@@ -50,8 +51,10 @@ class EditedMeanwhile(Exception):
 
 
 class LeftAlone(EditedMeanwhile):
-    """The recipe has the owner's "leave alone" tag (LEAVE_ALONE_TAG): nothing is changed. A kind of
+    """The recipe has a tag that keeps Companion away (LEAVE_ALONE_TAG, ARCHIVE_TAG): nothing is changed. A kind of
     EditedMeanwhile, because someone may put the tag on while Companion is at work."""
+
+    way_out = "Take the tag off in Mealie first"
 
 
 class OnlyTag(EditedMeanwhile):
@@ -76,13 +79,22 @@ def not_chosen(recipe: dict, config: Any) -> str:
     return ""
 
 
-def is_left_alone(recipe: dict, tag: str) -> bool:
-    return has_tag(recipe, tag)
+def without_tag(recipe: dict, tag: str) -> list[dict]:
+    return [t for t in recipe.get("tags") or [] if not has_tag({"tags": [t]}, tag)]
+
+
+def left_alone_by(recipe: dict, tags: LeaveAlone) -> str:
+    """The tag that keeps Companion away from this recipe, or "". With both it is LEAVE_ALONE_TAG."""
+    return next((tag for tag in (tags.tag, tags.archive) if has_tag(recipe, tag)), "")
 
 
 def refuse_left_alone(client: MealieClient, recipe: dict) -> None:
-    if is_left_alone(recipe, client.leave_alone):
-        raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} has the tag {client.leave_alone!r}, so Companion leaves it alone")
+    if tag := left_alone_by(recipe, client.leave_alone):
+        archived = tag == client.leave_alone.archive
+        exc = LeftAlone(f"{recipe.get('name') or recipe['slug']!r} {'is archived: it has the tag' if archived else 'has the tag'} {tag!r}, so Companion leaves it alone")
+        if archived:
+            exc.way_out = "Take it out of the archive first"
+        raise exc
     if client.outside and client.outside(recipe):
         raise OnlyTag(f"{recipe.get('name') or recipe['slug']!r} is not one of the recipes chosen with ONLY_TAG or ONLY_USERS, so Companion does nothing to it by itself")
 
@@ -304,8 +316,18 @@ def has_photo(recipe: dict) -> bool:
     return str(recipe.get("image") or "").strip().lower() not in ("", "no image")
 
 
-def _check_tag(client: MealieClient, recipe: dict, feature: str, note: dict | None = None) -> None:
-    if feature != "undo":
+def _only_unarchives(client: MealieClient, recipe: dict, body: dict | None) -> bool:
+    """The one change that an archived recipe gets: its tags as they are, without the archive tag, and nothing else."""
+    tag = client.leave_alone.archive
+    return bool(tag) and left_alone_by(recipe, client.leave_alone) == tag and body == {"tags": without_tag(recipe, tag)}
+
+
+def _check_tag(client: MealieClient, recipe: dict, feature: str, note: dict | None = None, body: dict | None = None) -> None:
+    if feature == UNARCHIVE:
+        if not _only_unarchives(client, recipe, body):
+            refuse_left_alone(client, recipe)
+            raise EditedMeanwhile(f"{recipe.get('name') or recipe['slug']!r} is not in the archive any more")
+    elif feature != "undo":
         refuse_left_alone(client, recipe)
     # "renewed": only sizes that Companion put there itself (measure_again.py)
     if feature not in ("undo", "easy", "easy-sync") and "renewed" not in (note or {}) and MARKERS["easy"] in (recipe.get("extras") or {}):
@@ -370,7 +392,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         raise ValueError(f"cannot write fields {sorted(unknown) or 'none'}")
     body = copy.deepcopy(changes)
 
-    _check_tag(client, base, feature, note)
+    _check_tag(client, base, feature, note, body)
     if dry_run:
         return WriteResult({**copy.deepcopy(base), **copy.deepcopy(body)}, body, None, dry_run=True)
     if feature in client.dry_features:
@@ -390,7 +412,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         nonlocal landed
         current = client.get_recipe(base["id"])
         if current["updatedAt"] == fresh["updatedAt"] and _foods_and_units(current) == _foods_and_units(fresh):
-            _check_tag(client, current, feature, note)
+            _check_tag(client, current, feature, note, body)
             return None
         if not verify_answer(body, fresh, current):
             return current  # the save did arrive
@@ -404,7 +426,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         if fresh["updatedAt"] != base["updatedAt"] or _foods_and_units(fresh) != _foods_and_units(base):
             raise EditedMeanwhile(f"{base['name']!r} changed while it was being processed; will retry")
         _refuse_merged_away(client, store.root.parent, body.get("recipeIngredient"), base["name"])
-        _check_tag(client, fresh, feature, note)
+        _check_tag(client, fresh, feature, note, body)
         after = client.patch_recipe(fresh["slug"], body, before_retry=before_retry)
     except EditedMeanwhile:
         if not landed:  # else it stays pending, so that undo can still find it

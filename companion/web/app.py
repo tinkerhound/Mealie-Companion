@@ -355,7 +355,7 @@ def create_app(site: Site) -> Flask:
         ask = older_page.question(job, config)
         if "count" in request.args and not why and not (job and job.running):
             try:
-                older_page.count(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag))
+                older_page.count(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags))
             except HttpError as exc:
                 note = {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
         return render_template("older.html", title="Older recipes", note=note, job=job, ask=ask, why=why, busy=site.jobs.busy(),
@@ -381,7 +381,7 @@ def create_app(site: Site) -> Flask:
                             need(SETTINGS in g.can)
                             if site.jobs.busy():
                                 raise waiting_page.CantDo(STILL_BUSY)
-                            ask = missing_page.question(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), rid, field, number)
+                            ask = missing_page.question(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), rid, field, number)
                             return render_template("missing.html", title="What's missing", ask=ask, kind=kind, shown=shown,
                                                    sure=site.asked.make(asked(ask["id"], ask["field"], ask["number"], ask["seen"])))
                         g.person.note = site.fill_missing(config, rid, field, number, seen, real=said_yes(rid, field, number, seen))
@@ -435,7 +435,7 @@ def create_app(site: Site) -> Flask:
         view, away, why = None, False, server.question(config.data_dir)
         if not why and not (job and job.running):
             try:
-                view = links_page.build(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), kind=kind, shown=shown,
+                view = links_page.build(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), kind=kind, shown=shown,
                                         at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc), link=lambda slug: home.recipe_link(mealie, group, slug))
             except HttpError as exc:
                 away, note = True, note or {"text": site._mealie_trouble(exc), "lines": [], "bad": True}
@@ -446,7 +446,7 @@ def create_app(site: Site) -> Flask:
     def new_foods():
         """What came into Mealie's lists of foods and units since a day. Mealie is only read."""
         config, now, tz = g.config, site.now(), site.tz or timezone.utc
-        client, (kind, shown) = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), kind_and_shown(foods_page.KINDS)
+        client, (kind, shown) = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), kind_and_shown(foods_page.KINDS)
         today = now.astimezone(tz).date()
         since = foods_page.since_day(request.values.get("since", ""), today)
         if request.method == "POST":
@@ -555,7 +555,7 @@ def create_app(site: Site) -> Flask:
     def blanks():
         """Units without a standard value and foods without a shop label. Only what is ticked, after a question, and only where it is empty."""
         config, ask, note = g.config, None, None
-        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
         if request.method == "POST":
             do = request.form.get("do")
             try:
@@ -601,7 +601,7 @@ def create_app(site: Site) -> Flask:
     def author():
         """Who wrote a recipe, and what else its web page says. Looking a page up takes a while, so that is a job; keeping it is a second button."""
         config, rid = g.config.part("author"), request.values.get("id", "")[:100]
-        client, mealie, group = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
+        client, mealie, group = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
         words = {"at": lambda t: home.day_and_time(t, site.now(), site.tz or timezone.utc), "link": lambda slug: home.recipe_link(mealie, group, slug)}
         if request.method == "POST":
             do, seen, on = request.form.get("do"), request.form.get("seen", ""), request.form.getlist("on")
@@ -644,7 +644,7 @@ def create_app(site: Site) -> Flask:
         config, rid = g.config, request.values.get("id", "")[:100]
         if not rid:
             return redirect(url_for("whats_missing", kind="photo"), 303)
-        client, mealie, group = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
+        client, mealie, group = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
         words = {"link": lambda slug: home.recipe_link(mealie, group, slug)}
         if request.method == "POST":
             do, seen = request.form.get("do"), request.form.get("seen", "")
@@ -761,7 +761,7 @@ def create_app(site: Site) -> Flask:
                 elif do == "real":
                     need(SETTINGS in g.can)
                     chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
-                    ask = real_steps.question(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), item, seen, chosen)
+                    ask = real_steps.question(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), item, seen, chosen)
                 elif do in ("approve", "reject", "as-is", "ask"):
                     chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
                     card = request.form.get("card", "")
@@ -783,8 +783,11 @@ def create_app(site: Site) -> Flask:
         now, again = site.now(), site.jobs.of("again")
         try:
             known = State.load(site.data_dir)
+
+            def archived() -> set[str]:
+                return waiting_page.archived(config, MealieClient(config.mealie_url, config.token, timeout=5, retries=0))
             view = waiting_page.build(
-                site.data_dir, config, kind=kind, shown=shown, outdated=site.outdated, versions=known.versions(), kinds=kinds, no_idea=known.ai_failed_list if config.ai_on else (), first=again.about["id"] if again else "",
+                site.data_dir, config, archived=archived, kind=kind, shown=shown, outdated=site.outdated, versions=known.versions(), kinds=kinds, no_idea=known.ai_failed_list if config.ai_on else (), first=again.about["id"] if again else "",
                 at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                 link=lambda slug: home.recipe_link(mealie, group, slug))
         except Exception as exc:  # any shape of damage in a file
@@ -822,7 +825,7 @@ def create_app(site: Site) -> Flask:
         recipes, count, job = [], None, site.jobs.of(easy_pages.JOB)
         try:
             store = easy.EasyStore(site.data_dir)
-            client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+            client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
             if find:
                 recipes = easy_pages.found(config, client, store, find)
             if "count" in request.args and not (job and job.running):
@@ -842,6 +845,17 @@ def create_app(site: Site) -> Flask:
         """Opening it starts nothing: any web site can link to it."""
         config, rid = g.config, str(recipe_id)
         need(APPROVE in g.can)
+        if request.method == "POST" and "archive" in request.form:
+            inside, seen = request.form.get("inside") == "yes", request.form.get("seen", "")
+            if request.form["archive"] == "yes":
+                g.person.note = site.archive(config, rid, inside, seen)
+            else:
+                try:
+                    client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+                    return render_template("recipe.html", title="Archive", move=recipe_pages.move_question(config, client, rid, inside, seen), dry_run=config.dry_run)
+                except (waiting_page.CantDo, HttpError) as exc:
+                    g.person.note = refusal(exc)
+            return redirect(url_for("recipe_page", recipe_id=rid), 303)
         if request.method == "POST":
             site.jobs.forget(recipe_pages.JOB)  # its outcome has been read by now
             try:
@@ -854,7 +868,7 @@ def create_app(site: Site) -> Flask:
         if job and job.about["id"] != rid:  # that one is for another page
             job = None
         try:
-            recipe = None if why else recipe_pages.read(MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), rid)
+            recipe = None if why else recipe_pages.read(MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), rid)
             if recipe:
                 why = recipe_pages.why_not(config, recipe, recipe_pages.left_as_is(config, recipe))
             elif not why:
@@ -864,7 +878,7 @@ def create_app(site: Site) -> Flask:
         return render_template("recipe.html", title="Ask about a recipe", note=note, name=recipe["name"] if recipe else "", why=why,
                                link=home.recipe_link(site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", recipe["slug"]) if recipe else "",
                                rows=recipe_pages.rows(config, rid) if recipe and not why else [], job=job, outcome=recipe_pages.outcome(config, job),
-                               busy=site.jobs.busy(), ai_on=config.ai_on), status
+                               busy=site.jobs.busy(), ai_on=config.ai_on, archive=recipe_pages.archive_card(config, recipe) if recipe else None), status
 
     def backup_wanted(label: str) -> bool:
         """Was it a button of parts.backup_offer? Then the question is asked again: a backup never starts what comes after it."""

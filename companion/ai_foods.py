@@ -21,7 +21,7 @@ from .log import get_logger
 from .mealie import MealieClient
 from .parse_feature import is_marked, rules_of
 from .preview import PreviewStore
-from .writer import MARKERS, EditedMeanwhile, LeftAlone, is_left_alone, refuse_left_alone
+from .writer import MARKERS, EditedMeanwhile, LeftAlone, left_alone_by, refuse_left_alone
 
 log = get_logger("ai")
 REST = 300  # seconds without a question after the AI did not answer: parsing does not wait for it
@@ -48,7 +48,7 @@ def choose(config: Config, client: MealieClient, recipe: dict, catalog: Catalog,
     May take as long as one answer of the AI, so not while the write lock is held. ``force``: also when its ingredients were done before."""
     if not config.ai_foods or not config.ai_on:
         return []
-    if is_marked(recipe) and not force or MARKERS["easy"] in (recipe.get("extras") or {}) or is_left_alone(recipe, config.leave_alone_tag):
+    if is_marked(recipe) and not force or MARKERS["easy"] in (recipe.get("extras") or {}) or left_alone_by(recipe, config.leave_alone_tags):
         return []
     try:
         refuse_left_alone(client, recipe)

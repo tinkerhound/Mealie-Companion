@@ -88,7 +88,7 @@ from .preview import PreviewStore, entry_of, measures_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe, rules_of
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, cant_write, own_trouble, read_json, utc_now
-from .writer import EditedMeanwhile, LeftAlone, OnlyTag, VerifyError, WriteResult, is_left_alone, name_taken, not_chosen, refuse_left_alone
+from .writer import EditedMeanwhile, LeftAlone, OnlyTag, VerifyError, WriteResult, has_tag, left_alone_by, name_taken, not_chosen, refuse_left_alone
 from . import ai_foods, ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import EASY, NAMES, STEPS, TAGS, TagQueue
@@ -178,7 +178,7 @@ class Companion:
         self.check_now = check_now or threading.Event()  # set = don't wait for the next check
         self.progress = progress or background.Progress()  # for Home
         self.client = client
-        self._make_client = make_client or (lambda c: MealieClient(c.mealie_url, c.token, leave_alone=c.leave_alone_tag))
+        self._make_client = make_client or (lambda c: MealieClient(c.mealie_url, c.token, leave_alone=c.leave_alone_tags))
         self._settings_seen = settings_files.NO_FILES  # so the first cycle reads the files once more
         self.now = now
         self.stop = stop or threading.Event()
@@ -235,6 +235,7 @@ class Companion:
         self.as_is = AsIsStore(self.data_dir)
         self.authors = author.AuthorStore(self.data_dir)
         self._as_is_seen: dict[str, list] = {}  # id -> both updatedAt of a pair that was left as it is
+        self._archived_seen: dict[str, list] = {}  # the same, of a pair with an archived recipe
         self._tags_file_problem = ""
         self._next_tidy: datetime | None = None  # None: at the next cycle
         self._tidy_left_alone: set[tuple[str, str]] = set()  # (id, updatedAt): undone, locked or refused
@@ -459,7 +460,7 @@ class Companion:
         self.alerts.alerted = dict(self.state.alerted)
         self.gone.reset()
         for memory in (self._observed, self._failures, self._foods_left, self._dry_seen, self._tidy_left_alone,
-                       self._unused_told, self._as_is_seen, self._new, self._older, self._vanished, self._unread, self._sync_wait, self._tidy_wait):
+                       self._unused_told, self._as_is_seen, self._archived_seen, self._new, self._older, self._vanished, self._unread, self._sync_wait, self._tidy_wait):
             memory.clear()
         self._notes.clear()
         self.user = self.mealie_version = self.last_good = None
@@ -579,9 +580,10 @@ class Companion:
             self.ai = AiClient.from_config(new) if new.uses_ai else None
             self.ai_down_since = self._ai_next_try = None  # try the new one at once
             self.ai_last_error = ""
-        self.client.leave_alone = new.leave_alone_tag
+        self.client.leave_alone = new.leave_alone_tags
         self._next_tidy = self._next_forget = None
         self._tidy_left_alone.clear()
+        self._archived_seen.clear()
 
     def _cycle(self, now: datetime, report: dict) -> bool:
         self._check_mealie()
@@ -1384,8 +1386,8 @@ class Companion:
     # --- Easy to follow ---------------------------------------------------------------------
 
     def _leave(self, recipe: dict, unsure: bool | None = None) -> bool:
-        """The owner said so (LEAVE_ALONE_TAG), or it is one of Companion's own Easy to follow copies."""
-        return is_left_alone(recipe, self.config.leave_alone_tag) or self._is_copy(recipe, unsure)
+        """The owner said so (LEAVE_ALONE_TAG, ARCHIVE_TAG), or it is one of Companion's own Easy to follow copies."""
+        return bool(left_alone_by(recipe, self.config.leave_alone_tags)) or self._is_copy(recipe, unsure)
 
     @property
     def _easy_new(self) -> bool:
@@ -1562,6 +1564,8 @@ class Companion:
                 return False
             if self._as_is_seen.get(rid) == stamps and rid in self.as_is.all():
                 return False
+            if self._archived_seen.get(rid) == stamps:
+                return False
             seen = self._sync_seen.get(rid)
             if seen is None or seen[0] != stamps:  # someone may still be editing
                 seen = self._sync_seen[rid] = (stamps, now)
@@ -1591,6 +1595,9 @@ class Companion:
                 return
         if self.as_is.holds(recipes[0]):
             self._as_is_seen[rid] = stamps
+            return
+        if any(has_tag(r, self.config.archive_tag) for r in recipes):
+            self._archived_seen[rid] = stamps
             return
         wait = (self.config.dry_run and not self.config.ai_during_dry_run) or self._ai_away(now)
         recipes = self._renew_both(recipes)
@@ -1626,7 +1633,7 @@ class Companion:
         for side in ("original", "copy"):
             recipe, other = (original, copied) if side == "original" else (copied, original)
             sync = (self.easy.pair(original["id"]) or {}).get("sync")
-            if not sync or is_left_alone(recipe, self.config.leave_alone_tag) or self._locked_for_us(recipe):
+            if not sync or left_alone_by(recipe, self.config.leave_alone_tags) or self._locked_for_us(recipe):
                 continue
             done, result = self._try_measures(recipe.get("name") or recipe["slug"], lambda: self._renew(
                 recipe, other=other, pair=easy_sync._upgraded(sync), side=side))
@@ -2292,8 +2299,8 @@ class Companion:
             if recipe["updatedAt"] != upd:  # changed since the list: let it settle again
                 self._observed.pop(rid, None)
                 return
-            if is_left_alone(recipe, self.config.leave_alone_tag):
-                log.info("Leaving %r alone: it has the tag %r", name, self.config.leave_alone_tag)
+            if tag := left_alone_by(recipe, self.config.leave_alone_tags):
+                log.info("Leaving %r alone: it has the tag %r", name, tag)
                 self._done(rid, upd)  # without the tag it is a newer version: then it is looked at again
                 return
             if self._is_copy(recipe):

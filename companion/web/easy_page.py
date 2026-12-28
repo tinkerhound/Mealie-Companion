@@ -16,7 +16,7 @@ from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from ..mealie import MealieClient
 from ..store import utc_now
 from ..tagsettings import name_key
-from ..writer import is_left_alone, not_chosen
+from ..writer import left_alone_by, not_chosen
 from .jobs import Job
 
 JOB = "easy"  # one recipe, or one batch of older ones
@@ -67,7 +67,7 @@ def older(config: Config, client: MealieClient, store: easy.EasyStore) -> list[d
             | set(AsIsStore(config.data_dir).all()))
     tag = name_key(config.easy_tag)  # a copy made by hand from a copy has the tag too
     return [r for r in client.iter_recipes()
-            if r["id"] not in done and not is_left_alone(r, config.leave_alone_tag)
+            if r["id"] not in done and not left_alone_by(r, config.leave_alone_tags)
             and not not_chosen(r, config)
             and not any(name_key(t.get("name") or "") == tag for t in r.get("tags") or [])]
 
@@ -83,7 +83,7 @@ def one(config: Config, ai: AiClient, client: MealieClient, recipe_id: str) -> d
         if exc.kind == NOT_FOUND:
             return _result("The recipe is not in Mealie any more.", bad=True)
         raise
-    if is_left_alone(recipe, config.leave_alone_tag):
+    if left_alone_by(recipe, config.leave_alone_tags):
         return _result(f"The AI was not asked: {recipe['name']} has the tag that says to leave it alone.", bad=True)
     return make(config, ai, store, recipe)
 

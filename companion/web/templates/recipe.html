@@ -2,6 +2,15 @@
 {% import "_parts.html" as parts with context %}
 {% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
+{% if move %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="inside" value="{{ 'yes' if move.inside else '' }}"><input type="hidden" name="seen" value="{{ move.seen }}">
+<h2>{% if move.inside %}Take {{ move.name }} out of the archive?{% else %}Archive {{ move.name }}?{% endif %}</h2>
+{% if move.inside %}<p>Companion takes the tag “{{ move.tag }}” off this recipe in Mealie. After that it counts as any other recipe again.</p>
+{% else %}<p>Companion puts the tag “{{ move.tag }}” on this recipe in Mealie, and leaves it alone from then on. Nothing is deleted. Mealie's own list of all recipes and its search still show it.</p>{% endif %}
+<p>{% if dry_run %}The dry run is on, so this only shows what would happen.{% else %}You can undo it on the History page.{% endif %}</p>
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a><button class="b p" name="archive" value="yes">{{ 'Yes, take it out' if move.inside else 'Yes, archive it' }}</button></div>
+</form>
+{% else %}
 {% if name %}<div class="card"><div class="strong">{{ name }}</div>{% if link %}<a href="{{ link }}">Back to the recipe in Mealie</a>{% endif %}</div>{% endif %}
 {% if note %}{{ parts.outcome(note) }}{% endif %}
 {% if job and job.running %}<p class="card tint" role="status" data-busy>The AI is working on this recipe: {{ job.about.name }}. This can take a few minutes.</p>
@@ -17,5 +26,11 @@
 <form method="post" action="{{ here }}">{{ parts.token() }}<button class="b" name="kind" value="{{ r.kind }}" aria-label="{{ 'Ask again' if r.waits else 'Ask' }}: {{ r.name }}"{% if busy %} disabled{% endif %}>{{ 'Ask again' if r.waits else 'Ask' }}</button></form></div>
 {% endfor %}
 </div>
+{% endif %}
+{% if archive %}
+<form class="card row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="inside" value="{{ 'yes' if archive.inside else '' }}"><input type="hidden" name="seen" value="{{ archive.seen }}">
+<div class="grow"><div class="strong">Archive</div><div class="soft sm">{% if archive.why %}{{ archive.why }}{% elif archive.inside %}This recipe is in the archive: it has the tag “{{ archive.tag }}”.{% else %}For an old or failed recipe. It gets the tag “{{ archive.tag }}”, and Companion leaves it alone.{% endif %}</div></div>
+{% if not archive.why %}<button class="b" name="archive" value="ask">{{ 'Take out of the archive' if archive.inside else 'Archive' }}</button>{% endif %}</form>
+{% endif %}
 {% endif %}
 {% endblock %}

@@ -380,6 +380,12 @@ OPTIONS: tuple[Option, ...] = (
     Option("LEAVE_ALONE_TAG", ADVANCED, "text", "", "Leave recipes alone",
            "The name of a tag, for example Hands off. Companion never changes a recipe that has this tag in Mealie: no "
            "parsing, no tags, no clearer steps. Only Undo still works. Empty = no such tag.", empty_is_off=True),
+    Option("ARCHIVE_TAG", ADVANCED, "text", "", "Archive tag",
+           "The name of a tag for old or failed recipes, for example Archive. The page of one recipe then has a button that puts the tag on, "
+           "or takes it off. Companion leaves a recipe with this tag alone, as with “Leave recipes alone”, and does not list it under Older recipes, "
+           "What's missing, Same recipes or Source links. Mealie itself has no archive: its own list of all recipes and its search still "
+           "show it. To keep it out of a cookbook, give that cookbook in Mealie a filter that leaves out this tag. Another name here, or "
+           "none, changes nothing in Mealie: the tag stays on the recipes that have it, and Companion looks at them again when they are next changed. Empty = no archive.", empty_is_off=True),
     Option("ONLY_TAG", ADVANCED, "text", "", "Only recipes with this tag",
            "The name of a tag, for example Try this. While it is set, Companion by itself only works on recipes that have this tag in "
            "Mealie: handy to try it on a few. The others wait and are done when they get the tag, or when this is empty again. What you "

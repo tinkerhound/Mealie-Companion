@@ -1,6 +1,7 @@
 """Easy to follow: the original or its copy is edited in Mealie, and the same change for the other one."""
 
 import copy
+import dataclasses
 import html
 import io
 import json
@@ -13,7 +14,7 @@ from companion import commands, easy, easy_sync, mealie_backup
 from companion.cleanup_feature import Outdated
 from companion.history import ActivityLog, EASY_PAIR
 from companion.loop import Companion
-from companion.mealie import MealieClient
+from companion.mealie import LeaveAlone, MealieClient
 from companion.state import stop_writes
 from companion.store import SnapshotStore, utc_now
 from companion.writer import LeftAlone, apply_change, undo
@@ -582,7 +583,7 @@ class SyncTest(EasyTest):
             if words == "leaves it alone":
                 self.copied()["tags"].append(self.fake.add_tag("Leave alone"))
                 comp = self.easy_only(easy_sync="auto", mealie_backup="daily", leave_alone_tag="Leave alone")
-                comp.client.leave_alone = "Leave alone"  # as the service makes its client
+                comp.client.leave_alone = LeaveAlone("Leave alone")  # as the service makes its client
             self.set_flour(self.original() if side == "original" else self.copied(), 3)
             before = (frozen(self.original()), frozen(self.copied()))
             with mock.patch.object(mealie_backup, "fresh_backup_there", return_value=True):
@@ -591,6 +592,20 @@ class SyncTest(EasyTest):
             self.assertIsNotNone(item, words)
             self.assertIn(words, item["why"], words)
             self.assertEqual((frozen(self.original()), frozen(self.copied())), before, words)
+            self.doCleanups()
+
+    def test_nothing_to_hand_on_while_one_is_archived(self):
+        for side in ("original", "copied"):
+            self.setUp()
+            self.pair_up()
+            comp = self.easy_only(easy_sync="ask", archive_tag="Archive")
+            getattr(self, side)()["tags"].append(self.fake.add_tag("Archive"))
+            self.set_flour(self.original(), 3)
+            self.later(comp, 2)
+            self.assertIsNone(self.look(comp), side)
+            comp._use(dataclasses.replace(comp.config, archive_tag=""), None)
+            self.later(comp, 2)
+            self.assertIsNotNone(self.look(comp), side)
             self.doCleanups()
 
     def test_only_tag_goes_by_the_original(self):
@@ -748,6 +763,25 @@ class SyncPageTest(EasyPageTest):
         self.assertIn("Left different", self.click(self.b, "reject"))
         self.assertIn("differs</span>", self.b.get("/easy").text)
         self.assertNotIn("Changed in", self.b.get("/waiting").text)
+
+    def test_nothing_goes_to_one_when_the_other_is_archived(self):
+        self.pair_up(ARCHIVE_TAG="Archive")
+        self.edit(3)
+        self.look()
+        before = self.b.get("/waiting").text  # a page that was open already
+        item, seen = (re.search(rf'name="{k}" value="([^"]*)"', before)[1] for k in ("id", "seen"))
+        tag, copied = self.fake.add_tag("Archive"), self.copied()
+        for one, words in ((self.fake.recipes[self.slug], "This recipe is archived"), (copied, "The easy copy is archived")):
+            was = one["tags"]
+            one["tags"] = [*was, tag]
+            page = html.unescape(self.b.get("/waiting").text)
+            self.assertIn(words, page)
+            self.assertNotIn('value="approve"', page)
+            self.b.post("/waiting", {"do": "approve", "id": item, "seen": seen})
+            self.assertIn("Take it out of the archive first", html.unescape(self.b.get("/waiting").text))
+            self.assertNotIn("3 cups", json.dumps(copied["recipeIngredient"]))
+            one["tags"] = was
+        self.assertIn("has the change", self.click(self.b, "approve"))
 
     def test_the_card_marks_the_steps_that_differ(self):
         way = {"old": {"lines": [], "steps": [{"title": "", "text": "Mix the flour and water."},

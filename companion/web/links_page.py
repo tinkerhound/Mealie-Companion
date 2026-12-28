@@ -12,7 +12,7 @@ can set), and when an address that does work was reached after it. So nothing is
      "copies": [ids of Easy to follow copies that are not in the list of pairs]}
 
 The recipes come from Mealie's list each time the page is opened: a recipe with another address by now is not listed. Easy to follow copies are
-left out, like on What's missing.
+left out, like on What's missing, and so are archived recipes (ARCHIVE_TAG).
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from ..mealie import MealieClient
 from ..source_links import FINE, GONE, PRIVATE, UNSURE, Answer, Stopped, Visitor, address, site_of
 from ..state import iso
 from ..store import read_checked, write_json
+from ..writer import has_tag
 from .jobs import Job
 from .waiting_page import CantDo
 
@@ -178,7 +179,7 @@ def look(config: Config, client: MealieClient, job: Job, now: Callable[[], datet
         return server.fresh_mark(config.data_dir) == fresh and not server.question(config.data_dir)
 
     try:
-        recipes = {r["id"]: r for r in client.iter_recipes()}
+        recipes = {r["id"]: r for r in client.iter_recipes() if not has_tag(r, config.archive_tag)}
         data["copies"] = [rid for rid in data["copies"] if rid in recipes]
         for rid in store.copy_ids() | set(data["copies"]):
             recipes.pop(rid, None)
@@ -232,7 +233,7 @@ def build(config: Config, client: MealieClient, *, kind: str, shown: int, at: Ca
     urls, rows, other = set(), {k: [] for k in KINDS}, 0
     for r in client.iter_recipes():
         url = address(r)
-        if r["id"] in copies:
+        if r["id"] in copies or has_tag(r, config.archive_tag):
             continue
         if not url:
             other += bool(str(r.get("orgURL") or "").strip())

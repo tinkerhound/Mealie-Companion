@@ -37,7 +37,7 @@ OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and 
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup", "names", "easy", "easy-sync")),
     "measurements": ("Measurements and times", ("measure", "times")), "titles": ("Titles", ("titles",)),
-    "tags": ("Tags", ("tags", "tidy")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
+    "tags": ("Tags", ("tags", "tidy", "archive", "unarchive")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
 SHOWN_LINES = 5
 DAMAGED = "Companion can't read what changed here: its file is damaged."

@@ -12,7 +12,7 @@ change of the recipe. ``same_recipes.py`` says which ones are alike.
 
 ``<data>/not-the-same-recipes.json``: {"pairs": {"id|id": when a person said so}}. A file of its own, so that it can be written during a look.
 
-Easy to follow copies are left out, so one is never a pair with its original.
+Easy to follow copies are left out, so one is never a pair with its original. So are archived recipes (ARCHIVE_TAG).
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from ..same_recipes import LIKELY, MOST, WEAK, compare, ingredients, page_key, p
 from ..source_links import address, site_of
 from ..state import iso
 from ..store import Busy, Renames, file_lock, read_checked, whole, write_json
+from ..writer import has_tag
 from .jobs import Job
 from .missing_page import GIVE_UP, LONGEST_REST, SHOWN_NAMES
 from .waiting_page import CantDo
@@ -156,7 +157,7 @@ def _look(config: Config, client: MealieClient, job: Job, now: Callable[[], date
 
     try:
         easy, recipes = store.copy_ids(), {}
-        for r in ({k: r.get(k) for k in NEEDED} for r in client.iter_recipes()):
+        for r in ({k: r.get(k) for k in NEEDED} for r in client.iter_recipes() if not has_tag(r, config.archive_tag)):
             if _odd(r):
                 unread.append(_called(r))
             elif r["id"] not in easy:
@@ -205,6 +206,13 @@ def _look(config: Config, client: MealieClient, job: Job, now: Callable[[], date
     finally:
         if same():
             write_json(Path(config.data_dir) / FILE, data)
+
+
+def drop(config: Config, recipe_id: str) -> None:
+    """It was archived: its pairs go off the list, without looking at everything again."""
+    data = load(config.data_dir)
+    if any(recipe_id in (x["a"], x["b"]) for x in data.get("pairs", [])):
+        write_json(Path(config.data_dir) / FILE, {**data, "pairs": [x for x in data["pairs"] if recipe_id not in (x["a"], x["b"])]})
 
 
 def build(config: Config, *, kind: str, shown: int, at: Callable[[str], str], link: Callable[[str], str]) -> dict[str, Any] | None:

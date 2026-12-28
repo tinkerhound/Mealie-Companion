@@ -19,7 +19,7 @@ from ..httpclient import NOT_FOUND, HttpError
 from ..mealie import MealieClient
 from ..parse_feature import is_locked_for
 from ..store import SnapshotStore
-from ..writer import EditedMeanwhile, LeftAlone, is_left_alone
+from ..writer import EditedMeanwhile, LeftAlone, left_alone_by
 from .easy_page import FOUND
 from .preview_page import DIFFERENT, STILL_ON, may_ask, writing
 from .waiting_page import CantDo, _changing
@@ -44,7 +44,7 @@ def why_not(config: Config, recipe: dict) -> str:
     """Why the author of this recipe can't be looked up here, or ""."""
     if EasyStore(config.data_dir).is_copy(recipe):
         return "This is an Easy to follow copy, which Companion leaves as it is. Look at the original recipe."
-    if is_left_alone(recipe, config.leave_alone_tag):
+    if left_alone_by(recipe, config.leave_alone_tags):
         return "This recipe has the tag that tells Companion to leave it alone."
     return "" if author.source_of(recipe) else "This recipe has no web address as its source in Mealie, so there is no page to look at."
 
@@ -87,7 +87,7 @@ def _offers(config: Config, client: MealieClient, recipe: dict, entry: dict) -> 
             settings, tags = tagsettings.load(config.data_dir, create=False), client.list_tags()
         except tagsettings.TagSettingsError:
             more, trouble = {**more, "cuisine": [], "diet": []}, ["Cuisine and diet: there is a mistake in tags.yml. Fix it in a text editor first"]
-    offered = page_data.offers(recipe, more, tags, settings, (*config.own_tags, config.leave_alone_tag))
+    offered = page_data.offers(recipe, more, tags, settings, config.own_tags)
     return {**offered, "left": offered["left"] + trouble}, tags, settings
 
 

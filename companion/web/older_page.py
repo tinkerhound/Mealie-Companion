@@ -34,7 +34,7 @@ from ..parse_feature import DONE, NOTHING_TO_DO, ParseOutcome, SaveFailed, is_lo
 from ..preview import MAX_RECIPES, PreviewStore, after_real, entry_of, measures_of
 from ..state import State
 from ..store import SnapshotStore, read_checked, write_json
-from ..writer import EditedMeanwhile, LeftAlone, VerifyError, is_left_alone, not_chosen
+from ..writer import EditedMeanwhile, LeftAlone, VerifyError, left_alone_by, not_chosen
 from .jobs import Job
 from .preview_page import problem_first, recipes as count_of
 from .waiting_page import CantDo, _changing
@@ -56,7 +56,7 @@ def work_mark(config: Config) -> str:
 def settings_mark(config: Config) -> str:
     """Everything that decides what happens to a recipe here."""
     config = config.part("ingredients")
-    return _hash([work_mark(config), config.dry_run, config.backfill, config.mealie_url, config.leave_alone_tag, _only(config)])
+    return _hash([work_mark(config), config.dry_run, config.backfill, config.mealie_url, config.leave_alone_tags, _only(config)])
 
 
 def _only(config: Config) -> str:
@@ -114,7 +114,7 @@ def wanted(config: Config, client: MealieClient, book: Book) -> list[dict]:
         previews.keep({r["id"]: r["updatedAt"] for r in everything}, older=True)
         # (the others are from when the service still did them: it takes those off itself)
         listed = {e["recipeId"]: e["updatedAt"] for e in _on_list(previews) if e.get("older")}
-    left = [r for r in everything if r["id"] not in skip and not is_left_alone(r, config.leave_alone_tag) and not _outside(config, r)
+    left = [r for r in everything if r["id"] not in skip and not left_alone_by(r, config.leave_alone_tags) and not _outside(config, r)
             and r["updatedAt"] not in (book.done.get(r["id"]), listed.get(r["id"]))]
     return sorted(left, key=lambda r: book.later.get(r["id"]) == r["updatedAt"])
 
@@ -152,7 +152,7 @@ def _next(config: Config, client: MealieClient, job: Job, book: Book, todo: list
                 book.later[rid] = upd
                 lines.append(f"{name}: Mealie could not give this recipe.")
             continue
-        if recipe["updatedAt"] != upd or is_left_alone(recipe, config.leave_alone_tag) or _outside(config, recipe):
+        if recipe["updatedAt"] != upd or left_alone_by(recipe, config.leave_alone_tags) or _outside(config, recipe):
             continue
         measures = measures_of(recipe, ParseOutcome(name, NOTHING_TO_DO), measure, units)
         reads = not is_marked(recipe) and bool(select_lines(recipe["recipeIngredient"])[0])
@@ -342,8 +342,8 @@ def _one(config: Config, client: MealieClient, item: dict, catalog: Catalog, use
     except (EditedMeanwhile, LeftAlone, HttpError) as exc:
         if isinstance(exc, HttpError) and exc.kind in (NETWORK, TIMEOUT, AUTH):
             raise CantDo(trouble(exc), stop=True) from None
-        why = ("someone edited it at the same moment" if isinstance(exc, EditedMeanwhile) else
-               f"it has the tag “{config.leave_alone_tag}”" if isinstance(exc, LeftAlone) else
+        why = ("it has a tag that tells Companion to leave it alone" if isinstance(exc, LeftAlone) else
+               "someone edited it at the same moment" if isinstance(exc, EditedMeanwhile) else
                "it is not in Mealie any more" if exc.kind == NOT_FOUND else "Mealie did not take the change")
         if isinstance(exc, SaveFailed):
             why += f". New foods made for it stay in Mealie: {', '.join(exc.foods)}"

@@ -12,7 +12,7 @@ Mealie already created it, so the caller looks it up again on the next cycle ins
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, NamedTuple
 
 from .httpclient import BAD_RESPONSE, HttpError, JsonClient, path_part
 
@@ -80,10 +80,17 @@ def _session(answer: Any) -> tuple[str, int]:
     return data["access_token"], seconds if isinstance(seconds, int) and seconds > 0 else 24 * 3600
 
 
+class LeaveAlone(NamedTuple):
+    """The tags that keep Companion away from a recipe; "" = no such tag. The first one a recipe has is the one that counts."""
+
+    tag: str = ""  # LEAVE_ALONE_TAG
+    archive: str = ""  # ARCHIVE_TAG
+
+
 class MealieClient:
     def __init__(self, base_url: str, token: str, *, timeout: float = 30, retries: int = 3,
-                 backoff: float = 2.0, sleep: Callable[[float], None] | None = None, leave_alone: str = ""):
-        self.leave_alone = leave_alone  # LEAVE_ALONE_TAG: writer.apply_change refuses recipes with it
+                 backoff: float = 2.0, sleep: Callable[[float], None] | None = None, leave_alone: LeaveAlone = LeaveAlone()):
+        self.leave_alone = leave_alone  # LEAVE_ALONE_TAG, ARCHIVE_TAG: writer.apply_change refuses recipes with it
         self.outside: Callable[[dict], bool] | None = None  # ONLY_TAG, ONLY_USERS: only the service sets it, not what a person presses
         self.dry_features: frozenset[str] = frozenset()  # DRY_RUN_PARTS: also only for the service
         self.http = JsonClient(base_url, {"Authorization": f"Bearer {token}"},

@@ -322,6 +322,19 @@ in Mealie. Companion then never changes it: no parsing, no tags, no clearer step
 Approve or runs a command. Only Undo still works. Take the tag off and the recipe counts as any other again. Empty
 (the default) = no such tag.
 
+### Archive old or failed recipes
+Mealie has no archive. Set `ARCHIVE_TAG` (Settings, General, Advanced options) to the name of a tag, for example `Archive`, and the page of one
+recipe (the button **Send to Companion** in Mealie) gets a button that puts this tag on the recipe, or takes it off again. It asks first, and
+Undo is on the History page. The tag is made in Mealie when it is first needed. You can also put it on or take it off in Mealie yourself.
+- Companion leaves an archived recipe alone as with `LEAVE_ALONE_TAG`, and it is not on Older recipes, What's missing, Same recipes or
+  Source links. Suggestions that waited already stay on the Waiting page, marked as archived. When it uses a food, that food still can't be merged away.
+- **Mealie's own list of all recipes and its search still show it.** To keep archived recipes out of a cookbook, give that cookbook in
+  Mealie a filter that leaves out this tag.
+- A recipe with your `LEAVE_ALONE_TAG` too has no button: that tag goes first. An Easy to follow copy has none either.
+- It has to be a tag of its own, not one that another setting uses. The AI never uses it, and it is never tidied away.
+- Another name, or none (the default), changes nothing in Mealie: the old tag stays on its recipes, and Companion counts them as any other again.
+- While the dry run is on, the button only shows what it would do.
+
 **Try Companion on a few recipes first:** set `ONLY_TAG` (Settings, Running, Advanced options) to the name of a tag. While it is
 set, Companion by itself only works on recipes with that tag: new ones, the AI, measurements, titles, authors, tags, easy copies (by the
 tags of their original), the dry run, and the pages Older recipes and Easy to follow. The others are not marked as done: they wait, and go on

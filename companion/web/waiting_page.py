@@ -33,7 +33,7 @@ from ..tagsettings import TagSettingsError, load
 from ..titles import TitleStore
 from ..step_names import NameSuggestionStore
 from ..waiting import DELETE_TAG, EASY, EASY_SYNC, NAMES, NEW_TAG, STEPS, TAGS, TITLES, Item, TagQueue, kinds_for, list_waiting
-from ..writer import EditedMeanwhile, LeftAlone, VerifyError, refuse_left_alone, slugify
+from ..writer import EditedMeanwhile, LeftAlone, VerifyError, has_tag, refuse_left_alone, slugify
 
 ABOUT_ONE = (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS)  # the kinds that are about one recipe
 SHOWN = 20  # how many at first, and how many more each time
@@ -109,10 +109,10 @@ def mark_all(data_dir: Path, items: Iterable[Item]) -> str:
 
 def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: set, at: Callable[[str], str],
           link: Callable[[str], str], first: str = "", versions: dict[str, str] | None = None, kinds: tuple[str, ...] = tuple(KINDS),
-          no_idea: Iterable[dict] = ()) -> dict[str, Any]:
+          no_idea: Iterable[dict] = (), archived: Callable[[], set[str]] = set) -> dict[str, Any]:
     """Everything the template needs. ``kind``: "" for all; ``first``: the item to put on top;
     ``kinds``: what this person may see; ``versions``: recipe id -> the newest updatedAt Companion knows;
-    ``no_idea``: ``State.ai_failed_list``."""
+    ``no_idea``: ``State.ai_failed_list``; ``archived``: the ids of the archived recipes, only asked for when it matters."""
     items = [i for i in list_waiting(data_dir) if i.kind in kinds]
     counts = {k: sum(i.kind == k for i in items) for k in kinds}
     wanted = sorted((i for i in items if not kind or i.kind == kind), key=lambda i: i.id != first)
@@ -120,8 +120,12 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
     for item in wanted[:shown]:
         saved = saved_item(data_dir, item.id)
         if saved is not None:  # else: just handled somewhere else
-            cards.append({**_card(item, saved, link), "at": at(item.since), "seen": mark(saved),
+            cards.append({**_card(item, saved, link), "copy": saved.get("copyId") if item.kind == EASY_SYNC else "", "at": at(item.since), "seen": mark(saved),
                           "outdated": (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions or {})})
+    if config.archive_tag and (about := [c for c in cards if c["recipe"]]):
+        away = archived()
+        for card in about:
+            card["archived"] = "recipe" if card["recipe"] in away else "copy" if card["copy"] in away else ""
     as_is = AsIsStore(data_dir).all() if STEPS in kinds else {}
     slugs, there = Renames(data_dir).all(), [i.id for i in items]
     unused = [{"name": x["name"], "text": text, "at": at(x["at"]), "link": link(Renames.now_at(slugs, x["id"], x["slug"]))}
@@ -134,6 +138,14 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
                       for rid, x in sorted(as_is.items(), key=lambda kv: kv[1]["at"], reverse=True)],
             "unused": unused, "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
             "bulk": [{"kind": k, "text": _all_text(k, counts[k])} for k in bulk]}
+
+
+def archived(config: Config, client: MealieClient) -> set[str]:
+    """Only to say so on the page: when Mealie does not answer, nothing is said. The button itself is refused anyway."""
+    try:
+        return {r["id"] for r in client.iter_recipes() if has_tag(r, config.archive_tag)}
+    except HttpError:
+        return set()
 
 
 def _edited_since(item: Item, saved: dict, versions: dict[str, str]) -> bool:
@@ -155,7 +167,7 @@ def _all_text(kind: str, n: int) -> str:
 def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]:
     card: dict[str, Any] = {"id": item.id, "kind": item.kind, "name": saved.get("name") or saved.get("slug") or "?",
                             "link": link(saved.get("slug") or "") if item.kind in ABOUT_ONE else "",
-                            "model": saved.get("model") or ""}
+                            "model": saved.get("model") or "", "recipe": saved.get("recipeId") or "" if item.kind in ABOUT_ONE else ""}
     if item.kind == STEPS:
         froms = [x.get("from") or [] for x in (saved.get("reply") or {}).get("steps") or []]
         new, linked = saved.get("newSteps") or [], saved.get("linked") or []
@@ -224,7 +236,7 @@ def _changing(config: Config) -> Iterator[None]:
         raise CantDo(f"Something went wrong: {exc}. Companion has stopped changing recipes. Check the recipe in Mealie; "
                      "Undo on the History page puts it back.", stop=True) from None
     except LeftAlone as exc:
-        raise CantDo(f"Nothing was changed: {exc}. Take the tag off in Mealie first, or press Reject.") from None
+        raise CantDo(f"Nothing was changed: {exc}. {exc.way_out}, or press Reject.") from None
     except EditedMeanwhile:
         raise CantDo("Someone edited the recipe in Mealie at the same moment, so nothing was changed.",
                      outdated=True) from None
@@ -514,7 +526,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
     try:
         refuse_left_alone(client, recipe)
     except LeftAlone as exc:
-        raise CantDo(f"The AI was not asked: {exc}. Take the tag off in Mealie first, or press Reject.") from None
+        raise CantDo(f"The AI was not asked: {exc}. {exc.way_out}, or press Reject.") from None
     try:
         ask_ai(config, ai, kind, store, recipe)
     except SuggestionRejected:

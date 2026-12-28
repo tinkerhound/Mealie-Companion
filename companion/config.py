@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 from . import settings as files
 from .ai_extra import holds
 from .history import ADMIN, SETTINGS_CHANGED, ActivityLog, note_change
+from .mealie import LeaveAlone
 from .plain_words import shown
 from .options import (ADMIN_GROUPS, ADMIN_KEYS, AI_UNAVAILABLE_MODES, BY_KEY, DRY_PARTS, FILE_KEYS, LOG_LEVELS, NOTIFY_EVENTS, NOTIFY_GROUPINGS,  # noqa: F401
                       NOTIFY_LEVELS, NOTIFY_SWITCHES, OPTIONS, PARSERS, SECRET_KEYS, TAG_CLEANUP_MODES,
@@ -107,6 +108,7 @@ class Config:
     remember_days: int = default("REMEMBER_DAYS")
     approve_all: str = default("APPROVE_ALL")
     leave_alone_tag: str = default("LEAVE_ALONE_TAG")
+    archive_tag: str = default("ARCHIVE_TAG")
     only_tag: str = default("ONLY_TAG")
     only_users: str = default("ONLY_USERS")
     undo_days: int = default("UNDO_DAYS")
@@ -168,9 +170,14 @@ class Config:
         return (("times",) if self.easy_times else ()) + (("breaks",) if self.easy_breaks else ()) + (("words",) if self.easy_words else ()) + (("check",) if self.easy_check else ())
 
     @property
+    def leave_alone_tags(self) -> LeaveAlone:
+        """For ``MealieClient`` and ``writer.left_alone_by``."""
+        return LeaveAlone(self.leave_alone_tag, self.archive_tag)
+
+    @property
     def own_tags(self) -> tuple[str, ...]:
         """Companion's own tags: the AI never uses them, and tidying never touches them."""
-        return (self.ai_tag, self.review_tag, self.leave_alone_tag) + ((self.easy_tag,) if self.easy else ()) + ((self.only_tag,) if self.only_tag else ()) + ((self.done_tag,) if self.done_tag else ())
+        return (self.ai_tag, self.review_tag, self.leave_alone_tag) + ((self.easy_tag,) if self.easy else ()) + ((self.only_tag,) if self.only_tag else ()) + ((self.done_tag,) if self.done_tag else ()) + ((self.archive_tag,) if self.archive_tag else ())
 
     @property
     def dry_parts(self) -> tuple[str, ...]:
@@ -299,6 +306,7 @@ class Config:
             "APPROVE_ALL": self.approve_all,
             "UNDO_DAYS": str(self.undo_days) if self.undo_days else "0 (forever)",
             "LEAVE_ALONE_TAG": self.leave_alone_tag or "(off)",
+            "ARCHIVE_TAG": self.archive_tag or "(off)",
             "ONLY_TAG": self.only_tag or "(off)",
             "ONLY_USERS": self.only_users or "(everyone)",
             "KEEP_AUTHOR": str(self.keep_author).lower(),
@@ -414,11 +422,12 @@ def _build(raw: Mapping[str, str], data_dir: Path, sources: Mapping[str, str], p
     if v["STALE_SECONDS"] <= v["POLL_SECONDS"] and not bad & {"STALE_SECONDS", "POLL_SECONDS"}:
         problems.append(f"STALE_SECONDS ({v['STALE_SECONDS']}) must be longer than POLL_SECONDS ({v['POLL_SECONDS']})")
 
-    if v["DONE_TAG"]:  # as LEAVE_ALONE_TAG, for one, a recipe would never be touched again after its ingredients
+    others = ("LEAVE_ALONE_TAG", "ONLY_TAG", "REVIEW_TAG", "AI_TAG", "EASY_TAG")
+    # DONE_TAG as LEAVE_ALONE_TAG, for one: a recipe would never be touched again after its ingredients
+    for own, those in (("DONE_TAG", others), ("ARCHIVE_TAG", (*others, "DONE_TAG"))):
         from .tagsettings import name_key
-        same = [key for key in ("LEAVE_ALONE_TAG", "ONLY_TAG", "REVIEW_TAG", "AI_TAG", "EASY_TAG") if name_key(v[key] or "") == name_key(v["DONE_TAG"])]
-        if same:
-            problems.append(f"DONE_TAG must be a tag of its own: it is the same as {same[0]}")
+        if v[own] and (same := [key for key in those if name_key(v[key] or "") == name_key(v[own])]):
+            problems.append(f"{own} must be a tag of its own: it is the same as {same[0]}")
     if 0 < (v.get("AI_MAX_TOKENS") or 0) < 200:
         problems.append("AI_MAX_TOKENS must be 0 (Companion's own limits) or at least 200: no answer fits in less")
     if 0 < (v.get("AI_CONTEXT") or 0) < 2048:

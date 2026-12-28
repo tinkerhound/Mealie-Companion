@@ -427,7 +427,7 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
             raise Stopped
 
     def mealie(config: Config) -> LookingClient:
-        return LookingClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        return LookingClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
     @app.errorhandler(ApiError)
     def api_error(exc: ApiError):

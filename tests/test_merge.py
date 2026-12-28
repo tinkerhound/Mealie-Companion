@@ -14,7 +14,7 @@ from companion.actor import WEB, Actor, act_as
 from companion.config import load_config
 from companion.history import MERGED, ActivityLog
 from companion.httpclient import HttpError
-from companion.mealie import MealieClient
+from companion.mealie import LeaveAlone, MealieClient
 from companion.same_names import FOOD, UNIT
 from companion.state import stop_writes, write_lock
 from companion.store import SnapshotStore, read_json, write_json
@@ -48,7 +48,7 @@ class MergeCase(unittest.TestCase):
             setattr(self, what.rsplit(".")[-1], p.start())
             self.addCleanup(p.stop)
         self.fake.user["admin"] = True
-        self.client = MealieClient(self.fake.url, TOKEN, leave_alone="Hands off", timeout=5, retries=1)
+        self.client = MealieClient(self.fake.url, TOKEN, leave_alone=LeaveAlone("Hands off"), timeout=5, retries=1)
         self.config = self.make_config()
         self.addCleanup(act_as, Actor())
 

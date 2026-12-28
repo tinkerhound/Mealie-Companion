@@ -110,6 +110,9 @@ class ConfigTests(unittest.TestCase):
         for key in ("LEAVE_ALONE_TAG", "ONLY_TAG", "REVIEW_TAG", "AI_TAG", "EASY_TAG"):  # Mealie's tags are compared as loosely
             with self.assertRaisesRegex(ConfigError, f"DONE_TAG must be a tag of its own: it is the same as {key}"):
                 load_config({**BASE, "DONE_TAG": "hands off", key: "Hands-Off"})
+        for key in ("LEAVE_ALONE_TAG", "ONLY_TAG", "REVIEW_TAG", "AI_TAG", "EASY_TAG", "DONE_TAG"):
+            with self.assertRaisesRegex(ConfigError, f"ARCHIVE_TAG must be a tag of its own: it is the same as {key}"):
+                load_config({**BASE, "ARCHIVE_TAG": "old recipes", key: "Old-Recipes"})
 
     def test_review_tag_empty_disables(self):
         self.assertEqual(load_config({**BASE, "REVIEW_TAG": ""}).review_tag, "")

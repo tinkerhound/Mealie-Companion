@@ -40,12 +40,12 @@ from .config import Config
 from .history import MERGED, note_change, when
 from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from .log import get_logger
-from .mealie import MealieClient
+from .mealie import LeaveAlone, MealieClient
 from .people import SEE
 from .same_names import FOOD, KINDS, UNIT, aliases, pairs, size, sizes_differ, tidy, why_pair
 from .state import iso, write_lock, writes_stopped
 from .store import Busy, SnapshotStore, check_rows, file_lock, read_checked, read_json, write_json
-from .writer import STABLE_FIELDS, _bare_name, _compare_ingredients, _compare_steps, _follow_own_write, is_left_alone
+from .writer import STABLE_FIELDS, _bare_name, _compare_ingredients, _compare_steps, _follow_own_write, left_alone_by
 
 log = get_logger("merge")
 wait = time.sleep  # tests replace this
@@ -119,9 +119,9 @@ def _elsewhere(recipe: dict) -> set[str]:
     return set(_ID.findall(json.dumps(rest)))
 
 
-def _use(recipe: dict, tag: str) -> dict:
+def _use(recipe: dict, tags: LeaveAlone) -> dict:
     return {"content": content(recipe), "id": recipe["id"], "name": recipe.get("name") or recipe["slug"], "slug": recipe["slug"],
-            "locked": bool((recipe.get("settings") or {}).get("locked")), "alone": is_left_alone(recipe, tag)}
+            "locked": bool((recipe.get("settings") or {}).get("locked")), "alone": bool(left_alone_by(recipe, tags))}
 
 
 def _by_name(rows: Iterable[dict]) -> list[dict]:
@@ -157,7 +157,7 @@ def look(config: Config, client: MealieClient, job: Any, now: Callable[[], datet
         try:
             recipe = client.get_recipe(summary["id"])
             for i in _uses(recipe) & wanted:
-                uses[i].append(_use(recipe, config.leave_alone_tag))
+                uses[i].append(_use(recipe, config.leave_alone_tags))
             for i in _elsewhere(recipe) & wanted:
                 elsewhere.setdefault(i, []).append(recipe.get("name") or recipe["slug"])
             in_a_row = 0
@@ -681,7 +681,7 @@ def _merge(config: Config, client: MealieClient, job: Any, kind: str, from_id: s
     if gone is None or kept is None:
         raise MergeRefused("Nothing was merged: one of the two is not in Mealie any more. Please look again.")
     before = {rid: r for rid, r in recipes.items() if from_id in _uses(r)}
-    uses, kept_uses = ([_use(r, config.leave_alone_tag) for r in recipes.values() if i in _uses(r)] for i in (from_id, to_id))
+    uses, kept_uses = ([_use(r, config.leave_alone_tags) for r in recipes.values() if i in _uses(r)] for i in (from_id, to_id))
     add, _ = new_aliases(kind, gone, kept, _taken(list(there.values())))
     if _mark(kind, gone, kept, uses, kept_uses, add) != seen or not why_pair(kind, gone, kept):
         raise MergeRefused(CHANGED)

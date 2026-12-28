@@ -11,7 +11,7 @@ those each recipe is read once, and again when it was changed.
      "read": {id: {"updatedAt", "no": [kinds], "lines", "copy", "says", "times"?, "author"?}}}
 
 Easy to follow copies are left out: their original is there already. Recipes with the leave-alone tag, or left as they are, do count:
-that is about what Companion changes, and here a person does it.
+that is about what Companion changes, and here a person does it. Archived recipes (ARCHIVE_TAG) do not: nobody wants to work on those.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from ..log import get_logger
 from ..mealie import MealieClient
 from ..state import iso
 from ..store import Renames, SnapshotStore, read_checked, write_json
-from ..writer import LeftAlone, has_photo, is_left_alone
+from ..writer import LeftAlone, has_photo, has_tag, left_alone_by
 from .author_page import _refuse_locked
 from .jobs import Job
 from .preview_page import DIFFERENT, STILL_ON, may_ask, writing
@@ -101,7 +101,7 @@ def look(config: Config, client: MealieClient, job: Job, now: Callable[[], datet
 
     try:
         easy = copies.copy_ids()
-        recipes = {r["id"]: r for r in client.iter_recipes() if r["id"] not in easy}
+        recipes = {r["id"]: r for r in client.iter_recipes() if r["id"] not in easy and not has_tag(r, config.archive_tag)}
         for rid in read.keys() - recipes.keys():
             del read[rid]
         todo = [r for rid, r in recipes.items() if (read.get(rid) or {}).get("updatedAt") != r["updatedAt"]]
@@ -194,7 +194,7 @@ def question(config: Config, client: MealieClient, recipe_id: str, field: str, v
     """The card for "Do this one for real?" in a dry run. Raises CantDo or HttpError."""
     may_ask(config, client)
     recipe, says = _to_fill(config, client, recipe_id, field, value)
-    if is_left_alone(recipe, config.leave_alone_tag):
+    if left_alone_by(recipe, config.leave_alone_tags):
         raise _left_alone(recipe)
     _refuse_locked(client, recipe)
     return {"id": recipe["id"], "name": recipe["name"] or recipe["slug"], "field": field, "number": str(says[0]), "gets": _gets(field, says[0]), "words": says[1],
@@ -231,6 +231,13 @@ def filled(config: Config, recipe_id: str, kind: str) -> None:
             x["times"] = {k: v for k, v in x.get("times", {}).items() if k != kind}
     data["found"] = [x for x in data.get("found", []) if x["no"] or x["lines"] or x.get("times")]
     write_json(Path(config.data_dir) / FILE, data)
+
+
+def drop(config: Config, recipe_id: str) -> None:
+    """It was archived: off the list, without looking at everything again."""
+    data = load(config.data_dir)
+    if any(x["id"] == recipe_id for x in data.get("found", [])):
+        write_json(Path(config.data_dir) / FILE, {**data, "found": [x for x in data["found"] if x["id"] != recipe_id]})
 
 
 def in_words(item: dict) -> str:
