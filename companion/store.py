@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -264,6 +264,9 @@ class Renames:
         return [rid for rid, x in self.all().items() if slug in x.get("old", [])]
 
 
+_STAMP, _STAMPED = "%Y%m%dT%H%M%S.%fZ", re.compile(r"\d{8}T\d{6}\.\d{6}Z")  # how the name of a snapshot starts
+
+
 class SnapshotStore:
     def __init__(self, data_dir: Path):
         self.root = Path(data_dir) / "snapshots"
@@ -274,11 +277,14 @@ class SnapshotStore:
         return self.root / recipe_id
 
     def save(self, snapshot: dict, now: datetime | None = None) -> Path:
-        """Save a new snapshot; returns its path."""
-        now = now or utc_now()
-        stamp = now.strftime("%Y%m%dT%H%M%S.%fZ")
+        """Save a new snapshot; returns its path. The names of the files are the order of the changes, and undo goes by that. So a new one
+        always comes after those that are there: also in the same moment ("measure" would be before "parse"), or when the clock was set back."""
+        folder, stamp = self._dir(snapshot["recipeId"]), (now or utc_now()).strftime(_STAMP)
+        newest = max((m[0] for p in folder.glob("*.json") if (m := _STAMPED.match(p.name))), default="")
+        if newest >= stamp:
+            stamp = (datetime.strptime(newest, _STAMP) + timedelta(microseconds=1)).strftime(_STAMP)
         feature = re.sub(r"[^a-z0-9]+", "-", snapshot["feature"].lower())
-        path = self._dir(snapshot["recipeId"]) / f"{stamp}-{feature}.json"
+        path = folder / f"{stamp}-{feature}.json"
         n = 1
         while path.exists():  # same microsecond: keep both
             path = path.with_name(f"{stamp}-{n}-{feature}.json")
@@ -294,7 +300,7 @@ class SnapshotStore:
 
     def older_than(self, limit: datetime) -> list[Path]:
         """Snapshots from before ``limit`` that still have their undo data, oldest first."""
-        stamp, out = limit.strftime("%Y%m%dT%H%M%S.%fZ"), []
+        stamp, out = limit.strftime(_STAMP), []
         for path in sorted(self.root.glob("*/*.json"), key=lambda p: p.name):
             if path.name >= stamp:
                 break

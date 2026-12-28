@@ -6,13 +6,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from companion import commands
+from companion import commands, measure_feature
 from companion.ai import AiClient
 from companion.catalog import Catalog
 from companion.cleanup_feature import SuggestionStore, apply_suggestion, reject_suggestion
 from companion.config import Config
-from companion.history import describe_change, recipe_changes
+from companion.history import describe_change, recipe_changes, undoable
 from companion.loop import Companion, _parse_settings
 from companion.mealie import MealieClient
 from companion.measure_feature import MeasureSettings, Wrote, plan
@@ -21,7 +22,7 @@ from companion.preview import Changed, PreviewStore, do_for_real, mark
 from companion.store import SnapshotStore
 from companion.web.history_page import before_after
 from companion.web.preview_page import for_real
-from companion.writer import MARKERS, undo
+from companion.writer import MARKERS, EditedSince, undo
 from tests.fake_ai import FakeAI
 from tests.fake_mealie import TOKEN, FakeMealie
 from tests.test_loop import Recorder
@@ -446,6 +447,76 @@ class DryRunTests(ServiceTest):
         lines, steps, _ = self.now(slug)
         self.assertEqual(steps, ["Bake at 350°F (175°C)."])
         self.assertEqual(self.client.get_recipe(slug)["recipeIngredient"][1]["quantity"], 0)  # still text
+
+    def bread_for_real(self, **settings):
+        """A dough on the Dry run page, with "Do this one for real". The clock stands still, as in do_for_real."""
+        for name in ("water", "salt", "yeast"):
+            self.fake.add_food(name)
+        comp = self.companion(dry_run=True, **settings)
+        slug = self.add(comp, ["4 cups flour", "300 grams water", "8 grams salt", "5 grams yeast"], ["Knead it.", "Bake at 450°F."])
+        self.cycles(comp)
+        start, entry = self.now(slug), PreviewStore(self.data).all()[0]
+        for_real(comp.config, self.client, entry["recipeId"], mark(entry))
+        return slug, start, SnapshotStore(self.data), entry["recipeId"]
+
+    def test_undo_after_for_real_asks_nothing_and_goes_back_one_by_one(self):
+        for settings in ({}, {"measure_grams": True, "bakers_percent": True}):
+            with self.subTest(settings):
+                self.setUp()
+                slug, start, store, rid = self.bread_for_real(**settings)
+                self.assertEqual([s["feature"] for _, s in store.history(rid)], ["parse", "measure"])
+                self.assertEqual([c.feature for c in recipe_changes(self.data)][:2], ["measure", "parse"])
+                self.assertEqual(any("percent" in n["title"] for n in self.client.get_recipe(slug)["notes"]), bool(settings))
+                newest = store.history(rid)[-1][0].name
+                self.assertEqual(undoable(self.data, rid), {f"{rid}/{newest}"})
+                undo(self.client, store, slug, only=newest)
+                self.assertEqual(self.client.get_recipe(slug)["notes"], [])
+                undo(self.client, store, slug)
+                self.assertEqual(self.now(slug), start)
+
+    def test_undo_after_for_real_still_asks_about_every_edit_of_a_person(self):
+        """Before, between and after Companion's two writes."""
+        def edit(slug):
+            steps = self.client.get_recipe(slug)["recipeInstructions"]
+            self.client.patch_recipe(slug, {"recipeInstructions": [{**steps[0], "text": steps[0]["text"] + " Mine."}, *steps[1:]]})
+            lines = self.client.get_recipe(slug)["recipeIngredient"]
+            self.client.patch_recipe(slug, {"recipeIngredient": [{**lines[0], "note": "mine"}, *lines[1:]]})
+
+        with self.subTest("after"):
+            slug, _, store, _ = self.bread_for_real()
+            edit(slug)
+            with self.assertRaises(EditedSince):
+                undo(self.client, store, slug)
+        with self.subTest("between the undo of one and the other"):
+            self.setUp()
+            slug, _, store, _ = self.bread_for_real()
+            undo(self.client, store, slug)
+            edit(slug)
+            with self.assertRaises(EditedSince):
+                undo(self.client, store, slug)
+        with self.subTest("between the two writes"):
+            self.setUp()
+            real = measure_feature.write
+
+            def late(client, store, suggestions, recipe, *a, **kw):
+                edit(recipe["slug"])
+                return real(client, store, suggestions, client.get_recipe(recipe["id"]), *a, **kw)
+            with mock.patch("companion.measure_feature.write", late):
+                slug, _, store, _ = self.bread_for_real()
+            undo(self.client, store, slug)  # the measurements alone: they came after the edit
+            self.assertIn("Mine.", self.now(slug)[1][0])
+            with self.assertRaises(EditedSince):
+                undo(self.client, store, slug)
+        with self.subTest("before: nothing is written"):
+            self.setUp()
+            comp = self.companion(dry_run=True)
+            slug = self.add(comp)
+            self.cycles(comp)
+            entry = PreviewStore(self.data).all()[0]
+            edit(slug)
+            with self.assertRaises(Changed):
+                self.real(entry, measure=MeasureSettings.of(self.config))
+            self.assertEqual(SnapshotStore(self.data).history(entry["recipeId"]), [])
 
     def test_two_sizes_that_do_not_match_are_shown(self):
         comp = self.companion(dry_run=True)
