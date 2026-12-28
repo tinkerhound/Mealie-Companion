@@ -1,3 +1,4 @@
+import errno
 import io
 import json
 import socket
@@ -660,6 +661,14 @@ class SlowServerTests(unittest.TestCase):
 
 
 class AiUnreachableTests(unittest.TestCase):
+    def test_the_system_gives_up_first(self):
+        """A PC that is off: the system stops trying before our own limit, so that limit is not named."""
+        gave_up = TimeoutError(errno.ETIMEDOUT, "Connection timed out")
+        with mock.patch("socket.create_connection", side_effect=gave_up), self.assertRaises(AiUnavailable) as caught:
+            AiClient("http://127.0.0.1:9/v1", "m", timeout=180).ask("t", {}, SCHEMA)
+        self.assertEqual(caught.exception.for_people, "The AI does not answer (cannot connect (no answer from that address)). "
+                                                      "Is its server running? Nothing was changed.")
+
     def test_asleep_ai(self):
         ai = AiClient(f"http://127.0.0.1:{free_port()}/v1", "m", timeout=10)
         with self.assertRaisesRegex(AiUnavailable, "not reachable") as caught:

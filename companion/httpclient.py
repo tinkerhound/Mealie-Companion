@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import errno
 import http.client
 import json
 import socket
@@ -303,6 +304,8 @@ class JsonClient:
             message = f"HTTP {status}" + (f": {detail}" if detail else "")
             raise fail(kind, message, status=status, retry_after=retry_after, detail=detail) from None
         except urllib.error.URLError as exc:
+            if getattr(exc.reason, "errno", None) == errno.ETIMEDOUT:  # the system gave up by itself, before our own limit
+                raise fail(NETWORK, "cannot connect (no answer from that address)") from None
             if isinstance(exc.reason, (TimeoutError, socket.timeout)):
                 raise fail(TIMEOUT, f"no answer within {timeout:g} s") from None
             raise fail(NETWORK, f"cannot connect ({exc.reason})") from None

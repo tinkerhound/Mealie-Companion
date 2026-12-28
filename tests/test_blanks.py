@@ -47,7 +47,8 @@ class RuleTests(WebTest):
                                    ("onions", ["Produce", "Vegetables"], "Vegetables"), ("onions", ["Produce"], "Produce"), ("apple", ["Fruits and Vegetables"], "Fruits and Vegetables"),
                                    ("milk", ["Dairy", "Dairy products"], "Dairy"), ("beef", ["Meat Products", "Meat"], "Meat"), ("onion", ["Vegetables, frozen"], None), ("onion", ["Vegetables, frozen", "Produce"], "Produce"),
                                    ("milk", ["Dairy-free"], None), ("onion", ["Frozen vegetables"], None), ("peanut butter", ["Dairy"], None), ("coconut milk", ["Dairy"], None),
-                                   ("pepper", ["Spices", "Vegetables"], None), ("basil", ["Spices", "Produce"], None), ("flour", ["Dairy"], None)):
+                                   ("pepper", ["Spices", "Vegetables"], None), ("basil", ["Spices", "Produce"], None), ("flour", ["Dairy"], None),
+                                   ("cane sugar", ["Baking"], "Baking"), ("vanilla", ["Baking"], "Baking"), ("vanilla ice cream", ["Baking"], None)):
             self.assertEqual(found(food, *labels), want, (food, labels))
         foods = [rules.key(f) for _, words in rules._SHELVES.values() for f in words.split(",")]
         self.assertEqual(sorted(foods), sorted(set(foods)))  # no food on two shelves

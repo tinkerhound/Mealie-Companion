@@ -74,6 +74,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
+- **An AI server that can't be reached** (its PC is off or blocked) is now called that. Before, the message could name “Longest AI answer” and advise to raise it, which does not help.
+- **Fill in the blanks** also suggests a shop label for cane sugar and vanilla.
 - **Undo after “Do this one for real”** no longer says that someone edited the recipe when nobody did. With the other measurements on, Companion's two changes were noted in the
   wrong order, so Undo began with the ingredients. Now it begins with the measurements. A real edit still gets the warning. Changes noted before this version are read in the right order too, when what
   they say proves it. In doubt they keep their order, and Undo asks as before.

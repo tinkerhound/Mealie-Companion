@@ -84,8 +84,8 @@ _SHELVES = {
                 "turkey breast, ground turkey"),
     "seafood": ("seafood, fish, fish and seafood, fishmonger, shellfish", "salmon, salmon fillet, cod, tilapia, halibut, haddock, trout, shrimp, prawn, scallop, mussel, clam, crab, lobster, squid"),
     "baking": ("baking, baking supply, baking product, baking good, baking ingredient, home baking | pantry, dry good",
-               "flour, all purpose flour, bread flour, cake flour, whole wheat flour, sugar, white sugar, granulated sugar, brown sugar, light brown sugar, dark brown sugar, "
-               "powdered sugar, icing sugar, confectioners sugar, baking powder, baking soda, yeast, active dry yeast, instant yeast, cornstarch, vanilla extract, cocoa powder, "
+               "flour, all purpose flour, bread flour, cake flour, whole wheat flour, sugar, white sugar, granulated sugar, cane sugar, brown sugar, light brown sugar, dark brown sugar, "
+               "powdered sugar, icing sugar, confectioners sugar, baking powder, baking soda, yeast, active dry yeast, instant yeast, cornstarch, vanilla, vanilla extract, cocoa powder, "
                "unsweetened cocoa powder, chocolate chips"),
     "spices": ("spice, spices and seasonings, seasoning, spices and herbs, herbs and spices | pantry, dry good",
                "salt, sea salt, kosher salt, table salt, black pepper, ground black pepper, white pepper, cinnamon, ground cinnamon, cinnamon stick, nutmeg, ground nutmeg, cumin, "
