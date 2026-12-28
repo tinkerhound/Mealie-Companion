@@ -495,11 +495,26 @@ class AlternativeTests(unittest.TestCase):
                     self.assertEqual(sorted(normalize(d.line["note"]).split()), sorted(normalize(note).split()))  # there, and not twice
 
     def test_only_the_words(self):
-        for said in ("or 1 Tbsp lemon juice", "or to taste", "or more", "or any nut you like", "or sour cream", "or milk and water", "or crème fraîche", "or milk or kefir", "and milk", "plus milk",
+        for said in ("or 1 Tbsp lemon juice", "or to taste", "or more", "or any nut you like", "or sour cream", "or milk and water", "or crème fraîche", "or milk or 2 cups kefir", "or milk or more", "or milk or any nut you like", "or milk, whole", "or milk, chilled", "and milk", "plus milk",
                      "milk", "not milk", "like milk"):
             with self.subTest(said):
                 d, got = self.of(f"1 cup sour cream ({said})", result(1, CUP, CREAM, note=said, subs=self.by_parser(MILK)), Rules(create_foods=True))
                 self.assertEqual((d.status, got, d.line["note"], d.create_food), (ACCEPTED, [], said, None))
+
+    def test_one_that_mealie_does_not_have(self):
+        ghee, sausage = food("ghee"), food("pork sausage")
+        catalog = Catalog([*SWAPS.foods.values(), ghee, sausage, food("turkey"), food("chicken")], SWAPS.units.values())
+        for text, main, subs, names, note in (
+                ("1 cup butter, ghee or schmaltz", BUTTER, [ghee], ["ghee"], "ghee or schmaltz"), ("1 cup butter, schmaltz, or ghee", BUTTER, [ghee], ["ghee"], "schmaltz, or ghee"),
+                ("1 cup butter, ghee or vegan spread", BUTTER, [ghee], ["ghee"], "ghee or vegan spread"), ("1 cup butter (or ghee or schmaltz)", BUTTER, [], ["ghee"], "or ghee or schmaltz"),
+                ("1 cup butter or turkey or pork sausage", BUTTER, [ghee], ["pork sausage"], "or turkey or pork sausage"),  # turkey sausage?
+                ("1 cup butter, ghee or 2 tablespoons schmaltz", BUTTER, [ghee], [], "ghee or 2 tablespoons schmaltz"), ("1 cup butter, ghee or to taste", BUTTER, [ghee], [], "ghee or to taste"),
+                ("1 cup butter, ghee or more", BUTTER, [ghee], [], "ghee or more"), ("1 cup butter, ghee or any oil you like", BUTTER, [ghee], [], "ghee or any oil you like"),
+                ("1 cup chicken, ground or turkey", food("chicken"), [ghee], [], "ground or turkey"), ("1 cup butter with schmaltz (or ghee or suet)", BUTTER, [], [], "with schmaltz, or ghee or suet")):
+            with self.subTest(text):
+                main = catalog.find_food_by_name(main["name"])
+                d = decide_line(Pick(0, text), text_line(text), result(1, CUP, main, note="with schmaltz" if "with" in text else "", subs=self.by_parser(*subs)), catalog, Rules())
+                self.assertEqual((d.status, list(d.instead), d.line and d.line["note"]), (ACCEPTED, names, note), d.reason)
 
     def test_it_may_belong_to_something_else(self):
         d, got = self.of("1 cup milk with butter (or water)", result(1, CUP, MILK, note="with butter, or water"))
@@ -530,7 +545,7 @@ class AlternativeTests(unittest.TestCase):
                 self.assertEqual((d.status, "only a part of the name" in d.reason), (REJECTED, True), d.reason)
         for text, main, subs, names in (("1 cup water or chicken or vegetable broth", WATER, [BROTH, veg], [BROTH["id"], veg["id"]]), ("1 cup water, chicken or vegetable broth", WATER, [BROTH, veg], [BROTH["id"], veg["id"]]),
                                         ("1 cup water (or chicken or vegetable broth)", WATER, [], [BROTH["id"], veg["id"]]), ("1 cup water or vegetable broth", WATER, [veg], [veg["id"]]),
-                                        ("1 cup water or chicken or beef stock", WATER, [chicken, beef], []),  # no chicken stock here, and broth is not the same
+                                        ("1 cup water or chicken or beef stock", WATER, [chicken, beef], [beef["id"]]),  # no chicken stock here, and broth is not the same
                                         ("1 cup chicken (or lemon)", chicken, [], [lemon["id"]])):
             with self.subTest(text):  # and never chicken in place of water
                 d = decide_line(Pick(0, text), text_line(text), result(1, CUP, main, subs=self.by_parser(*subs)), catalog, Rules())

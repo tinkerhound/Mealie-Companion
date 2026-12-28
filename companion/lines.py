@@ -552,7 +552,9 @@ _MORE_THAN_A_FOOD = frozenset("""
     more less any other another some your you like favorite favourite same equal amount extra additional taste needed desired preferred whatever similar
     to as at in on for from into if with without and plus not no none nothing omit skip leave use try optional or
 """.split())
-_WHOLE = frozenset("water milk cream buttermilk wine beer ale cider sherry vermouth brandy rum vinegar stock broth bouillon juice zest peel rind butter margarine oil".split())
+_WHOLE = frozenset("water milk cream buttermilk wine beer ale cider sherry vermouth brandy rum vinegar stock broth bouillon juice zest peel rind butter margarine oil ghee lard shortening".split())
+# Not a food by itself, but which kind of the food before it: "chicken, ground or turkey".
+_KIND_OF = frozenset("whole ground canned salted unsalted smoked roasted boneless skinless red green black white yellow brown dark light sweet raw plain low full fat free skim".split())
 
 
 def _end_of(names: list[str], text: str) -> int | None:
@@ -628,9 +630,17 @@ def _same_food(food: dict | None, catalog: Catalog) -> dict | None:
     return food if not any(f["id"] != food["id"] and same & {normalize(n) for n in catalog.food_names(f)} for f in catalog.foods.values()) else None
 
 
+def _only_a_name(name: str, catalog: Catalog) -> bool:
+    """Can this be just the name of a food that Mealie does not have? Not "1 cup kefir", "more", "any oil you like" or "chilled"."""
+    plain = _without_details(name)[0] or name
+    words = set(normalize(plain).split())
+    return (bool(words) and not words <= _KIND_OF and not words & (_MORE_THAN_A_FOOD | NUMBER_WORDS | PREP_WORDS) and not _HAS_NUMBER.search(name)
+            and not any(catalog.units_at_start(w) for w in name.split()))
+
+
 def _alternatives(text: str, food: dict | None, names: list[str], ing: dict, catalog: Catalog) -> tuple[list[dict], list[str]]:
-    """What the line itself says can be used in place of its food: the foods in Mealie, and the words, which stay in the note. No foods
-    when one of them is not known, is more than a food ("or 1 Tbsp lemon juice"), or may belong to something else in the line."""
+    """What the line itself says can be used in place of its food: the foods in Mealie, and the words, which stay in the note. One that
+    Mealie does not have is left out. No foods at all when a part is more than a food ("or 1 Tbsp lemon juice"), or may belong to something else in the line."""
     names, end = [n for n in names if n], None
     end = _end_of(names, text)
     said: list[tuple[str, str]] = []  # (the words, what can be used)
@@ -647,12 +657,12 @@ def _alternatives(text: str, food: dict | None, names: list[str], ing: dict, cat
         parts = [x for x in _SPLIT.split(what.strip()) if x.strip()]
         ending = re.search(rf"\s({_SHARED})$", parts[-1].strip(), re.I) if parts else None
         short = [len(x.split()) < len(parts[-1].split()) and not _WHOLE & set(normalize(x).split()) for x in parts]
-        if any(short) and not ending:
-            continue
-        parts = [x + ending[0] if s else x for x, s in zip(parts, short)]  # "chicken or vegetable broth": that chicken is broth too
-        foods = [_one_food(x, catalog) for x in parts]
-        if all(foods):
-            out += [f for f in foods if f["id"] not in {x["id"] for x in out} | {(food or {}).get("id")}]
+        # "chicken or vegetable broth": that chicken is broth too. And what "turkey or pork sausage" means is not certain, so no turkey.
+        foods = [None if part and not ending else _one_food(x + ending[0] if part else x, catalog) for x, part in zip(parts, short)]
+        remark = "," in what and not re.search(r"\bor\b|/", what.rpartition(",")[2], re.I)  # "or milk, whole"
+        if all(foods) or not remark and all(f or _only_a_name(x, catalog) for f, x in zip(foods, parts)):
+            known = {f["id"]: f for f in foods if f}
+            out += [f for i, f in known.items() if i not in {x["id"] for x in out} | {(food or {}).get("id")}]
     mine = {normalize(n) for n in names}
     return [f for f in out if not mine & {normalize(n) for n in catalog.food_names(f)}], [words for words, _ in said]
 
