@@ -29,7 +29,7 @@ from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import ai_page, api, author_page, foods_page, history_page, home, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, same_page, settings_page, tags_page, version_view, waiting_page
+from . import ai_page, api, author_page, foods_page, history_page, home, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, STILL_BUSY, Refused, Site, _in_words
 
@@ -44,7 +44,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "history_file": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
+         "easy_page": (APPROVE,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -132,8 +132,8 @@ def create_app(site: Site) -> Flask:
                 return message("Mealie is away", str(exc), exc.status)
         if request.endpoint in OPEN:
             return None
-        if g.person is None:
-            return redirect(url_for("sign_in"))
+        if g.person is None:  # only a recipe is remembered, by its id: never an address to go to
+            return redirect(url_for("sign_in", **({"recipe": str(request.view_args["recipe_id"])} if request.endpoint == "recipe_page" else {})))
         g.can = site.access(g.person)
         if not g.can:
             return render_template("no_access.html", title="You don't have access yet"), 403
@@ -223,8 +223,10 @@ def create_app(site: Site) -> Flask:
 
     @app.route("/sign-in", methods=["GET", "POST"])
     def sign_in():
+        recipe = recipe_pages.recipe_id(request.args.get("recipe", ""))
+        after = url_for("recipe_page", recipe_id=recipe) if recipe else url_for("home_page")
         if g.person is not None:
-            return redirect(url_for("home_page"))
+            return redirect(after)
         error, status, name, remember = "", 200, "", request.form.get("remember") == "yes"
         if request.method == "POST":
             name = request.form.get("name", "")
@@ -233,7 +235,7 @@ def create_app(site: Site) -> Flask:
             except Refused as exc:
                 error, status = str(exc), exc.status
             else:
-                response = redirect(url_for("home_page"), 303)
+                response = redirect(after, 303)
                 set_cookie(response, SESSION_COOKIE, sid, max_age=site.seconds_left(sid))
                 return response
         return render_template("sign_in.html", error=error, name=name, finishing="done" in request.args,
@@ -787,6 +789,37 @@ def create_app(site: Site) -> Flask:
                                busy=site.jobs.busy(), ai_on=config.ai_on, may_wait=APPROVE in g.can,
                                find_max=easy_pages.FIND_MAX)
 
+    # --- one recipe, from the button in Mealie --------------------------------------------------
+
+    @app.route("/recipe/<uuid:recipe_id>", methods=["GET", "POST"])
+    def recipe_page(recipe_id):
+        """Opening it starts nothing: any web site can link to it."""
+        config, rid = g.config, str(recipe_id)
+        need(APPROVE in g.can)
+        if request.method == "POST":
+            site.jobs.forget(recipe_pages.JOB)  # its outcome has been read by now
+            try:
+                site.ask_about(config, request.form.get("kind", ""), rid)
+            except Refused as exc:
+                g.person.note = {"text": str(exc), "lines": [], "bad": True}
+            return redirect(url_for("recipe_page", recipe_id=rid), 303)
+        note, g.person.note = g.person.note, None
+        job, status, recipe, why = site.jobs.of(recipe_pages.JOB), 200, None, server.question(config.data_dir)
+        if job and job.about["id"] != rid:  # that one is for another page
+            job = None
+        try:
+            recipe = None if why else recipe_pages.read(MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag), rid)
+            if recipe:
+                why = recipe_pages.why_not(config, recipe, recipe_pages.left_as_is(config, recipe))
+            elif not why:
+                why, status = recipe_pages.GONE, 404
+        except HttpError as exc:
+            why, status = site._mealie_trouble(exc), 503
+        return render_template("recipe.html", title="Ask about a recipe", note=note, name=recipe["name"] if recipe else "", why=why,
+                               link=home.recipe_link(site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", recipe["slug"]) if recipe else "",
+                               rows=recipe_pages.rows(config, rid) if recipe and not why else [], job=job, outcome=recipe_pages.outcome(config, job),
+                               busy=site.jobs.busy(), ai_on=config.ai_on), status
+
     def backup_wanted(label: str) -> bool:
         """Was it a button of parts.backup_offer? Then the question is asked again: a backup never starts what comes after it."""
         if request.form.get("backup") == "now":
@@ -898,7 +931,8 @@ def create_app(site: Site) -> Flask:
 
     @app.get("/settings")
     def settings():
-        return render_template("settings_list.html", title="Settings", items=[
+        base = g.config.public_address.rstrip("/") or f"{'https' if g.https else 'http'}://{request.host}"
+        return render_template("settings_list.html", title="Settings", button_address=base + "/recipe/${id}", items=[
             {**m, "url": url_for("settings_group", slug=m["slug"])} for m in settings_page.menu_for(g.person.admin)]
             + ([{"name": "Access keys", "part": settings_page.ACCESS,
                  "about": "Let a home dashboard, Home Assistant or a script read Companion.",

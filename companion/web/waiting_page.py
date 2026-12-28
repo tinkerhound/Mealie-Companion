@@ -472,6 +472,29 @@ def ask_again(config: Config, recipe_id: str) -> dict:
             "bad": False}
 
 
+def store_of(data_dir: Path, kind: str) -> Any:
+    return {STEPS: SuggestionStore, NAMES: NameSuggestionStore, EASY: easy.EasyStore, TAGS: TagSuggestionStore}[kind](data_dir)
+
+
+def ask_ai(config: Config, ai: AiClient, kind: str, store: Any, recipe: dict) -> None:
+    """Ask for one kind of suggestion about this recipe and save it, in place of one that waits. Raises what the four features raise."""
+    if kind == STEPS:
+        suggest(ai, store, recipe, level=config.cleanup_level, links=config.cleanup_links, keep_clear=config.cleanup_keep_clear)
+    elif kind == EASY:
+        easy.suggest(ai, store, recipe, style=config.easy_style, notes=config.easy_notes)
+    elif kind == NAMES:
+        on = config.step_names != "off"
+        step_names.suggest(ai, store, recipe, mode=config.step_names if on else "missing",
+                           sections=on and config.step_sections)
+    else:
+        settings, queue = load(config.data_dir), TagQueue(config.data_dir)
+        picks, model = make_picks(ai, recipe, settings, own_tags=config.own_tags,
+                                  auto_left=queue.auto_left(settings.new_names_per_day))
+        easy_notes.remember(config.data_dir, recipe, picks.times)
+        queue_new_names(queue, recipe, picks)
+        save_suggestion(store, recipe, picks, model)
+
+
 def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: str) -> dict:
     """Ask the AI about the recipe as it is now; a new suggestion replaces the old one. The old one
     stays if that fails (CantDo, and what the AI and Mealie clients raise)."""
@@ -479,8 +502,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
     data_dir = config.data_dir
     if kind == EASY_SYNC:
         return _sync_again(config, ai, client, key)
-    stores = {STEPS: SuggestionStore, NAMES: NameSuggestionStore, EASY: easy.EasyStore}
-    store: Any = stores.get(kind, TagSuggestionStore)(data_dir)
+    store = store_of(data_dir, kind)
     if why := server.confirm(data_dir, client):
         raise CantDo(why, stop=True)
     try:
@@ -494,21 +516,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
     except LeftAlone as exc:
         raise CantDo(f"The AI was not asked: {exc}. Take the tag off in Mealie first, or press Reject.") from None
     try:
-        if kind == STEPS:
-            suggest(ai, store, recipe, level=config.cleanup_level, links=config.cleanup_links, keep_clear=config.cleanup_keep_clear)
-        elif kind == EASY:
-            easy.suggest(ai, store, recipe, style=config.easy_style, notes=config.easy_notes)
-        elif kind == NAMES:
-            on = config.step_names != "off"
-            step_names.suggest(ai, store, recipe, mode=config.step_names if on else "missing",
-                               sections=on and config.step_sections)
-        else:
-            settings, queue = load(data_dir), TagQueue(data_dir)
-            picks, model = make_picks(ai, recipe, settings, own_tags=config.own_tags,
-                                      auto_left=queue.auto_left(settings.new_names_per_day))
-            easy_notes.remember(data_dir, recipe, picks.times)
-            queue_new_names(queue, recipe, picks)
-            save_suggestion(store, recipe, picks, model)
+        ask_ai(config, ai, kind, store, recipe)
     except SuggestionRejected:
         raise CantDo("The AI's new suggestion failed Companion's checks, so it was thrown away. The old one is still "
                      "here.") from None

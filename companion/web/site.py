@@ -30,7 +30,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import author_page, easy_page, history_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, same_page, tags_page, waiting_page
+from . import author_page, easy_page, history_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -346,6 +346,13 @@ class Site:
     def make_easy(self, config: Config, recipe_id: str, name: str) -> None:
         self._ask_ai(easy_page.JOB, config, lambda job, ai, client: easy_page.one(config, ai, client, recipe_id),
                      what="one", name=name or "the recipe")
+
+    def ask_about(self, config: Config, kind: str, recipe_id: str) -> None:
+        """From the page of one recipe."""
+        if kind not in recipe_page.kinds(config):
+            raise Refused("Companion can't ask for that. Was it switched off in the settings?")
+        self._ask_ai(recipe_page.JOB, config, lambda job, ai, client: recipe_page.ask(config, ai, client, kind, recipe_id),
+                     id=recipe_id, name=recipe_page.KINDS[kind][0])
 
     def easy_older(self, config: Config) -> None:
         self._ask_ai(easy_page.JOB, config, lambda job, ai, client: easy_page.batch(config, ai, client, job),

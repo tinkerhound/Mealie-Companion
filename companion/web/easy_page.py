@@ -85,6 +85,11 @@ def one(config: Config, ai: AiClient, client: MealieClient, recipe_id: str) -> d
         raise
     if is_left_alone(recipe, config.leave_alone_tag):
         return _result(f"The AI was not asked: {recipe['name']} has the tag that says to leave it alone.", bad=True)
+    return make(config, ai, store, recipe)
+
+
+def make(config: Config, ai: AiClient, store: easy.EasyStore, recipe: dict) -> dict:
+    """Ask for an easy version of this recipe, and say what came of it."""
     try:
         easy.suggest(ai, store, recipe, style=config.easy_style, notes=config.easy_notes)
     except SuggestionRejected:

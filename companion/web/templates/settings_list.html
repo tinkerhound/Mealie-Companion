@@ -5,4 +5,12 @@
 <a class="go" href="{{ m.url }}"><span class="strong">{{ m.name }}</span><span class="soft sm">{{ m.about }}</span></a>
 {% if loop.last %}</div>{% endif %}
 {% endfor %}
+{% if button_address %}
+<h2>A button in Mealie</h2>
+<div class="card">
+<p>Ask the AI about a recipe from its own page in Mealie. Make a recipe action there{% if mealie_link %}, under <a href="{{ mealie_link }}/group/data/recipe-actions" target="_blank" rel="noopener noreferrer">Recipe actions</a>{% endif %}:</p>
+<ul><li>Title: <span class="strong">Send to Companion</span></li><li>Type: <span class="strong">Link</span></li><li>URL:<br><code class="name">{{ button_address }}</code></li></ul>
+<p class="soft sm">The button works only where this address can be reached. It is for people who may approve in Companion. Companion does not add it for you.</p>
+</div>
+{% endif %}
 {% endblock %}

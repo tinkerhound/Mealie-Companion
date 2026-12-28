@@ -7,6 +7,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **A button in Mealie: Send to Companion:** opens a recipe in Companion, where you ask the AI for clearer steps, step names, an Easy to follow copy or tags for just
+  that recipe. What it suggests waits for your OK. Settings shows what to fill in under Recipe actions in Mealie. After signing in you go on to that recipe.
 - **Clear steps are left alone** (`CLEANUP_KEEP_CLEAR`, Settings, Steps and titles, Advanced options, on): with clearer steps, a step that is short and clear already keeps its own
   words, and a choice or swap ("milk, cream or yogurt", "2 hours or overnight") stays word for word while the rest of a messy step may get shorter. Rules decide this, not the AI. For English.
 - **Let the AI find the food** (`AI_FOODS`, Settings, Ingredients, off): for a food name that Mealie does not have like that, the AI may pick one that is there

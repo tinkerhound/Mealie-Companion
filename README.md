@@ -405,6 +405,17 @@ pages. On a phone, most of them are behind the **More** button.
 - It is not an error, and not the same as writing that stopped (see [Commands](#commands)). The file is
   `background-stopped.json` in the data folder; without the web page, deleting it is the same as Continue.
 
+**A button in Mealie: Send to Companion** (AI on)
+- Opens one recipe in Companion from its own page in Mealie. There you ask the AI for clearer steps, step names, an Easy to follow
+  copy (with `EASY` on) or tags. The answer waits under **Waiting**; nothing changes in Mealie before you approve it.
+- **Add it once, in Mealie:** Companion's **Settings** page shows, at the bottom, the address to copy and a link to Mealie's
+  page for it (`<your Mealie>/group/data/recipe-actions`). Title `Send to Companion`, type **Link**, URL
+  `http://<your server>:9926/recipe/${id}`, or your `PUBLIC_ADDRESS` with `/recipe/${id}`. Mealie asks for the right to organize there.
+- It works only where that address can be reached. Opening it starts nothing: you press a button there. Not signed in yet? Then
+  you go on to the recipe after signing in. It is for people who may approve.
+- You can ask for something that is off for new recipes, and for recipes outside `ONLY_TAG` and `ONLY_USERS`: it is your own choice.
+  The AI is not asked about a recipe with your `LEAVE_ALONE_TAG`, one left as it is, or an Easy to follow copy.
+
 **People: who can do what** (only for Mealie admins)
 - Someone who signs in for the first time only sees a page that says to ask their household admin. They then
   wait for you under **People**, with a number in the menu. Choose a group for them; it counts at once.
