@@ -708,6 +708,51 @@ class WaitingTests(WebTest):
         self.assertEqual((self.names(pie), self.names(old)), (["Easy", "Christmas", "AI enhanced"], ["Mine"]))
         self.assertEqual([i.title for i in list_waiting(self.data)], ["Tags for Old"])
 
+    def test_all_at_once_leaves_out_what_cant_be_approved(self):
+        b = self.start(APPROVE_ALL="everything", ARCHIVE_TAG="Attic")
+        pie, jam, old, attic = (self.tags_wait(n) for n in ("Pie", "Jam", "Old", "Attic pie"))
+        tag = lambda r, t: self.client.patch_recipe(r["slug"], {"tags": [{k: t[k] for k in ("id", "name", "slug")}]})  # noqa: E731
+        tag(attic, self.fake.add_tag("Attic")), tag(old, self.fake.add_tag("Mine"))
+        self.assertIn("Approve all 3 tag suggestions", b.get("/waiting").text)
+        page = b.post("/waiting", {"do": "all", "all": "tags"}).text
+        for words in ("Approve 3 tag suggestions?", "1 more is left out: outdated or archived, so it can't be approved now."):
+            self.assertIn(words, html.unescape(page))
+        self.assertNotIn("Attic pie", page)
+        self.all_of(b, "tags")
+        self.wait()
+        self.assertIn("Approved 2 of 3 tag suggestions.", b.get("/waiting").text)
+        page = b.get("/waiting").text  # read once
+        self.assertNotIn("Approved 2 of 3", page)
+        self.assertEqual((self.names(old), self.names(attic)), (["Mine"], ["Attic"]))
+        self.tags_wait("Tart"), self.tags_wait("Bun")  # now it is known that Old is outdated
+        self.assertIn("Approve all 2 tag suggestions", b.get("/waiting").text)
+        page = html.unescape(b.post("/waiting", {"do": "all", "all": "tags"}).text)
+        self.assertIn("2 more are left out: outdated or archived, so they can't be approved now.", page)
+
+    def test_archived_after_the_question(self):
+        b = self.start(APPROVE_ALL="everything", ARCHIVE_TAG="Attic")
+        pie, jam = self.tags_wait("Pie"), self.tags_wait("Jam")
+        attic, sent = self.fake.add_tag("Attic"), b.raw_post
+
+        def late(path, data, *a, **kw):
+            if data.get("confirm") == "yes":
+                self.client.patch_recipe(pie["slug"], {"tags": [{k: attic[k] for k in ("id", "name", "slug")}]})
+            return sent(path, data, *a, **kw)
+        with mock.patch.object(b, "raw_post", late):
+            self.all_of(b, "tags")
+        self.wait()
+        self.assertIn("different now from what you saw", b.get("/waiting").text)
+        self.assertEqual((self.names(pie), self.names(jam)), (["Attic"], []))
+
+    def test_only_what_cant_be_approved_has_no_button(self):
+        b = self.start(APPROVE_ALL="everything", ARCHIVE_TAG="Attic")
+        attic = self.fake.add_tag("Attic")
+        for name in ("Pie", "Jam"):
+            self.client.patch_recipe(self.tags_wait(name)["slug"], {"tags": [{k: attic[k] for k in ("id", "name", "slug")}]})
+        self.assertNotIn("Approve all", b.get("/waiting").text)
+        self.assertEqual(b.post("/waiting", {"do": "all", "all": "tags"}).status_code, 303)
+        self.assertEqual(len(list_waiting(self.data)), 2)
+
     def held(self, target, name):
         """``target.name`` waits in its first call until the second event is set: (it is in there, go on)."""
         inside, go, real = threading.Event(), threading.Event(), getattr(target, name)

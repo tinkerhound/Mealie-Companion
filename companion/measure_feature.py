@@ -29,7 +29,7 @@ import html
 import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 from . import bakers, food_weights, step_times
 from .cleanup_feature import SuggestionStore, ingredient_line
@@ -52,6 +52,20 @@ _SIZE = r"(?:about )?[\d./ ]+ (?:g|kg|ml|l|oz|lb|fl oz|cups?|pints?|quarts?|gall
 _OURS = re.compile(rf"\s*\({_SIZE}(?:(?: / {_SIZE})*|(?: = {_SIZE}){{1,2}})\)$")
 ONLY_GRAMS = re.compile(rf"\({food_weights.SAYS}\)$")
 
+
+def _names(brackets: bool, times: bool, percents: bool) -> str:
+    names = [name for name, on in (("other measurements", brackets), ("step times", times), (bakers.TITLE.lower(), percents)) if on]
+    return " and ".join([", ".join(names[:-1]), names[-1]] if names[1:] else names or ["other measurements"])
+
+
+def name_of(said: Sequence[str]) -> str:
+    """What one recipe really gets, for people. ``said``: that of its ``MeasurePlan``, or as the dry run list keeps it."""
+    said = [x for x in said if not x.endswith(DOUBT)]
+    times, percents = (sum(bool(sign.match(x)) for x in said) for sign in (_ITS_TIME, _ITS_PERCENTS))
+    return _names(len(said) > times + percents, bool(times), bool(percents))
+
+
+_ITS_TIME, _ITS_PERCENTS = re.compile(r"Step \d+, its time: "), re.compile(f"Note “{bakers.TITLE}”: ")
 
 # Someone has to look at it: which of the two is wrong can't be known.
 DOUBT = "the two sizes do not match. Companion leaves them as they are; please correct the wrong one"
@@ -105,9 +119,8 @@ class MeasureSettings:
 
     @property
     def name(self) -> str:
-        """What this adds, for people."""
-        names = [name for name, on in (("other measurements", self.brackets), ("step times", self.times), (bakers.TITLE.lower(), self.bakers)) if on]
-        return " and ".join([", ".join(names[:-1]), names[-1]] if names[1:] else names or ["other measurements"])
+        """What this can add, for people. For one recipe: ``name_of``."""
+        return _names(self.brackets, self.times, self.bakers)
 
     @property
     def why_nothing(self) -> str:
@@ -306,8 +319,20 @@ def _our_percents(note: dict, ours: bool, known: Wrote | None) -> bool:
 
 
 def _percents(recipe: dict, lines: list[dict]) -> dict | None:
-    text = bakers.text(recipe, lines, lambda line: _in_two_places(line) or _there_already(line) is not None)
+    text = bakers.text(recipe, lines, _unclear)
     return {"title": bakers.TITLE, "text": text} if text else None
+
+
+def no_percents(recipe: dict, settings: MeasureSettings) -> str:
+    """Why a dough gets no baker's percentages, when one line of it is the reason, or "". ``recipe``: with its ingredients read."""
+    if not settings.bakers or marker(recipe) or any(bakers.is_title(n.get("title")) for n in recipe.get("notes") or []):
+        return ""
+    why = bakers.why_not(recipe, recipe.get("recipeIngredient") or [], _unclear)
+    return f"No {bakers.TITLE.lower()}: {why}." if why else ""
+
+
+def _unclear(line: dict) -> bool:
+    return _in_two_places(line) or _there_already(line) is not None
 
 
 def _in_english(recipe: dict) -> bool:
@@ -488,10 +513,10 @@ def write(client: MealieClient, store: SnapshotStore, suggestions: SuggestionSto
     if todo.empty:
         return todo, None
     changes = {**todo.changes, "extras": with_marker(recipe.get("extras"), FEATURE, marker_value(f"{len(todo.said)} added", now()))}
-    result = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=dry_run, now=now)
+    result = apply_change(client, store, recipe, changes, feature=FEATURE, note={"measured": name_of(todo.said)} if todo.said else None, dry_run=dry_run, now=now)
     if not dry_run:
         still_fits(suggestions, recipe, result)
-        log.info("Added the %s to %r (%d texts; undo with: undo %s)", settings.name, recipe.get("name"), len(todo.said), recipe["slug"])
+        log.info("Added the %s to %r (%d texts; undo with: undo %s)", name_of(todo.said), recipe.get("name"), len(todo.said), recipe["slug"])
     return todo, result
 
 

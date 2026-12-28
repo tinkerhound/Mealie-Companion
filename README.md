@@ -335,7 +335,7 @@ Undo is on the History page. The tag is made in Mealie when it is first needed. 
 - Another name, or none (the default), changes nothing in Mealie: the old tag stays on its recipes, and Companion counts them as any other again.
 - While the dry run is on, the button only shows what it would do.
 
-**Try Companion on a few recipes first:** set `ONLY_TAG` (Settings, Running, Advanced options) to the name of a tag. While it is
+**Try Companion on a few recipes first:** set `ONLY_TAG` (Settings, General, Advanced options) to the name of a tag. While it is
 set, Companion by itself only works on recipes with that tag: new ones, the AI, measurements, titles, authors, tags, easy copies (by the
 tags of their original), the dry run, and the pages Older recipes and Easy to follow. The others are not marked as done: they wait, and go on
 when they get the tag or the setting is empty again. It does not make Companion do older recipes that it would not do otherwise. Tags

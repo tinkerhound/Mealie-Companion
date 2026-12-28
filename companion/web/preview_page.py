@@ -16,7 +16,7 @@ from ..httpclient import NOT_FOUND, HttpError
 from ..lines import ACCEPTED
 from ..log import get_logger
 from ..mealie import MealieClient
-from ..measure_feature import MeasureSettings, steps_wait
+from ..measure_feature import MeasureSettings, name_of, steps_wait
 from ..preview import Changed, PreviewStore, do_for_real, mark
 from ..state import STATUS_FILE, State
 from ..store import Renames
@@ -86,7 +86,7 @@ def card(e: dict, at: Callable[[str], str], link: Callable[[str], str]) -> dict[
     lines = e.get("lines") or []
     return {"id": e["recipeId"], "seen": mark(e), "name": e["name"], "link": link(e["slug"]), "at": at(e["at"]),
             "about": f"Companion understood {e['linked']} of {e['of']} ingredient lines" if e["of"] else
-                     "Its ingredients are fine already", "measures": e.get("measures") or [], "older": bool(e.get("older")), "review": e.get("review") or "",
+                     "Its ingredients are fine already", "measures": e.get("measures") or [], "added": name_of(e.get("measures") or []), "no_percents": e.get("noPercents") or "", "older": bool(e.get("older")), "review": e.get("review") or "",
             "foods": ", ".join(e.get("foods") or []),
             "picks": [{"n": n, "text": x["text"], "result": x["result"]} for n, x in enumerate(lines) if x["status"] == ACCEPTED],
             "old": [{"text": x["text"] or "(empty or a title)"} for x in lines],
@@ -113,7 +113,7 @@ def question(config: Config, recipe_id: str, seen: str, at: Callable[[str], str]
     entry = find(config, recipe_id, seen)
     later = measures_wait(config, entry)
     if later and not entry["of"]:
-        raise CantDo(ONLY_LATER.format(MeasureSettings.of(config).name))
+        raise CantDo(ONLY_LATER.format(name_of(entry["measures"])))
     return {**card(entry, at, link), "later": later}
 
 
@@ -168,10 +168,10 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str, ch
     if why := server.confirm(config.data_dir, client):
         raise CantDo(why)
     entry = find(config, recipe_id, seen)
-    name, measure = entry["name"], MeasureSettings.of(config)
+    name, measure, added = entry["name"], MeasureSettings.of(config), name_of(entry.get("measures") or [])
     later = measures_wait(config, entry)
     if later and not entry["of"]:
-        raise CantDo(ONLY_LATER.format(MeasureSettings.of(config).name))
+        raise CantDo(ONLY_LATER.format(added))
     if why := problem_first(config):
         raise CantDo(f"Nothing was changed, because {why}")
     leave = _left_as_text(entry, chosen)
@@ -202,10 +202,10 @@ def for_real(config: Config, client: MealieClient, recipe_id: str, seen: str, ch
         lines.append(f"{len(leave)} line{' stays' if len(leave) == 1 else 's stay'} as text, and Companion does not read "
                      f"{'it' if len(leave) == 1 else 'them'} again by itself.")
     if leave and entry.get("measures"):
-        lines.append(f"The {measure.name} are not in it yet, because you left something as text. They come "
+        lines.append(f"The {added} are not in it yet, because you left something as text. They come "
                      + ("when you do the older recipes again." if entry.get("older") else "once the dry run is off."))
     elif later:
-        lines.append(f"The {measure.name} are not in it yet: new steps for this recipe wait for your OK first. They come "
+        lines.append(f"The {added} are not in it yet: new steps for this recipe wait for your OK first. They come "
                      + ("when you do the older recipes again after that." if entry.get("older") else "after that, once the dry run is off."))
     lines.append(f"Look at it in Mealie. If it isn't right: History, Undo. {STILL_ON}")
     return {"text": f"{name} is changed in Mealie now.", "lines": lines, "bad": bool(outcome.failed_foods)}

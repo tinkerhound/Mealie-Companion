@@ -115,6 +115,7 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
     ``no_idea``: ``State.ai_failed_list``; ``archived``: the ids of the archived recipes, only asked for when it matters."""
     items = [i for i in list_waiting(data_dir) if i.kind in kinds]
     counts = {k: sum(i.kind == k for i in items) for k in kinds}
+    many = [k for k in kinds if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
     wanted = sorted((i for i in items if not kind or i.kind == kind), key=lambda i: i.id != first)
     cards = []
     for item in wanted[:shown]:
@@ -122,7 +123,8 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
         if saved is not None:  # else: just handled somewhere else
             cards.append({**_card(item, saved, link), "copy": saved.get("copyId") if item.kind == EASY_SYNC else "", "at": at(item.since), "seen": mark(saved),
                           "outdated": (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions or {})})
-    if config.archive_tag and (about := [c for c in cards if c["recipe"]]):
+    about, away = [c for c in cards if c["recipe"]], set()
+    if config.archive_tag and (about or set(many) & set(ABOUT_ONE)):
         away = archived()
         for card in about:
             card["archived"] = "recipe" if card["recipe"] in away else "copy" if card["copy"] in away else ""
@@ -131,13 +133,23 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
     unused = [{"name": x["name"], "text": text, "at": at(x["at"]), "link": link(Renames.now_at(slugs, x["id"], x["slug"]))}
               for x in sorted(no_idea, key=lambda x: x["at"], reverse=True)
               if x.get("said") and x["id"] not in as_is and (text := not_used(x, there, tuple(k for k in kinds if kind in ("", k))))]
-    bulk = [k for k in kinds if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
+    ready = {k: len(can_approve(data_dir, [i for i in items if i.kind == k], outdated, versions or {}, away)) for k in many}
     return {"filters": [{"kind": "", "word": "All", "count": len(items)},
                         *({"kind": k, "word": KINDS[k][0], "count": counts[k]} for k in kinds)],
             "as_is": [{"id": rid, "name": x["name"], "link": link(x["slug"]), "at": at(x["at"])}
                       for rid, x in sorted(as_is.items(), key=lambda kv: kv[1]["at"], reverse=True)],
             "unused": unused, "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
-            "bulk": [{"kind": k, "text": _all_text(k, counts[k])} for k in bulk]}
+            "bulk": [{"kind": k, "text": _all_text(k, n)} for k, n in ready.items() if n > 1]}
+
+
+def can_approve(data_dir: Path, items: list[Item], outdated: set, versions: dict[str, str], away: set[str]) -> list[Item]:
+    """Without those that have no Approve button of their own: outdated, or about an archived recipe (``away``)."""
+    out = []
+    for item in items:
+        saved = (saved_item(data_dir, item.id) or {}) if item.kind in ABOUT_ONE else {}  # the others are about no recipe
+        if not saved or not ((item.id, mark(saved)) in outdated or _edited_since(item, saved, versions) or saved.get("recipeId") in away):
+            out.append(item)
+    return out
 
 
 def archived(config: Config, client: MealieClient) -> set[str]:
@@ -569,8 +581,9 @@ def _not_done(n: int) -> str:
 
 
 def approve_all(config: Config, client: MealieClient, items: list[tuple[str, str]], step: Callable[[], None],
-                trouble: Callable[[HttpError], str], stopped: Callable[[], bool] = lambda: False) -> dict:
-    """Approve these (id, mark) one by one; what goes wrong is listed and still waits. ``stopped``: asked before each one."""
+                trouble: Callable[[HttpError], str], stopped: Callable[[], bool] = lambda: False, outdated: set | None = None) -> dict:
+    """Approve these (id, mark) one by one; what goes wrong is listed and still waits. ``stopped``: asked before each one.
+    ``outdated``: gets those that turn out to be."""
     config = config.part(PART[items[0][0].partition(":")[0]])
     if items[0][0].startswith(DELETE_TAG):  # one look at Mealie for all of them
         with _changing(config):
@@ -602,6 +615,8 @@ def approve_all(config: Config, client: MealieClient, items: list[tuple[str, str
         except CantDo as exc:
             bad = True
             lines.append(f"{name}: {exc}")
+            if exc.outdated and outdated is not None:
+                outdated.add((item_id, seen))
             if exc.stop:
                 break
         except HttpError as exc:

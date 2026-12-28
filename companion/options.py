@@ -449,6 +449,7 @@ def quoted(text: str) -> str:
     return _ESCAPE.sub(lambda m: f"\\u{ord(m[0]):04x}", json.dumps(text, ensure_ascii=False))
 
 
+TAG_KEYS, TAG_CHARS = ("REVIEW_TAG", "DONE_TAG", "AI_TAG", "EASY_TAG", "LEAVE_ALONE_TAG", "ARCHIVE_TAG", "ONLY_TAG"), 100
 _USER_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 CANT_SEND = "it has a character in it that can't be sent (such as € or a curly quote), so the AI can't be asked. Copy the key again"
 
@@ -463,13 +464,16 @@ def can_be_sent(key: str) -> bool:
 
 
 def unseen(o: Option, value: Any) -> str:
-    """What is wrong with a new value that has a character in it nobody can see, or one that can't be sent, or "".
+    """What is wrong with a new value that has a character in it nobody can see, or one that can't be sent, or a name of a tag
+    that is too long, or "". (A long one from before keeps working.)
     Never quotes the value."""
     text = as_text(value).strip()
     if _UNSEEN.search(text) or ((o.secret or o.kind == "url") and _NO_WIDTH.search(text)):
         return f"{o.key} has a character in it that you can't see. Type it, or copy it again without what is around it"
     if o.key == "AI_API_KEY" and not can_be_sent(text):
         return f"{o.key} can't be used: {CANT_SEND}"
+    if o.key in TAG_KEYS and len(text) > TAG_CHARS:
+        return f"{o.key} is too long for the name of a tag: at most {TAG_CHARS} characters"
     return ""
 
 

@@ -44,11 +44,13 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Cups to grams for known foods** (`MEASURE_GRAMS`, Settings, Measurements, off): "2 cups flour (480 ml / about 250 g)" in the ingredient lines and the note under the recipe.
   From a fixed table of common baking foods, not the AI. Any other food, and any line that is not certain, gets nothing.
 - **Baker's percentages** (`BAKERS_PERCENT`, Settings, Measurements, off): a note under a bread dough, "Flour 100%, water 65%, salt 2%, yeast 1%". Only when every flour and the water or milk
-  have a certain weight.
+  have a certain weight. When a dough gets none because one line is not clear, the Dry run page and the recipe's page here say which: "No baker's percentages: “dry yeast” is not linked to a food."
 - **Download the history as a file** (History page, at the bottom): as CSV for a spreadsheet, or as JSON with the steps and ingredients before and after. It follows the filter and the search, and shows each person only what the page shows them.
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Changed
+- **Archive tag** and **Only recipes with this tag** are under Advanced options now (Settings, General), as this file said already.
+- **A new name of a tag in the settings** can have at most 100 characters. A longer one you have already keeps working.
 - **One bad step no longer costs all clearer steps:** when a few steps of the AI's answer fail the checks, only those keep the recipe's own words, and every check runs again
   on the result. The Waiting page says which steps and why, and such a suggestion always waits for your OK. It is still refused as a whole when more than half of the steps would have to go back.
 - **Easier to set up, with all settings in one place:** the Unraid template and `compose.yaml` only have the port, the data folder and the user that owns it (for Compose also the time zone).
@@ -58,6 +60,9 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 ### Fixed
 - **Undo after “Do this one for real”** no longer says that someone edited the recipe when nobody did. With the other measurements on, Companion's two changes were noted in the
   wrong order, so Undo began with the ingredients. Now it begins with the measurements. A real edit still gets the warning. Changes noted before this version keep their order.
+- **What a recipe gets is named as it is:** the Dry run page and the log said "and baker's percentages" for every recipe when that setting was on.
+  Now they, and the history, only name what this recipe gets.
+- **Approve all** leaves out what can't be approved (outdated, or about an archived recipe) and says how many. What came of it is shown once, not on every visit.
 - **A writer's own note titled “Ingredients in metric” stays.** Companion took it for its own list and removed it when it worked on the measurements of that recipe again.
 - **`measure <recipe-slug>` after switching smaller or bigger units on or off:** done twice, the note under the recipe could disappear and a bracket no longer followed the settings.
 - **Curry leaves are not curry:** a line with curry, lime, grape, celery or tomato leaves (and a few more), or with stem ginger, is no longer linked to the food without "leaves".

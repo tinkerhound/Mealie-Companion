@@ -84,7 +84,7 @@ from .measure_feature import MeasureSettings
 from .my_notify import (AI as AI_EVENT, FOODS, PROCESSED, REVIEW, SKIPPED, SUGGESTION, TAGS as TAGS_WAIT, UNUSED, Courier, first_summary_day, summary_day)
 from .notify import notify_policy
 from .options import DRY_PARTS
-from .preview import PreviewStore, entry_of, measures_of
+from .preview import PreviewStore, entry_of, measures_of, no_percents_of
 from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_marked, process_recipe, rules_of
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, cant_write, own_trouble, read_json, utc_now
@@ -2368,7 +2368,7 @@ class Companion:
                 report["processed"] += 1
                 self._dry_seen.add((rid, upd))
                 self._unread.pop(rid, None)
-                self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures_of(recipe, outcome, self.measure, catalog.units))))
+                self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures_of(recipe, outcome, self.measure, catalog.units), no_percents_of(recipe, outcome, self.measure))))
                 self._observed.pop(rid, None)
                 self._queue_for_ai(rid, name, upd)  # a suggestion changes nothing in Mealie
                 self._queue_for_titles(recipe)
@@ -2382,7 +2382,7 @@ class Companion:
                 self._queue_for_author(recipe)
                 measures = measures_of(recipe, outcome, self.measure, catalog.units) if self._dry("ingredients") and self._dry("measurements") else []
                 if measures:  # its ingredients are fine, but this would still change it
-                    self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures)))
+                    self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures, no_percents_of(recipe, outcome, self.measure))))
 
     def _locked_for_us(self, recipe: dict) -> bool:
         return is_locked_for(self.user, recipe)

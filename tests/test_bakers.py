@@ -5,8 +5,9 @@ import random
 import unittest
 
 from companion import bakers
-from companion.measure_feature import MeasureSettings, plan
-from companion.preview import PreviewStore
+from companion.history import describe_change, recipe_changes
+from companion.measure_feature import MeasureSettings, name_of, no_percents, plan
+from companion.preview import PreviewStore, mark
 from companion.store import SnapshotStore
 from companion.writer import MARKERS, undo
 from tests import test_measure_feature as feature
@@ -65,6 +66,28 @@ class TextTests(unittest.TestCase):
         for steps in (["Spread the filling."], ["Brush with the glaze."], ["Add the toppings."]):
             self.assertEqual(said(BREAD, steps), "", steps)
         self.assertEqual(said([{**flour, "title": "Dough"}, *BREAD[1:]]), said(BREAD))
+
+    def test_why_there_are_none(self):
+        """One line is the reason, and only for what looks like a dough."""
+        def why(lines, steps=("Knead and bake.",), **more):
+            return no_percents({**recipe(lines, steps), **more}, ON)
+
+        flour, water, salt, yeast = BREAD
+        for lines, words in (([flour, water, salt, line(1, "teaspoon", None, "dry yeast")], "“dry yeast” is not linked to a food"),
+                             ([flour, water, yeast, line(0, None, None, "a pinch of salt")], "“a pinch of salt” is not linked to a food"),
+                             ([line(0, None, None, "500 g flour"), line(0, None, None, "300 g water"), line(0, None, None, "5 g yeast")], "“500 g flour” is not linked to a food"),
+                             ([line(4, "glass", "flour"), water, yeast], "it is not certain what “flour” weighs"), ([flour, line(1, "glass", "water"), yeast], "it is not certain what “water” weighs"),
+                             ([*BREAD, line(200, "gram", "maida")], "Companion does not know if “maida” goes in the dough")):
+            self.assertEqual(why(lines), f"No baker's percentages: {words}.")
+            self.assertEqual(said(lines), "")
+            self.assertEqual(no_percents(recipe(lines), MeasureSettings(note=True)), "")
+        for lines in (BREAD, BREAD[:3], [flour, salt, yeast], [line(0, None, None, "2 cups flour"), line(1, "cup", "milk")], [line(200, "gram", "beef"), line(1, "cup", "water")],
+                      [flour, line(700, "gram", "water"), yeast], [line(200, "gram", "almond flour"), water, yeast], [*BREAD, {**line(1, None, None, "sauce"), "referencedRecipe": {"id": "x"}}]):
+            self.assertEqual(why(lines), "", lines)
+        unclear = [flour, water, line(1, "teaspoon", None, "dry yeast")]
+        self.assertEqual(why(unclear, ["Spread the filling."]), "")
+        self.assertEqual(why(unclear, notes=[{"title": "Baker's percentages", "text": "Mine"}]), "")
+        self.assertEqual(why(unclear, extras={MARKERS["measure"]: "undone"}), "")
 
     def test_servings_do_not_matter(self):
         self.assertEqual({said(BREAD, recipeServings=n) for n in (None, 0, 1, 40)}, {said(BREAD)})
@@ -167,6 +190,37 @@ class ServiceTests(feature.ServiceTest):
         self.cycles(comp)
         self.assertIn(f"Note “Baker's percentages”: {self.WAS}", PreviewStore(self.data).all()[0]["measures"])
         self.assertEqual((self.notes_now(slug), self.fake.count("PATCH")), ([], 0))
+
+    def test_dry_run_says_why_there_are_none(self):
+        self.fake.foods[:] = [f for f in self.fake.foods if "yeast" not in f["name"]]
+        comp = self.companion(dry_run=True)
+        self.bread(comp)
+        self.cycles(comp)
+        entry = PreviewStore(self.data).all()[0]
+        self.assertRegex(entry["noPercents"], "^No baker's percentages: “.*yeast” is not linked to a food.$")
+        self.assertNotIn("measures", entry)
+        self.assertEqual(mark(entry), mark({k: v for k, v in entry.items() if k != "noPercents"}))  # writes the same
+
+    def test_what_one_recipe_gets_is_called(self):
+        settings = MeasureSettings(steps=True, lines="amount", times=True, grams=True, bakers=True)
+        bake = "Put it in the oven and bake it at 180°C for 25 minutes."
+        for lines, steps, want in ((BREAD, ["Knead."], "other measurements and baker's percentages"), (BREAD[:3], ["Knead."], "other measurements"), ([line(2, None, "egg")], ["Put the egg in the oven and bake it for 25 minutes."], "step times"),
+                                   (BREAD, [bake], "other measurements, step times and baker's percentages"), ([line(2, None, "egg")], [bake], "other measurements and step times")):
+            r = recipe(lines, steps)
+            r["recipeInstructions"] = [{**x, "durationSeconds": None} for x in r["recipeInstructions"]]
+            self.assertEqual(name_of(plan(r, settings).said), want)
+        self.assertEqual(name_of(plan(recipe(BREAD), ON).said), "baker's percentages")
+
+    def test_history_and_log_name_only_what_was_added(self):
+        self.config = dataclasses.replace(self.config, measure_steps=True, step_times=True)
+        comp = self.companion()
+        with self.assertLogs("companion", "INFO") as logs:
+            slug = self.bread(comp)
+            self.cycles(comp)
+        self.assertIn("Added the baker's percentages to", " ".join(logs.output))
+        self.assertIn("baker's percentages added", describe_change(recipe_changes(self.data)[0]))
+        undo(self.client, SnapshotStore(self.data), slug)
+        self.assertIn("undo of: baker's percentages added", describe_change(recipe_changes(self.data)[0]))
 
     def test_what_it_is_called(self):
         for on, want in (({"bakers": True}, "baker's percentages"), ({"times": True, "note": True}, "other measurements and step times"),

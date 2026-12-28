@@ -150,6 +150,7 @@ class Change:
     removed: tuple[str, ...] = ()
     by: str = ""  # service, command or web; "" for changes from before this was stored
     who: str = ""  # the person on the web page
+    measured: str = ""  # which measurements and times a recipe got, or lost again; "" for changes from before this was stored
     look: tuple[str, ...] = ()  # the lines the review tag is about, each with the reason
 
     def to_data(self) -> dict:
@@ -203,7 +204,7 @@ def _change(path: Path, snap: dict, undo_next: bool = False, slugs: dict | None 
                   name=snap.get("name") or "", feature=snap.get("feature", ""),
                   status=snap.get("status", ""), undo_next=undo_next, detail=detail,
                   undoes=_feature_of(snap.get("undoes") or ""), added=added, removed=removed,
-                  by=str(snap.get("by") or ""), who=str(snap.get("who") or ""),
+                  by=str(snap.get("by") or ""), who=str(snap.get("who") or ""), measured=str(snap.get("measured") or ""),
                   look=tuple(f"{x.get('text')} ({x.get('reason')})" for x in snap.get("needsLook") or []))
 
 
@@ -318,15 +319,22 @@ FEATURE_WORDS = {"parse": "ingredients parsed", "cleanup": "steps made clearer",
                  "names": "steps named", "servings": "servings filled in", "times": "prep or cook time filled in", "author": "author and source kept", "photo": "photo added", "page": "filled in from the recipe's page", "titles": "title cleaned up", "easy": "easy to follow version",
                  "archive": "put in the archive", "unarchive": "taken out of the archive",
                  "easy-sync": "synced between a recipe and its easy copy"}
+
+
+def feature_words(c: Change, feature: str) -> str:
+    """``feature``: that of the change, or for an undo the one it took back."""
+    return f"{c.measured} added" if feature == "measure" and c.measured else FEATURE_WORDS.get(feature, feature)
+
+
 STATUS_WORDS = {UNDONE: "undone since", FAILED: "failed, nothing changed", PENDING: "result unknown"}
 
 
 def describe_change(c: Change) -> str:
     """One line. Ends with the undo command when that would take back exactly this change."""
-    what = FEATURE_WORDS.get(c.feature, c.feature)
+    what = feature_words(c, c.feature)
     if c.feature == "undo":
         what = ("undo taken back" if c.undoes == "undo" else
-                f"undo of: {FEATURE_WORDS.get(c.undoes, c.undoes)}" if c.undoes else "undo")
+                f"undo of: {feature_words(c, c.undoes)}" if c.undoes else "undo")
     line = f"{c.name or c.slug}: {what}"
     if c.detail:
         line += f" ({c.detail})"

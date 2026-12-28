@@ -185,6 +185,13 @@ class PageTests(test_web_recipe.RecipeWeb):
         b.post(self.path, {**form, "archive": "yes"}, page="/waiting")
         return self.text(b)
 
+    def test_the_setting_is_under_advanced_options(self):
+        main, more = self.text(self.start(), "/settings/running").split('<details class="adv"')
+        for name in ("Archive tag", "Only recipes with this tag"):
+            self.assertNotIn(f">{name}<", main)
+            self.assertIn(name, more)
+        self.assertIn("Leave recipes alone", main)
+
     def test_in_and_out_and_undo(self):
         b = self.start()
         dinner = self.fake.add_tag("Dinner")

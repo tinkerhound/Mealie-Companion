@@ -18,7 +18,7 @@ from ..history import may_read, show_time
 from ..httpclient import HttpError
 from ..log import get_logger
 from ..mealie import MealieClient
-from ..measure_feature import MeasureSettings
+from ..measure_feature import MeasureSettings, no_percents
 from ..options import BY_KEY, OPTIONS, TAGS
 from ..plain_words import shown as shown_as
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
@@ -328,7 +328,7 @@ def create_app(site: Site) -> Flask:
         except Exception as exc:  # any shape of damage in the file
             log.error("The dry run list can't be shown", exc_info=exc)
             view = None
-        return render_template("dry_run.html", title="Dry run", view=view, ask=ask, note=note, dry_run=config.dry_run, added=MeasureSettings.of(config).name, does_older=preview_page.does_older(config),
+        return render_template("dry_run.html", title="Dry run", view=view, ask=ask, note=note, dry_run=config.dry_run, does_older=preview_page.does_older(config),
                                more=shown + waiting_page.SHOWN)
 
     @app.route("/older-recipes", methods=["GET", "POST"])
@@ -749,10 +749,10 @@ def create_app(site: Site) -> Flask:
                 site.jobs.forget(done)
             try:
                 if do == "all" and request.form.get("confirm") != "yes":
-                    items, seen = site.waiting_of(config, request.form.get("all", ""))
+                    items, seen, left_out = site.waiting_of(config, request.form.get("all", ""))
                     if not items:
                         return redirect(back, 303)
-                    confirm = {"kind": items[0].kind, "seen": seen, "names": [i.title for i in items],
+                    confirm = {"kind": items[0].kind, "seen": seen, "names": [i.title for i in items], "left_out": left_out,
                                "what": waiting_page.how_many(items[0].kind, len(items))}
                 elif do == "all":
                     site.approve_all(config, request.form.get("all", ""), seen)
@@ -780,7 +780,12 @@ def create_app(site: Site) -> Flask:
                                        sure=site.asked.make(asked(ask["id"], ask["seen"], ask["card"], ask["on"])))
         note, g.person.note = g.person.note, None
         mealie, group = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
-        now, again = site.now(), site.jobs.of("again")
+        now, again, all_of = site.now(), site.jobs.of("again"), site.jobs.of("all")
+        if all_of and not all_of.running:  # each person reads the outcome once
+            if g.person.user_id in all_of.about["told"]:
+                all_of = None
+            else:
+                all_of.about["told"].add(g.person.user_id)
         try:
             known = State.load(site.data_dir)
 
@@ -795,7 +800,7 @@ def create_app(site: Site) -> Flask:
             view = None
         return render_template("waiting.html", title="Waiting for you", view=view, kind=kind, shown=shown, note=note,
                                more=shown + waiting_page.SHOWN, confirm=confirm, again=again,
-                               all=site.jobs.of("all"), ai_on=config.ai_on, dry_run=config.dry_run,
+                               all=all_of, ai_on=config.ai_on, dry_run=config.dry_run,
                                dry_kinds=[k for k, part in waiting_page.PART.items() if part in config.dry_parts], dry_parts=shown_as("DRY_RUN_PARTS", config.dry_run_parts))
 
     # --- easy to follow -------------------------------------------------------------------------
@@ -878,7 +883,8 @@ def create_app(site: Site) -> Flask:
         return render_template("recipe.html", title="Ask about a recipe", note=note, name=recipe["name"] if recipe else "", why=why,
                                link=home.recipe_link(site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", recipe["slug"]) if recipe else "",
                                rows=recipe_pages.rows(config, rid) if recipe and not why else [], job=job, outcome=recipe_pages.outcome(config, job),
-                               busy=site.jobs.busy(), ai_on=config.ai_on, archive=recipe_pages.archive_card(config, recipe) if recipe else None), status
+                               busy=site.jobs.busy(), ai_on=config.ai_on, archive=recipe_pages.archive_card(config, recipe) if recipe else None,
+                               no_percents=no_percents(recipe, MeasureSettings.of(config)) if recipe and not why else ""), status
 
     def backup_wanted(label: str) -> bool:
         """Was it a button of parts.backup_offer? Then the question is asked again: a backup never starts what comes after it."""
