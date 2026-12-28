@@ -167,6 +167,22 @@ in a dry run: you rename, merge or delete them in Mealie.
   whom or for which recipe. They came with an import, by hand or from Mealie's own starter list.
 - "Fine, don't show again" puts one away in Companion only. The filter "Put away" shows those, with "Show again".
 
+### Fill in the blanks (standard values and shop labels)
+The page **Fill in the blanks** (linked on Home and What's missing; it needs the right to change settings) lists two details that are often empty in
+Mealie, with a suggestion for each. Nothing is changed until you say yes to a question that shows all of it.
+
+- **Units without a standard value.** Mealie gives a unit such as tablespoon its value (1/2 fluid ounce) only when the unit is made under a name it knows.
+  Older units, and names such as "tbs" or "Cups", have none, and then Mealie can't convert them. Companion offers the value when the unit's own name
+  is certain. "T" or "c" alone, and names that say two things, are listed with the reason. Once a unit has a value, Companion does not add the other
+  amount to its ingredient lines any more, unless `MEASURE_LINES_ALWAYS` is on.
+- **Foods without a shop label.** Mealie sorts the shopping list by these labels. Companion only chooses from the labels you made in Mealie and never makes one.
+  For clear, common foods with an English name it uses plain rules. For the others you can press **Ask the AI**, or choose one yourself.
+- **Only blanks are filled.** Companion reads each one again right before it saves it. One that is not empty any more, or has another name, is left as it is.
+  Afterwards it compares the whole food or unit, and stops at once if anything else changed. Mealie has no lock for this: an edit that someone saves
+  in the same split second can be lost.
+- **Undo** is on the same page, for one or for all of a time (it needs the right to undo). It only empties what still has the value that Companion gave it.
+- In a dry run you can look and ask the AI, but nothing is filled in or undone.
+
 ### Foods that may be the same
 Mealie easily ends up with "egg" and "eggs", or "tbsp" and "tablespoon". The page **Foods that may be the same** (linked on Home and What's missing; it
 needs the right to change settings) lists such pairs, for foods and for units, with the reason and how many recipes use each. Companion only

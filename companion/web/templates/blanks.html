@@ -1,0 +1,69 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro n(count, thing) %}{{ count }} {{ thing }}{{ 's' if count != 1 }}{% endmacro %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ here if ask else url_for('home_page') }}">{{ 'Fill in the blanks' if ask else 'Home' }}</a></p>{% endblock %}
+{% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% elif ask %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+<h2>Fill in {{ n(ask.count, 'blank') }}?</h2>
+{% if ask.units %}<p class="strong">Standard value of {{ n(ask.units | length, 'unit') }}</p>
+<ul>{% for u in ask.units %}<li>1 {{ u.name }} = {{ u.value }}</li>{% endfor %}</ul>{% endif %}
+{% if ask.labels %}<p class="strong">Shop label</p>
+<ul>{% for label, names in ask.labels %}<li><span class="strong">{{ label }}</span> ({{ names | length }}): {{ names | join(', ') }}</li>{% endfor %}</ul>{% endif %}
+{% if ask.left %}<p><span class="pill">Left out</span></p><ul>{% for x in ask.left %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+<p class="soft sm">Companion reads each one again first. If it is not empty any more, or has another name, it is left as it is. You can undo this on this page.</p>
+{% if block %}<p class="error" role="alert">{{ block }}</p>{% endif %}
+<input type="hidden" name="picks" value="{{ ask.picks }}">
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a>{% if not block %}<button class="b p" name="do" value="fill">Yes, fill in</button>{% endif %}</div>
+</form>
+{% else %}
+<p class="soft">Details of foods and units that are empty in Mealie. Companion suggests what fits. Nothing is changed until you say yes, and what is filled in already always stays.</p>
+{% if job and job.running %}
+{{ parts.progress(job, 'Stopping' if job.about.stop else {'fill': 'Filling in', 'undo': 'Taking it back', 'ask': 'Asking the AI'}[job.about.what], 'foods' if job.about.what == 'ask' else 'foods and units') }}
+{{ parts.stop(job) }}
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result.text %}{{ parts.outcome(job.result) }}{% endif %}
+{% if block %}<p><span class="pill">{{ 'Dry run' if dry_run else 'Note' }}</span> {{ block }} You can look.</p>{% endif %}
+{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can go on here when that is done.</p>{% endif %}
+{% if view %}
+<h2>Units without a standard value</h2>
+<p class="soft sm">With a standard value, Mealie can convert the unit between metric and imperial. Companion then no longer adds the other amount (such as ml) to ingredient lines with that unit, unless “{{ always }}” is on in Settings.</p>
+{% if view.units %}
+<form class="card" method="post" action="{{ here }}">{{ parts.token() }}
+{% for u in view.units %}<label class="check"><input type="checkbox" name="unit" value="{{ u.id }}" checked><span>1 <span class="strong">{{ u.name }}</span> = {{ u.value }}</span></label>
+{% endfor %}
+<div class="row end"><button class="b p" name="do" value="ask"{% if busy %} disabled{% endif %}>Fill in the ticked units…</button></div></form>
+{% else %}<div class="card soft">{{ 'No unit that Companion knows for sure.' if view.unclear or view.other else 'Every unit has one.' }}</div>{% endif %}
+{% if view.unclear or view.other %}<details><summary>Not offered: {{ n(view.unclear | length + view.other | length, 'unit') }}</summary><div class="card list">
+{% for u in view.unclear %}<div><span class="strong">{{ u.name }}</span><div class="sm">{{ u.why }}</div></div>
+{% endfor %}{% if view.other %}<div><div class="sm">Companion knows no fixed size for these:</div>{{ view.other | join(', ') }}</div>{% endif %}
+</div></details>{% endif %}
+<h2>Foods without a shop label</h2>
+<p class="soft sm">Mealie sorts your shopping list by these labels.</p>
+{% if not view.count %}<div class="card soft">Every food has one.</div>
+{% elif not view.labels %}<div class="card">There are no labels in Mealie yet, and Companion does not make them. In Mealie, open {% if labels_link %}<a href="{{ labels_link }}" target="_blank" rel="noopener noreferrer">Manage Data, Labels</a>{% else %}Manage Data, Labels{% endif %} and make one for each part of your shop, such as Vegetables, Dairy and Baking. Then come back here.</div>
+{% else %}
+<div class="card row"><div class="grow"><div class="strong">{{ n(view.count, 'food') }} without a label</div><div class="soft sm">Companion has a suggestion for {{ view.suggested }}. {% if view.new %}{% if ai_on %}The AI can look at {{ n(view.new, 'other food') }}. It only chooses from your own labels.{% else %}With an AI (Settings, AI) you can get suggestions for the others.{% endif %}{% elif view.suggested < view.count %}Choose one yourself for the others.{% endif %}</div></div>
+{% if ai_on and view.new %}<form method="post" action="{{ here }}">{{ parts.token() }}<button class="b" name="do" value="ai"{% if busy %} disabled{% endif %}>Ask the AI for the others</button></form>{% endif %}</div>
+<form class="card" method="post" action="{{ here }}">{{ parts.token() }}
+{% for f in view.foods %}<label class="check"><input type="checkbox" name="food" value="{{ f.id }}"{% if f.label %} checked{% endif %}><span><span class="strong">{{ f.name }}</span>{% if f.ai %} <span class="pill">AI</span>{% endif %}</span></label>
+<div class="models"><select name="label-{{ f.id }}" aria-label="Shop label for {{ f.name }}">{% if not f.label %}<option value="">Choose a label</option>{% endif %}{% for x in view.labels %}<option value="{{ x.id }}"{% if x.id == f.label %} selected{% endif %}>{{ x.name }}</option>{% endfor %}</select></div>
+{% endfor %}
+<div class="row end"><button class="b p" name="do" value="ask"{% if busy %} disabled{% endif %}>Fill in the ticked foods…</button></div></form>
+{% if view.left %}{% if view.more %}<p class="mid"><a class="b" href="{{ url_for('blanks', show=more) }}">Show more ({{ view.left }} left)</a></p>{% else %}<p class="soft sm">{{ view.left }} more come up when some of these are done.</p>{% endif %}{% endif %}
+{% endif %}
+{% if view.filled %}<h2>Filled in by Companion</h2>
+{% for x in view.filled %}<details><summary>{{ x.at }}: {{ n(x['items'] | length, 'blank') }}{% if x.by %}, by {{ x.by }}{% endif %}</summary><div class="card list">
+{% for i in x['items'] %}<div class="row"><div class="grow"><span class="strong">{{ i.name }}</span> <span class="sm">{{ i.shown }}</span></div>{% if 'undo' in can %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="n" value="{{ x.n }}"><input type="hidden" name="id" value="{{ i.id }}"><button class="b" name="do" value="undo" aria-label="Undo for {{ i.name }}"{% if busy or block %} disabled{% endif %}>Undo</button></form>{% endif %}</div>
+{% endfor %}
+{% if 'undo' in can and x['items'] | length > 1 %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="n" value="{{ x.n }}"><div class="row end"><button class="b" name="do" value="undo"{% if busy or block %} disabled{% endif %}>Undo all {{ x['items'] | length }}</button></div></form>{% endif %}
+</div></details>{% endfor %}
+<p class="soft sm">Undo makes it empty again, only where it still has what Companion filled in.</p>{% endif %}
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

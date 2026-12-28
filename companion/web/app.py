@@ -19,7 +19,7 @@ from ..httpclient import HttpError
 from ..log import get_logger
 from ..mealie import MealieClient
 from ..measure_feature import MeasureSettings
-from ..options import OPTIONS, TAGS
+from ..options import BY_KEY, OPTIONS, TAGS
 from ..plain_words import shown as shown_as
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
                       PeopleError)
@@ -29,7 +29,7 @@ from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import ai_page, api, author_page, foods_page, history_page, home, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
+from . import ai_page, api, author_page, blanks_page, foods_page, history_page, home, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, STILL_BUSY, Refused, Site, _in_words
 
@@ -44,7 +44,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "history_file": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
+         "easy_page": (APPROVE,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "blanks": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -254,7 +254,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
+        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("blanks"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"), url_for("version_page"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
@@ -550,6 +550,52 @@ def create_app(site: Site) -> Flask:
         return render_template("same_foods.html", title="Foods that may be the same", note=note, why=why, job=job, busy=site.jobs.busy(), ask=ask, block=block, offer=offer,
                                ready=bool(offer.get("fresh")), dry_run=config.dry_run, more=shown + waiting_page.SHOWN,
                                view=None if why or ask else merge_page.build(site.data_dir, shown=shown, at=day_and_time))
+
+    @app.route("/blanks", methods=["GET", "POST"])
+    def blanks():
+        """Units without a standard value and foods without a shop label. Only what is ticked, after a question, and only where it is empty."""
+        config, ask, note = g.config, None, None
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+        if request.method == "POST":
+            do = request.form.get("do")
+            try:
+                if do == "ask":
+                    if why := server.question(config.data_dir):
+                        raise Refused(why, 409)
+                    chosen = {k.removeprefix("label-"): v for k, v in request.form.items() if k.startswith("label-")}
+                    ask = blanks_page.question(client, config, request.form.getlist("unit"), request.form.getlist("food"), chosen)
+                elif do == "fill":
+                    site.fill_blanks(config, blanks_page.picks(request.form.get("picks", "")))
+                elif do == "undo":
+                    need(UNDO in g.can)
+                    site.undo_blanks(config, request.form.get("n", 0, type=int), request.form.get("id", ""))
+                elif do == "ai":
+                    site.ask_about_blanks(config)
+                elif do == "stop":
+                    site.stop_job(blanks_page.JOB)
+            except (Refused, waiting_page.CantDo, HttpError) as exc:
+                g.person.note = refusal(exc)
+            except OSError as exc:
+                log.error("Fill in the blanks: %s", exc)
+                said(blanks_page.NO_FILE, bad=True)
+            if ask is None:
+                return redirect(url_for("blanks"), 303)
+        else:
+            note, g.person.note = g.person.note, None
+        why, job, view = server.question(config.data_dir), site.jobs.of(blanks_page.JOB), None
+        shown = min(max(request.args.get("show", 0, type=int), blanks_page.FIRST), blanks_page.MOST)
+        if not (why or ask or job and job.running):
+            try:
+                view = blanks_page.build(config, client, shown=shown, at=day_and_time)
+            except HttpError as exc:
+                note = note or refusal(exc)
+            except OSError as exc:
+                log.error("Fill in the blanks: %s", exc)
+                why = blanks_page.NO_FILE
+        mealie = site.mealie_link(config, g.near)
+        return render_template("blanks.html", title="Fill in the blanks", note=note, why=why, job=job, busy=site.jobs.busy(), ask=ask, view=view, block=blanks_page.why_not(config),
+                               dry_run=config.dry_run, ai_on=config.ai_on, always=BY_KEY["MEASURE_LINES_ALWAYS"].label, more=shown + blanks_page.FIRST,
+                               labels_link=f"{mealie}/group/data/labels" if mealie else "")
 
     @app.route("/author", methods=["GET", "POST"])
     def author():

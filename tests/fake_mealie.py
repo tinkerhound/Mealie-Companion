@@ -96,6 +96,7 @@ class FakeMealie:
         self.recipes: dict[str, dict] = {}  # by slug
         self.foods: list[dict] = []
         self.units: list[dict] = []
+        self.labels: list[dict] = []
         self.tags: list[dict] = []
         self.categories: list[dict] = []
         self.cookbooks: list[dict] = []
@@ -174,6 +175,11 @@ class FakeMealie:
                 "labelId": None, "aliases": [{"name": a} for a in aliases], "label": None, "createdAt": self.now()}
         self.foods.append(food)
         return food
+
+    def add_label(self, name) -> dict:
+        label = {"id": new_id(), "groupId": self.group_id, "name": name, "color": "#959595"}
+        self.labels.append(label)
+        return label
 
     def add_tag(self, name) -> dict:
         tag = {"id": new_id(), "groupId": self.group_id, "name": name,
@@ -428,7 +434,12 @@ class FakeMealie:
                 return 200, self._page(copy.deepcopy(self.units), q)
             if method == "POST":
                 return 201, copy.deepcopy(self.add_unit(body["name"], body.get("pluralName"), body.get("abbreviation") or "", standard=(body.get("standardQuantity"), body.get("standardUnit"))))
+        if path == "/api/groups/labels" and method == "GET":
+            return 200, self._page(copy.deepcopy(self.labels), q)
         m = re.fullmatch(r"/api/(food|unit)s/([^/]+)", path)
+        if m and method == "GET":
+            found = next((x for x in (self.foods if m.group(1) == "food" else self.units) if x["id"] == m.group(2)), None)
+            return (200, copy.deepcopy(found)) if found else (404, {"detail": "not found"})
         if m and method == "PUT":
             return self._merge(m.group(1), body or {}) if m.group(2) == "merge" else self._put_item(m.group(1), m.group(2), body or {})
         if path == "/api/organizers/categories":
@@ -474,6 +485,8 @@ class FakeMealie:
         empty = {"name": "", "pluralName": None, "description": "", "extras": {}, "labelId": None, "aliases": [], "abbreviation": "", "pluralAbbreviation": "",
                  "useAbbreviation": False, "fraction": True, "standardQuantity": None, "standardUnit": None, "householdsWithIngredientFood": []}
         item.update({k: copy.deepcopy(body.get(k, v)) for k, v in empty.items() if k in item or k in body and kind == "food"})
+        if kind == "food":
+            item["label"] = next((copy.deepcopy(x) for x in self.labels if x["id"] == item["labelId"]), None)
         if self.put_does:
             self.put_does(item)
         for _, line, k in self.lines_with(item_id):

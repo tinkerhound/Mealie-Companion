@@ -271,6 +271,14 @@ class MealieClient:
     def list_units(self) -> list[dict]:
         return list(self._pages("/api/units", {"perPage": PAGE_SIZE, "orderBy": "name"}, ("id", "name"), "unit list"))
 
+    def list_labels(self) -> list[dict]:
+        """The labels that sort a shopping list by shop shelf. They belong to the group."""
+        return list(self._pages("/api/groups/labels", {"perPage": PAGE_SIZE, "orderBy": "name"}, ("id", "name"), "label list"))
+
+    def get_item(self, kind: str, item_id: str) -> dict:
+        """One food or unit ("food", "unit"), as it is now."""
+        return _check(self.http.request("GET", f"/api/{kind}s/{path_part(item_id)}"), dict, ("id", "name", "aliases"), kind)
+
     def list_tags(self) -> list[dict]:
         return list(self._pages("/api/organizers/tags", {"perPage": PAGE_SIZE, "orderBy": "name"},
                                 ("id", "name", "slug"), "tag list"))
@@ -288,7 +296,8 @@ class MealieClient:
 
     def update_item(self, kind: str, item: dict) -> dict:
         """Save this food or unit ("food", "unit") as it is here. Mealie replaces all of it, so ``item`` is what Mealie gave, with the
-        change in it. Only for merge.py, which gives the one that is kept its aliases. Never retried."""
+        change in it. Only for merge.py, which gives the one that is kept its aliases, and web/blanks_page.py, which fills in what is
+        empty. Never retried."""
         body = {k: v for k, v in item.items() if k not in ("label", "createdAt", "updatedAt")}
         data = self.http.request("PUT", f"/api/{kind}s/{path_part(item['id'])}", body=body, retry=False)
         return _check(data, dict, ("id", "name", "aliases"), f"saved {kind}")

@@ -7,6 +7,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **Fill in the blanks:** a new page, linked on Home and on What's missing, for units without a standard value (so that Mealie can convert them) and foods without a
+  shop label (for the shopping list). Rules suggest what is certain, and the AI can suggest a label for the other foods, only from your own labels. You tick what you
+  want and say yes to a question. Only blanks are filled, with Undo on the same page. Tested with a made-up Mealie only, not with a real one yet.
 - **A button in Mealie: Send to Companion:** opens a recipe in Companion, where you ask the AI for clearer steps, step names, an Easy to follow copy or tags for just
   that recipe. What it suggests waits for your OK. Settings shows what to fill in under Recipe actions in Mealie. After signing in you go on to that recipe.
 - **Clear steps are left alone** (`CLEANUP_KEEP_CLEAR`, Settings, Steps and titles, Advanced options, on): with clearer steps, a step that is short and clear already keeps its own

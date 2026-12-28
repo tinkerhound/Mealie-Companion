@@ -30,7 +30,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import author_page, easy_page, history_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
+from . import author_page, blanks_page, easy_page, history_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -537,6 +537,33 @@ class Site:
 
     def settle_merge(self, config: Config) -> None:
         self._merge_job(config, merge_page.MERGE, lambda job, client: merge.settle(config, client, self.now))
+
+    # --- empty details of foods and units -----------------------------------------------------------
+
+    def _blanks_job(self, config: Config, what: str, work: Callable[[Job, MealieClient, Callable[[], str]], Any]) -> None:
+        def blocked() -> str:  # asked again before each one: someone may have switched the dry run on
+            return blanks_page.why_not(self.config())
+
+        if why := blocked():
+            raise Refused(f"Nothing was changed. {why}", 409)
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tag)
+
+        def run(job: Job) -> Any:
+            with self.in_words():
+                return work(job, client, blocked)
+
+        if not self.jobs.start(blanks_page.JOB, run, what=what, stop=False):
+            raise Refused(STILL_BUSY, 409)
+        log.info("On the web page%s: %s empty details of foods and units", self._by(), "fill in" if what == blanks_page.FILL else "take back filled in")
+
+    def fill_blanks(self, config: Config, rows: list[dict]) -> None:
+        self._blanks_job(config, blanks_page.FILL, lambda job, client, blocked: blanks_page.fill(config, client, job, rows, self.now, blocked))
+
+    def undo_blanks(self, config: Config, number: int, only: str) -> None:
+        self._blanks_job(config, blanks_page.UNDO, lambda job, client, blocked: blanks_page.undo(config, client, job, number, only, blocked))
+
+    def ask_about_blanks(self, config: Config) -> None:
+        self._ask_ai(blanks_page.JOB, config, lambda job, ai, client: blanks_page.ask(config, ai, client, job, self.now), what=blanks_page.ASK, stop=False)
 
     # --- source links ------------------------------------------------------------------------------
 
