@@ -333,6 +333,10 @@ OPTIONS: tuple[Option, ...] = (
            minimum=1, unit="hours"),
     Option("AI_CATCH_UP", AI, "bool", True, "Catch up later",
            "Recipes that went on without the AI get their AI work once it is back."),
+    Option("AI_ALERT_MINUTES", AI, "int", 30, "Tell me after",
+           "Minutes a recipe has waited for the AI before the message “AI not answering” is sent. One message, and one when the AI is back. "
+           "Make it shorter than AI_WAIT_HOURS: a recipe that went on without the AI does not wait any more.",
+           minimum=5, maximum=1440, unit="minutes"),
     Option("AI_DURING_DRY_RUN", AI, "bool", True, "AI in a dry run",
            "Also make AI suggestions while DRY_RUN is on. They change nothing in Mealie."),
 

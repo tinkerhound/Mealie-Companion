@@ -543,7 +543,7 @@ Send it in a header, never in the address: `Authorization: Bearer mck_...`
 |---|---|---|
 | Check for recipes now | `POST /api/v1/check` | The normal check, without waiting for `POLL_SECONDS`. It does what Companion does by itself, so it can change recipes |
 | Ask for suggestions | `POST /api/v1/suggest` with `{"recipe": "tomato-soup", "what": "steps"}` (or `names`, `easy`, `tags`) | The AI makes a suggestion, which waits for your OK |
-| Say that the AI is paused | `POST /api/v1/ai` with `{"state": "paused"}` or `{"state": "back"}` | See [A program that pauses the AI](#a-program-that-pauses-the-ai) |
+| Say that the AI is paused | `POST /api/v1/ai` with `{"state": "paused"}`, `{"state": "failed"}` or `{"state": "back"}` | See [A program that pauses the AI](#a-program-that-pauses-the-ai) |
 | Run tests | `POST /api/v1/tests` with `{"kind": "cleanup", "recipes": ["tomato-soup"]}` (or `tags`, `parse`; at most 10 recipes) | The same as the `eval` commands: a report, nothing is saved or changed. `level` (cleanup) and `parser` (parse) try another setting |
 | Also from outside your home | | Otherwise a key only works on your home network. From outside only with https, through your reverse proxy |
 
@@ -742,8 +742,19 @@ container stays healthy. `AI_UNAVAILABLE` says what a new recipe does:
 | `continue` | Goes on without the AI at once |
 
 With `AI_CATCH_UP=true` (default), a recipe that went on without the AI gets its AI pass
-once the AI is back. Alerts (if `NOTIFY_URL` is set): one when a recipe has waited 30
-minutes, and one when the AI is back. Nothing is sent for a short outage.
+once the AI is back. Alerts (if `NOTIFY_URL` is set): one when a recipe has waited `AI_ALERT_MINUTES`
+(default 30; Settings, AI, Advanced options), and one when the AI is back. Nothing is sent for a short outage. Keep that
+time shorter than `AI_WAIT_HOURS`: a recipe that went on without the AI does not wait any more.
+
+**Is the AI there?** Every 5 minutes Companion asks the AI server for its list of models, for 5 seconds at most. That
+loads no model and costs nothing, with a paid service too. Home and `ai` in the status go by it, and when the AI is back the
+recipes that waited are done at once. It is a look, not a test: a server that answers it can still fail on a question.
+- Companion does not look during a pause, after Stop on Home, while it is asking the AI something, or when nothing
+  that asks the AI by itself is on.
+- This is network traffic to that computer every 5 minutes. A computer that wakes for any traffic (not only for a
+  Wake-on-LAN signal) can be kept awake by it.
+- Some servers have no such list, or refuse it. Then Companion only knows how the AI is when a recipe needs it, as before, and
+  Home says so.
 
 **`AI enhanced` tag:** a recipe gets this tag when an AI change is written to it (such as
 an applied clean-up, or a food chosen by the AI). Recipes the AI did not change get no tag. Rename it with `AI_TAG`,
@@ -775,10 +786,11 @@ curl -H @companion-key.txt --json '{"state": "back"}' http://<your server>:9926/
 
 | Send | What it is |
 |---|---|
-| `state` | `paused` or `back`, nothing else |
-| `reason` | Optional, one from the list below |
+| `state` | `paused`, `failed` (it can't be started) or `back`, nothing else |
+| `reason` | Optional, one from the lists below: `paused` and `failed` each have their own |
 | `note` | Optional, a reason in your own words. Alone, or with a `reason` from the list to say more. At most 80 characters, longer is cut |
-| `minutes` | Optional. How long the pause lasts, 1 to 1440 (default 15) |
+| `minutes` | Optional, only for `paused`. How long the pause lasts, 1 to 1440 (default 15) |
+| `again_within` | Optional, with any state. "Expect me again within so many minutes", 1 to 1440 |
 
 | `reason` | Home says "The AI is paused: ..." |
 |---|---|
@@ -796,6 +808,15 @@ curl -H @companion-key.txt --json '{"state": "back"}' http://<your server>:9926/
 | `limit` | its limit is used up for now |
 | `by_hand` | someone paused it |
 
+| `reason` with `failed` | Home says "A program says that the AI can't be started: ..." |
+|---|---|
+| `no_answer` | it was started but does not answer |
+| `crashed` | it stops again right after it starts |
+| `updating` | it is stuck in an update |
+| `low_memory` | there is not enough free memory for it |
+| `not_installed` | it is not installed, or can't be found |
+| `no_connection` | there is no connection to its computer |
+
 - Everyone who can open Companion sees the reason and the note on Home. They are only shown: they never change what
   Companion does.
 - **A pause ends by itself**, so a program that crashed can't leave the AI paused for long. Send `paused` again before that
@@ -804,9 +825,17 @@ curl -H @companion-key.txt --json '{"state": "back"}' http://<your server>:9926/
   sent. Buttons you press yourself on the page still ask it. Ingredients are still read, and `AI_UNAVAILABLE` and
   `AI_WAIT_HOURS` count as always.
 - **After `back`**, or when the pause ends, Companion tries the AI at once. If it doesn't answer, Home says so.
-- With more than one program, the last one to say something counts.
-- `GET /api/v1/status` shows `ai` as `paused`, with `ai_paused_reason`, `ai_paused_text` (in words) and `ai_paused_until`.
-  `GET /api/v1/` lists the reasons.
+- **`failed`** is for a program that tried to start the AI and could not, for example because it is stuck in an update. Home says so,
+  and so does the message "recipes wait for the AI" when that is sent. It holds nothing up and sends no message of its own. It ends
+  with `back`, or by itself when Companion sees the AI answer.
+- **A sign of life:** with `again_within` your program promises to speak again in time, whatever it says then. When it
+  doesn't, Home says since when nothing was heard from it, and so does the message about waiting recipes. Send something
+  without `again_within`, or remove its access key, to end that. A program that never sends it changes nothing.
+- **Is there work?** `ai_waiting` in the status is how many recipes wait for the AI, so a script can decide to start it.
+  Companion never starts anything on another computer.
+- With more than one program, the last one to say something counts. Only `again_within` is kept for each access key.
+- `GET /api/v1/status` shows `ai` as `paused`, with `ai_paused_reason`, `ai_paused_text` (in words) and `ai_paused_until`; or as `failed`, with `ai_failed_reason` and `ai_failed_text`.
+  `ai_last_seen` is when the AI last answered since Companion started. `GET /api/v1/` lists the reasons.
 - Companion does not come with such a program. Without one nothing changes.
 
 ### Step clean-up (beta, AI on)

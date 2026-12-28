@@ -45,7 +45,7 @@ class DescriptionTests(ApiTest):
 
     def test_choices_and_limits_are_the_real_ones(self):
         pause, test = sent("/api/v1/ai")["properties"], sent("/api/v1/tests")["properties"]
-        self.assertEqual(pause["reason"]["enum"], list(ai_pause.REASONS))
+        self.assertEqual(pause["reason"]["enum"], list(dict.fromkeys([*ai_pause.REASONS, *ai_pause.FAILED_REASONS])))
         self.assertEqual((pause["minutes"]["maximum"], pause["minutes"]["default"]), (ai_pause.MAX_MINUTES, ai_pause.MINUTES))
         self.assertEqual((test["level"]["enum"], test["parser"]["enum"]), (list(CLEANUP_LEVELS), list(PARSERS)))
         self.assertEqual(test["recipes"]["maxItems"], api.MAX_RECIPES)
@@ -78,6 +78,7 @@ class DescriptionTests(ApiTest):
         self.assertEqual(set(ask("/api/v1/check", post=True).json), fields("Check"))
         self.assertEqual(set(ask("/api/v1/ai", {"state": "back"}).json), fields("Pause"))
         self.assertEqual(set(ask("/api/v1/ai", {"state": "paused"}).json), fields("Pause"))
+        self.assertEqual(set(ask("/api/v1/ai", {"state": "failed"}).json), fields("Pause"))
         ask("/api/v1/ai", {"state": "back"})
         job = self.done(ask("/api/v1/tests", {"kind": "parse", "recipes": ["cake"]}))
         self.assertLessEqual(set(job), fields("Job"))

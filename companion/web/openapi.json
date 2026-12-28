@@ -414,7 +414,7 @@
   "/api/v1/ai": {
    "post": {
     "operationId": "aiPause",
-    "summary": "Say that the AI is paused or back (switch: pause)",
+    "summary": "Say that the AI is paused, can't be started, or is back (switch: pause)",
     "requestBody": {
      "required": true,
      "content": {
@@ -429,8 +429,10 @@
           "type": "string",
           "enum": [
            "paused",
+           "failed",
            "back"
-          ]
+          ],
+          "description": "failed: it can't be started. That ends with back, or when Companion sees the AI answer."
          },
          "reason": {
           "type": "string",
@@ -447,8 +449,12 @@
            "schedule",
            "save_energy",
            "limit",
-           "by_hand"
-          ]
+           "by_hand",
+           "no_answer",
+           "crashed",
+           "not_installed"
+          ],
+          "description": "Each state has its own: see ai_pause_reasons and ai_failed_reasons at /api/v1/."
          },
          "note": {
           "type": "string",
@@ -456,10 +462,16 @@
          },
          "minutes": {
           "type": "integer",
-          "description": "How long the pause lasts unless it is said again.",
+          "description": "How long the pause lasts unless it is said again. Only for paused.",
           "minimum": 1,
           "maximum": 1440,
           "default": 15
+         },
+         "again_within": {
+          "type": "integer",
+          "description": "Within how many minutes this program speaks again, whatever it says then. If it doesn't, Companion says that it has not heard from it. Leave it out to promise nothing.",
+          "minimum": 1,
+          "maximum": 1440
          }
         },
         "additionalProperties": false
@@ -777,6 +789,7 @@
      "recipes_left_today",
      "look",
      "ai_pause_reasons",
+     "ai_failed_reasons",
      "start"
     ],
     "properties": {
@@ -811,6 +824,13 @@
      "ai_pause_reasons": {
       "type": "object",
       "description": "Each reason and its words.",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "ai_failed_reasons": {
+      "type": "object",
+      "description": "The same for the state failed.",
       "additionalProperties": {
        "type": "string"
       }
@@ -850,6 +870,10 @@
      "ai_paused_reason",
      "ai_paused_text",
      "ai_paused_until",
+     "ai_failed_reason",
+     "ai_failed_text",
+     "ai_last_seen",
+     "ai_waiting",
      "dry_run",
      "writing_stopped",
      "background_stopped",
@@ -979,6 +1003,7 @@
       "enum": [
        "off",
        "paused",
+       "failed",
        "ready",
        "not_answering",
        "not_used"
@@ -1003,6 +1028,33 @@
        "null"
       ],
       "description": "UTC, for example 2026-01-31T18:00:00Z."
+     },
+     "ai_failed_reason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Only when a program said that the AI can't be started, like the next one."
+     },
+     "ai_failed_text": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "ai_last_seen": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "When the AI last answered Companion, since Companion started. UTC, for example 2026-01-31T18:00:00Z."
+     },
+     "ai_waiting": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Recipes that wait for the AI."
      },
      "dry_run": {
       "type": "boolean"
@@ -1414,6 +1466,7 @@
      "reason",
      "text",
      "until",
+     "expected",
      "message"
     ],
     "properties": {
@@ -1421,6 +1474,7 @@
       "type": "string",
       "enum": [
        "paused",
+       "failed",
        "back"
       ]
      },
@@ -1442,6 +1496,13 @@
        "null"
       ],
       "description": "UTC, for example 2026-01-31T18:00:00Z."
+     },
+     "expected": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "When this program speaks again at the latest, if it said so. UTC."
      },
      "message": {
       "type": "string"

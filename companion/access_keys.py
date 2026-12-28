@@ -48,7 +48,7 @@ TASKS = {
                         "changes nothing. Uses your AI."),
     PAUSE: ("Say that the AI is paused", "For a program of your own that knows when the AI can't be used, for example because "
                                          "it is overloaded or its computer is needed for something else. It says when the AI "
-                                         "is paused and when it is back. In between, Companion does not ask the AI by itself "
+                                         "is paused, can't be started or is back. During a pause, Companion does not ask the AI by itself "
                                          "and sends no alerts about it."),
 }
 

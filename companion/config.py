@@ -85,6 +85,7 @@ class Config:
     ai_unavailable: str = default("AI_UNAVAILABLE")
     ai_wait_hours: int = default("AI_WAIT_HOURS")
     ai_catch_up: bool = default("AI_CATCH_UP")
+    ai_alert_minutes: int = default("AI_ALERT_MINUTES")
     ai_during_dry_run: bool = default("AI_DURING_DRY_RUN")
     ai_tags: bool = default("AI_TAGS")
     tag_cleanup: str = default("TAG_CLEANUP")
@@ -284,6 +285,7 @@ class Config:
             "AI_UNAVAILABLE": self.ai_unavailable,
             "AI_WAIT_HOURS": str(self.ai_wait_hours),
             "AI_CATCH_UP": str(self.ai_catch_up).lower(),
+            "AI_ALERT_MINUTES": str(self.ai_alert_minutes),
             "AI_DURING_DRY_RUN": str(self.ai_during_dry_run).lower(),
             "AI_TAGS": str(self.ai_tags).lower(),
             "TAG_CLEANUP": self.tag_cleanup,

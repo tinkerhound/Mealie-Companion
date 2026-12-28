@@ -46,6 +46,11 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Baker's percentages** (`BAKERS_PERCENT`, Settings, Measurements, off): a note under a bread dough, "Flour 100%, water 65%, salt 2%, yeast 1%". Only when every flour and the water or milk
   have a certain weight. When a dough gets none because one line is not clear, the Dry run page and the recipe's page here say which: "No baker's percentages: “dry yeast” is not linked to a food."
 - **Download the history as a file** (History page, at the bottom): as CSV for a spreadsheet, or as JSON with the steps and ingredients before and after. It follows the filter and the search, and shows each person only what the page shows them.
+- **Companion looks whether the AI is there**, every 5 minutes, without loading a model or costing anything. Home and `ai` in the status go by it, instead of saying
+  "ready" until a recipe needs the AI. New in the status: `ai_last_seen` and `ai_waiting`. Tested with a made-up AI only, not with a real one yet.
+- **When to tell you that the AI stays away** (`AI_ALERT_MINUTES`, Settings, AI, Advanced options): 30 minutes, as it was.
+- **A program of your own can say that the AI can't be started** (`"state": "failed"` at `POST /api/v1/ai`), with a reason, and when it will speak again
+  (`again_within`). Home, and the message about waiting recipes, say why, and that nothing was heard from it.
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Changed

@@ -25,6 +25,7 @@ log = get_logger("web")
 SHOWN_CHANGES = 5
 SHOWN_SKIPPED = 10
 PAUSED = "Paused"  # by a program of the owner's own
+FAILED = "Can't be started"  # says such a program
 
 
 def ago(then: datetime | None, now: datetime) -> str:
@@ -79,13 +80,17 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
     events = _safe("the activity log", lambda: ActivityLog(data_dir).recent(
         limit=SHOWN_CHANGES, want=sees), [])
     paused = ai_pause.current(data_dir, now)
-    ai_card = _ai_card(status, config, paused)
+    failed = ai_pause.failed(data_dir)
+    ai_card = _ai_card(status, config, paused, failed, now, tz)
+    silent = ai_pause.silent(data_dir, now) if ai_card["on"] else None
     renamed = Renames(data_dir).all()
     doing = live(data_dir, progress, now)
     return {
         "live": doing,
         "head": _stopped_head(doing["stopped"], now, tz, _head(status, problems, _done_today(changes, today), now, len(waiting or ()), len(skipped),
-                      ai_down=ai_card["tone"] == "bad", paused=paused if ai_card["word"] == PAUSED else None)),
+                      ai_down=ai_card["tone"] == "bad", paused=paused if ai_card["word"] == PAUSED else None,
+                      failed=failed if ai_card["word"] == FAILED else None,
+                      silent=day_and_time(background.iso(silent), now, tz) if silent else "")),
         "skipped": [{"name": s["name"], "reason": s["reason"], "at": day_and_time(s["at"], now, tz)}
                     for s in skipped[:SHOWN_SKIPPED]],
         "ai_failed": [{"name": s["name"], "said": said, "reason": s["reason"], "again": f"{s['again'].removesuffix(s['slug'])}{Renames.now_at(renamed, s['id'], s['slug'])}",
@@ -116,6 +121,7 @@ def live(data_dir: Path, progress: background.Progress, now: datetime) -> dict:
     """What Companion does by itself now, and what waits for that. From memory and two small files: it is asked often."""
     working, stopped, paused = progress.now(), background.stopped(data_dir), ai_pause.current(data_dir, now)
     ai = f"The AI is paused{f': {paused.why}' if paused.why else ''}. These wait until it is back." if paused else \
+        f"The AI can't be started{f': {failed.why}' if failed.why else ''}. These wait until it is back." if (failed := ai_pause.failed(data_dir)) else \
         "The AI is not answering. These wait until it is back." if progress.ai_down else ""
     waits = [{"text": background.WORDS[w["step"]][1], "count": w["count"], "names": w["names"], "more": w["count"] - len(w["names"]),
               "note": ai if w["step"] in background.NEED_AI else ""} for w in progress.waits]
@@ -158,7 +164,8 @@ def needs_ok(n: int) -> str:
 
 
 def _head(status: dict | None, problems: list[dict], done: int, now: datetime, waiting: int,
-          skipped: int = 0, ai_down: bool = False, paused: ai_pause.Pause | None = None) -> dict:
+          skipped: int = 0, ai_down: bool = False, paused: ai_pause.Pause | None = None,
+          failed: ai_pause.Pause | None = None, silent: str = "") -> dict:
     """The top box. Green: all good. Orange: something for you to look at. Red: something does not work."""
     if status is None:
         return {"title": "Starting", "text": "The first check is not finished yet. Reload this page in a minute.",
@@ -177,13 +184,17 @@ def _head(status: dict | None, problems: list[dict], done: int, now: datetime, w
         text += f" {skipped} recipe{'s were' if skipped != 1 else ' was'} skipped."
     if paused:  # nothing is wrong, so no color of its own
         text += f" The AI is paused{f': {paused.why}' if paused.why else ''}. Recipes that need it wait until it is back."
+    if failed:
+        text += f" A program says that the AI can't be started{f': {failed.why}' if failed.why else ''}."
+    if silent:
+        text += f" The program that looks after the AI has not been heard from. The last time was: {silent}."
     said = {p.get("message") for p in problems}
     more = [r for r in reasons if r not in said]  # for example: no check for an hour
     if not healthy or any(p.get("level") in (HARD, SOFT) for p in problems):
         away = healthy and all(p.get("code") == UNREACHABLE for p in problems if p.get("level") in (HARD, SOFT))
         title, tone = "Mealie is not answering" if away else "Something is wrong", "bad"
     elif ai_down:
-        title, tone = "The AI is not answering", "bad"
+        title, tone = "The AI can't be started" if failed else "The AI is not answering", "bad"
         text += " Recipes that need the AI wait until it is back."
     elif problems or skipped:
         title, tone = "Needs a look", "look"
@@ -207,25 +218,29 @@ def _mealie_card(status: dict | None, codes: set) -> dict:
     return {"title": "Mealie", "slug": "mealie", "word": word, "tone": tone, "note": version}
 
 
-def _ai_card(status: dict | None, config: Config, paused: ai_pause.Pause | None = None) -> dict:
+def _ai_card(status: dict | None, config: Config, paused: ai_pause.Pause | None, failed: ai_pause.Pause | None, now: datetime, tz) -> dict:
     ai = (status or {}).get("ai") or {}
     stage = str(ai.get("stage") or "off")
+    seen = when(ai.get("lastSeen"))
+    note = f"Last seen: {day_and_time(ai['lastSeen'], now, tz)}" if seen else ""
     if not config.ai_on:
         word, tone = "Off", ""
     elif stage == "on" and paused:
-        word, tone = PAUSED, ""
+        word, tone, note = PAUSED, "", ""
+    elif stage == "on" and failed:
+        word, tone = FAILED, "bad"
     elif stage == "on":
         if not ai.get("answering"):
             word, tone = "Not answering", "bad"
         elif not (status or {}).get("lastCycle"):  # just started: nobody asked it anything yet
             word, tone = "Not checked yet", ""
         else:
-            word, tone = "Ready", "ok"
+            word, tone, note = "Ready", "ok", "" if ai.get("light") is not False else "Only known when a recipe needs it"
     elif stage.startswith("paused"):
         word, tone = "Paused in dry run", ""
     else:
         word, tone = "Set up, not used", ""
-    return {"title": "AI", "slug": "ai", "word": word, "tone": tone, "note": ""}
+    return {"title": "AI", "slug": "ai", "word": word, "tone": tone, "note": note if stage == "on" and config.ai_on else "", "on": stage == "on" and config.ai_on}
 
 
 def _rows(changes: list[Change], events: list[dict], undo: set[str], now: datetime, tz, mealie: str,

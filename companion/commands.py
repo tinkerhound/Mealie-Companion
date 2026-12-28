@@ -414,7 +414,9 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
             print(f"  AI stage:   {ai['stage']}", file=out)
         if ai.get("stage") == "on":
             paused = ai_pause.current(config.data_dir, utc_now())
+            failed = ai_pause.failed(config.data_dir)
             line = f"paused by a program{f': {paused.why}' if paused.why else ''}" if paused else \
+                f"can't be started, says a program{f': {failed.why}' if failed.why else ''}" if failed else \
                 "answering" if ai.get("answering") else f"NOT answering since {ai.get('downSince')}"
             print(f"  AI stage:   {line}; waiting {ai.get('waiting', 0)}, catch-up {ai.get('catchUp', 0)} "
                   f"(AI_UNAVAILABLE={ai.get('whenDown')})", file=out)

@@ -180,6 +180,8 @@ HELP = {
                    "like OpenAI is fine too. Empty = no AI.",
     "AI_UNAVAILABLE": "Ingredients are always done, with or without the AI.",
     "AI_WAIT_HOURS": "Only with “Wait a while”.",
+    "AI_ALERT_MINUTES": "How long a recipe has waited for the AI before you get the message that it is not answering. You get one message, and one when "
+                        "it is back. Make it shorter than “Wait for the AI”.",
     "AI_TIMEOUT_SECONDS": "How long one answer may take. The first one after a pause is slower.",
     "AI_DURING_DRY_RUN": "Also make AI suggestions while the dry run is on. They change nothing in Mealie.",
     "NOTIFY_LEVEL": "",

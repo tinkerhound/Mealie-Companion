@@ -45,6 +45,7 @@ WAYS = {
 }
 _THINKING = {"reasoning", "reasoningeffort", "thinking"}  # one setting, three ways to write it
 LIST_SECONDS, LIST_BYTES = 15, 5_000_000  # for the list of models, all together
+LOOK_SECONDS = 5  # the same list, only to see whether the AI is there
 ANSWER_BYTES = 20_000_000  # of one answer, with its thinking
 _known_ways: dict[tuple[str, str], str] = {}  # (address, model) -> what it accepted
 _ollama: dict[str, bool] = {}  # address -> is it an Ollama? Looked up once, only with AI_CONTEXT
@@ -62,6 +63,11 @@ _FORMAT_FAILED = re.compile(r"json_validate_failed|failed_generation", re.I)
 def way_of(base_url: str, model: str) -> str:
     """How this model is asked for its answers, in words; "" while nothing was asked yet."""
     return WAYS.get(_known_ways.get((base_url.rstrip("/"), model), ""), "")
+
+
+def busy() -> bool:
+    """Companion is asking an AI something right now."""
+    return _ONE_AT_A_TIME.locked()
 
 
 def is_ollama(base_url: str) -> bool | None:
@@ -164,10 +170,20 @@ class AiClient:
             return f"reachable, but model {self.model!r} is not listed (has: {', '.join(names[:10])})"
         return f"reachable, model {self.model!r}" + (" listed" if names else "")
 
-    def models(self) -> list[str] | None:
+    def there(self) -> bool:
+        """Is it there now? Loads no model, costs nothing, and does not wait for a question that is being answered. False: something answers,
+        but not with a list of models, so only a real question can tell. Raises AiUnavailable when nobody is there."""
+        try:
+            return self.models(LOOK_SECONDS) is not None
+        except AiUnavailable as exc:
+            if not exc.asked or (exc.answered and exc.status not in (502, 503, 504)):  # those: a proxy says so for a server that is away
+                return False
+            raise
+
+    def models(self, seconds: float = 0) -> list[str] | None:
         """The names of the models this server offers; None when it answers, but not with a list."""
         try:
-            answer = self.http.request("GET", "/models", total=min(self.timeout, LIST_SECONDS), limit=LIST_BYTES)
+            answer = self.http.request("GET", "/models", total=min(self.timeout, seconds or LIST_SECONDS), limit=LIST_BYTES)
         except HttpError as exc:
             raise _unavailable(exc) from None
         found = answer.get("data", answer.get("models")) if isinstance(answer, dict) else answer  # some send only the list

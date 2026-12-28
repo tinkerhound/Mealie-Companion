@@ -26,7 +26,9 @@ only this stage waits; parsing goes on. ``AI_UNAVAILABLE`` says how long a recip
 ``wait-then-continue`` (up to ``AI_WAIT_HOURS``), ``wait`` (until the AI is back) or
 ``continue`` (not at all). A recipe that stops waiting is kept for ``AI_CATCH_UP`` (if on)
 and gets its AI pass once the AI is back. One alert when a recipe has waited
-``AI_ALERT_AFTER``, one when the AI is back. The AI never makes the service unhealthy.
+``AI_ALERT_MINUTES``, one when the AI is back. The AI never makes the service unhealthy.
+Every ``LOOK_EVERY`` a thread of its own asks the AI server for its list of models, which loads none, to see whether it is there. That changes
+what Home and the status say, and makes a check try the AI at once when it is back. It never keeps a recipe from being tried.
 A program of the owner's own can say that the AI is paused (ai_pause.py): then it is not asked, and
 there are no alerts about it. When the pause is over the AI is tried at once.
 
@@ -75,6 +77,7 @@ from .as_is import AsIsStore
 from .gone import SURE_AFTER, GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
 from .ai import AiBadReply, AiClient, AiUnavailable, way_of
+from .ai import busy as ai_busy
 from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, follow_recipe,
                               is_cleaned, nothing_to_check, suggest, suggestions_after_parse)
 from .report import message_reason
@@ -103,7 +106,7 @@ FORGET_PER_CYCLE = 200  # old undo data to clear in one cycle
 AI_FOODS_SECONDS = 600  # after so long with AI_FOODS, the other new recipes go in the next cycle
 AI_PER_CYCLE = 3  # AI replies take seconds to minutes; keep each cycle short
 AI_RETRY_EVERY = timedelta(minutes=10)  # while the AI is down, try it again this often
-AI_ALERT_AFTER = timedelta(minutes=30)  # alert once a recipe has waited this long
+LOOK_EVERY = 5 * 60  # seconds between two looks whether the AI is there: not more often, for a computer that wants to sleep
 TIDY_PER_CYCLE = 5  # existing recipes tidied per cycle (existing_recipes: auto)
 SETTINGS_QUIET = 2  # seconds a settings file must be unchanged before it is read
 OLDER_EVERY = timedelta(minutes=10)  # look this often whether an older recipe with the other measurements was edited
@@ -245,6 +248,11 @@ class Companion:
         last = ai_pause.read(self.data_dir)  # one that was over before this start is old news
         self._ai_pause_over = last.over_at if last and not last.active(now()) else None
         self._ai_paused = False
+        self.ai_seen: datetime | None = None  # when it last answered anything
+        self._ai_light: bool | None = None  # does this server have a light question? None: not known
+        self._looked: tuple[datetime, bool, str] | None = None  # the last look, for the next check: (when, there or no light question, why it is away)
+        self._look_away = False  # the last look found nobody
+        self._look_now = threading.Event()
         self.tz = tz or container_tz()  # for NOTIFY_SUMMARY_TIME
         self.backups = mealie_backup.Scheduler(self.data_dir, now, self.tz, run=backup_run)
         self._notes: list[tuple[str, str, str]] = []  # (event, recipe name, line), sent after the cycle
@@ -277,6 +285,7 @@ class Companion:
         log.info("Mealie Companion %s started: every %d s, parser %s%s", release.in_short(), self.config.poll_seconds,
                  self.config.parser, ", DRY RUN (nothing is changed)" if self.config.dry_run else f", dry run for {self.config.dry_run_parts}" if self.config.dry_run_parts else "")
         self.write_status()
+        threading.Thread(target=self._look_on, name="ai-look", daemon=True).start()
         while not self.stop.is_set():
             self.check_now.clear()  # before the check: whoever asks during it gets another one
             good = self.last_good
@@ -422,10 +431,10 @@ class Companion:
             except OSError as exc:
                 self._data_trouble(exc)
 
-    def _wait(self, seconds: float) -> None:
+    def _wait(self, seconds: float, asked: threading.Event | None = None) -> None:
         """Until the next check, or until someone asks for one now, or to stop."""
-        end = time.monotonic() + seconds
-        while not self.check_now.is_set():
+        end, asked = time.monotonic() + seconds, asked or self.check_now
+        while not asked.is_set():
             left = end - time.monotonic()
             if left <= 0 or self.stop.wait(min(left, 1)):
                 return
@@ -487,6 +496,7 @@ class Companion:
         now = self.now()
         report = {"at": iso(now), "good": False, "new": 0, "ready": 0, "processed": 0, "errors": 0}
         try:
+            self._use_look(now)
             report["good"] = self._cycle(now, report)
             self._clear(CYCLE_ERROR)
         except _Abort:
@@ -580,6 +590,9 @@ class Companion:
             self.ai = AiClient.from_config(new) if new.uses_ai else None
             self.ai_down_since = self._ai_next_try = None  # try the new one at once
             self.ai_last_error = ""
+            self.ai_seen = self._ai_light = self._looked = None
+            self._look_away = False
+            self._look_now.set()
         self.client.leave_alone = new.leave_alone_tags
         self._next_tidy = self._next_forget = None
         self._tidy_left_alone.clear()
@@ -1188,7 +1201,7 @@ class Companion:
         if self._ai_pause_now(now):
             self._ai_while_down(now)
             return
-        if self.ai_down_since is not None and self._ai_next_try and now < self._ai_next_try:
+        if self._ai_rests(now):
             self._ai_while_down(now)
             return
         work = [(rid, entry) for rid, entry in (*self.state.ai_waiting.items(), *self.state.ai_catch_up.items()) if not self._put_off(rid)]
@@ -1218,10 +1231,13 @@ class Companion:
             self._ai_trouble, self._ai_known = None, False  # no messages: not in trouble, and not back either
             return True
         self._ai_paused = False
+        if last and last.failed:  # goes on being tried as always
+            self._ai_pause_over = last.over_at
+            return False
         if last and last.over_at != self._ai_pause_over:
             self._ai_pause_over, self._ai_next_try = last.over_at, None
             log.info("The AI is not paused any more: trying it now")
-            if all(map(self._passed_over, (*self.state.ai_waiting, *self.state.ai_catch_up))):  # no recipe to ask about
+            if self._nothing_for_ai():  # no recipe to ask about
                 try:
                     self.ai.check()
                 except Exception as exc:
@@ -1229,6 +1245,71 @@ class Companion:
                 else:
                     self._ai_answered(now)
         return False
+
+    def _nothing_for_ai(self) -> bool:
+        return all(map(self._passed_over, (*self.state.ai_waiting, *self.state.ai_catch_up)))
+
+    # --- is the AI there? (a look that loads no model) ---
+
+    def _look_on(self) -> None:
+        """In a thread of its own, by a clock that never jumps."""
+        while not self.stop.is_set():
+            self._look_now.clear()
+            try:
+                self._look()
+            except Exception as exc:  # never a reason to stop
+                log.warning("Could not look whether the AI is there (%s: %s)", type(exc).__name__, exc)
+            self._wait(LOOK_EVERY, self._look_now)
+
+    def _look(self) -> None:
+        """Only notes what it saw: the next check uses it, and comes at once when something changed."""
+        client = self.ai
+        if not self._ai_stage_on or ai_busy() or background.stopped(self.data_dir) or ai_pause.current(self.data_dir, self.now()):
+            return  # someone is talking to it already, or it is to be left alone
+        at, there, why = self.now(), False, ""
+        try:
+            there = client.there()
+        except AiUnavailable as exc:
+            why = str(exc)
+        if client is not self.ai or (why and ai_busy()):  # another AI by now, or it may only be busy: that question will tell
+            return
+        self._looked = (at, there, why)
+        if bool(why) != self._look_away:
+            self.check_now.set()
+
+    def _use_look(self, now: datetime) -> None:
+        looked, self._looked = self._looked, None
+        if looked is None or not self._ai_stage_on or ai_pause.current(self.data_dir, self.now()):  # what the program says comes first
+            return
+        at, there, why = looked
+        if why:
+            self._look_away = True
+            if self.ai_down_since is None:  # (no time to rest: a recipe may try it at once)
+                self.ai_down_since, self.ai_last_error = now, why
+                log.info("The AI is not there: %s", why)
+            return
+        if not there and self._ai_light is not False:
+            log.info("The AI server has no list of models to look at: only a question for a recipe tells whether it answers")
+        self._ai_light = there
+        if there:
+            self._ai_is_seen(at)
+        if self._look_away:
+            self._look_away = False
+            if there and self._nothing_for_ai():
+                self._ai_answered(now)
+            else:  # a recipe tells whether it really works: only then "the AI is back" is sent
+                log.info("The AI server is there again")
+                self.ai_down_since = self._ai_next_try = None
+
+    def _ai_is_seen(self, at: datetime) -> None:
+        self.ai_seen = at
+        try:
+            over = ai_pause.seen(self.data_dir, at, self.now())
+        except (Busy, OSError) as exc:
+            log.warning("Could not note that the AI answers (%s)", type(exc).__name__)
+            return
+        if over:
+            self._ai_pause_over = over  # it was just seen: no need to try it
 
     def _ask_again(self) -> None:
         """Recipes that were left as they are, until someone pressed "Ask again"."""
@@ -1431,7 +1512,7 @@ class Companion:
             if not due(saved):
                 continue
             if (done >= AI_PER_CYCLE or self._halt() or ai_pause.current(self.data_dir, self.now())
-                    or (self.ai_down_since is not None and self._ai_next_try and now < self._ai_next_try)):
+                    or self._ai_rests(now)):
                 return
             self._working(rid, saved.get("name") or "?", done, total)
             done += 1
@@ -1553,7 +1634,11 @@ class Companion:
                 del self._sync_wait[rid]  # (else it needs the AI: looked at again when that is back)
 
     def _ai_away(self, now: datetime) -> bool:
-        return bool(ai_pause.current(self.data_dir, now)) or bool(self.ai_down_since and self._ai_next_try and now < self._ai_next_try)
+        return bool(ai_pause.current(self.data_dir, now)) or self._ai_rests(now)
+
+    def _ai_rests(self, now: datetime) -> bool:
+        """It did not answer a moment ago. (Longer than possible: the clock was set back. Then it is tried.)"""
+        return self.ai_down_since is not None and self._ai_next_try is not None and now < self._ai_next_try <= now + AI_RETRY_EVERY
 
     def _sync_due(self, rid: str, pair: dict, stamps: list, now: datetime) -> bool:
         """One of the two was saved since the last look, and nobody is still at it."""
@@ -2065,14 +2150,16 @@ class Companion:
             self.ai_down_since = now
             log.warning("The AI is not working (%s). Recipes wait for it (AI_UNAVAILABLE=%s); "
                         "parsing goes on.", error, self.config.ai_unavailable)
+            self._look_now.set()  # is anyone there? Then the looks also see when it is back
         self.ai_last_error = error
         self._ai_next_try = now + AI_RETRY_EVERY
 
     def _ai_answered(self, now: datetime) -> None:
         if self.ai_down_since is not None:
             log.info("The AI is answering again")
-        self.ai_down_since = None
-        self._ai_next_try = None
+        self.ai_down_since = self._ai_next_try = self._looked = None
+        self._look_away = False
+        self._ai_is_seen(self.now())
         self._ai_trouble, self._ai_known = None, True
         if self.state.ai_alert and self.alerts.event(
                 "Mealie Companion: AI is back",
@@ -2080,10 +2167,12 @@ class Companion:
             self.state.set_ai_alert({})  # a failed send is tried again after the next AI answer
 
     def _ai_while_down(self, now: datetime) -> None:
-        """Move recipes that stop waiting to catch-up (or drop them); alert once after 30 min."""
+        """Move recipes that stop waiting to catch-up (or drop them); alert once after AI_ALERT_MINUTES."""
         mode = self.config.ai_unavailable
-        limit = timedelta(hours=self.config.ai_wait_hours)
+        limit, alert_after = timedelta(hours=self.config.ai_wait_hours), timedelta(minutes=self.config.ai_alert_minutes)
         oldest = None
+        if any((_parse_iso(e.get("since")) or now) > now + timedelta(minutes=1) for e in self.state.ai_waiting.values()):
+            self.state.ai_wait_from(now)  # the clock was set back: else they would wait for ever
         self.state.ai_passed_over(self._passed_over, now)  # someone may have pressed "Ask again" since the look at the tags
         waiting = {rid: entry for rid, entry in self.state.ai_waiting.items() if not self._passed_over(rid)}
         for rid, entry in waiting.items():
@@ -2102,20 +2191,29 @@ class Companion:
                 continue
             oldest = since if oldest is None else min(oldest, since)
         paused = ai_pause.read(self.data_dir)
-        if paused and (paused.active(self.now()) or now - paused.until < AI_ALERT_AFTER):
+        if paused and paused.state == ai_pause.PAUSED and (paused.active(self.now()) or timedelta(0) <= now - paused.until < alert_after):
             return  # no alert during a pause, and after it the AI gets time to come back
-        if oldest is not None and now - oldest >= AI_ALERT_AFTER:
+        if oldest is not None and now - oldest >= alert_after:
+            said = self._programs_say(now)
             count = sum(not self._passed_over(rid) for rid in self.state.ai_waiting)
             self._ai_trouble = self._ai_trouble or Problem(
                 AI_EVENT, WARNING, f"{count} recipe{'s have' if count != 1 else ' has'} waited more than "
-                f"{int(AI_ALERT_AFTER.total_seconds() // 60)} minutes for the AI ({self.ai_last_error}). The ingredients of "
+                f"{self.config.ai_alert_minutes} minutes for the AI ({self.ai_last_error}).{said} The ingredients of "
                 "new recipes are still read.", iso(now))
-        if oldest is not None and now - oldest >= AI_ALERT_AFTER and not self.state.ai_alert:
+        if oldest is not None and now - oldest >= alert_after and not self.state.ai_alert:
             if self.alerts.event("Mealie Companion: recipes wait for the AI",
                                  f"{count} recipe(s) have waited {int((now - oldest).total_seconds() // 60)} min "
-                                 f"for the AI ({self.ai_last_error}). Parsing goes on; "
+                                 f"for the AI ({self.ai_last_error}).{said} Parsing goes on; "
                                  f"AI_UNAVAILABLE={mode}. You get one more message when the AI is back.", "ai"):
                 self.state.set_ai_alert({"sentAt": iso(now)})  # else tried again next cycle
+
+    def _programs_say(self, now: datetime) -> str:
+        """For the message: why the AI can't be started, and a program that was expected and did not come."""
+        failed, heard = ai_pause.failed(self.data_dir), ai_pause.silent(self.data_dir, now)
+        text = f" A program says that the AI can't be started{f': {failed.why}' if failed.why else ''}." if failed else ""
+        if heard:
+            text += f" The program that looks after the AI has not been heard from since {heard.astimezone(self.tz):%d %b, %H:%M}."
+        return text
 
     # --- checks -----------------------------------------------------------------------
 
@@ -2570,6 +2668,8 @@ class Companion:
         paused = ai_pause.current(self.data_dir, self.now())
         if ai["stage"] == "on" and paused:
             lines.append(f"AI: paused by a program{f': {paused.why}' if paused.why else ''} ({ai['waiting']} recipes waiting).")
+        elif ai["stage"] == "on" and (failed := ai_pause.failed(self.data_dir)):
+            lines.append(f"AI: can't be started, says a program{f': {failed.why}' if failed.why else ''} ({ai['waiting']} recipes waiting).")
         elif ai["stage"] == "on":
             lines.append("AI: answering." if ai["answering"] else
                          f"AI: not answering since {ai['downSince']} ({ai['waiting']} recipes waiting).")
@@ -2652,6 +2752,8 @@ class Companion:
             "answering": self.ai_down_since is None,
             "downSince": iso(self.ai_down_since) if self.ai_down_since else None,
             "lastError": self.ai_last_error if self.ai_down_since else None,
+            "lastSeen": iso(self.ai_seen) if self.ai_seen else None,
+            "light": self._ai_light,
             "waiting": waits,
             "catchUp": later,
             "whenDown": self.config.ai_unavailable,
