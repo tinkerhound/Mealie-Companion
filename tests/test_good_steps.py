@@ -93,6 +93,32 @@ class OneBadStepTest(unittest.TestCase):
         made = check(steps, answer((FIRST_NEW, 1), ("Cook for 10 minutes.", 2), ("Stir and beat it.", 2), (LAST_NEW, 3)))
         self.assertEqual(texts(made), [FIRST_NEW, steps[1], LAST_NEW])
 
+    def test_a_small_detail_lost_in_a_joined_step(self):
+        """The old steps come back, in their place, and the rest stays: also when they are most of a short recipe."""
+        butter, flour, salt = "Cream the room temperature butter and the sugar.", "Now sift the flour in.", "Now go and add the salt."
+        lines = ["1 onion", "1 cup butter", "1 cup sugar", "2 cups flour", "1 tsp salt", "1 cup rice"]
+        for joined, new in (([butter, salt], "Beat the butter and sugar, then add the salt."), ([flour, salt], "Mix in the flour and salt."),
+                            ([butter, flour, salt], "Beat the butter and sugar. Sift in the flour and salt.")):
+            for before, after in (([FIRST], [LAST]), ([FIRST], []), ([], [LAST])):
+                for keep_clear in (False, True):
+                    with self.subTest(new, before=before, after=after):
+                        steps, k = [*before, *joined, *after], len(before)
+                        reply = answer(*((FIRST_NEW, 1) for _ in before), (new, *range(k + 1, k + len(joined) + 1)), *((LAST_NEW, len(steps)) for _ in after))
+                        made = check(steps, reply, lines, keep_clear=keep_clear)
+                        self.assertEqual(texts(made), [*(FIRST_NEW for _ in before), *joined, *(LAST_NEW for _ in after)])
+                        self.assertEqual([s["from"] for s in made.data["reply"]["steps"]], [[n] for n in range(1, len(steps) + 1)])
+                        self.assertEqual(len(made.data["kept"]), 1)
+                        self.assertIn("keep the old words: the AI had left out “", made.data["kept"][0])
+                        self.assertFalse(nothing_to_check(made.data))
+                        self.assertEqual(json.dumps(made.data["linked"]), json.dumps(check(steps, made.data["reply"], lines, put_back=False).data["linked"]))
+
+    def test_a_joined_step_with_more_wrong_than_a_detail(self):
+        steps = [FIRST, "Cream the room temperature butter.", "Now bake it for 10 minutes."]
+        self.refused(steps, answer((FIRST_NEW, 1), ("Beat the butter, then bake for 12 minutes.", 2, 3)), lines=["1 cup butter"])
+        self.refused(steps[1:], answer(("Beat the butter, then bake for 10 minutes.", 1, 2)), lines=["1 cup butter"])  # nothing else is left
+        three = [FIRST, "Cream the room temperature butter.", "Now sift the flour."]
+        self.refused(three, answer((FIRST_NEW, 1), ("Beat the butter.", 2), ("Mix the flour.", 3)), lines=["1 cup butter", "1 cup flour"])  # not joined: two of three
+
     def test_titles_links_and_timers_stay(self):
         steps = [{"text": FIRST, "title": "Start"}, {"text": "Now let it cook for 10 minutes and stir.", "title": "Pan", "durationSeconds": 900,
                                                      "ingredientReferences": [{"referenceId": "i0"}], "summary": "Cook"}, {"text": LAST}]

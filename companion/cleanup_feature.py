@@ -561,6 +561,9 @@ _WHAT_WAS_WRONG = [(re.compile(pattern), words) for pattern, words in (
     (r"sign of doneness changed: (.+) became (.+)", "the AI had made {} into {}"))]
 
 
+_SMALL_DETAIL = re.compile(r"detail lost: |sign of doneness changed: ")
+
+
 def _was_wrong(problems: list[str]) -> str:
     """What the page says about a step that failed the checks."""
     out = []
@@ -579,7 +582,8 @@ def _says_the_same(steps: list[dict], reply: dict) -> bool:
 def _with_good_steps(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, level: str) -> tuple[dict, CheckResult, list[str]] | None:
     """The AI's answer with the old words for as few steps as possible, when some of its steps fail the checks: all checks count again for
     the result. Fewest old steps first, then the earliest. None: nothing is wrong, only amounts were added (see _without_amounts), it can't be
-    done, or more than half of the recipe's steps would have to come back (then the AI did not understand the recipe)."""
+    done, or more than half of the recipe's steps would have to come back (then the AI did not understand the recipe). When only small details
+    are lost, steps that the AI joined count as one there: the whole suggestion is not wrong because of one joined step."""
     said = reply.get("steps") or []
 
     def look(other: dict) -> tuple[CheckResult, list[str]]:
@@ -614,6 +618,11 @@ def _with_good_steps(steps: list[dict], ingredients: list[dict], reply: dict, ch
                       and not (clear_steps.points_back(texts[k - 1]) and _moved(said, n, k, set()))]
     olds = [sorted(k for part in unit for k in part["old"]) for unit, _ in units]
     news = [{n for part in unit for n in part["new"]} for unit, _ in units]
+    small = all(_SMALL_DETAIL.match(problem) for problem in wrong)
+
+    def too_many(some: tuple[int, ...]) -> bool:
+        back = {k for u in some for k in olds[u]}
+        return 2 * len(back) > len(steps) and not (small and 2 * len(set().union(*(news[u] for u in some))) <= len(said))
 
     def moved_between(some: tuple[int, ...]) -> bool:
         """Would something be there twice or not at all, because it went from a step that comes back to one that stays, or the other way?"""
@@ -666,7 +675,7 @@ def _with_good_steps(steps: list[dict], ingredients: list[dict], reply: dict, ch
         return tried[some]
 
     def good(some: tuple[int, ...]) -> bool:
-        if 2 * len({k for u in some for k in olds[u]}) > len(steps) or moved_between(some):
+        if too_many(some) or moved_between(some):
             return False
         other, again, problems = attempt(some)
         return not problems and not again.unchanged and not _says_the_same(steps, other) and not there & then - _content(s.get("text") or "" for s in other["steps"])
@@ -701,7 +710,7 @@ def _with_good_steps(steps: list[dict], ingredients: list[dict], reply: dict, ch
         return every
 
     # First what the quick look finds. Only when that is not enough: put each back on its own, and see what it puts right in the whole.
-    found = {u: alone(u) for u in range(len(units)) if 2 * len(olds[u]) <= len(steps)}
+    found = {u: alone(u) for u in range(len(units)) if not too_many((u,))}
     exact, plain = set().union(*found.values()), lambda x: re.sub(r"\d+", "", x)  # noqa: E731
     helps = {u: {w for w in wrong if w in some or w not in exact and plain(w) in {plain(x) for x in some}} for u, some in found.items()}
     best = together(helps)

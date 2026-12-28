@@ -811,7 +811,7 @@ A step fails the checks if it invents or changes an amount, time or temperature,
 an ingredient, loses a "not" or "without" or puts it with something else ("Do not stir. Add the milk." into "Stir. Do not add the milk."), swaps times or temperatures, loses a small detail that matters ("room temperature butter", "beaten eggs", "gently stir", "cool completely"), makes a food-safety claim, or
 can't keep step titles, ingredient links and timers. Such a step keeps the recipe's own words, together with the steps that belong to it, and all checks run
 again on the whole. The Waiting page says which steps, and why, and with `CLEANUP_AUTO` such a suggestion waits for your OK. The whole suggestion is thrown away when that does not help,
-when more than half of the recipe's steps would have to go back, or when nothing better is left. A change that copies an amount from the ingredient list into a
+when more than half of the recipe's steps would have to go back (steps that the AI joined count as one when only a small detail is lost), or when nothing better is left. A change that copies an amount from the ingredient list into a
 step ("add 1 cup sugar" or "add a handful of sugar" for "add the sugar") is left out, and that step stays as it was: step text does not scale when you change
 the servings in Mealie. The Waiting page says so. Foods that end up together with other foods than
 before are shown as a warning.
