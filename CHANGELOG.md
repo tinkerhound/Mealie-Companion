@@ -39,6 +39,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Changed
+- **One bad step no longer costs all clearer steps:** when a few steps of the AI's answer fail the checks, only those keep the recipe's own words, and every check runs again
+  on the result. The Waiting page says which steps and why, and such a suggestion always waits for your OK. It is still refused as a whole when more than half of the steps would have to go back.
 - **Easier to set up, with all settings in one place:** the Unraid template and `compose.yaml` only have the port, the data folder and the user that owns it (for Compose also the time zone).
   Everything else is on the web page. Compose uses the ready-made image and needs no `.env` file any more. The settings you have stay as they are.
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.

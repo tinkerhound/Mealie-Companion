@@ -411,6 +411,8 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
         p.append("steps were moved, joined or split, and only the wording may change (CLEANUP_LEVEL=light)")
     used: dict[int, list[int]] = {}
     for i, s in enumerate(new):
+        if not s.get("from"):
+            p.append(f"new step {i + 1} does not say which original step it is from")
         for src in s.get("from") or []:
             if not isinstance(src, int) or not 1 <= src <= n_old:
                 p.append(f"new step {i + 1} names original step {src}, which does not exist")

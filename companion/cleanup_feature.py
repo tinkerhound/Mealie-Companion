@@ -18,6 +18,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import combinations
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -25,6 +26,7 @@ from . import choices, clear_steps, nots, step_links, until
 from .ai import AiBadReply, AiClient
 from .amounts import amount
 from .cleanup_checks import ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, CheckResult, _facts, _food_guesses, _words, check_suggestion, ingredient_names, single_changes
+from .easy_words import _ALSO_NOUNS, _VERBS
 from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, check_rows, read_checked, utc_now, write_json
@@ -293,12 +295,17 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str,
 
     ``lines``: the reference ids of the ingredients, as the AI numbered them. None: made before the AI was asked for
     links, so none are added and an amount copied into a step stays the warning it was. ``kept``: what was said before about old words that
-    came back. ``put_back``: a step that lost a choice gets its old words back; not for a suggestion that was shown already.
+    came back. ``put_back``: a step that lost a choice or fails a check gets its old words back; not for a suggestion that was shown already.
     ``keep_clear``: a step that was clear already keeps its words, and so does each choice, see clear_steps and choices.put_right.
     """
     steps, ingredients = recipe.get("recipeInstructions") or [], recipe.get("recipeIngredient") or []
     new_style = lines is not None
     check = check_suggestion(steps, ingredients, reply, level=level, amounts_stay=new_style)
+    as_asked = (recipe, reply, model, level, created_at, lines)
+    mended = _with_good_steps(steps, ingredients, reply, check, level) if put_back and new_style else None
+    if mended:
+        reply, check, notes = mended
+        kept = [*kept, *notes]
     if put_back and keep_clear:
         reply, check = _with_clear_steps(steps, ingredients, reply, check, level)
     if check.added_amounts and len(check.problems) == sum(map(len, check.added_amounts.values())):
@@ -321,6 +328,8 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str,
         check.warnings += [f"step {k + 1} under “Now” {_CHOICE_WARNING[why].format('”, “'.join(names))}" for k, (why, names) in lost.items()]
     if check.ok and (early := _oven_too_early(steps, reply)):
         check.problems.append(early)
+    if mended and (not check.ok or _says_the_same(steps, reply)):
+        return _checked(*as_asked, keep_clear=keep_clear)  # nothing good is left: refused, for what was wrong at first
     linked: list[list[dict]] = [[] for _ in check.steps]
     if new_style and check.ok:
         by_id = {i.get("referenceId"): i for i in ingredients}
@@ -440,12 +449,12 @@ def _moved(said: list[dict], n: int, k: int, added: set[int]) -> bool:
 def _with_clear_steps(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, level: str) -> tuple[dict, CheckResult]:
     """The AI's answer with the old words, in the new place, for each step that was clear already. Not for one that was joined or split, one that
     points at a step that moved ("the remaining sugar"), or one that something moved into or out of."""
+    if len(check.problems) != sum(map(len, check.added_amounts.values())):
+        return reply, check  # refused anyway, maybe because it names a step that does not exist
     texts = [s.get("text") or "" for s in steps]
     whole = {tuple(s["from"]) for s in reply["steps"] if len(s["from"]) == 1 and s["text"].strip() == texts[s["from"][0] - 1].strip()}
     said = [{**s, "from": [k for k in s["from"] if (k,) not in whole] or s["from"]} if len(s["from"]) > 1 else s
             for s in reply["steps"]]  # the AI names a step that still stands there in full as well: then it is not joined
-    if len(check.problems) != sum(map(len, check.added_amounts.values())):
-        return reply, check  # refused anyway
     added = {n for change in single_changes(steps, ingredients, said) for part in change if not part["old"] for n in part["new"]}  # "Preheat the oven to 350°F."
     made = {k: [n for n, s in enumerate(said, 1) if k in s["from"] and n not in added] for k in range(1, len(steps) + 1)}
     back = {n[0]: k for k, n in made.items() if len(n) == 1 and set(said[n[0] - 1]["from"]) == {k} and said[n[0] - 1]["text"].strip() != texts[k - 1].strip()
@@ -527,6 +536,186 @@ def _twice(steps: list[dict], ingredients: list[dict], reply: dict, other: dict,
     foods = [*(ingredient_names(ingredients) or _food_guesses(ingredients)), *choices.options(steps[k].get("text") or "")]
     was, before, now = (sum((_facts([s.get("text") or ""], foods) for s in some), Counter()) for some in (steps, reply["steps"], other["steps"]))
     return any(f[0] in ("food", "amount") and n > max(was[f], before[f]) for f, n in now.items())
+
+
+_ACTS = frozenset(nots.root(w) for w in (*_VERBS, *_ALSO_NOUNS, "sit", "dump")) - {nots.root(w) for w in (  # (the others are more often something else)
+    "let continue finish use enjoy make separate butter cream flour oil salt core grill heat line measure pinch plate form layer").split()}
+_NO_FOOD = frozenset("all both each every first get let now until you your".split())
+MOST_TRIES, _MOST_READ = 40, 60_000  # how often the whole recipe is checked for one suggestion, and fewer times for a long one: this many letters
+MOST_TOGETHER, _MOST_AT_ONCE = 16, 4  # changes that are tried together, and how many of them at once
+_WHAT_WAS_WRONG = [(re.compile(pattern), words) for pattern, words in (
+    (r"step \d+: amount added to the step text: (.+)", _AMOUNT_ADDED.rstrip(".")),
+    (r"optional wording", "the AI had left out that something is optional"),
+    (r"(?:a|the) \"not\"", "the AI had left out a “not”, or put it with something else"),
+    (r"an approximate amount", "the AI had made an “about” exact"),
+    (r"(?:the )?temperatures? ", "the AI had lost, added or changed a temperature"),
+    (r"(?:the )?times? ", "the AI had lost, added or changed a time"),
+    (r"heat ", "the AI had lost, added or changed how high the heat is"),
+    (r"\"each\" or \"per\"", "the AI had left out “each” or “per” beside an amount"),
+    (r"ingredient no longer mentioned: (.+)", "the AI had left out “{}”"))]
+
+
+def _was_wrong(problems: list[str]) -> str:
+    """What the page says about a step that failed the checks."""
+    out = []
+    for problem in problems:
+        found = next(((m, words) for pattern, words in _WHAT_WAS_WRONG if (m := pattern.match(problem))), None)
+        out.append(found[1].format(*found[0].groups()) if found else f"the AI's words did not pass a check ({problem})")
+    return "; ".join(dict.fromkeys(out)) + "."
+
+
+def _says_the_same(steps: list[dict], reply: dict) -> bool:
+    """Is there no other word in it, and every step in its place? Then only commas and capitals are different."""
+    was, now = ([re.findall(r"\w+", (s.get("text") or "").lower()) for s in some] for some in (steps, reply["steps"]))
+    return was == now
+
+
+def _with_good_steps(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, level: str) -> tuple[dict, CheckResult, list[str]] | None:
+    """The AI's answer with the old words for as few steps as possible, when some of its steps fail the checks: all checks count again for
+    the result. Fewest old steps first, then the earliest. None: nothing is wrong, only amounts were added (see _without_amounts), it can't be
+    done, or more than half of the recipe's steps would have to come back (then the AI did not understand the recipe)."""
+    said = reply.get("steps") or []
+
+    def look(other: dict) -> tuple[CheckResult, list[str]]:
+        c = check_suggestion(steps, ingredients, other, level=level, amounts_stay=True)
+        early = _oven_too_early(steps, other) if c.ok else ""
+        return c, [*c.problems, *([early] if early else [])]
+
+    wrong = check.problems or [x for x in [_oven_too_early(steps, reply)] if x]
+    if not wrong or len(check.problems) == sum(map(len, check.added_amounts.values())) and check.problems:
+        return None
+    sources = [s.get("from") or [] for s in said]
+    if any(not isinstance(k, int) or not 1 <= k <= len(steps) for some in sources for k in some) or not all(sources) \
+            or {k for some in sources for k in some} != set(range(1, len(steps) + 1)):
+        return None  # it is not clear what belongs to what
+
+    texts = [s.get("text") or "" for s in steps]
+    names = ingredient_names(ingredients) or _food_guesses(ingredients)
+    words = names or sorted(w for w in _content(texts) if len(w) > 2 and w not in _NO_FOOD)  # no ingredients: any word can be one
+    foods = [*words, *(o for t in texts for o in choices.options(t))]
+    old, new = ([_facts([t], foods) for t in some] for some in (texts, [s.get("text") or "" for s in said]))
+    for facts in (*old, *new):
+        del facts["do", "let"]  # "let it cool" is not something that went to another step
+    # What can go back: a change as a whole, a part of it (see moved_between), or one step with its old words in the new place. Each: (its parts, only the words?)
+    changes, units = single_changes(steps, ingredients, said), []
+    for change in changes:
+        units.append((change, False))
+        if len(change) > 1:
+            units += [([part], False) for part in change]
+        for part in change:
+            units += [([{"old": [k], "new": [n]}], True) for n in part["new"] for k in set(sources[n - 1]) if len(part["new"]) > 1 and len(set(sources[n - 1])) == 1
+                      and sum(k in some for some in sources) == 1 and texts[k - 1].strip() != said[n - 1]["text"].strip()
+                      and not (clear_steps.points_back(texts[k - 1]) and _moved(said, n, k, set()))]
+    olds = [sorted(k for part in unit for k in part["old"]) for unit, _ in units]
+    news = [{n for part in unit for n in part["new"]} for unit, _ in units]
+
+    def moved_between(some: tuple[int, ...]) -> bool:
+        """Would something be there twice or not at all, because it went from a step that comes back to one that stays, or the other way?"""
+        back_old, back_new = {k for u in some for k in olds[u]}, set().union(*(news[u] for u in some))
+        kinds = []
+        for parts in ([part for u in some for part in units[u][0]], [part for change in changes for part in change]):
+            skip = (set(), set()) if not kinds else (back_old, back_new)
+            kinds.append([(sum((old[k - 1] for k in part["old"] if k not in skip[0]), Counter()), sum((new[n - 1] for n in part["new"] if n not in skip[1]), Counter()))
+                          for part in parts])
+        if any((had - has) & (now - was) or (has - had) & (was - now) for had, has in kinds[0] for was, now in kinds[1]):
+            return True
+        back = [(part, *differs(part, (set(), set()))) for u in some for part in units[u][0]]
+        stay = [(part, *differs(part, (back_old, back_new))) for change in changes for part in change]
+        return any(gone & more or extra & less or beside(one, other) and acts(extra, gone) * acts(more, less) < 0
+                   for one, gone, extra in back for other, less, more in stay)
+
+    def differs(part: dict, skip: tuple[set[int], set[int]]) -> tuple[set[str], set[str]]:
+        """The words that the AI left out of it, and those it put in."""
+        was, now = (_content(t for n, t in enumerate(some, 1) if n in part[which] and n not in gone)
+                    for some, which, gone in ((texts, "old", skip[0]), ([x.get("text") or "" for x in said], "new", skip[1])))
+        return was - now, now - was
+
+    def beside(one: dict, other: dict) -> bool:
+        return any(abs(a - b) <= 1 for which in ("old", "new") for a in one[which] for b in other[which])
+
+    def acts(more: set[str], less: set[str]) -> int:
+        """How many more things there are to do. In other words it can still be the same: "drain it" and "tip it into a colander"."""
+        return len(more & _ACTS) - len(less & _ACTS)
+
+    def put(some: tuple[int, ...]) -> dict:
+        there_now, left_out = list(said), {}
+        for u in some:
+            for part in units[u][0]:
+                if units[u][1]:
+                    there_now[part["new"][0] - 1] = {**said[part["new"][0] - 1], "text": texts[part["old"][0] - 1]}
+                else:
+                    left_out |= {n: part for n in part["new"]}
+        return {**reply, "steps": [step for _, step in _put_back(there_now, left_out, steps)]}
+
+    tries, most = 0, min(MOST_TRIES, max(6, _MOST_READ // max(1, sum(map(len, texts)))))
+    there, then = _content(texts), _content(s.get("text") or "" for s in said)
+    tried: dict[tuple[int, ...], tuple[dict, CheckResult, list[str]]] = {}
+
+    def attempt(some: tuple[int, ...]) -> tuple[dict, CheckResult, list[str]]:
+        nonlocal tries
+        if some not in tried:
+            tries += 1
+            other = put(some)
+            tried[some] = (other, *look(other))
+        return tried[some]
+
+    def good(some: tuple[int, ...]) -> bool:
+        if 2 * len({k for u in some for k in olds[u]}) > len(steps) or moved_between(some):
+            return False
+        other, again, problems = attempt(some)
+        return not problems and not again.unchanged and not _says_the_same(steps, other) and not there & then - _content(s.get("text") or "" for s in other["steps"])
+
+    def order(some: tuple[int, ...]) -> tuple:
+        return sum(len(olds[u]) for u in some), sorted(k for u in some for k in olds[u]), len(some), some
+
+    def alone(u: int) -> set[str]:
+        """What is wrong with it when the other steps are left out. Quick, and nearly always enough to find the bad ones."""
+        at = {k: n for n, k in enumerate(olds[u], 1)}
+        some = [{**said[n - 1], "from": [at[k] for k in sources[n - 1] if k in at]} for n in sorted(news[u])]
+        return set(check_suggestion([steps[k - 1] for k in olds[u]], ingredients, {"steps": some}, level=level, amounts_stay=True).problems) if at else set()
+
+    def together(helps: dict[int, set[str]]) -> tuple[int, ...] | None:
+        """The first few of these that put everything right between them, or all of them but those that are not needed."""
+        few = sorted((u for u in helps if helps[u]), key=lambda u: order((u,)))[:MOST_TOGETHER]
+        apart = lambda some: sum(len(news[u]) for u in some) == len(set().union(*(news[u] for u in some)))  # noqa: E731
+        for some in sorted((some for size in range(1, _MOST_AT_ONCE + 1) for some in combinations(few, size)
+                            if apart(some) and set(wrong) <= set().union(*(helps[u] for u in some))), key=order):
+            if some not in tried and tries >= most:
+                return None
+            if good(some):
+                return some
+        every: tuple[int, ...] = ()
+        for u in few:
+            every += (u,) if apart((*every, u)) else ()
+        if len(every) <= _MOST_AT_ONCE or tries >= most or not good(every):
+            return None
+        for u in reversed(every):
+            if tries < most and good(less := tuple(x for x in every if x != u)):
+                every = less
+        return every
+
+    # First what the quick look finds. Only when that is not enough: put each back on its own, and see what it puts right in the whole.
+    found = {u: alone(u) for u in range(len(units)) if 2 * len(olds[u]) <= len(steps)}
+    exact, plain = set().union(*found.values()), lambda x: re.sub(r"\d+", "", x)  # noqa: E731
+    helps = {u: {w for w in wrong if w in some or w not in exact and plain(w) in {plain(x) for x in some}} for u, some in found.items()}
+    best = together(helps)
+    if best is None:
+        for u in sorted(helps, key=lambda u: order((u,))):
+            if tries < most:
+                helps[u] |= set(wrong) - set(attempt((u,))[2])
+        most += _MOST_AT_ONCE  # for what this found
+        best = together(helps)
+    if best is None:
+        return None
+    notes = []
+    for u in sorted(best, key=lambda u: olds[u]):
+        without = tuple(x for x in best if x != u)
+        left = attempt(without)[2] if without else wrong
+        why = _was_wrong(left) if left else "something in it belongs with another step that keeps its old words."
+        notes.append(f"{_steps_named(olds[u])} under “Now” keep{'s' if len(olds[u]) == 1 else ''} the old words: {why}" if olds[u]
+                     else f"A line that the AI had added is left out: {why}")
+    other, again, _ = attempt(best)
+    return other, again, notes
 
 
 def _without_amounts(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, *, whole: bool) -> tuple[dict, list[str]]:

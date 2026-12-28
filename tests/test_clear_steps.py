@@ -238,8 +238,14 @@ class ClearStepsTest(unittest.TestCase):
         self.assertEqual((self.texts(saved), len(saved["kept"])), (["so add the sugar ok", "Let it cool.", "Serve with rice or bread."], 1))
 
     def test_what_is_refused_stays_refused(self):
+        wrong = answer(*((s["text"].replace("25", "35"), *s["from"]) for s in AI["steps"]))
         with self.assertRaises(SuggestionRejected):
-            self.save(answer(*((s["text"].replace("25", "35"), *s["from"]) for s in AI["steps"])))
+            self.save(wrong, put_back=False)
+        self.assertEqual(self.texts(self.save(wrong)), WANT)  # only the step with the wrong time goes back, see test_good_steps
+
+    def test_a_step_that_does_not_exist(self):
+        with self.assertRaises(SuggestionRejected):
+            self.save(answer(*((s["text"], 9) for s in AI["steps"])))
 
     def test_one_change_switched_off(self):
         self.use(["so add the flour ok", "Mix well.", "now add the milk or cream"])
