@@ -193,6 +193,9 @@ OPTIONS: tuple[Option, ...] = (
     Option("CLEANUP_LINKS", CLEANUP, "bool", True, "Link ingredients to the steps",
            "Together with clearer steps, link each ingredient to the step where it goes in. Mealie shows it under that step, and its "
            "amount changes with the servings. Only where it is certain; links that are there stay. The Waiting page shows them under the new steps."),
+    Option("CLEANUP_KEEP_CLEAR", CLEANUP, "bool", True, "Leave clear steps alone",
+           "A step that is short and clear already keeps its own words, and a choice such as milk, cream or yogurt stays word for word. "
+           "Off = the AI may reword every step. For recipes in English."),
     Option("CLEANUP_AUTO", CLEANUP, "bool", False, "Apply clearer steps by itself",
            "Put new steps on the recipe without asking, but only when there is nothing to check: no warning, and the "
            "AI added nothing. The rest still waits for you. Each one can be undone."),

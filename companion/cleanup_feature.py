@@ -14,15 +14,17 @@ based on. Rejected and failed ones are kept in ``<data>/suggestions/log/`` for t
 from __future__ import annotations
 
 import copy
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
-from . import choices, step_links, until
+from . import choices, clear_steps, nots, step_links, until
 from .ai import AiBadReply, AiClient
 from .amounts import amount
-from .cleanup_checks import ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, CheckResult, check_suggestion, single_changes
+from .cleanup_checks import ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, CheckResult, _facts, _food_guesses, _words, check_suggestion, ingredient_names, single_changes
 from .log import get_logger
 from .mealie import MealieClient
 from .store import _SAFE_ID, SnapshotStore, check_rows, read_checked, utc_now, write_json
@@ -264,9 +266,9 @@ class Suggestion:
     path: Path | None = None
 
 
-def make_suggestion(ai: AiClient, recipe: dict, *, level: str = "normal", links: bool = True,
+def make_suggestion(ai: AiClient, recipe: dict, *, level: str = "normal", links: bool = True, keep_clear: bool = False,
                     now: Callable[[], datetime] = utc_now) -> Suggestion:
-    """Ask the AI and check the answer. Raises SuggestionRejected, AiBadReply or AiUnavailable."""
+    """Ask the AI and check the answer. Raises SuggestionRejected, AiBadReply or AiUnavailable. ``keep_clear``: CLEANUP_KEEP_CLEAR."""
     steps = recipe.get("recipeInstructions") or []
     if not any(has_step(s.get("text") or "") for s in steps):
         raise CleanupRefused(f"{recipe.get('name')!r} has no steps to clean up")
@@ -276,7 +278,7 @@ def make_suggestion(ai: AiClient, recipe: dict, *, level: str = "normal", links:
         said = " ".join(steps[k - 1].get("text") or "" for k in s.get("from") or [] if isinstance(k, int) and 1 <= k <= len(steps))
         s["text"] = until.without_added_or(s.get("text") or "", said)
     lines = [i.get("referenceId") for i in recipe.get("recipeIngredient") or []] if links else []
-    return _checked(recipe, reply.data, reply.model, level, now().isoformat(), lines, put_back=True)
+    return _checked(recipe, reply.data, reply.model, level, now().isoformat(), lines, put_back=True, keep_clear=keep_clear)
 
 
 def _oven_too_early(steps: list[dict], reply: dict) -> str:
@@ -286,16 +288,19 @@ def _oven_too_early(steps: list[dict], reply: dict) -> str:
 
 
 def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str, lines: list | None = None,
-             kept: list[str] = (), put_back: bool = False) -> Suggestion:
+             kept: list[str] = (), put_back: bool = False, keep_clear: bool = False) -> Suggestion:
     """The suggestion for this version of the recipe. Raises SuggestionRejected or NoChange.
 
     ``lines``: the reference ids of the ingredients, as the AI numbered them. None: made before the AI was asked for
     links, so none are added and an amount copied into a step stays the warning it was. ``kept``: what was said before about old words that
     came back. ``put_back``: a step that lost a choice gets its old words back; not for a suggestion that was shown already.
+    ``keep_clear``: a step that was clear already keeps its words, and so does each choice, see clear_steps and choices.put_right.
     """
     steps, ingredients = recipe.get("recipeInstructions") or [], recipe.get("recipeIngredient") or []
     new_style = lines is not None
     check = check_suggestion(steps, ingredients, reply, level=level, amounts_stay=new_style)
+    if put_back and keep_clear:
+        reply, check = _with_clear_steps(steps, ingredients, reply, check, level)
     if check.added_amounts and len(check.problems) == sum(map(len, check.added_amounts.values())):
         for whole in (False, True):
             other, notes = _without_amounts(steps, ingredients, reply, check, whole=whole)
@@ -304,9 +309,13 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str,
                 reply, check, kept = other, again, [*kept, *notes]
                 break
     if put_back and check.ok:
-        reply, check, notes = _with_choices(steps, ingredients, reply, check, level)
+        if keep_clear:
+            reply, check = _with_same_choices(steps, ingredients, reply, check, level)
+        reply, check, notes = _with_choices(steps, ingredients, reply, check, level, keep_clear)
         kept = [*kept, *notes]
-    if check.ok and (lost := _lost_choices(steps, reply)):
+        if keep_clear:
+            reply, check = _with_steps_of_choices(steps, ingredients, reply, check, level)
+    if check.ok and (lost := _lost_choices(steps, reply, keep_clear)):
         if put_back and _only_loses(steps, reply, lost):
             raise NoChange(f"The AI's only change to {recipe.get('name')!r} loses a choice")
         check.warnings += [f"step {k + 1} under “Now” {_CHOICE_WARNING[why].format('”, “'.join(names))}" for k, (why, names) in lost.items()]
@@ -340,6 +349,7 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str,
         # which ingredients each new step gets a link to, and the ids behind the numbers in "uses"
         **({"linked": linked, "lines": lines, "kept": list(kept)} if new_style else {}),
         **({"textOnly": True} if lines and not any(i.get("food") for i in ingredients) else {}),  # so there are no links
+        **({"keepClear": True} if keep_clear else {}),
     }
     if not check.ok:
         raise SuggestionRejected(f"The AI's suggestion for {recipe.get('name')!r} failed the checks",
@@ -368,10 +378,12 @@ _CHOICE_JOINED = "the AI had made it “{}”, and that is a choice between them
 _CHOICE_WARNING = {_CHOICE_GONE: "gives a choice that is gone: “{}”", _CHOICE_JOINED: "gives a choice, and now it says both: “{}”"}
 
 
-def _lost_choices(steps: list[dict], reply: dict) -> dict[int, tuple[str, list[str]]]:
-    """Place of an old step -> what is wrong with its choice now, and the words of it."""
+def _lost_choices(steps: list[dict], reply: dict, keep_clear: bool = False) -> dict[int, tuple[str, list[str]]]:
+    """Place of an old step -> what is wrong with its choice now, and the words of it. ``keep_clear``: also "2 hours or overnight" and "swap a for b"."""
     texts = [s.get("text") or "" for s in steps], [s.get("text") or "" for s in reply["steps"]], [s.get("from") or [] for s in reply["steps"]]
     gone, both = choices.lost(*texts), choices.joined(*texts)
+    if keep_clear:
+        gone = {**{k: some for k, some in choices.put_right(*texts)[1].items() if some and k not in both}, **gone}
     return {k: (_CHOICE_GONE, gone[k]) if k in gone else (_CHOICE_JOINED, both[k]) for k in sorted(gone.keys() | both.keys())}
 
 
@@ -382,21 +394,126 @@ def _only_loses(steps: list[dict], reply: dict, lost: dict[int, tuple[str, list[
             and choices.only_change([s.get("text") or "" for s in steps], [s.get("text") or "" for s in reply["steps"]], gone))
 
 
-def _with_choices(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, level: str) -> tuple[dict, CheckResult, list[str]]:
+def _with_choices(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, level: str, keep_clear: bool = False) -> tuple[dict, CheckResult, list[str]]:
     """The AI's answer with the old words in each step that lost a choice ("milk, cream or yogurt", now "milk or cream"), as far as
     that goes together with the rest and leaves something to suggest."""
     kept: list[str] = []
-    lost = _lost_choices(steps, reply)
+    lost = _lost_choices(steps, reply, keep_clear)
     for k in list(lost):
         for whole in (False, True) if k in lost else ():  # an earlier one can have brought it back
             at = next(n for n, s in enumerate(reply["steps"], 1) if k + 1 in s["from"])
             other, notes = _with_old_words(steps, ingredients, reply, {at: lost[k][1]}, lost[k][0], whole=whole)
-            again, left = check_suggestion(steps, ingredients, other, level=level, amounts_stay=True), _lost_choices(steps, other)
+            again, left = check_suggestion(steps, ingredients, other, level=level, amounts_stay=True), _lost_choices(steps, other, keep_clear)
             if again.ok and not again.unchanged and k not in left and left.keys() <= lost.keys() and not _oven_too_early(steps, other):
                 reply, check, lost = other, again, left
                 kept += notes
                 break
     return reply, check, kept
+
+
+def _fits(steps: list[dict], ingredients: list[dict], before: tuple[dict, CheckResult], reply: dict, level: str) -> CheckResult | None:
+    """The checks for an answer in which some steps got old words back. None when it is not as good as ``before``: a new problem or
+    warning, another choice that is gone, or something that the AI had only said in the words that went out."""
+    old, was = before
+    check = check_suggestion(steps, ingredients, reply, level=level, amounts_stay=True)
+    if not set(check.problems) <= set(was.problems) or len(check.warnings) > len(was.warnings):
+        return None
+    if _lost_choices(steps, reply, True).keys() - _lost_choices(steps, old, True).keys() or _oven_too_early(steps, reply) and not _oven_too_early(steps, old):
+        return None
+    now, then, there = (_content(s.get("text") or "" for s in some) for some in (reply["steps"], old["steps"], steps))
+    return None if there & then - now else check
+
+
+def _content(texts: Iterable[str]) -> set[str]:
+    """The words of some steps that say something, "stirring" as "stir"."""
+    return {nots.root(w) for t in texts for w in _words(t) if w not in choices.FILLER and not w.endswith("ly")} - nots._SMALL
+
+
+def _moved(said: list[dict], n: int, k: int, added: set[int]) -> bool:
+    """Does new step ``n``, made of old step ``k``, stand behind other steps than before?"""
+    before = [s["from"] for m, s in enumerate(said, 1) if m < n and m not in added]
+    return {j for some in before for j in some} != set(range(1, k)) or k > 1 and k - 1 not in before[-1]
+
+
+def _with_clear_steps(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, level: str) -> tuple[dict, CheckResult]:
+    """The AI's answer with the old words, in the new place, for each step that was clear already. Not for one that was joined or split, one that
+    points at a step that moved ("the remaining sugar"), or one that something moved into or out of."""
+    said, texts = reply["steps"], [s.get("text") or "" for s in steps]
+    if len(check.problems) != sum(map(len, check.added_amounts.values())):
+        return reply, check  # refused anyway
+    added = {n for change in single_changes(steps, ingredients, said) for part in change if not part["old"] for n in part["new"]}  # "Preheat the oven to 350°F."
+    made = {k: [n for n, s in enumerate(said, 1) if k in s["from"] and n not in added] for k in range(1, len(steps) + 1)}
+    back = {n[0]: k for k, n in made.items() if len(n) == 1 and set(said[n[0] - 1]["from"]) == {k} and said[n[0] - 1]["text"].strip() != texts[k - 1].strip()
+            and clear_steps.is_clear(texts[k - 1]) and not (clear_steps.points_back(texts[k - 1]) and _moved(said, n[0], k, added))}
+    foods = ingredient_names(ingredients) or _food_guesses(ingredients)
+    old, now = ([_facts([t], foods) for t in some] for some in (texts, [s["text"] for s in said]))
+    total = sum(old, Counter())
+
+    def doubtful(back: dict[int, int]) -> set[int]:
+        """The ones that would make something be said twice, or not any more: it went to another step."""
+        after = sum((old[back[n] - 1] if n in back else facts for n, facts in enumerate(now, 1) if n not in added), Counter())
+        return {n for n, k in back.items() if any(after[f] > total[f] for f in old[k - 1] - now[n - 1]) or any(after[f] < total[f] for f in now[n - 1] - old[k - 1])}
+
+    while wrong := doubtful(back):
+        back = {n: k for n, k in back.items() if n not in wrong}
+
+    def put(back: dict[int, int]) -> dict:
+        new = [{**s, "text": texts[back[n] - 1]} if n in back else s for n, s in enumerate(said, 1)]
+        return {**reply, "steps": new, "additions": _additions_left(reply.get("additions") or [], said, new, texts, back)}
+
+    if back and (again := _fits(steps, ingredients, (reply, check), other := put(back), level)):
+        return other, again
+    some: dict[int, int] = {}
+    for n, k in back.items():  # one of them does not fit: the others still can
+        if not doubtful(try_ := {**some, n: k}) and (again := _fits(steps, ingredients, (reply, check), put(try_), level)):
+            some, best = try_, again
+    return (put(some), best) if some else (reply, check)
+
+
+_ABOUT_ADDING = frozenset(nots.root(w) for w in "added add adding step word words wording clarified clarify clarifying specified specify mention mentioned text sentence said says which what new".split())
+
+
+def _additions_left(additions: list[str], said: list[dict], new: list[dict], texts: list[str], back: dict[int, int]) -> list[str]:
+    """What the AI says it added, without what was certainly only in the words that went out."""
+    if {s["text"].strip() for s in new} <= {t.strip() for t in texts}:
+        return []  # every step has the recipe's own words
+    still = set().union(*(_content([s["text"]]) - _content(texts[k - 1] for k in s["from"]) for n, s in enumerate(new, 1) if n not in back))
+
+    def went(item: str) -> bool:
+        words = _content([item]) - _ABOUT_ADDING
+        numbers = {int(x) for x in re.findall(r"\d+", item)}
+        return not words & still and any(words & _content([said[n - 1]["text"]]) - _content([texts[k - 1]]) and words <= _content([said[n - 1]["text"], texts[k - 1]]) and numbers <= {n, k}
+                                         for n, k in back.items())
+    return [item for item in additions if not went(item)]
+
+
+def _put_right(steps: list[dict], reply: dict) -> tuple[list[str], dict[int, list[str]]]:
+    return choices.put_right([s.get("text") or "" for s in steps], [s["text"] for s in reply["steps"]], [s["from"] for s in reply["steps"]])
+
+
+def _with_same_choices(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, level: str) -> tuple[dict, CheckResult]:
+    """"Add the yogurt, milk or cream" gets the recipe's own "milk, cream or yogurt" back, and the rest stays as the AI wrote it."""
+    for n, text in enumerate(_put_right(steps, reply)[0]):
+        if text != reply["steps"][n]["text"]:
+            other = {**reply, "steps": [{**s, "text": text} if m == n else s for m, s in enumerate(reply["steps"])]}
+            if again := _fits(steps, ingredients, (reply, check), other, level):
+                reply, check = other, again
+    return reply, check
+
+
+def _with_steps_of_choices(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, level: str) -> tuple[dict, CheckResult]:
+    """The whole old step where its choice is still not there word for word. Nothing is gone, so nothing is said about it."""
+    for k in _put_right(steps, reply)[1]:
+        for whole in (False, True):
+            if k not in _put_right(steps, reply)[1]:
+                break  # an earlier one brought it back
+            n = next(n for n, s in enumerate(reply["steps"], 1) if k + 1 in s["from"])
+            if not whole and clear_steps.points_back(steps[k].get("text") or "") and _moved(reply["steps"], n, k + 1, set()):
+                continue
+            other, _ = _with_old_words(steps, ingredients, reply, {n: []}, "", whole=whole)
+            if k not in _put_right(steps, other)[1] and (again := _fits(steps, ingredients, (reply, check), other, level)):
+                reply, check = other, again
+    return reply, check
 
 
 def _without_amounts(steps: list[dict], ingredients: list[dict], reply: dict, check: CheckResult, *, whole: bool) -> tuple[dict, list[str]]:
@@ -429,11 +546,11 @@ def _with_old_words(steps: list[dict], ingredients: list[dict], reply: dict, wro
     return {**reply, "steps": [step for _, step in _put_back(new, left_out, steps)]}, notes
 
 
-def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *, level: str = "normal", links: bool = True,
+def suggest(ai: AiClient, suggestions: SuggestionStore, recipe: dict, *, level: str = "normal", links: bool = True, keep_clear: bool = False,
             now: Callable[[], datetime] = utc_now) -> Suggestion:
     """Make, check and save a suggestion. A failed one is logged, not saved."""
     try:
-        s = make_suggestion(ai, recipe, level=level, links=links, now=now)
+        s = make_suggestion(ai, recipe, level=level, links=links, keep_clear=keep_clear, now=now)
     except SuggestionRejected as exc:
         suggestions.log({"recipeId": recipe["id"], "slug": recipe["slug"], "name": recipe.get("name"),
                          "basedOnUpdatedAt": recipe["updatedAt"], **exc.data, "problems": exc.problems},
@@ -464,7 +581,7 @@ def follow_recipe(suggestions: SuggestionStore, recipe: dict, *, now: Callable[[
         if texts != [s["text"] for s in saved["oldSteps"]]:
             raise SuggestionRejected("the steps were edited", [])
         new = _checked(recipe, saved["reply"], saved.get("model") or "", saved.get("level") or "normal",
-                       saved.get("createdAt") or now().isoformat(), saved.get("lines"), saved.get("kept") or [])
+                       saved.get("createdAt") or now().isoformat(), saved.get("lines"), saved.get("kept") or [], keep_clear=bool(saved.get("keepClear")))
     except (SuggestionRejected, NoChange, KeyError, TypeError) as exc:
         log.info("The suggestion for %r does not fit the recipe any more (%s)", recipe.get("name"), exc)
         suggestions.log(saved, "outdated", now())
@@ -524,7 +641,7 @@ def chosen_steps(saved: dict, recipe: dict, only: list[str]) -> list[dict]:
     if len(on) == len(changes):
         return copy.deepcopy(saved["newSteps"])
 
-    known = _lost_choices(original, saved["reply"])  # the page warned about these
+    known = _lost_choices(original, saved["reply"], bool(saved.get("keepClear")))  # the page warned about these
 
     def put_together(on: set[int]) -> tuple[list[dict], list[str]]:
         left_out = {n: part for i, change in enumerate(changes) if i not in on for part in change for n in part["new"]}
@@ -540,7 +657,7 @@ def chosen_steps(saved: dict, recipe: dict, only: list[str]) -> list[dict]:
         check = check_suggestion(original, recipe.get("recipeIngredient") or [], {**saved["reply"], "steps": reply},
                                  level=saved.get("level") or "normal", amounts_stay="linked" in saved)
         early = _oven_too_early(original, {"steps": reply}) if check.ok else ""
-        gone = [f"a choice would be gone: “{c}”" for k, (_, some) in _lost_choices(original, {"steps": reply}).items() for c in some if c not in known.get(k, ("", ()))[1]]
+        gone = [f"a choice would be gone: “{c}”" for k, (_, some) in _lost_choices(original, {"steps": reply}, bool(saved.get("keepClear"))).items() for c in some if c not in known.get(k, ("", ()))[1]]
         return copy.deepcopy(steps), [*check.problems, *([early] if early else []), *gone]
 
     steps, problems = put_together(on)

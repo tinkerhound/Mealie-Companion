@@ -7,6 +7,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **Clear steps are left alone** (`CLEANUP_KEEP_CLEAR`, Settings, Steps and titles, Advanced options, on): with clearer steps, a step that is short and clear already keeps its own
+  words, and a choice or swap ("milk, cream or yogurt", "2 hours or overnight") stays word for word while the rest of a messy step may get shorter. Rules decide this, not the AI. For English.
 - **Let the AI find the food** (`AI_FOODS`, Settings, Ingredients, off): for a food name that Mealie does not have like that, the AI may pick one that is there
   already. "dry lavender buds" becomes lavender, with "dry, buds" in the note. It never makes a food, the dry run marks such lines, and undo takes it back.
 - **Clearer times in new Easy to follow copies:** "25 minutes until golden" gets a comma: "25 minutes, until golden". Above the first step that has

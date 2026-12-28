@@ -769,6 +769,12 @@ such as flour, sugar, salt and nuts, but butter, eggs and milk can still have th
 only dusted or sprinkled on top gets no link either. So some steps that could have a link get none. Links that are there already are never changed. A step that gets only links is
 a change of its own that you can switch off. A recipe whose steps are clear already gets no suggestion, so also no links.
 
+**Leave clear steps alone** (`CLEANUP_KEEP_CLEAR`, on by default, under Advanced options): a step that is short and clear already ("Season with salt and
+pepper.") keeps its own words, also when it moves. And in every step a choice or a swap stays word for word: "So now you want to go ahead and add in
+the milk, cream or yogurt" can become "Add the milk, cream or yogurt", not "Add the yogurt or milk or cream". If that does not fit in the new sentence, the whole
+old step stays. Plain rules decide this, not the AI, and only for English. When they are not certain that a step is clear, the AI may reword it. Clear steps that
+the AI joins or splits, or that point at a step that moved ("the remaining sugar"), are not kept. Suggestions that wait already are not changed.
+
 **Without asking** (`CLEANUP_AUTO`, off by default, only an admin can switch it on): new steps go on the recipe at once, but
 only if there is nothing to check: no warning, no change left out because of an amount, and the AI says it added nothing. The others still wait for you.
 The checks catch wrong amounts, times and temperatures, not every odd sentence, so try it with your AI first. Each one can

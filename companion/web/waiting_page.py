@@ -495,7 +495,7 @@ def suggest_again(config: Config, ai: AiClient, client: MealieClient, item_id: s
         raise CantDo(f"The AI was not asked: {exc}. Take the tag off in Mealie first, or press Reject.") from None
     try:
         if kind == STEPS:
-            suggest(ai, store, recipe, level=config.cleanup_level, links=config.cleanup_links)
+            suggest(ai, store, recipe, level=config.cleanup_level, links=config.cleanup_links, keep_clear=config.cleanup_keep_clear)
         elif kind == EASY:
             easy.suggest(ai, store, recipe, style=config.easy_style, notes=config.easy_notes)
         elif kind == NAMES:

@@ -130,6 +130,7 @@ class Config:
     measure_lengths: bool = default("MEASURE_LENGTHS")
     cleanup_level: str = default("CLEANUP_LEVEL")
     cleanup_links: bool = default("CLEANUP_LINKS")
+    cleanup_keep_clear: bool = default("CLEANUP_KEEP_CLEAR")
     cleanup_auto: bool = default("CLEANUP_AUTO")
     step_names: str = default("STEP_NAMES")
     step_sections: bool = default("STEP_SECTIONS")
@@ -248,6 +249,7 @@ class Config:
             "CLEANUP": str(self.cleanup).lower(),
             "CLEANUP_LEVEL": self.cleanup_level,
             "CLEANUP_LINKS": str(self.cleanup_links).lower(),
+            "CLEANUP_KEEP_CLEAR": str(self.cleanup_keep_clear).lower(),
             "CLEANUP_AUTO": str(self.cleanup_auto).lower(),
             "STEP_NAMES": self.step_names,
             "STEP_SECTIONS": str(self.step_sections).lower(),

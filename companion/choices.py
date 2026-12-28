@@ -4,6 +4,8 @@
 "a, b or c", "a/b/c" and "do this or do that", in English. A choice counts as said in another order, with "/" as "or", as "loaf or
 cake pan", and in another step when it moved there. Numbers, times, sizes, "or until" and "or so" are not read. When it is not
 certain there is no alarm.
+
+``put_right`` is stricter, for CLEANUP_KEEP_CLEAR: there a choice stays word for word, also "2 hours or overnight" and "swap a for b".
 """
 
 from __future__ import annotations
@@ -11,8 +13,9 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
+from dataclasses import dataclass
 
-from .cleanup_checks import MEASURE_UNITS, NUMBER_WORDS, TIME_UNITS
+from .cleanup_checks import MEASURE_UNITS, NUMBER_WORDS, TIME_UNITS, times
 from .easy_words import _ALSO_NOUNS, _VERBS
 from .nots import root
 
@@ -58,8 +61,9 @@ def _key(word: str) -> str:
 
 
 def _clean(text: str) -> str:
-    text = _WEB.sub(lambda m: " " if "://" in m[0] or m[0].startswith("www.") or re.search(r"\.[a-z]{2,6}/", m[0]) else m[0], unicodedata.normalize("NFC", text or "").replace("’", "'"))
-    return _AND_OR.sub("or", text)
+    """Without web addresses, and "and/or" is "or". Every letter that stays keeps its place."""
+    text = _WEB.sub(lambda m: " " * len(m[0]) if "://" in m[0] or m[0].startswith("www.") or re.search(r"\.[a-z]{2,6}/", m[0]) else m[0], unicodedata.normalize("NFC", text or "").replace("’", "'"))
+    return _AND_OR.sub(lambda m: "or".ljust(len(m[0])), text)
 
 
 def _parts(words: list[str]) -> list[str]:
@@ -72,7 +76,8 @@ def _describes(word: str) -> bool:
 
 class _Step:
     def __init__(self, text: str):
-        self.words = _TOKEN.findall(_clean(text))
+        found = list(_TOKEN.finditer(_clean(text)))
+        self.words, self.at = [m[0] for m in found], [m.span() for m in found]  # and where each one stands in the text
         self.low = [w.lower() for w in self.words]
 
     def is_word(self, i: int) -> bool:
@@ -80,6 +85,12 @@ class _Step:
 
     def goes_on(self, i: int) -> bool:
         return self.is_word(i) and self.low[i] not in _STOP and self.low[i] not in _UNITS
+
+    def goes_on_after(self, i: int) -> bool:
+        """Does something to choose stand here, maybe behind "the"?"""
+        while i < len(self.low) and self.low[i] in _THE:
+            i += 1
+        return self.goes_on(i)
 
     def before(self, end: int, first: int) -> tuple[int, int]:
         """(start, end) of the choice whose last word is right before ``end``; empty when there is none."""
@@ -355,3 +366,155 @@ def joined(old_texts: list[str], new_texts: list[str], froms: list[list[int]] | 
             if (said := both(now)) and said not in out.setdefault(n, []):
                 out[n].append(said)
     return {n: some for n, some in out.items() if some}
+
+
+# --- word for word -------------------------------------------------------------------------
+
+_A_TIME = (rf"(?:\d[\d.,/]*|a\s+few|an?|several|{'|'.join(map(re.escape, NUMBER_WORDS))})(?:\s*(?:-|–|to)\s*\d+)?\s*-?\s*"
+           r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|nights?|weeks?|months?)")
+_TIME_CHOICE = re.compile(rf"\b(?P<a>{_A_TIME}|overnight),?\s+or\s+(?:(?:up\s+to|even|at\s+least|for|as\s+long\s+as|preferably|better|better\s+yet)\s+){{0,2}}"
+                          rf"(?P<b>{_A_TIME}|overnight|longer|more)\b", re.I)
+# What says when the second one is meant: "or margarine for a vegan version", "or stock if you have it".
+_FOR_WHOM = re.compile(r",?\s+(?:for\s+(?:an?\s+)?(?:[\w'-]+\s+){0,3}(?:version|option|diet|alternative|taste|flavou?r|result|texture|crust|twist|kick|meal|dish|dessert)"
+                       r"|to\s+(?:make|keep)\s+(?:it|this|them)\s+[\w'-]+|if\s+(?:desired|preferred|needed|(?:you\s+)?(?:like|want|prefer|wish|using|have)(?:\s+(?:it|one|some|that|them))?))\b", re.I)
+_SWAPS = {"substitute": ("for", "with", "by"), "swap": ("for", "with"), "replace": ("with", "by")}
+FILLER = frozenset("ok okay now just here please though first today right really next okey alright yeah lol".split())
+_NO_OPTION = _THE | _OR | {"and", "either", "both", "/"}
+
+
+@dataclass
+class _Phrase:
+    """A choice as it is written: where it starts and ends, and the things to choose from. Only a "list" ("a, b or c") may be put back in its place."""
+    start: int
+    end: int
+    parts: list[str]
+    before: str  # the word before it
+    kind: str  # list, alone, time or swap
+    tail: str = ""  # "for a vegan version"
+
+
+def _phrases(text: str) -> list[_Phrase]:
+    step, clean = _Step(text), _clean(text)
+
+    def phrase(first: int, last: int, parts: list[tuple[int, int]], kind: str) -> _Phrase:
+        a, b = parts[-1]
+        while b - a > 1 and b == last and (step.low[b - 1] in FILLER or step.low[b - 1].endswith("ly")):
+            b = last = b - 1  # "or yogurt ok"
+        parts = [*parts[:-1], (a, b)]
+        start, end = step.at[first][0], step.at[last - 1][1]
+        more = _FOR_WHOM.match(clean, end)
+        end = more.end() if more else end
+        return _Phrase(start, end, [" ".join(step.words[a:b]) for a, b in parts], step.low[first - 1] if first else "", kind, more[0] if more else "")
+
+    groups, clauses = _groups(step)
+    out = []
+    for g in groups:
+        first = g[0][0]
+        if len(g) == 1:  # "Or use an air fryer."
+            first = next((i for i in range(first, max(-1, first - 8), -1) if step.low[i] == "or"), first)
+        out.append(phrase(first, g[-1][1], g, "list" if len(g) > 1 else "alone"))
+    out += [phrase(a[0], b[1], [a, b], "alone") for a, b in clauses]
+    out += [_Phrase(*m.span(), [m["a"], m["b"]], "", "time") for m in _TIME_CHOICE.finditer(clean)]
+    for i, word in enumerate(step.low):
+        if word == "instead" and step.low[i + 1:i + 2] == ["of"] and step.goes_on_after(i + 2):
+            left, right = step.before(i, 0), step.after(i + 2)
+            if left[0] < left[1]:
+                out.append(phrase(left[0], right[1], [left, right], "swap"))
+            elif step.low[right[1]:right[1] + 1] == [","] and step.low[right[1] + 1:right[1] + 2] and right[1] + 2 < len(step.low):  # "Instead of beef, use lentils"
+                other = step.after(right[1] + 2)
+                if other[0] < other[1]:
+                    out.append(phrase(i, other[1], [right, other], "swap"))
+        elif word in _SWAPS and step.goes_on_after(i + 1):
+            a = step.after(i + 1)
+            if a[0] < a[1] and step.low[a[1]:a[1] + 1] and step.low[a[1]] in _SWAPS[word] and step.goes_on_after(a[1] + 1):
+                b = step.after(a[1] + 1)
+                out.append(phrase(i, b[1], [a, b], "swap"))
+    return out
+
+
+def _tokens(text: str) -> list[tuple[str, int, int]]:
+    return [(m[0].lower(), *m.span()) for m in _TOKEN.finditer(text.replace("’", "'")) if m[0] != "\n"]
+
+
+def _stands_in(phrase: str, text: str) -> bool:
+    """Word for word: only capitals and spaces may differ."""
+    want, there = [t[0] for t in _tokens(phrase)], [t[0] for t in _tokens(text)]
+    return any(there[i:i + len(want)] == want for i in range(len(there) - len(want) + 1))
+
+
+def _bag(phrase: str) -> Counter:
+    return Counter(_key(p) for w, *_ in _tokens(_clean(phrase)) if w not in _NO_OPTION and w not in ",()" for p in (_parts([w]) if _WORD.match(w) else [w]))
+
+
+def _places(words: str, tail: str, text: str) -> list[tuple[int, int, str]]:
+    """Where a text gives the same choice in another order, or with "/" as "or": (start, end, the word before it). Nothing but the words of
+    the choice may stand in between, and ``tail`` ("for a vegan version") still belongs to the last one."""
+    want, there, end = _bag(words), _tokens(_clean(text)), [t[0] for t in _tokens(tail)]
+    out = []
+    for i, (word, start, _) in enumerate(there):
+        if not _bag(word):
+            continue
+        some, an_or = Counter(), False
+        for j in range(i, min(len(there), i + 40)):
+            bag = _bag(there[j][0])
+            an_or = an_or or there[j][0] in ("or", "/")
+            some += bag
+            if some - want or not bag and there[j][0] not in _NO_OPTION and there[j][0] != ",":
+                break
+            if some == want:
+                if an_or and (not end or [t[0] for t in there[j + 1 - len(end):j + 1]] == end):
+                    out.append((start, there[j][2], there[i - 1][0] if i else ""))
+                break
+    return out
+
+
+def _in_its_place(old: str, phrase: _Phrase, new: str, there: tuple[int, int, str]) -> str | None:
+    """``new`` with the old words of the choice where it has its own. None when the sentence might not be right then."""
+    a = ("a", "an")
+    start, end, before = there
+    if before != phrase.before and (before in a or before in _NOT_BOTH or _WORD.match(before) and before not in _STOP | _ACTIONS | _ALSO_NOUNS):
+        return None  # "in an oiled muffin tin or loaf pan"
+    step = _Step(new)
+    if (after := next((i for i, (at, _) in enumerate(step.at) if at >= end), None)) is not None and step.goes_on(after) and not _describes(step.low[after]) and step.low[after] not in FILLER:
+        return None  # "beef or chicken broth" for "chicken or beef"
+    words, now = old[phrase.start:phrase.end], new[start:end]
+    at_start = not new[:start].strip() or new[:start].rstrip()[-1] in ".!?:"
+    if at_start:
+        words = words[:1].upper() + words[1:]
+    elif words[0].isupper() and phrase.before in ("", ".", "!", "?", ":", "\n"):  # it was the first word of a sentence: is it a name?
+        if not re.search(rf"(?<!\w){re.escape(words.split()[0].strip(',').lower())}\b", now):
+            return None
+        words = words[0].lower() + words[1:]
+    return new[:start] + words + new[end:]
+
+
+def put_right(old_texts: list[str], new_texts: list[str], froms: list[list[int]]) -> tuple[list[str], dict[int, list[str]]]:
+    """(The new steps with each choice in the old words again, where it is only written differently and stands in one clear place;
+    place of an old step -> the parts that are gone, for one whose choice is still not there word for word. An empty list: nothing is
+    gone, it only is written in another way)."""
+    new, wrong = [unicodedata.normalize("NFC", t) for t in new_texts], {}
+    for n, text in enumerate(old_texts):
+        text = unicodedata.normalize("NFC", text)
+        mine = [i for i in range(len(new)) if n + 1 in froms[i]]
+        if any(new[i].strip() == text.strip() for i in mine):
+            continue
+        phrases = _phrases(text)
+        for phrase in phrases:
+            words = text[phrase.start:phrase.end]
+            if phrase.kind != "list" or any(_stands_in(words, new[i]) for i in mine):
+                continue
+            there = [(i, at) for i in mine for at in _places(words, phrase.tail, new[i])]
+            if len(there) == 1 and (better := _in_its_place(text, phrase, new[there[0][0]], there[0][1])):
+                new[there[0][0]] = better
+        for phrase in phrases:
+            if not any(_stands_in(text[phrase.start:phrase.end], new[i]) for i in mine):
+                wrong.setdefault(n, []).extend(_missing(phrase, " ".join(new[i] for i in mine)))
+    return [now if now != unicodedata.normalize("NFC", t) else t for now, t in zip(new, new_texts)], {n: list(dict.fromkeys(x)) for n, x in wrong.items()}
+
+
+def _missing(phrase: _Phrase, new: str) -> list[str]:
+    """The parts of "2 hours or overnight" or "swap a for b" that are not said any more. For the other kinds ``lost`` knows that."""
+    if phrase.kind == "time":
+        return [p for p in phrase.parts if (not times(p) <= times(new) if times(p) else not re.search(rf"\b{re.escape(p)}\b", new, re.I))]
+    said = _said(new)
+    return [p for p in phrase.parts if not all(said[_key(w)] for w in _parts(p.split()))] if phrase.kind == "swap" else []

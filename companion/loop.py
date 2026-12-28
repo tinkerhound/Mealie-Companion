@@ -1297,7 +1297,7 @@ class Companion:
             return self._name_steps(recipe, now)
         try:
             made = suggest(self.ai, self.suggestions, recipe, level=self.config.cleanup_level,
-                           links=self.config.cleanup_links, now=self.now)
+                           links=self.config.cleanup_links, keep_clear=self.config.cleanup_keep_clear, now=self.now)
         except AiUnavailable as exc:
             self._ai_failed(str(exc), now)
             return False
