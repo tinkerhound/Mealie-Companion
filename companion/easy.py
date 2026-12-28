@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import easy_notes, easy_prep, easy_words, nots, step_links, until
+from . import choices, easy_notes, easy_prep, easy_words, nots, step_links, until
 from .ai import AiBadReply, AiClient
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, has_step, ingredient_line
 from .httpclient import NOT_FOUND, HttpError
@@ -65,6 +65,7 @@ For every step you get, give "actions": the same step, cut into single actions i
   "for 30 minutes" and "until tender" of the same cooking into two actions.
 - Every action can stand alone: none starts with "Until", "Or" or "After which".
 - Keep a choice whole: "in the fridge for 3 days or in the freezer for 2 months" is one action.
+  So is "Add the milk, cream or yogurt.": name every one of them, never "Add the milk." and "Add the cream or yogurt."
 - Keep a warning whole and in its own words: "Do not put water on it; use a lid."
 - When a step says that something happens at the same time ("meanwhile", "while the chicken cooks"), that action MUST
   start with "{same}". Never use it for anything else. Do not write "meanwhile".
@@ -629,7 +630,22 @@ def said_elsewhere(step: int, steps: list[dict], per_step: dict[int, list[str]])
     return ""
 
 
-def step_problems(step_text: str, ingredients: list[dict], actions: list[str], short: bool = False) -> list[str]:
+def _choice_problems(step_text: str, actions: list[str]) -> list[str]:
+    """The choices of a step that its actions do not give as it does: a part is gone, "or" is now "and", or a list is cut up. The words are
+    those of the step, for the AI to use. English only, as choices.py is."""
+    texts = [step_text], actions, [[1]] * len(actions)
+    both = choices.joined(*texts).get(0, [])
+    gone = choices.lost(*texts).get(0) or ([] if both else choices.put_right(*texts)[1].get(0, []))
+    parts: dict[str, list[str]] = {}
+    for part in gone:
+        parts.setdefault(choices.whole(step_text, part), []).append(part)
+    return ([f"\"{', '.join(some)}\" got lost: keep the whole choice \"{whole[:160]}\" in one action" for whole, some in parts.items()]
+            + [f"\"{said[:80]}\" is a choice in the step, not both: keep its \"or\"" for said in both]
+            + [f"a choice was cut up: keep the whole choice \"{whole[:160]}\" in one action"
+               for whole in choices.cut_up(step_text, actions) if whole not in parts])
+
+
+def step_problems(step_text: str, ingredients: list[dict], actions: list[str], short: bool = False, lang: str = "en") -> list[str]:
     """What is wrong with the actions of one old step; empty if nothing. ``short``: it was meant to lose words, so also
     look for the ones that count."""
     if not actions:
@@ -643,6 +659,8 @@ def step_problems(step_text: str, ingredients: list[dict], actions: list[str], s
     lost = checks.numbers(step_text) - checks.numbers(new)
     if lost:
         problems.append("numbers lost: " + ", ".join(checks._show(n) for n in sorted(lost)))
+    if lang == "en":
+        problems += _choice_problems(step_text, actions)
     if added := nots.compare(step_text, "\n".join(actions))[1]:
         problems.append(f"the step does not say this \"not\": {', '.join(added[:2])[:160]}")
     before, after = nots.warning_words(step_text), nots.warning_words(new)
@@ -679,7 +697,10 @@ def step_problems(step_text: str, ingredients: list[dict], actions: list[str], s
         elif _content(together) and not any(_has_word(w, _words(a)) for a in marked for w in _content(together)):
             problems.append(f"\"At the same time:\" is on the wrong action, it belongs to: \"{together.strip()[:100]}\"")
     for word, pattern in _KEPT_WORDS:
-        if len(re.findall(pattern, new, re.I)) < len(re.findall(pattern, step_text, re.I)):
+        there = len(re.findall(pattern, new, re.I))
+        if word == "or" and lang == "en":  # "milk/cream" for "milk or cream"
+            there += max(0, choices.slashes(new) - choices.slashes(step_text))
+        if there < len(re.findall(pattern, step_text, re.I)):
             problems.append(f"\"{word}\" was dropped")
     said = _words(new)
     for sentence in sentences:
@@ -1239,7 +1260,7 @@ def step_actions(ai: AiClient, recipe: dict, asked: list[list[int]],
             for n in ask_for:
                 text = steps[n - 1].get("text") or ""
                 actions = _finished(text, got.get(n) or [], lang)
-                problems = step_problems(text, ingredients, actions)
+                problems = step_problems(text, ingredients, actions, lang=lang)
                 if problems:
                     wrong[n] = "; ".join(problems[:4])
                     if "approximate amount" in wrong[n]:

@@ -444,6 +444,33 @@ def options(text: str) -> list[str]:
     return [p for phrase in _phrases(text) for p in phrase.parts]
 
 
+def whole(text: str, part: str) -> str:
+    """The choice that ``part`` belongs to, as the step writes it: "milk, cream or yogurt" for "yogurt"."""
+    clean = _clean(text)
+    return next((clean[p.start:p.end] for p in _phrases(text) if any(part.startswith(x) for x in p.parts)), part)
+
+
+def slashes(text: str) -> int:
+    """How many choices are written with "/": one for "milk/cream/yogurt"."""
+    step = _Step(text)
+    return sum(w == "/" and step.is_or(i) and not (i > 1 and step.low[i - 2] == "/") for i, w in enumerate(step.low))
+
+
+def cut_up(text: str, new_texts: list[str]) -> list[str]:
+    """The "a, b or c" of a step that no new text gives as a whole, while its parts stand in more than one: "Add the milk." and "Add the cream
+    or yogurt." reads as if the milk always goes in. For "grill the fish or bake it" two texts are fine."""
+    step, found = _Step(text), []
+    groups = [g for g in _groups(step)[0] if len(g) > 1 and not {".", "!", "?", "\n"} & set(step.low[g[0][0]:g[-1][1]])]  # not over two sentences
+    said = [_said(t) for t in new_texts] if groups else []
+    for group in groups:
+        words = [_parts(step.words[a:b]) for a, b in group]
+        once, everything = _said(" ".join(p for some in words for p in some)), _sum(said)
+        there = [m for m in range(len(group)) if _still_said(m, words, once, everything)]  # the others are for ``lost``
+        if len(there) > 1 and not any(all(_still_said(m, words, once, one) for m in there) for one in said):
+            found.append(whole(text, " ".join(step.words[slice(*group[0])])))
+    return found
+
+
 def _tokens(text: str) -> list[tuple[str, int, int]]:
     return [(m[0].lower(), *m.span()) for m in _TOKEN.finditer(text.replace("’", "'")) if m[0] != "\n"]
 

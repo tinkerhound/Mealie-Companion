@@ -383,6 +383,61 @@ GOOD_EASY = {1: ["Mix butter and sugar good until creamy."],
              3: ["Preheat nothing.", "Grease the pan first."]}
 
 
+class ChoiceTests(unittest.TestCase):
+    """A choice of the recipe stays whole: "milk, cream or yogurt"."""
+    LOST = (
+        ("Add the milk, cream or yogurt.", ["Add the milk or cream."], '"yogurt" got lost: keep the whole choice "milk, cream or yogurt"'),
+        ("Stir in the butter/oil.", ["Stir in the butter."], '"oil" got lost: keep the whole choice "butter/oil"'),
+        ("Add the milk, cream or yogurt.", ["Add the milk.", "Add the cream, or add the yogurt."], 'cut up: keep the whole choice "milk, cream or yogurt"'),
+        ("Serve with rice, pasta or bread.", ["Serve with rice.", "Serve with pasta or bread."], 'cut up: keep the whole choice "rice, pasta or bread"'),
+        ("Add the red, white or rose wine.", ["Add the red wine.", "Add the white or rose wine."], 'cut up: keep the whole choice "red, white or rose wine"'),
+        ("Swap the butter for margarine and stir.", ["Stir in the butter."], '"margarine" got lost: keep the whole choice "Swap the butter for margarine"'),
+        ("Add the milk, cream or yogurt and cook for 5 minutes or until thick.", ["Add the milk or cream.", "Cook for 5 minutes or until thick."], '"yogurt" got lost'),
+        ("Chill the dough for 2 hours or overnight.", ["Chill the dough for 2 hours or so."], '"overnight" got lost: keep the whole choice "2 hours or overnight"'),
+        ("Add the milk or cream.", ["Add the milk and cream."], '"milk and cream" is a choice in the step, not both'))
+    KEPT = (
+        ("Add the milk, cream or yogurt.", ["Add the yogurt, milk or cream."]),
+        ("Add the milk, cream or yogurt.", ["Add the milk/cream/yogurt."]),
+        ("Stir in the butter/oil.", ["Stir in the butter or oil."]),
+        ("Add the milk or cream.", ["Add the milk.", "Add the cream."]),  # joined again
+        ("Grill the fish, or bake the fish.", ["Grill the fish.", "Or bake the fish."]),
+        ("Grill the fish or bake it.", ["Grill the fish or bake it."]),
+        ("Use fresh or frozen berries. Thaw the frozen berries first.", ["Use fresh or frozen berries.", "Thaw the frozen berries first."]),
+        ("Grease a muffin tin or loaf pan. Fill the tin.", ["Grease a muffin tin or loaf pan.", "Fill the tin."]),
+        ("Chill the dough for 2 hours or overnight.", ["Chill the dough for 2 hours or overnight."]),
+        ("See www.a.com/milk/cream or https://b.org/x/y for more. Grill 5 minutes per side, about 10 minutes total.",
+         ["See www.a.com/milk/cream or https://b.org/x/y for more.", "Grill 5 minutes per side, about 10 minutes total."]),
+        ("Swap the butter for margarine and stir.", ["Swap the butter for margarine.", "Stir."]),
+        ("Keep it in the fridge for 3 days or in the freezer for 2 months.", ["Keep it in the fridge for 3 days or in the freezer for 2 months."]))
+
+    def test_a_lost_choice_is_a_problem_that_names_it(self):
+        for text, said, why in self.LOST:
+            for short in (False, True):
+                with self.subTest(said=said, short=short):
+                    self.assertIn(why, "; ".join(easy.step_problems(text, [], easy.tidy_actions(text, said, "en"), short)))
+
+    def test_a_choice_in_other_words_is_fine(self):
+        for text, said in self.KEPT:
+            for short in (False, True):
+                with self.subTest(said=said, short=short):
+                    self.assertEqual(easy.step_problems(text, [], easy.tidy_actions(text, said, "en"), short), [])
+
+    def test_a_slash_does_not_hide_another_or(self):
+        self.assertIn('"or" was dropped', easy.step_problems("Add the butter/oil and cook for 5 minutes or until soft.", [], ["Add the butter/oil.", "Cook for 5 minutes until soft."]))
+
+    def test_the_own_words_keep_the_choice(self):
+        for text, *_ in (*self.LOST, *self.KEPT):
+            for short in (False, True):
+                actions, passed = easy.own_words(text, [], "en", short)
+                self.assertTrue(passed, text)
+                self.assertEqual(easy._choice_problems(text, actions), [])
+
+    def test_only_english_is_read(self):
+        text, said = "Mit etwas Butter/Margarine. Gut verrühren.", ["Mit etwas Butter.", "Gut verrühren."]
+        self.assertFalse([p for p in easy.step_problems(text, [], said, lang="de") if "choice" in p])
+        self.assertTrue([p for p in easy.step_problems(text, [], said) if "choice" in p])
+
+
 class KeepAboutTests(unittest.TestCase):
     def test_it_comes_back(self):
         for text, action, want in (
@@ -554,6 +609,40 @@ class EasyTest(test_loop_ai.AiStageTest):
             self.assertIsNone(self.store.get(r["id"]))
         else:
             self.assertIn("cool completely", " ".join(i["text"] for i in saved["items"]))
+
+    def test_a_lost_choice_is_asked_again_and_then_in_its_own_words(self):
+        comp = self.easy_only()
+        for text, lost, good, whole in (
+                ("Warm the pan. Add the milk, cream or yogurt.", ["Warm the pan.", "Add the milk or cream."], ["Warm the pan.", "Add the cream, milk or yogurt."], "milk, cream or yogurt"),
+                ("Warm the pan. Stir in the butter/oil.", ["Warm the pan.", "Stir in the butter."], ["Warm the pan.", "Stir in the butter or oil."], "butter/oil"),
+                ("Warm the plates. Serve with rice, pasta or bread.", ["Warm the plates.", "Serve with rice.", "Serve with pasta or bread."],
+                 ["Warm the plates.", "Serve with rice, pasta or bread."], "rice, pasta or bread"),
+                ("Swap the butter for margarine and stir. Warm the pan.", ["Stir in the butter.", "Warm the pan."], ["Swap the butter for margarine.", "Stir.", "Warm the pan."],
+                 "Swap the butter for margarine")):
+            with self.subTest(text):
+                asked = self.chats()
+                self.ai.replies += [answer({1: lost}), answer({1: good})]
+                made = easy.make(comp.ai, recipe([text]))
+                fix = json.loads(self.ai.requests[-1]["body"]["messages"][1]["content"])["data"]["fix"]["1"]
+                self.assertIn(f'keep the whole choice "{whole}" in one action', fix)
+                self.assertEqual((self.chats() - asked, [i["text"] for i in made["items"] if i["from"]], made["ownWords"]), (2, good, []))
+                self.ai.replies += [answer({1: lost})] * 3
+                made = easy.make(comp.ai, recipe([text]))
+                self.assertEqual((self.chats() - asked, made["ownWords"]), (5, [1]))
+                self.assertIn(whole, " ".join(i["text"] for i in made["items"]))
+
+    def test_adhd_takes_its_own_line_when_the_ai_loses_a_choice(self):
+        comp = self.easy_only()
+        for text, said, kept in (
+                ("Now slowly add the milk, cream or yogurt to the big bowl with the flour.", "Slowly add milk or cream.", "milk, cream or yogurt"),
+                ("Now gently stir the butter/oil into the big bowl with the flour.", "Gently stir in butter.", "butter/oil"),
+                ("Now go ahead and swap the butter for margarine in the big bowl.", "Use butter.", "swap butter for margarine")):
+            with self.subTest(text):
+                asked = self.chats()
+                self.ai.replies.append(answer({1: [said]}))
+                made = easy.make(comp.ai, recipe([text]), "adhd")
+                self.assertEqual(self.chats() - asked, 1)
+                self.assertIn(kept, " ".join(i["text"] for i in made["items"]).lower())
 
     def test_edited_recipe_is_refused_and_rejected_is_remembered(self):
         comp, r = self.made()
