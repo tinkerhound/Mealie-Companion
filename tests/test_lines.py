@@ -528,13 +528,64 @@ class AlternativeTests(unittest.TestCase):
             with self.subTest(text):  # it is not chicken
                 d = decide_line(Pick(0, text), text_line(text), result(1, CUP, main, subs=self.by_parser(*subs)), catalog, Rules())
                 self.assertEqual((d.status, "only a part of the name" in d.reason), (REJECTED, True), d.reason)
-        for text, main, subs, names in (("1 cup water or chicken or vegetable broth", WATER, [BROTH, veg], []), ("1 cup water, chicken or vegetable broth", WATER, [BROTH, veg], []),
-                                        ("1 cup water (or chicken or vegetable broth)", WATER, [], []), ("1 cup water or vegetable broth", WATER, [veg], [veg["id"]]),
+        for text, main, subs, names in (("1 cup water or chicken or vegetable broth", WATER, [BROTH, veg], [BROTH["id"], veg["id"]]), ("1 cup water, chicken or vegetable broth", WATER, [BROTH, veg], [BROTH["id"], veg["id"]]),
+                                        ("1 cup water (or chicken or vegetable broth)", WATER, [], [BROTH["id"], veg["id"]]), ("1 cup water or vegetable broth", WATER, [veg], [veg["id"]]),
+                                        ("1 cup water or chicken or beef stock", WATER, [chicken, beef], []),  # no chicken stock here, and broth is not the same
                                         ("1 cup chicken (or lemon)", chicken, [], [lemon["id"]])):
-            with self.subTest(text):  # and no chicken in place of water
+            with self.subTest(text):  # and never chicken in place of water
                 d = decide_line(Pick(0, text), text_line(text), result(1, CUP, main, subs=self.by_parser(*subs)), catalog, Rules())
                 self.assertEqual((d.status, [x["substituteFoodId"] for x in (d.line or {}).get("substitutions") or []]), (ACCEPTED, names), d.reason)
                 self.assertIn("or ", d.line["note"])
+
+    def test_the_last_word_goes_with_both(self):
+        chicken, meat, c_stock, b_stock, veg, juice, lime = (food("chicken"), food("beef"), food("chicken stock"), food("beef stock"), food("vegetable broth"), food("lemon juice"),
+                                                             food("lime juice"))
+        catalog = Catalog([chicken, meat, c_stock, b_stock, veg, BROTH, juice, lime, RED, WHITE, WATER, food("lemon"), food("red wine vinegar")], [CUP, TBSP, TSP, CAN])
+        unknown = {"name": "dry red"}
+        for text, unit_, main, note, name, names, kept in (
+                ("2 cups chicken or beef stock", CUP, chicken, "", "chicken stock", ["beef stock"], "or beef stock"),
+                ("2 cups chicken or beef stock", CUP, c_stock, "", "chicken stock", ["beef stock"], "or beef stock"),
+                ("2 cups chicken or beef stock", CUP, b_stock, "", "chicken stock", ["beef stock"], "or beef stock"),
+                ("2 cups chicken (or beef) stock, hot", CUP, chicken, "hot", "chicken stock", ["beef stock"], "hot, or beef stock"),
+                ("2 cups chicken or mushroom stock", CUP, chicken, "", "chicken stock", [], "or mushroom stock"),
+                ("2 cups chicken or vegetable stock", CUP, chicken, "", "chicken stock", [], "or vegetable stock"),  # there is only vegetable broth
+                ("2 cups chicken, beef or vegetable broth", CUP, chicken, "", "", [], ""),  # no beef broth
+                ("2 cups low-sodium chicken or vegetable broth", CUP, {"name": "low-sodium chicken"}, "", "chicken broth", ["vegetable broth"], "low sodium, or vegetable broth"),
+                ("2 Tbsp fresh lemon or lime juice", TBSP, food("lemon"), "", "lemon juice", ["lime juice"], "fresh, or lime juice"),
+                ("2 cups dry red or white wine", CUP, unknown, "", "red wine", ["white wine"], "dry, or white wine")):
+            if main.get("id"):
+                main = next(f for f in catalog.foods.values() if f["name"] == main["name"])
+            with self.subTest(text, parser=main["name"]):
+                d = decide_line(Pick(0, text), text_line(text), result(2, unit_, main, note=note), catalog, Rules(create_foods=True))
+                if not name:
+                    self.assertEqual(d.status, REJECTED)
+                    continue
+                self.assertEqual((d.status, d.line["food"]["name"], list(d.instead), d.line["note"], d.line["originalText"]), (ACCEPTED, name, names, kept, text), d.reason)
+                self.assertEqual((d.create_food, d.unknown_food, d.no_food, [catalog.foods[x["substituteFoodId"]]["name"] for x in d.line["substitutions"]]), (None, "", "", names))
+        for text, unit_, main in (
+                ("2 cups cooked chicken or beef stock", CUP, chicken), ("2 cups chicken or beef stock cubes", CUP, chicken), ("2 cups chicken, skinless, or beef stock", CUP, chicken),
+                ("2 lemon or lime juice", None, food("lemon")), ("2 Tbsp lemon or bottled lemon juice", TBSP, food("lemon")), ("2 cups chicken or 1 cup beef stock", CUP, chicken),
+                ("2 cups chicken or more beef stock", CUP, chicken), ("2 cups chicken and veal or beef stock", CUP, chicken), ("2 cups mushroom or beef stock", CUP, {"name": "mushroom"}),
+                ("2 cups red wine or cider vinegar", CUP, RED)):
+            if main.get("id"):
+                main = next(f for f in catalog.foods.values() if f["name"] == main["name"])
+            with self.subTest(text):  # not certain: never one of the names with the shared word
+                d = decide_line(Pick(0, text), text_line(text), result(2, unit_, main), catalog, Rules(create_foods=True))
+                self.assertNotIn(((d.line or {}).get("food") or {}).get("name"), ("chicken stock", "lemon juice", "red wine vinegar", "chicken"))
+                self.assertIsNone(d.create_food)
+
+    def test_three_names_with_the_same_last_word(self):
+        catalog = Catalog([food("chicken"), BROTH, food("beef broth"), food("vegetable broth")], [CUP])
+        for text, words in (("1 cup chicken, beef or vegetable broth", "beef or vegetable broth"), ("1 cup chicken, beef, or vegetable broth", "beef, or vegetable broth")):
+            with self.subTest(text):
+                d = decide_line(Pick(0, text), text_line(text), result(1, CUP, next(iter(catalog.foods.values()))), catalog, Rules())
+                self.assertEqual((d.status, d.line["food"]["name"], d.instead, d.line["note"]), (ACCEPTED, "chicken broth", ("beef broth", "vegetable broth"), words))
+
+    def test_two_foods_with_the_whole_name(self):
+        text = "2 cups chicken or beef stock"
+        catalog = Catalog([food("chicken"), food("chicken stock"), food("Chicken base", aliases=["chicken stock"]), food("beef stock")], [CUP])
+        d = decide_line(Pick(0, text), text_line(text), result(2, CUP, next(iter(catalog.foods.values()))), catalog, Rules())
+        self.assertEqual(d.status, REJECTED)
 
     def test_salt_and_pepper(self):
         """Mealie's parser says that pepper can replace the salt."""

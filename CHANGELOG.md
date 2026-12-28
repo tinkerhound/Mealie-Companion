@@ -54,6 +54,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **An alternative in the recipe becomes a substitute in Mealie:** "2 Tbsp sour cream (or Greek yogurt)" is linked to sour cream, with Greek yogurt behind Mealie's swap icon, and
   the words stay in the note. Only what the recipe says itself, and only foods that Mealie has. "Salt and pepper" no longer gets pepper as a substitute for the salt: such a
   line stays as text. Needs a Mealie that has substitutes (seen in v3.33); without them only the note. Tested with a made-up Mealie only, not with a real one yet.
+- **"2 cups chicken or beef stock" is linked now:** to chicken stock, with beef stock as the substitute and "or beef stock" in the note. Also "lemon or lime juice" and "red or white wine".
+  Only when Mealie has exactly one food with the whole name; else the line stays as text, as before. Stock and broth are the same only if Mealie's own names say so.
 - **Messages say which ingredient lines stay as text, and why:** at most two are named, in plain words, and a dry run says that nothing was changed.
 - **Clearer steps keep small details that matter:** "room temperature butter" may not become "butter", "sift the flour" not "mix the flour", and "just begin to
   turn golden" not "golden". Such a step keeps the recipe's own words, and the Waiting page says why. For English; not for Easy to follow copies.

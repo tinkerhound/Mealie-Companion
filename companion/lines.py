@@ -455,7 +455,12 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
                     pending_note = _join_note(taken, note)
                 note_food = name
 
-    if (food or note_food) and (whole := _part_of_a_name(text, catalog.food_names(food) if food else [pending_name or "", note_food])):
+    both = _shared_ending(text, (parsed_food or {}).get("name") or "", catalog) if (food or note_food) and not known and (unit or not qty) else None
+    if both:  # "chicken or beef stock" is chicken stock, whatever part of it the parser took for the food
+        food, pending_name, note_food, no_food, d.unknown_food = both.food, None, None, "", ""
+        note = _with_words(note, [both.details])
+
+    if not both and (food or note_food) and (whole := _part_of_a_name(text, catalog.food_names(food) if food else [pending_name or "", note_food])):
         d.reason = f"food {food['name'] if food else note_food!r} may be only a part of the name: “or … {whole}” can belong to both"
         return d
 
@@ -471,7 +476,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
         "substitutions": copy.deepcopy(old.get("substitutions") or []),
     })
     if food or note_food:
-        instead, words = _alternatives(text, food, catalog.food_names(food) if food else [pending_name or "", note_food], ing, catalog)
+        instead, words = (both.instead, [both.words]) if both else _alternatives(text, food, catalog.food_names(food) if food else [pending_name or "", note_food], ing, catalog)
         note, pending_note = _with_words(note, words), _with_words(pending_note, words) if pending_name else ""
         base["note"] = note
         if (food or pending_name) and "substitutions" in old and not old["substitutions"]:  # not one that a person set, and not in a Mealie that has none
@@ -536,7 +541,17 @@ _OR_BEHIND = re.compile(rf"(?:[\s,]+(?:{'|'.join(sorted(DETAIL_WORDS))})\b)*(?P<
 _SPLIT = re.compile(r"\s*,\s*(?:or\s+)?|\s+or\s+|\s*/\s*", re.I)
 _TOKEN = re.compile(r"[^\W_]+")
 # "chicken or beef stock" is not chicken, "lemon or lime juice" is no lemon. But "water or beef stock" is water.
-_FOR_BOTH = re.compile(r"\s*(?:,[^,;\d]+)*,?\s*\bor\s+(?:[^\W\d_][\w'’-]*\s+){1,2}(stock|broth|bouillon|juice|zest|peel|rind|wine|vinegar)\b", re.I)
+_SHARED = "stock|broth|bouillon|juice|zest|peel|rind|wine|vinegar"
+_FOR_BOTH = re.compile(rf"\s*(?:,[^,;\d]+)*,?\s*\bor\s+(?:[^\W\d_][\w'’-]*\s+){{1,2}}({_SHARED})\b", re.I)
+# The same, with nothing behind it that could make it something else ("stock cubes", "stock or water").
+_BOTH = re.compile(rf"(\()?\bor (?P<last>[^\W\d_][\w'’-]*(?: [^\W\d_][\w'’-]*)?) ?(?(1)\)) (?P<shared>{_SHARED})(?= ?(?:[,.;(]|$))", re.I)
+# What may stand in front of both: "low sodium chicken or beef stock", "dry red or white wine". Not "cooked": then it is chicken after all.
+_BEFORE_BOTH = frozenset("low reduced less sodium salt unsalted homemade store bought good quality organic warm hot cold dry fresh freshly squeezed finely grated".split())
+# A part with one of these is more than the name of a food: "more", "any nut you like", "milk and water".
+_MORE_THAN_A_FOOD = frozenset("""
+    more less any other another some your you like favorite favourite same equal amount extra additional taste needed desired preferred whatever similar
+    to as at in on for from into if with without and plus not no none nothing omit skip leave use try optional or
+""".split())
 _WHOLE = frozenset("water milk cream buttermilk wine beer ale cider sherry vermouth brandy rum vinegar stock broth bouillon juice zest peel rind butter margarine oil".split())
 
 
@@ -565,9 +580,48 @@ def _part_of_a_name(text: str, names: list[str]) -> str:
     return m[1].lower() if m else ""
 
 
+@dataclass
+class _Both:
+    food: dict  # chicken stock
+    instead: list[dict]  # beef stock, if Mealie has it
+    words: str  # "or beef stock"
+    details: str  # "low sodium"
+
+
+def _shared_ending(text: str, parsed_name: str, catalog: Catalog) -> _Both | None:
+    """"2 cups chicken or beef stock": the first name with the last word that both share. None unless that is exactly one food in Mealie."""
+    text = " ".join(text.split())
+    m = _BOTH.search(text)
+    if not m or not set(normalize(parsed_name).split()) <= {v for w in normalize(text[:m.end()]).split() for v in word_variants(w)}:
+        return None
+    first, *between = re.split(r",(?!\d)", text[:m.start()].rstrip(" ,"))
+    shared, last = m["shared"], set(normalize(m["last"]).split())
+    before = [w for w in _TOKEN.findall(first) if normalize(w)]
+    if _WHOLE & set(normalize(first).split()) or last & (_MORE_THAN_A_FOOD | NUMBER_WORDS) or any(catalog.units_at_start(w) for w in m["last"].split()):
+        return None
+    for n in range(len(before)):  # the longest name first
+        if food := _same_food(catalog.find_food_by_name(" ".join([*before[n:], shared])), catalog):
+            break
+    else:
+        return None
+    front = [w for w in before[:n] if not (_HAS_NUMBER.search(w) or normalize(w) in NUMBER_WORDS | {"of", "about", "to"} or catalog.units_at_start(w))]
+    if set(normalize(" ".join(front)).split()) - _BEFORE_BOTH or set(normalize(" ".join(before[n:])).split()) & last:  # "1 lemon or bottled lemon juice"
+        return None
+    others = [_one_food(f"{x} {shared}", catalog) for x in between]
+    if not all(others):  # "chicken, skinless, or beef stock"
+        return None
+    words = " ".join([*([text[len(first):m.start()].strip(" ")[1:].strip()] if between else []), f"or {m['last']} {shared}"])
+    instead = {f["id"]: f for f in [*others, _one_food(f"{m['last']} {shared}", catalog)] if f and f["id"] != food["id"]}
+    return _Both(food, list(instead.values()), words, " ".join(front))
+
+
 def _one_food(name: str, catalog: Catalog) -> dict | None:
     """The one food in Mealie that this is, found as strictly as the food of a line itself."""
-    food, _ = _find_known_food(name, name, catalog)
+    return _same_food(_find_known_food(name, name, catalog)[0], catalog)
+
+
+def _same_food(food: dict | None, catalog: Catalog) -> dict | None:
+    """This food, unless Mealie has another one with the same name."""
     if food is None:
         return None
     same = {normalize(n) for n in catalog.food_names(food)}
@@ -591,8 +645,11 @@ def _alternatives(text: str, food: dict | None, names: list[str], ing: dict, cat
     out: list[dict] = []
     for _, what in said:
         parts = [x for x in _SPLIT.split(what.strip()) if x.strip()]
-        if any(len(x.split()) < len(parts[-1].split()) and not _WHOLE & set(normalize(x).split()) for x in parts):  # "chicken or vegetable broth": that chicken is broth too
+        ending = re.search(rf"\s({_SHARED})$", parts[-1].strip(), re.I) if parts else None
+        short = [len(x.split()) < len(parts[-1].split()) and not _WHOLE & set(normalize(x).split()) for x in parts]
+        if any(short) and not ending:
             continue
+        parts = [x + ending[0] if s else x for x, s in zip(parts, short)]  # "chicken or vegetable broth": that chicken is broth too
         foods = [_one_food(x, catalog) for x in parts]
         if all(foods):
             out += [f for f in foods if f["id"] not in {x["id"] for x in out} | {(food or {}).get("id")}]
