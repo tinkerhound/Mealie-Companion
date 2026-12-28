@@ -609,7 +609,10 @@ def _shared_ending(text: str, parsed_name: str, catalog: Catalog) -> _Both | Non
     m = _BOTH.search(text)
     if not m or not set(normalize(parsed_name).split()) <= {v for w in normalize(text[:m.end()]).split() for v in word_variants(w)}:
         return None
-    first, *between = re.split(r",(?!\d)", text[:m.start()].rstrip(" ,"))
+    front_text = text[:m.start()].rstrip(" ,")
+    first, *between = re.split(r"\s*,(?!\d)\s*(?:or\s+)?|\s+or\s+", front_text, flags=re.I)  # "chicken or beef or vegetable stock" too
+    if any(set(normalize(x).split()) & (_MORE_THAN_A_FOOD | NUMBER_WORDS) or _HAS_NUMBER.search(x) or any(catalog.units_at_start(w) for w in x.split()) for x in between):
+        return None
     shared, last = m["shared"], set(normalize(m["last"]).split())
     before = [w for w in _TOKEN.findall(first) if normalize(w)]
     if _WHOLE & set(normalize(first).split()) or last & (_MORE_THAN_A_FOOD | NUMBER_WORDS) or any(catalog.units_at_start(w) for w in m["last"].split()):
@@ -628,9 +631,9 @@ def _shared_ending(text: str, parsed_name: str, catalog: Catalog) -> _Both | Non
     if set(normalize(" ".join(front)).split()) - _BEFORE_BOTH or set(normalize(" ".join(before[n:])).split()) & last:  # "1 lemon or bottled lemon juice"
         return None
     others = [_one_food(f"{x} {ending}", catalog) for x in between]
-    if not all(others):  # "chicken, skinless, or beef stock"
+    if not all(others) and "," in front_text:  # "chicken, skinless, or beef stock"
         return None
-    words = " ".join([*([text[len(first):m.start()].strip(" ")[1:].strip()] if between else []), f"or {m['last']} {shared}"])
+    words = " ".join([*([text[len(first):m.start()].lstrip(" ,").rstrip()] if between else []), f"or {m['last']} {shared}"])
     instead = {f["id"]: f for f in [*others, _one_food(f"{m['last']} {shared}", catalog)] if f and f["id"] != food["id"]}
     return _Both(food, list(instead.values()), words, " ".join(front))
 

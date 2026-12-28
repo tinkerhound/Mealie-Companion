@@ -589,6 +589,27 @@ class AlternativeTests(unittest.TestCase):
                 self.assertNotIn(((d.line or {}).get("food") or {}).get("name"), ("chicken stock", "lemon juice", "red wine vinegar", "chicken"))
                 self.assertIsNone(d.create_food)
 
+    def test_three_names_with_or_between_all(self):
+        stocks = [food("chicken"), food("beef"), *(food(f"{x} stock") for x in ("chicken", "beef", "vegetable")), WATER, food("onion"), food("lemon"), *(food(f"{x} juice") for x in ("lemon", "lime", "orange"))]
+        without = [f for f in stocks if f["name"] != "beef stock"]
+        for foods, text, said, name, names, note in (
+                (stocks, "2 cups chicken or beef or vegetable stock", "chicken", "chicken stock", ("beef stock", "vegetable stock"), "or beef or vegetable stock"),
+                (stocks, "2 cups chicken or beef or vegetable stock", "vegetable stock", "chicken stock", ("beef stock", "vegetable stock"), "or beef or vegetable stock"),
+                (stocks, "2 cups chicken, or beef, or vegetable stock", "chicken", "chicken stock", ("beef stock", "vegetable stock"), "or beef, or vegetable stock"),
+                (stocks, "2 cups lemon or lime or orange juice", "lemon", "lemon juice", ("lime juice", "orange juice"), "or lime or orange juice"),
+                (without, "2 cups chicken or beef or vegetable stock", "chicken", "chicken stock", ("vegetable stock",), "or beef or vegetable stock"),
+                (stocks, "2 cups onion or chicken or beef stock", "onion", "", (), ""),
+                (stocks, "2 cups chicken or 1 cup beef or vegetable stock", "chicken", "", (), ""),
+                (stocks, "2 cups chicken or any other or vegetable stock", "chicken", "", (), "")):
+            with self.subTest(text, parser=said, foods=len(foods)):
+                d = decide_line(Pick(0, text), text_line(text), result(2, CUP, next(f for f in foods if f["name"] == said)), Catalog(foods, [CUP]), Rules(create_foods=True))
+                self.assertIsNone(d.create_food)
+                if name:
+                    self.assertEqual((d.status, d.line["food"]["name"], d.instead, d.line["note"]), (ACCEPTED, name, names, note), d.reason)
+                else:
+                    self.assertNotIn(((d.line or {}).get("food") or {}).get("name"), ("chicken", "chicken stock"), d.reason)
+                    self.assertNotIn("chicken", d.instead)
+
     def test_two_words_that_may_belong_to_both(self):
         """"White or red wine vinegar" is no white vinegar, and "chicken or beef bone broth" no plain broth."""
         plain = [food(n) for n in ("chicken", "white wine", "white vinegar", "red wine vinegar", "rice wine vinegar", "chicken broth", "beef bone broth", "chicken stock", "beef stock")]
