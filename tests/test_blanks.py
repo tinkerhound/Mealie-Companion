@@ -146,6 +146,14 @@ class BlanksTests(WebTest):
         self.send(b, do="undo", n="2")
         self.assertEqual((self.milk["labelId"], self.tbsp["standardQuantity"]), (None, None))
 
+    def test_words_for_a_unit_that_is_its_own_size(self):
+        b = self.start()
+        self.fake.add_unit("Ounce"), self.fake.foods.clear(), self.fake.add_food("glorp")
+        page = self.text(b)
+        self.assertIn("Ounce</span> = Mealie’s own ounce", page)
+        self.assertNotIn("= 1 ounce", page)
+        self.assertIn("Companion has no suggestion yet.", page)
+
     def test_only_what_is_ticked(self):
         b = self.start()
         self.assertEqual(self.ask(b), "")
@@ -334,6 +342,7 @@ class BlanksTests(WebTest):
         self.assertEqual([[x["name"] for x in sent[k]] for k in ("foods", "labels")], [["glorp", "thing 0"], ["Dairy", "Baking"]])
         page = self.text(b)
         self.assertIn("suggests a label for 1 food", page)
+        self.assertIn("data-ticks", page)  # page.js: choosing a label ticks the food
         self.assertIn('glorp</span> <span class="pill">AI</span>', page)
         self.assertNotIn("Ask the AI for the others", page)
         self.assertEqual(self.puts(), 0)

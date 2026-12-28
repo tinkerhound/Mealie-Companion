@@ -552,6 +552,7 @@ _WHAT_WAS_WRONG = [(re.compile(pattern), words) for pattern, words in (
     (r"an approximate amount", "the AI had made an “about” exact"),
     (r"(?:the )?temperatures? ", "the AI had lost, added or changed a temperature"),
     (r"(?:the )?times? ", "the AI had lost, added or changed a time"),
+    (r"numbers not in the recipe: (.+)", "the AI had written a number that is not in the recipe ({})"),
     (r"heat ", "the AI had lost, added or changed how high the heat is"),
     (r"\"each\" or \"per\"", "the AI had left out “each” or “per” beside an amount"),
     (r"ingredient no longer mentioned: (.+)", "the AI had left out “{}”"))]

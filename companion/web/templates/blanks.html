@@ -1,6 +1,7 @@
 {% extends "_app.html" %}
 {% import "_parts.html" as parts with context %}
 {% macro n(count, thing) %}{{ count }} {{ thing }}{{ 's' if count != 1 }}{% endmacro %}
+{% macro size(name, value) %}{{ "Mealie’s own " ~ value[2:] if value == "1 " ~ name | lower else value }}{% endmacro %}
 {% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block above %}<p class="above"><a href="{{ here if ask else url_for('home_page') }}">{{ 'Fill in the blanks' if ask else 'Home' }}</a></p>{% endblock %}
 {% block content %}
@@ -11,7 +12,7 @@
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
 <h2>Fill in {{ n(ask.count, 'blank') }}?</h2>
 {% if ask.units %}<p class="strong">Standard value of {{ n(ask.units | length, 'unit') }}</p>
-<ul>{% for u in ask.units %}<li>1 {{ u.name }} = {{ u.value }}</li>{% endfor %}</ul>{% endif %}
+<ul>{% for u in ask.units %}<li>1 {{ u.name }} = {{ size(u.name, u.value) }}</li>{% endfor %}</ul>{% endif %}
 {% if ask.labels %}<p class="strong">Shop label</p>
 <ul>{% for label, names in ask.labels %}<li><span class="strong">{{ label }}</span> ({{ names | length }}): {{ names | join(', ') }}</li>{% endfor %}</ul>{% endif %}
 {% if ask.left %}<p><span class="pill">Left out</span></p><ul>{% for x in ask.left %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
@@ -34,7 +35,7 @@
 <p class="soft sm">With a standard value, Mealie can convert the unit between metric and imperial. Companion then no longer adds the other amount (such as ml) to ingredient lines with that unit, unless “{{ always }}” is on in Settings.</p>
 {% if view.units %}
 <form class="card" method="post" action="{{ here }}">{{ parts.token() }}
-{% for u in view.units %}<label class="check"><input type="checkbox" name="unit" value="{{ u.id }}" checked><span>1 <span class="strong">{{ u.name }}</span> = {{ u.value }}</span></label>
+{% for u in view.units %}<label class="check"><input type="checkbox" name="unit" value="{{ u.id }}" checked><span>1 <span class="strong">{{ u.name }}</span> = {{ size(u.name, u.value) }}</span></label>
 {% endfor %}
 <div class="row end"><button class="b p" name="do" value="ask"{% if busy %} disabled{% endif %}>Fill in the ticked units…</button></div></form>
 {% else %}<div class="card soft">{{ 'No unit that Companion knows for sure.' if view.unclear or view.other else 'Every unit has one.' }}</div>{% endif %}
@@ -47,11 +48,11 @@
 {% if not view.count %}<div class="card soft">Every food has one.</div>
 {% elif not view.labels %}<div class="card">There are no labels in Mealie yet, and Companion does not make them. In Mealie, open {% if labels_link %}<a href="{{ labels_link }}" target="_blank" rel="noopener noreferrer">Manage Data, Labels</a>{% else %}Manage Data, Labels{% endif %} and make one for each part of your shop, such as Vegetables, Dairy and Baking. Then come back here.</div>
 {% else %}
-<div class="card row"><div class="grow"><div class="strong">{{ n(view.count, 'food') }} without a label</div><div class="soft sm">Companion has a suggestion for {{ view.suggested }}. {% if view.new %}{% if ai_on %}The AI can look at {{ n(view.new, 'other food') }}. It only chooses from your own labels.{% else %}With an AI (Settings, AI) you can get suggestions for the others.{% endif %}{% elif view.suggested < view.count %}Choose one yourself for the others.{% endif %}</div></div>
+<div class="card row"><div class="grow"><div class="strong">{{ n(view.count, 'food') }} without a label</div><div class="soft sm">{% if view.suggested %}Companion has a suggestion for {{ view.suggested }}.{% else %}Companion has no suggestion yet.{% endif %} {% if view.new %}{% if ai_on %}The AI can look at {{ n(view.new, 'other food') }}. It only chooses from your own labels.{% else %}With an AI (Settings, AI) you can get suggestions for the others.{% endif %}{% elif view.suggested < view.count %}Choose one yourself for the others.{% endif %}</div></div>
 {% if ai_on and view.new %}<form method="post" action="{{ here }}">{{ parts.token() }}<button class="b" name="do" value="ai"{% if busy %} disabled{% endif %}>Ask the AI for the others</button></form>{% endif %}</div>
 <form class="card" method="post" action="{{ here }}">{{ parts.token() }}
 {% for f in view.foods %}<label class="check"><input type="checkbox" name="food" value="{{ f.id }}"{% if f.label %} checked{% endif %}><span><span class="strong">{{ f.name }}</span>{% if f.ai %} <span class="pill">AI</span>{% endif %}</span></label>
-<div class="models"><select name="label-{{ f.id }}" aria-label="Shop label for {{ f.name }}">{% if not f.label %}<option value="">Choose a label</option>{% endif %}{% for x in view.labels %}<option value="{{ x.id }}"{% if x.id == f.label %} selected{% endif %}>{{ x.name }}</option>{% endfor %}</select></div>
+<div class="models"><select name="label-{{ f.id }}" data-ticks aria-label="Shop label for {{ f.name }}">{% if not f.label %}<option value="">Choose a label</option>{% endif %}{% for x in view.labels %}<option value="{{ x.id }}"{% if x.id == f.label %} selected{% endif %}>{{ x.name }}</option>{% endfor %}</select></div>
 {% endfor %}
 <div class="row end"><button class="b p" name="do" value="ask"{% if busy %} disabled{% endif %}>Fill in the ticked foods…</button></div></form>
 {% if view.left %}{% if view.more %}<p class="mid"><a class="b" href="{{ url_for('blanks', show=more) }}">Show more ({{ view.left }} left)</a></p>{% else %}<p class="soft sm">{{ view.left }} more come up when some of these are done.</p>{% endif %}{% endif %}

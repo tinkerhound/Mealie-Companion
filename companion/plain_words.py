@@ -165,7 +165,7 @@ HELP = {
     "MEASURE_SMALLER": "In its own system, metric or US: 1.4 kg (1400 g), 1.5 l (1500 ml), 2 lb (32 oz), 1 quart (4 cups).",
     "MEASURE_BIGGER": "In its own system, metric or US: 1500 g (1.5 kg), 2000 ml (2 l), 32 oz (2 lb), 4 cups (1 quart). Only "
                       "where people say it like that, so not for 200 g.",
-    "MEASURE_GRAMS": "2 cups flour (480 ml / about 250 g). Only in the ingredient lines (“What it comes to”) and the note, so one of those has to be on. From a "
+    "MEASURE_GRAMS": "2 cups flour (480 ml / about 250 g). Only in the ingredient lines (“The amount”) and the note, so one of those has to be on. From a "
                      "fixed table of common baking foods, not the AI. Other foods get nothing. Not when only US is added.",
     "BAKERS_PERCENT": "A note for bread dough: Flour 100%, water 65%, salt 2%, yeast 1%. Only when the flour and the water or milk have a certain weight. "
                       "This works without the rest of this page.",

@@ -111,3 +111,9 @@ if (live()) {
   };
   setTimeout(look, 3000); // after Continue it starts in a moment
 }
+
+document.addEventListener("change", (e) => { // Fill in the blanks: who chooses a label wants it filled in
+  if (!e.target.matches("select[data-ticks]")) return;
+  const box = e.target.closest("div").previousElementSibling?.querySelector('input[type="checkbox"]');
+  if (box) box.checked = Boolean(e.target.value);
+});
