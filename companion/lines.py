@@ -26,7 +26,7 @@ from dataclasses import dataclass, field, replace
 
 from . import food_names, line_check
 from .amounts import amount
-from .catalog import FRACTIONS, Catalog, normalize, phrase_in_text
+from .catalog import FRACTIONS, Catalog, normalize, phrase_in_text, word_variants
 
 # statuses
 SKIPPED = "skipped"  # not a candidate (title only, linked recipe, already parsed ...)
@@ -149,6 +149,7 @@ class Decision:
     no_food: str = ""  # why the line got no food. Nothing is wrong with the line, so no review tag
     unknown_food: str = ""  # the name in the line that is no food in Mealie; what AI_FOODS may ask about
     ai_food: dict | None = None  # the food was chosen by the AI (``ai_foods``)
+    instead: tuple[str, ...] = ()  # names of the foods that the line got as substitutes
 
 
 # --- choosing lines ------------------------------------------------------------------
@@ -463,14 +464,21 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
         "display": "",
         "referencedRecipe": None,
         "originalText": old.get("originalText") or old.get("note"),
-        "substitutions": _substitutions(old, ing, catalog),
+        "substitutions": copy.deepcopy(old.get("substitutions") or []),
     })
+    if food or note_food:
+        instead, words = _alternatives(text, food, catalog.food_names(food) if food else [pending_name or "", note_food], ing, catalog)
+        note, pending_note = _with_words(note, words), _with_words(pending_note, words) if pending_name else ""
+        base["note"] = note
+        if (food or pending_name) and "substitutions" in old and not old["substitutions"]:  # not one that a person set, and not in a Mealie that has none
+            base["substitutions"] = [{"substituteFoodId": f["id"], "note": None} for f in instead]
+            d.instead = tuple(f["name"] for f in instead)
 
     if unit or food or qty or pending_name:  # else the line stays as text anyway
         names = catalog.food_names(food) if food else [pending_name] if pending_name else []
         kept = pending_note if pending_name else _join_note(note_food, note)
         result_ = line_check.check(text, qty=qty, unit=unit, food_names=names,
-                                   notes=[kept, *_substitution_texts(base["substitutions"], catalog)],
+                                   notes=[kept],
                                    catalog=catalog, food_words_from=note_food or "",
                                    range_written=in_range[2] if in_range else "")
         problem = result_.problem
@@ -488,7 +496,7 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
             return d
 
     if note_food:
-        fallback = {**copy.deepcopy(base), "food": None, "note": _join_note(note_food, note)}
+        fallback = {**copy.deepcopy(base), "food": None, "note": _join_note(note_food, note), "substitutions": copy.deepcopy(old.get("substitutions") or [])}
         if pending_name:
             d.create_food = pending_name
             d.line = {**base, "note": pending_note}  # food filled in after it is created
@@ -517,27 +525,68 @@ def _only_details(words: tuple[str, ...], food_name: str) -> bool:
     return all(w in DETAIL_WORDS or food_words[-1] in DETAIL_WORDS_BEFORE.get(w, ()) for w in words)
 
 
-def _substitution_texts(substitutions: list, catalog: Catalog) -> list[str]:
-    out = []
-    for sub in substitutions:
-        out.append(sub.get("note") or "")
-        food = catalog.foods.get(sub.get("substituteFoodId") or "")
-        out += catalog.food_names(food) if food else []
-    return out
+# "(or X)", "(or use X)", "(X works too)"
+_OR_BRACKET = re.compile(r"\(\s*(?:or\s+(?:(?:use|try|substitute|with)\s+)?(?P<a>[^()]+?)(?:\s+instead)?|(?P<b>[^()]+?)\s+(?:(?:works?|is\s+fine|is\s+ok(?:ay)?)\s+(?:too|as\s+well)|also\s+works?))\s*[.!]?\s*\)", re.I)
+# "stock or broth", "stock, broth or water": what stands behind the food, up to a comma that starts something else
+_OR_BEHIND = re.compile(rf"(?:[\s,]+(?:{'|'.join(sorted(DETAIL_WORDS))})\b)*(?P<all>(?:\s*,\s*(?!or\b)[^,;()/]+?(?=\s*,|\s+or\b))*\s*,?\s*\bor\s+[^,;()]+)", re.I)
+_SPLIT = re.compile(r"\s*,\s*(?:or\s+)?|\s+or\s+|\s*/\s*", re.I)
+_TOKEN = re.compile(r"[^\W_]+")
 
 
-def _substitutions(old: dict, ing: dict, catalog: Catalog) -> list:
-    if old.get("substitutions"):
-        return copy.deepcopy(old["substitutions"])
-    out = []
-    for sub in ing.get("substitutions") or []:
-        food_id = sub.get("substituteFoodId") or (sub.get("substituteFood") or {}).get("id")
-        note = (sub.get("note") or "").strip() or None
-        if food_id and food_id in catalog.foods:
-            out.append({"substituteFoodId": food_id, "note": note})
-        elif note:
-            out.append({"substituteFoodId": None, "note": note})
-    return out
+def _end_of(names: list[str], text: str) -> int | None:
+    """Where the food stands in the line: the end of its name, or of its first word in "red or white wine"."""
+    tokens = [(normalize(m[0]), m.end()) for m in _TOKEN.finditer(text)]
+    found = []
+    for name in names:
+        words = normalize(name or "").split()
+        for n in range(len(tokens) - len(words) + 1):
+            if words and all(tokens[n + k][0] in word_variants(w) for k, w in enumerate(words)):
+                found.append((len(words), tokens[n + len(words) - 1][1]))
+                break
+    if found:
+        return max(found)[1]
+    first = {v for name in names if (words := normalize(name or "").split()) for v in word_variants(words[0])}
+    return next((end for word, end in tokens if word in first), None)
+
+
+def _one_food(name: str, catalog: Catalog) -> dict | None:
+    """The one food in Mealie that this is, found as strictly as the food of a line itself."""
+    food, _ = _find_known_food(name, name, catalog)
+    if food is None:
+        return None
+    same = {normalize(n) for n in catalog.food_names(food)}
+    return food if not any(f["id"] != food["id"] and same & {normalize(n) for n in catalog.food_names(f)} for f in catalog.foods.values()) else None
+
+
+def _alternatives(text: str, food: dict | None, names: list[str], ing: dict, catalog: Catalog) -> tuple[list[dict], list[str]]:
+    """What the line itself says can be used in place of its food: the foods in Mealie, and the words, which stay in the note. No foods
+    when one of them is not known, is more than a food ("or 1 Tbsp lemon juice"), or may belong to something else in the line."""
+    names, end = [n for n in names if n], None
+    end = _end_of(names, text)
+    said: list[tuple[str, str]] = []  # (the words, what can be used)
+    m = _OR_BRACKET.search(text)
+    if m:
+        before = set(normalize(text[end:m.start()]).split()) if end is not None and end <= m.start() else {"?"}
+        behind = text[m.end():].strip()
+        fits = before <= DETAIL_WORDS and (not behind or behind[0] in ",.;")  # not "chicken (or pork) stock", "milk with butter (or margarine)"
+        said.append((m[0].strip("() ").rstrip(), (m["a"] or m["b"]) if fits else ""))
+    if ing.get("substitutions") and end is not None and (m := _OR_BEHIND.match(text, end)):  # the parser saw one too
+        said.append((m["all"].strip(" ,"), re.sub(r"^\s*,?\s*(?:or\s+)?", "", m["all"], flags=re.I)))
+    out: list[dict] = []
+    for _, what in said:
+        foods = [_one_food(x, catalog) for x in _SPLIT.split(what.strip()) if x.strip()]
+        if all(foods):
+            out += [f for f in foods if f["id"] not in {x["id"] for x in out} | {(food or {}).get("id")}]
+    mine = {normalize(n) for n in names}
+    return [f for f in out if not mine & {normalize(n) for n in catalog.food_names(f)}], [words for words, _ in said]
+
+
+def _with_words(note: str, words: list[str]) -> str:
+    """The note with these words too, unless it has them already."""
+    for some in words:
+        if not set(normalize(some).split()) - {"or"} <= set(normalize(note).split()):
+            note = _join_note(note, some)
+    return note
 
 
 def decide_lines(picks: list[Pick], parsed: list[dict], old_lines: list[dict],
@@ -581,8 +630,8 @@ def second_proof(d: Decision, result: dict, short: Pick, bracket: str, again: di
         return d
     if any(clear.line[k] != first.line[k] for k in ("quantity", "unit", "food")):
         return d
-    line = {**clear.line, "note": _join_note(clear.line["note"], bracket)}
-    return replace(clear, text=d.text, line=line, reason="ok: just as clear without the words in brackets", parsed=d.parsed)
+    line = {**clear.line, "note": _join_note(clear.line["note"], bracket), "substitutions": first.line["substitutions"] or clear.line["substitutions"]}
+    return replace(clear, text=d.text, line=line, instead=first.instead or clear.instead, reason="ok: just as clear without the words in brackets", parsed=d.parsed)
 
 
 def limit_new_foods(decisions: list[Decision], catalog: Catalog, rules: Rules, made_today: int) -> list[Decision]:

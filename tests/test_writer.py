@@ -13,7 +13,8 @@ from companion.lines import Rules
 from companion.mealie import MealieClient
 from companion.parse_feature import ALREADY_DONE, DONE, NOTHING_TO_DO, ParseSettings, process_recipe
 from companion.store import FAILED, PENDING, UNDONE, WRITTEN, SnapshotStore
-from companion.writer import (MARKERS, AlreadyUndone, EditedMeanwhile, EditedSince, NotNoted, UndoRefused, VerifyError, apply_change, take_back_undo, undo,
+from companion.report import describe
+from companion.writer import (MARKERS, AlreadyUndone, EditedMeanwhile, EditedSince, NotNoted, UndoRefused, VerifyError, apply_change, take_back_undo, undo, _compare_ingredients,
                               verify_answer)
 from tests.fake_mealie import TOKEN, FakeMealie
 from tests.test_mealie_client import in_a_hurry
@@ -127,7 +128,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual([t["name"] for t in self.fake.recipes[slug]["tags"]], ["Dessert"])
 
     def test_a_line_just_under_the_limit_is_parsed_once_more_without_its_bracket(self):
-        cream, line = self.fake.add_food("sour cream"), "2 tbsp sour cream (or Greek yogurt)"
+        cream, yogurt, line = self.fake.add_food("sour cream"), self.fake.add_food("Greek yogurt"), "2 tbsp sour cream (or Greek yogurt)"
         self.fake.parse_results[line] = {"input": line, "confidence": {"average": 0.83, "food": 0.9}, "ingredient": {
             "quantity": 2, "unit": copy.deepcopy(self.tbsp), "food": copy.deepcopy(cream), "note": "or Greek yogurt", "substitutions": []}}
         slug = self.add("Small Bread", ["2 cups flour", line, "1 tbsp sugar"])
@@ -137,14 +138,19 @@ class EndToEnd(unittest.TestCase):
             return [r["body"]["ingredients"] for r in self.fake.requests if r["path"] == "/api/parser/ingredients"]
 
         out = self.run_parse(slug, dry_run=True)
+        self.assertIn("(substitute in Mealie: Greek yogurt)", describe(out.decisions[1]))
         self.assertEqual((out.counts()["accepted"], out.review, self.fake.recipes[slug]), (3, False, before))
         self.assertEqual(asked(), [["2 cups flour", line, "1 tbsp sugar"], ["2 tbsp sour cream"]])
         self.run_parse(slug)
         new = self.fake.recipes[slug]["recipeIngredient"][1]
         self.assertEqual((new["quantity"], new["unit"]["id"], new["food"]["id"], new["note"], new["originalText"], new["referenceId"]),
                          (2, self.tbsp["id"], cream["id"], "or Greek yogurt", line, before["recipeIngredient"][1]["referenceId"]))
+        swaps = [{"substituteFoodId": yogurt["id"], "note": None}]
+        self.assertEqual([x["substitutions"] for x in self.fake.recipes[slug]["recipeIngredient"]], [[], swaps, []])
         undo(self.client, self.store, slug)
         self.assertEqual(self.fake.recipes[slug]["recipeIngredient"], before["recipeIngredient"])
+        take_back_undo(self.client, self.store, slug)
+        self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][1]["substitutions"], swaps)
         self.fake.requests.clear()
         self.assertEqual(self.run_parse(self.add("Other Bread", [line]), parser="openai").counts()["rejected"], 1)
         self.assertEqual(asked(), [[line]])  # no second question to the AI
@@ -517,6 +523,13 @@ class EndToEnd(unittest.TestCase):
             self.client.patch_recipe(now["slug"], theirs)
             with self.subTest(theirs), self.assertRaises(EditedSince):
                 undo(self.client, self.store, rid)
+
+    def test_another_substitute_in_the_answer_is_seen(self):
+        line = {"referenceId": "r", "substitutions": [{"substituteFoodId": "f1", "note": None}]}
+        same = {"referenceId": "r", "substitutions": [{"substituteFoodId": "f1", "note": "", "substituteFood": {"id": "f1", "name": "x"}}]}
+        self.assertEqual(_compare_ingredients([line], [same]), [])
+        for other in ([], [{"substituteFoodId": "f2", "note": None}], [{"substituteFoodId": "f1", "note": "rye"}]):
+            self.assertEqual(_compare_ingredients([line], [{**line, "substitutions": other}]), ["ingredient 1: substitutions differs"])
 
     def test_an_edited_substitution_is_an_edit_too(self):
         for n, (now, asks) in enumerate((({"note": "spelt"}, True), ({"substituteFoodId": "f2"}, True), ({}, False))):

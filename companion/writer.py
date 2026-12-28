@@ -183,6 +183,11 @@ def _same_qty(a, b) -> bool:
     return abs(float(a or 0) - float(b or 0)) <= QTY_ROUNDING
 
 
+def _instead(line: dict) -> list[tuple]:
+    """What an ingredient can be replaced with. Mealie adds the food's name, and keeps no spaces around a note."""
+    return [(x.get("substituteFoodId") or (x.get("substituteFood") or {}).get("id"), (x.get("note") or "").strip()) for x in line.get("substitutions") or []]
+
+
 def _compare_ingredients(sent: list, got: list) -> list[str]:
     if len(sent) != len(got):
         return [f"ingredient count {len(got)}, sent {len(sent)}"]
@@ -197,7 +202,7 @@ def _compare_ingredients(sent: list, got: list) -> list[str]:
             "food": (a.get("food") or {}).get("id") == (b.get("food") or {}).get("id"),
             "originalText": (a.get("originalText") or "") == (b.get("originalText") or ""),
             "referencedRecipe": (a.get("referencedRecipe") or {}).get("id") == (b.get("referencedRecipe") or {}).get("id"),
-            "substitutions": len(a.get("substitutions") or []) == len(b.get("substitutions") or []),
+            "substitutions": _instead(a) == _instead(b),
         }
         problems += [f"ingredient {i}: {name} differs" for name, ok in checks.items() if not ok]
     return problems

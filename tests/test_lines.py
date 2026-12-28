@@ -378,12 +378,7 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(decide("salt to taste", result(0, None, None, note="salt to taste")).status, UNCHANGED)
 
     def test_substitutions(self):
-        subs = [{"substituteFoodId": BROTH["id"], "note": None},
-                {"substituteFoodId": uid(), "note": None},  # unknown id: dropped
-                {"substituteFoodId": None, "note": "2 cups water"}]
-        d = decide("1 cup stock or chicken broth", result(1, CUP, None, note="stock", subs=subs))
-        self.assertEqual(d.line["substitutions"], [{"substituteFoodId": BROTH["id"], "note": None},
-                                                   {"substituteFoodId": None, "note": "2 cups water"}])
+        subs = [{"substituteFoodId": BROTH["id"], "note": None}]
         old = text_line("1 cup stock", substitutions=[{"substituteFoodId": None, "note": "mine"}])
         d = decide("1 cup stock", result(1, CUP, None, note="stock", subs=subs), line=old)
         self.assertEqual(d.line["substitutions"], [{"substituteFoodId": None, "note": "mine"}])
@@ -473,6 +468,86 @@ CREAM, YOGURT = food("sour cream"), food("Greek yogurt")
 BUTTER, UNSALTED = food("butter"), food("unsalted butter")
 SECOND = Catalog([CREAM, YOGURT, BUTTER, UNSALTED, FLOUR, EGG], [CUP, TBSP, TSP, GRAM, CAN])
 
+STOCK, MILK, OAT, WATER, PEPPER = food("stock"), food("milk"), food("oat milk"), food("water"), food("pepper")
+RED, WHITE, HALF, LEMON = food("red wine"), food("white wine"), food("half and half"), food("lemon juice")
+SWAPS = Catalog([CREAM, YOGURT, BUTTER, UNSALTED, FLOUR, SALT, STOCK, BROTH, MILK, OAT, WATER, PEPPER, RED, WHITE, HALF, LEMON], [CUP, TBSP, TSP, GRAM, CAN])
+
+
+class AlternativeTests(unittest.TestCase):
+    """What the recipe says can be used in place of a food becomes a substitute in Mealie."""
+
+    def of(self, text, res, rules=Rules(), **old):
+        d = decide_line(Pick(0, text), text_line(text, **old), res, SWAPS, rules)
+        return d, [SWAPS.foods[x["substituteFoodId"]]["name"] for x in (d.line or {}).get("substitutions") or [] if x["substituteFoodId"]]
+
+    def by_parser(self, *foods, notes=()):
+        return [{"substituteFoodId": f["id"], "note": None} for f in foods] + [{"substituteFoodId": None, "note": n} for n in notes]
+
+    def test_in_brackets(self):
+        for text, note, names in (
+                ("1 cup sour cream (or Greek yogurt)", "or Greek yogurt", ["Greek yogurt"]), ("1 cup sour cream (or use Greek yogurt instead)", "or use Greek yogurt instead", ["Greek yogurt"]),
+                ("1 cup sour cream (Greek yogurt works too)", "Greek yogurt works too", ["Greek yogurt"]), ("1 cup sour cream (or milk or oat milk)", "or milk or oat milk", ["milk", "oat milk"]),
+                ("1 cup sour cream, softened (or half and half)", "softened, or half and half", ["half and half"]), ("1 cup sour cream (or melted butter), cold", "or melted butter, cold", ["butter"])):
+            for said in (note, note.partition(", or")[0] if ", or" in note else "cold" if "cold" in note else ""):  # the parser may leave the bracket out of the note
+                with self.subTest(text, note=said):
+                    d, got = self.of(text, result(1, CUP, CREAM, note=said))
+                    self.assertEqual((d.status, got, d.instead), (ACCEPTED, names, tuple(names)))
+                    self.assertEqual(sorted(normalize(d.line["note"]).split()), sorted(normalize(note).split()))  # there, and not twice
+
+    def test_only_the_words(self):
+        for said in ("or 1 Tbsp lemon juice", "or to taste", "or more", "or any nut you like", "or sour cream", "or milk and water", "or crème fraîche", "or milk or kefir", "and milk", "plus milk",
+                     "milk", "not milk", "like milk"):
+            with self.subTest(said):
+                d, got = self.of(f"1 cup sour cream ({said})", result(1, CUP, CREAM, note=said, subs=self.by_parser(MILK)), Rules(create_foods=True))
+                self.assertEqual((d.status, got, d.line["note"], d.create_food), (ACCEPTED, [], said, None))
+
+    def test_it_may_belong_to_something_else(self):
+        d, got = self.of("1 cup milk with butter (or water)", result(1, CUP, MILK, note="with butter, or water"))
+        self.assertEqual((d.status, got), (ACCEPTED, []))
+        d, got = self.of("1 cup chicken (or butter) broth", result(1, CUP, BROTH, note="or butter"))
+        self.assertEqual((d.status, got), (ACCEPTED, []))
+        d, got = self.of("1 cup milk with butter or water", result(1, CUP, MILK, note="with butter", subs=self.by_parser(WATER)))
+        self.assertEqual((d.status, got), (REJECTED, []))  # "water" would be lost
+
+    def test_without_brackets(self):
+        for text, main, subs, names, note in (
+                ("1 cup stock or chicken broth", STOCK, self.by_parser(BROTH), ["chicken broth"], "or chicken broth"),
+                ("1 cup stock, chicken broth, or water", STOCK, self.by_parser(BROTH, WATER), ["chicken broth", "water"], "chicken broth, or water"),
+                ("1 cup red or white wine", RED, self.by_parser(WHITE), ["white wine"], "or white wine"),
+                ("1 cup stock or 2 cups water", STOCK, self.by_parser(notes=["2 cups water"]), [], "or 2 cups water"),
+                ("1 cup stock or broth", STOCK, self.by_parser(BROTH), [], "or broth")):  # Mealie's guess: broth is not chicken broth
+            with self.subTest(text):
+                d, got = self.of(text, result(1, CUP, main, subs=subs))
+                self.assertEqual((d.status, got, d.line and d.line["note"]), (ACCEPTED, names, note))
+
+    def test_salt_and_pepper(self):
+        """Mealie's parser says that pepper can replace the salt."""
+        for text in ("salt and pepper", "salt & pepper", "salt, pepper", "salt plus pepper", "salt and pepper or water", "salt and/or pepper"):
+            with self.subTest(text):
+                d, got = self.of(text, result(0, None, SALT, subs=self.by_parser(PEPPER)))
+                self.assertEqual((d.status, got), (REJECTED, []))
+
+    def test_by_hand_and_an_older_mealie(self):
+        text, mine = "1 cup sour cream (or Greek yogurt)", [{"substituteFoodId": MILK["id"], "note": "mine"}]
+        d, _ = self.of(text, result(1, CUP, CREAM), substitutions=copy.deepcopy(mine))
+        self.assertEqual((d.line["substitutions"], d.instead, d.line["note"]), (mine, (), "or Greek yogurt"))
+        old = text_line(text)
+        del old["substitutions"]
+        d = decide_line(Pick(0, text), old, result(1, CUP, CREAM), SWAPS, Rules())
+        self.assertEqual((d.status, d.line["substitutions"], d.instead, d.line["note"]), (ACCEPTED, [], (), "or Greek yogurt"))
+
+    def test_a_food_that_mealie_does_not_have(self):
+        text, res = "1 cup kefir (or Greek yogurt)", result(1, CUP, {"name": "kefir"}, note="or Greek yogurt")
+        d, got = self.of(text, res)  # nothing to be a substitute for
+        self.assertEqual((d.status, got, d.line["note"]), (ACCEPTED, [], "kefir, or Greek yogurt"))
+        d, got = self.of(text, res, Rules(create_foods=True))
+        self.assertEqual((d.create_food, got, d.fallback_line["substitutions"]), ("kefir", ["Greek yogurt"], []))
+
+    def test_two_foods_with_that_name(self):
+        catalog = Catalog([CREAM, YOGURT, food("Yoghurt", aliases=["greek yogurt"])], [CUP])
+        text = "1 cup sour cream (or Greek yogurt)"
+        self.assertEqual(decide_line(Pick(0, text), text_line(text), result(1, CUP, CREAM), catalog, Rules()).line["substitutions"], [])
+
 
 class SecondProofTests(unittest.TestCase):
     """A line just under the limit, and the parser's answer for the same line without its bracket."""
@@ -495,7 +570,8 @@ class SecondProofTests(unittest.TestCase):
             with self.subTest(first):
                 d = self.look(self.LINE, result(2, TBSP, CREAM, avg=0.83, **first), result(2, TBSP, CREAM))
                 self.assertEqual((d.status, d.text, d.line["note"], d.line["originalText"]), (ACCEPTED, self.LINE, "or Greek yogurt", self.LINE))
-                self.assertEqual((d.line["quantity"], d.line["unit"]["id"], d.line["food"]["id"], d.line["substitutions"]), (2, TBSP["id"], CREAM["id"], []))
+                self.assertEqual((d.line["quantity"], d.line["unit"]["id"], d.line["food"]["id"], d.line["substitutions"]),
+                                 (2, TBSP["id"], CREAM["id"], [{"substituteFoodId": YOGURT["id"], "note": None}]))
                 self.assertFalse(d.review)
 
     def test_words_outside_and_inside_both_stay(self):
