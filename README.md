@@ -528,6 +528,9 @@ uses it, so you can remove one without breaking the others.
 
 Send it in a header, never in the address: `Authorization: Bearer mck_...`
 
+**[docs/API.md](docs/API.md) has the details:** every address and field, errors, limits, examples for `curl` and Home
+Assistant, and a small helper program for the computer that runs the AI.
+
 | Address | What it gives |
 |---|---|
 | `GET /api/v1/status` | One flat list: `state` (`ok`, `look`, `problem`, `starting`), `waiting`, `changed_today`, `last_check`, `mealie`, `ai`, `problem`, `working_on` with `working_recipe`, `working_done` and `working_total`, `background_stopped` (someone pressed Stop on Home) and more |
@@ -543,47 +546,14 @@ Send it in a header, never in the address: `Authorization: Bearer mck_...`
 |---|---|---|
 | Check for recipes now | `POST /api/v1/check` | The normal check, without waiting for `POLL_SECONDS`. It does what Companion does by itself, so it can change recipes |
 | Ask for suggestions | `POST /api/v1/suggest` with `{"recipe": "tomato-soup", "what": "steps"}` (or `names`, `easy`, `tags`) | The AI makes a suggestion, which waits for your OK |
-| Say that the AI is paused | `POST /api/v1/ai` with `{"state": "paused"}`, `{"state": "failed"}` or `{"state": "back"}` | See [A program that pauses the AI](#a-program-that-pauses-the-ai) |
+| Say that the AI is paused | `POST /api/v1/ai` with `{"state": "paused"}`, `{"state": "failed"}`, `{"state": "back"}` or `{"state": "alive"}` | See [A program that pauses the AI](#a-program-that-pauses-the-ai) |
 | Run tests | `POST /api/v1/tests` with `{"kind": "cleanup", "recipes": ["tomato-soup"]}` (or `tags`, `parse`; at most 10 recipes) | The same as the `eval` commands: a report, nothing is saved or changed. `level` (cleanup) and `parser` (parse) try another setting |
 | Also from outside your home | | Otherwise a key only works on your home network. From outside only with https, through your reverse proxy |
 
 - **No key can approve, reject, undo, restore or change a setting.** Those addresses do not exist for keys. A key is
   not a sign-in for the web page either.
-- Suggestions and tests run in the background: the answer has an `id`. Ask `GET /api/v1/jobs/<id>` until `state` is
-  no longer `running`; `POST /api/v1/jobs/<id>/stop` stops it after the recipe it is busy with. One runs at a time,
-  and a restart forgets them.
-- Limits: 100 recipes a day per key for suggestions and tests together, 120 requests a minute, one check per 30
-  seconds. After 10 wrong keys a visitor's wrong keys get "wait" for 15 minutes; good keys keep working.
-- Errors are JSON too: `{"error": "switched_off", "message": "..."}`. With 429, `Retry-After` says how long to wait.
 - Removing a key or switching something off counts at once. History (Companion) shows who made or removed a key, its
   first use, and each suggestion and test it started.
-- If `access_keys.json` in the data folder gets damaged, no key works until it is repaired or removed.
-
-With `curl`, keep the key in a file that only you can read. It has one line, `Authorization: Bearer mck_...`:
-```bash
-curl -H @companion-key.txt http://<your server>:9926/api/v1/status
-curl -H @companion-key.txt --json '{"kind": "parse", "recipes": ["tomato-soup"]}' http://<your server>:9926/api/v1/tests
-```
-
-Home Assistant (an example, not tried in a real one yet), with `mealie_companion: "Bearer mck_..."` in `secrets.yaml`:
-```yaml
-sensor:
-  - platform: rest
-    name: Mealie Companion
-    resource: http://<your server>:9926/api/v1/status
-    headers:
-      Authorization: !secret mealie_companion
-    value_template: "{{ value_json.state }}"
-    json_attributes: [waiting, changed_today, last_check, mealie, ai, problem]
-    scan_interval: 300
-
-rest_command:  # only with "Check for recipes now" on
-  companion_check:
-    url: http://<your server>:9926/api/v1/check
-    method: post
-    headers:
-      Authorization: !secret mealie_companion
-```
 
 ## Ingredient ranges
 Mealie stores one amount per ingredient, so a line like "4-5 cups water" cannot be saved as
@@ -777,20 +747,9 @@ Do you have a program or script that knows when the AI can't be used? Then it ca
 whatever AI you use. Home then says calmly that the AI is paused, and why, instead of "The AI is not answering".
 
 You need an access key with **Say that the AI is paused** on (Settings, Access keys, Advanced options). Make one just
-for this. The key goes in a file that only you can read, as in the example for `curl` above.
-```bash
-curl -H @companion-key.txt --json '{"state": "paused", "reason": "overloaded"}' http://<your server>:9926/api/v1/ai
-curl -H @companion-key.txt --json '{"state": "paused", "note": "Making a backup"}' http://<your server>:9926/api/v1/ai
-curl -H @companion-key.txt --json '{"state": "back"}' http://<your server>:9926/api/v1/ai
-```
-
-| Send | What it is |
-|---|---|
-| `state` | `paused`, `failed` (it can't be started) or `back`, nothing else |
-| `reason` | Optional, one from the lists below: `paused` and `failed` each have their own |
-| `note` | Optional, a reason in your own words. Alone, or with a `reason` from the list to say more. At most 80 characters, longer is cut |
-| `minutes` | Optional, only for `paused`. How long the pause lasts, 1 to 1440 (default 15) |
-| `again_within` | Optional, with any state. "Expect me again within so many minutes", 1 to 1440 |
+for this. Your program sends `POST /api/v1/ai` with a `state`: `paused`, `failed` (it can't be started), `back`, or `alive`
+(only that the program still runs). What to send and when, and examples in PowerShell and Python:
+[docs/API.md](docs/API.md#a-helper-for-the-ai-computer).
 
 | `reason` | Home says "The AI is paused: ..." |
 |---|---|
@@ -832,11 +791,7 @@ curl -H @companion-key.txt --json '{"state": "back"}' http://<your server>:9926/
 - **A sign of life:** with `again_within` your program promises to speak again in time, whatever it says then. When it
   doesn't, Home says since when nothing was heard from it, and so does the message about waiting recipes. Send something
   without `again_within`, or remove its access key, to end that. A program that never sends it changes nothing.
-- **Is there work?** `ai_waiting` in the status is how many recipes wait for the AI, so a script can decide to start it.
-  Companion never starts anything on another computer.
 - With more than one program, the last one to say something counts. Only `again_within` is kept for each access key.
-- `GET /api/v1/status` shows `ai` as `paused`, with `ai_paused_reason`, `ai_paused_text` (in words) and `ai_paused_until`; or as `failed`, with `ai_failed_reason` and `ai_failed_text`.
-  `ai_last_seen` is when the AI last answered since Companion started. `GET /api/v1/` lists the reasons.
 - Companion does not come with such a program. Without one nothing changes.
 
 ### Step clean-up (beta, AI on)

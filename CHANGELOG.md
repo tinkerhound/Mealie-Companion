@@ -51,6 +51,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **When to tell you that the AI stays away** (`AI_ALERT_MINUTES`, Settings, AI, Advanced options): 30 minutes, as it was.
 - **A program of your own can say that the AI can't be started** (`"state": "failed"` at `POST /api/v1/ai`), with a reason, and when it will speak again
   (`again_within`). Home, and the message about waiting recipes, say why, and that nothing was heard from it.
+- **Documentation of the addresses for access keys** in `docs/API.md`, with examples and a sample helper for the computer that runs the AI.
+- **`POST /api/v1/ai` also takes `"state": "alive"`** (only that your program still runs), and its answer has `ai_waiting`: how many recipes wait for the AI.
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Changed
