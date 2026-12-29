@@ -180,6 +180,39 @@ class DryRunPage(test_web.WebTest):
         self.assertEqual(saved(), "titles")
         self.assertIn("→ Titles", html.unescape(b.get("/history").text))
 
+    def test_turning_the_dry_run_off_says_what_stays_in_one(self):
+        """Issue #184: the parts as they are in the same save."""
+        b = test_preview.DryRunPageTests.start(self, CREATE_FOODS="true", DRY_RUN_PARTS="tags")
+        self.recipe(), self.recipe("Pie")
+        self.loop.cycle()
+        first, second = self.loop.previews.all()
+        self.loop.previews.save({**first, "foods": ["turnips"]})
+        self.loop.previews.save({**second, "of": 0, "lines": []})  # only its other measurements are left
+        form = {k: v for k, v in test_web.SettingsTests.form(self, b, "running").items() if k != "DRY_RUN"}
+
+        def ask(*parts):
+            page = b.raw_post("/settings/running", {**form, "DRY_RUN_PARTS": ["", *parts]})
+            return " ".join(html.unescape(page.text).split('<div class="ask"')[1].split("<button")[0].split())
+        names = lambda text: [n for n in (first["name"], second["name"], "turnips", "new foods stay", "starts with", "not found any") if n in text]  # noqa: E731
+        text = ask(*DRY_PARTS)
+        self.assertIn("Every part stays in a dry run, so Companion changes no recipe by itself.", text)
+        self.assertNotIn("really changes", text)
+        self.assertEqual(names(text), [])
+        text = ask("ingredients", "tags")
+        self.assertIn("really changes recipes in Mealie, but only for: Other measurements and step times, Clearer steps and step names, Titles, Easy copies, From the recipe's page.", text)
+        self.assertIn("These stay in a dry run: Ingredients, Tags.", text)
+        self.assertEqual(names(text), [])
+        text = ask("tags", "measurements")
+        self.assertIn("These stay in a dry run: Other measurements and step times, Tags.", text)
+        self.assertEqual(names(text), [first["name"], "turnips", "new foods stay", "starts with"])
+        text = ask()
+        self.assertNotIn("stay in a dry run", text)
+        self.assertIn("starts with 2 recipes", text)
+        r = b.raw_post("/settings/running", {**form, "DRY_RUN_PARTS": ["", *DRY_PARTS], "confirm": "yes"})
+        self.assertEqual((r.status_code, test_web.load_saved(self.data).dry_parts), (303, tuple(DRY_PARTS)))
+        self.loop.cycle()
+        self.assertEqual(self.fake.count("PATCH"), 0)
+
 
 class OlderPage(test_web.WebTest):
     service, recipe, live, marked, finish, text, press, seen = (getattr(test_web_older.OlderTests, n) for n in (

@@ -35,8 +35,10 @@
 {{ parts.backup_offer(offer) }}
 <div class="row"><button class="b p" name="confirm" value="yes">End it and save</button><a class="b" href="{{ here }}">Keep it</a></div></div>
 {% elif confirm %}
-<div class="ask" role="alert"><p><span class="strong">Turn the dry run off?</span> Companion then really changes recipes in Mealie. Each change can be undone{% if preview and preview.foods %}, but new foods stay in Mealie{% endif %}.</p>
-{% if preview and preview.count %}<p>At its next check it starts with {{ preview.text }}: {{ preview.names }}.{% if preview.foods %} New foods for Mealie: {{ preview.foods }}.{% endif %} <a href="{{ url_for('dry_run_page') }}">See every line, or try one recipe first</a></p>
+<div class="ask" role="alert"><p><span class="strong">Turn the dry run off?</span> {% if not off.ends %}Every part stays in a dry run, so Companion changes no recipe by itself. It only shows what it would do. What you do yourself on other pages, such as merging foods, is then for real.</p>
+{% else %}Companion then really changes recipes in Mealie{% if off.kept %}, but only for: {{ off.ends }}{% endif %}. Each change can be undone{% if preview and preview.foods %}, but new foods stay in Mealie{% endif %}.</p>
+{% if off.kept %}<p>These stay in a dry run: {{ off.kept }}.</p>{% endif %}{% endif %}
+{% if not off.ingredients %}{% elif preview and preview.count %}<p>At its next check it starts with {{ preview.text }}: {{ preview.names }}.{% if preview.foods %} New foods for Mealie: {{ preview.foods }}.{% endif %} <a href="{{ url_for('dry_run_page') }}">See every line, or try one recipe first</a></p>
 {% elif preview and preview.older %}<p>The dry run has found no new recipe to change yet. You can see examples of changes on the <a href="{{ url_for('dry_run_page') }}">Dry run list</a>.</p>
 {% else %}<p>The dry run has not found any recipe to change yet, so you have not seen an example. Better wait until it has.</p>{% endif %}
 {% if preview and preview.older %}<p>The older recipes on the Dry run list ({{ preview.older }}) are not changed by this. Companion only does those when you ask, under <a href="{{ url_for('older_recipes') }}">Older recipes</a>.</p>{% endif %}

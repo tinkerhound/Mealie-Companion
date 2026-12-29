@@ -1075,6 +1075,7 @@ def create_app(site: Site) -> Flask:
             abort(404)
         need(g.person.admin or group not in settings_page.ADMIN_GROUPS)
         config, typed, errors, problems, status, confirm, ends = g.config, None, {}, [], 200, "", ""
+        off: dict = {}
         form, models, tested = request.form.to_dict(), {}, {}
         form.update({o.key: ", ".join(filter(None, request.form.getlist(o.key))) for o in OPTIONS if o.kind in settings_page.MANY and o.key in form})
         if slug == "ai" and form.get("pick_model"):  # chosen from the list of models, not typed
@@ -1098,6 +1099,7 @@ def create_app(site: Site) -> Flask:
             if asks and (backup_wanted("Before turning the dry run off" if asks != "older" else "Before older recipes")
                          or request.form.get("confirm") != "yes"):
                 confirm = asks
+                off = settings_page.dry_run_off(config, changes) if asks == "dry-run" else {}
             elif "PUBLIC_ADDRESS" in changes and not host_allowed(request.host, changes["PUBLIC_ADDRESS"]):
                 errors, status = {"PUBLIC_ADDRESS": "You opened this page with this address, so changing it would "
                                   "lock you out. Open Companion with your server's IP address first."}, 400
@@ -1124,7 +1126,7 @@ def create_app(site: Site) -> Flask:
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else ai_page.notes(config, site.ai_helper if g.person.admin else None, day_and_time) if slug == "ai" else None,
                 people=site.people_to_choose(config) if slug == "running" else None), models=models, tested=tested, problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
-            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, preview=preview_page.safe_summary(config) if confirm == "dry-run" else None,
+            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, off=off, preview=preview_page.safe_summary(config, off["measurements"]) if off.get("ingredients") else None,
             offer=site.backup_offer(config, day_and_time) if confirm else None, ends=ends,
             saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status
 

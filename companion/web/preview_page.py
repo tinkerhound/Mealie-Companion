@@ -55,19 +55,20 @@ def _entries(config: Config) -> list[dict]:
     return found
 
 
-def summary(config: Config) -> dict[str, Any]:
-    """For Home and for the question "Turn the dry run off?": what the service would do by itself, so without the older ones."""
+def summary(config: Config, measures: bool = True) -> dict[str, Any]:
+    """For Home and for the question "Turn the dry run off?": what the service would do by itself, so without the older ones.
+    ``measures``: False leaves out recipes that only get other measurements, for when those stay in a dry run."""
     found = _entries(config)
-    entries = [e for e in found if not e.get("older")]
+    entries = [e for e in found if not e.get("older") and (measures or e.get("of"))]
     foods = sorted({f for e in entries for f in e.get("foods") or []}, key=str.casefold)
     return {"count": len(entries), "text": recipes(len(entries)), "names": _some([e["name"] for e in entries], SHOWN_NAMES),
             "review": sum(1 for e in entries if e.get("review")), "foods": _some(foods, SHOWN_FOODS), "food_count": len(foods),
-            "older": len(found) - len(entries)}
+            "older": sum(1 for e in found if e.get("older"))}
 
 
-def safe_summary(config: Config) -> dict[str, Any] | None:
+def safe_summary(config: Config, measures: bool = True) -> dict[str, Any] | None:
     try:
-        return summary(config)
+        return summary(config, measures)
     except Exception as exc:  # any shape of damage in the file
         log.warning("The dry run list can't be read (%s)", exc)
         return None

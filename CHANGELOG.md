@@ -92,6 +92,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
+- **The question when you turn the dry run off** now names the parts that stay in one, as you ticked them in the same save. It names recipes and new foods only when the dry run of the ingredients
+  really ends. With every part kept it says that Companion changes nothing by itself.
 - **A remark behind a dash is no part of the food any more:** "1 lb Bread Crumbs — United Kingdom" becomes Bread Crumbs, with "United Kingdom" in the note. Only a dash with spaces around it
   counts, and only when it is clear: ranges, names with a hyphen and lines such as "Topping - sugar" are left as they were, and "1 cup butter - peanut" stays text when Mealie knows peanut.
 - "ozs" is read as ounces, also for the other measurements. An old unit that Mealie does not have ("1/4 gill brandy") never ends up in the name of a new food: the line stays as text.

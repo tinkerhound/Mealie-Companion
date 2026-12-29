@@ -11,7 +11,7 @@ from typing import Any, Mapping
 
 from ..config import Config
 from ..measure_feature import MeasureSettings
-from ..options import (ADMIN_GROUPS, ADMIN_KEYS, ADVANCED, AI, BY_KEY, CLEANUP, EASY, GROUPS, MEALIE, MEASURES, NOTIFICATIONS, NOTIFY_EVENTS, OPTIONS, PARSING,
+from ..options import (ADMIN_GROUPS, ADMIN_KEYS, ADVANCED, AI, BY_KEY, CLEANUP, DRY_PARTS, EASY, GROUPS, MEALIE, MEASURES, NOTIFICATIONS, NOTIFY_EVENTS, OPTIONS, PARSING,
                        TAGS, WEB, Option, as_text, check)
 from ..plain_words import CHOICES, HELP, plain, shown
 
@@ -102,6 +102,14 @@ def dry_run_ends(config: Config, changes: Mapping[str, str]) -> str:
     kept = changes["DRY_RUN_PARTS"].split(", ")
     ends = [p for p in config.dry_parts if p not in kept]
     return shown("DRY_RUN_PARTS", ", ".join(ends)) if ends else ""
+
+
+def dry_run_off(config: Config, changes: Mapping[str, str]) -> dict[str, Any]:
+    """For the question when the dry run goes off: which parts really end and which stay in one, as they are in the same save."""
+    kept = changes.get("DRY_RUN_PARTS", config.dry_run_parts).split(", ")
+    ends = [p for p in DRY_PARTS if p not in kept]
+    return {"kept": shown("DRY_RUN_PARTS", ", ".join(p for p in DRY_PARTS if p in kept)) if len(ends) < len(DRY_PARTS) else "", "ends": shown("DRY_RUN_PARTS", ", ".join(ends)) if ends else "",
+            "ingredients": "ingredients" in ends, "measurements": "measurements" in ends}
 
 
 def nothing_added(config: Config) -> str:
