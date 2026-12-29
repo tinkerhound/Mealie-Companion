@@ -50,6 +50,7 @@ class TextTests(unittest.TestCase):
         self.check(None, "Cook 5 minutes, turn, cook 5 more minutes.", "Simmer 10 minutes. Stir and cook 5 more minutes.", "Simmer 20 minutes, add the peas and cook a few more minutes.",
                    "Simmer 20 minutes, stir in the cream and cook another minute.", "Fry 3 minutes, then add the garlic and bake 20 minutes longer.", "Bake 30 minutes. Remove the foil and brown 10 further minutes.",
                    "Cook until brown, turn, cook 5 more minutes.", "After 20 minutes, turn it and bake 10 more minutes.", "Cook 5 more minutes. Let rest 10 minutes.")
+        self.check(None, "Cook for a while, 15 minutes more.", "Cook briefly, turn, cook 15 more minutes.", "Saute the onions, then add the garlic and cook 1 minute longer.")
         self.check(10 * M, "Grill 5 minutes, turn, grill 5 more minutes, about 10 minutes total.")
 
     def test_none_when_it_is_not_certain(self):
