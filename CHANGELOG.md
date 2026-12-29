@@ -3,8 +3,8 @@
 All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3-beta.1`.
 
 ## Unreleased (dev branch)
-**Going back to an older version:** once you saved a setting with this version, an older one does not know the new settings and refuses `settings.yml`.
-Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
+**Going back to an older version:** once you saved a setting with this version, an older one does not know the new settings and refuses `settings.yml` and `secrets.yml`.
+Nothing is lost: take the lines it names out of those files, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
 - **A smooth pause of the AI:** when your own program says `paused`, Companion asks the AI nothing any more, not even between two questions about one recipe. What was cut off is

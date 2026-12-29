@@ -45,7 +45,12 @@ All settings are on the web page. To set Companion up without it, see [`env.exam
 curl -o /boot/config/plugins/dockerMan/templates-user/my-mealie-companion.xml https://raw.githubusercontent.com/tinkerhound/Mealie-Companion/dev/unraid/mealie-companion.xml
 ```
 The template asks only for the port, the data folder and the user that owns it. Everything else is on Companion's web page.
-A Community Applications listing is planned.
+Do step 1 above first. After **Apply**, go on with steps 3 and 4: **WebUI** in the menu of the container's icon opens the page, and **Logs** there shows
+the setup code. The container is called `Mealie-Companion` there, so use that name in the commands on this page. A Community Applications listing is planned.
+
+**A newer version:** Companion never updates itself. With Compose, run `docker compose pull` and then `docker compose up -d` in its folder; on Unraid,
+use **Check for Updates** on the Docker page. The data folder stays, with your settings and what can be undone. Keep a copy of it from before the
+update: an older version can refuse settings that a newer one saved.
 
 ### Give Mealie a fixed address
 Mealie needs a **static local IP address** (a DHCP reservation in your router is enough), or a name that always points
@@ -341,7 +346,7 @@ the line ends with words such as "to taste" or "for serving". "1 tsp salt and pe
 Set `LEAVE_ALONE_TAG` (Settings, General) to the name of a tag, for example `Hands off`, and put that tag on a recipe
 in Mealie. Companion then never changes it: no parsing, no tags, no clearer steps, also not when someone presses
 Approve or runs a command. Only Undo still works. Take the tag off and the recipe counts as any other again. Empty
-(the default) = no such tag.
+(the default) = no such tag. A suggestion that waited already stays on the Waiting page, says so, and has no Approve until the tag is off.
 
 ### Archive old or failed recipes
 Mealie has no archive. Set `ARCHIVE_TAG` (Settings, General, Advanced options) to the name of a tag, for example `Archive`, and the page of one
@@ -375,13 +380,17 @@ when someone changes the recipe in Mealie (name, description, times, servings, i
 or changing its tags does not count), or when you press **Ask again** at the bottom of the Waiting page.
 
 ### Limits
-Under **Advanced options**. The values shown are what Companion does when you change nothing.
+Under Settings, General, most of them in **Advanced options**. The values shown are what Companion does when you change nothing.
 
 | Setting | Default | What it does |
 |---|---|---|
 | `RECIPES_PER_CHECK` | `25` | Recipes handled per check, at most (1 to 100). The rest waits for the next check |
 | `ATTEMPTS_PER_RECIPE` | `3` | A recipe that fails this many times (1 to 10) is skipped until someone edits it |
 | `SELF_TEST_MINUTES` | `60` | How often the parser is tested on a simple line (5 to 60). While the test fails, at every check |
+| `POLL_SECONDS` | `120` | Seconds between two checks for new recipes (10 or more) |
+| `SETTLE_SECONDS` | `60` | A new recipe is left alone until nobody edited it for so many seconds |
+| `STALE_SECONDS` | `1800` | Seconds without reaching Mealie before the health check fails. Longer than `POLL_SECONDS` |
+| `LOG_LEVEL` | `INFO` | How much the log shows: `DEBUG`, `INFO`, `WARNING` or `ERROR` |
 
 ### Backups of Mealie
 Mealie has no scheduled backups. Companion can ask it for a full one: `MEALIE_BACKUP=daily` or `weekly` (Settings,
@@ -598,6 +607,7 @@ Companion fills it in for new recipes, from the words of the step. Plain rules, 
 
 - **As Mealie's own import does it:** `Bake for 25 to 30 minutes` gets 25 minutes, the lower number. With more than one time it takes the
   one you would set a timer for: `Fry 5 minutes, then simmer 20 minutes` gets 20 minutes.
+- `Bake 5 more minutes` gets 5 minutes, but a time that is only a part of the step is never filled in.
 - **Not certain? Then no time.** `Bake 15 minutes, turn, bake 15 minutes more`, `5 minutes per side`, `every 10 minutes`, `overnight`.
 - A time that is there already stays. When you change `25 minutes` in the text to `40 minutes`, a time Companion filled in goes along;
   one that you changed or took away yourself is left alone.
@@ -709,7 +719,9 @@ If an answer was cut off, Companion asks once more without thinking: with `reaso
 here. Other ways to switch thinking on, such as in `chat_template_kwargs`, stay as you wrote them. In `settings.yml` it needs quotes around it:
 `AI_EXTRA: '{"reasoning_effort": "none"}'`.
 
-`AI_MAX_TOKENS` (same place) is the room for one answer, in tokens, thinking included. 0, the default, leaves it to Companion: 600 to 4096, depending
+`AI_TIMEOUT_SECONDS` (Settings, AI; default 180) is how long one whole answer may take, loading the model included. Give a slow computer more.
+
+`AI_MAX_TOKENS` (Advanced options) is the room for one answer, in tokens, thinking included. 0, the default, leaves it to Companion: 600 to 4096, depending
 on the question. Give it more when a model that thinks long gets cut off; question and answer together must fit in what the model can hold (its context).
 
 `AI_CONTEXT` (same place) is for an **Ollama** server: how much the model can hold, in tokens, question and answer together (Ollama's `num_ctx`), for
@@ -1228,6 +1240,7 @@ does not look at those.
   for word as it is now; what was split, joined or moved together is one change. The rest goes through the same checks again,
   and if it doesn't work without a change you switched off, nothing is written and the page says which one.
 - **Easy to follow:** the old steps next to the new ones, with what to check.
+- **Easy copies:** what was changed in a recipe or in its easy copy, and how the other one would become.
 - **Step names:** for each step the old name, the suggested one and the start of the step. Switch off the names you don't want.
 - **Titles:** the name now and the suggested one.
 - **Tag suggestions:** switch off the tags you don't want, then **Approve** adds the rest. The diet and alcohol checks run once more on the recipe
@@ -1237,7 +1250,7 @@ does not look at those.
 - **Suggest again** lets the AI look at the recipe once more; the new suggestion replaces the old one. Use it when you
   edited the recipe in Mealie after the AI looked: Companion then refuses the old suggestion, so your edit is safe.
 - **Many at once:** by default only for deleting unused tags. `APPROVE_ALL` (Settings, General; only Mealie admins) can be `off`,
-  `unused-tags` or `everything`. It always asks if you are sure.
+  `unused-tags` or `everything` (but Easy to follow versions and changes of easy copies are always read one by one). It always asks if you are sure.
 
 In a dry run, Approve only shows what would happen. Clearer steps can be written for one recipe with **Do this one for real**, with a
 question first.
