@@ -430,6 +430,22 @@ def _with_old_unit(text: str, ing: dict, catalog: Catalog) -> tuple[dict, str]:
     return {**ing, "unit": named[0], "food": food or None}, ""
 
 
+# "16 oz. package": the size and the package. Not "16 oz. packages": how many is not said.
+_SIZE_OF_PACKAGE = re.compile(r"[\s-]*(?:fl\.? ?oz|fluid ounces?|oz|ounces?|lbs?|pounds?|g|gr|grams?|kg|kilograms?|ml|l|lit(?:er|re)s?)\b\.?[\s-]*(?P<package>package|pack|pkg)\b", re.IGNORECASE)
+
+
+def _with_size(text: str, ing: dict, catalog: Catalog) -> dict:
+    """The parser's answer for "16 oz. package cookies", when it made 16 packages of it: the amount is 16 ounces, and "package" goes to the note."""
+    unit = catalog.units.get((ing.get("unit") or {}).get("id") or "")
+    first, qty = next(iter(line_check.numbers(text)), None), ing.get("quantity")
+    if not unit or "packages" not in catalog.unit_forms(unit) or not first or text[:first.start].strip() or not qty or not line_check.same_amount(qty, first.value):
+        return ing
+    m, named = _SIZE_OF_PACKAGE.match(text, first.end), catalog.units_at_start(text[first.end:])
+    if not m or len(named) != 1 or named[0]["id"] == unit["id"] or line_check.numbers(ing.get("note") or ""):
+        return ing
+    return {**ing, "unit": named[0], "note": _with_words(ing.get("note") or "", [m["package"]])}
+
+
 def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Rules, *, known: tuple[dict, str] | None = None) -> Decision:
     """``known``: the food for ``Decision.unknown_food``, which these rules do not find, and the words that go to the note."""
     d = _decide_line(pick, old, result, catalog, rules, known)
@@ -491,6 +507,7 @@ def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: R
         d.reason = problem
         return d
 
+    ing = _with_size(text, ing, catalog)
     # unit: must be a known record, and visibly in the line
     unit = None
     parsed_unit = ing.get("unit")

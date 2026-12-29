@@ -30,6 +30,8 @@ EXTRA_UNIT_FORMS: dict[str, tuple[str, ...]] = {
     "quart": ("qt",),
     "gallon": ("gal",),
 }
+# One unit, however Mealie calls it. Not a packet: that is a small one.
+EXTRA_UNIT_FORMS.update(dict.fromkeys(("package", "pack", "pkg"), ("package", "packages", "pack", "packs", "pkg", "pkgs")))
 
 _WORD = re.compile(r"[a-z0-9]+")
 FRACTIONS = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞"

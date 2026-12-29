@@ -764,6 +764,49 @@ class DashTests(unittest.TestCase):
         self.assertEqual(self.go("1 cup brandy (2 gills)", result(1, CUP, brandy, note="2 gills"), [brandy]).status, ACCEPTED)
 
 
+class PackageTests(unittest.TestCase):
+    """"package", "pkg" and "pack" are one unit, and the size is never lost. Issue #183."""
+    OREO, CHEESE = food("Oreo cookies"), food("cream cheese")
+
+    def go(self, text, res, *units):
+        return decide_line(Pick(0, text), text_line(text), res, Catalog([self.OREO, self.CHEESE, SUGAR], [OUNCE, POUND, CUP, *units]), Rules())
+
+    def test_one_unit(self):
+        for name in ("pack", "package", "pkg", "Package"):
+            u = unit(name)
+            for word in ("package", "packages", "pack", "packs", "pkg", "pkgs", "pkg.", "Package"):
+                with self.subTest(name, word=word):
+                    d = self.go(f"2 {word} cream cheese", result(2, u, self.CHEESE), u)
+                    self.assertEqual((d.status, d.line and d.line["unit"]["id"], d.line and d.line["quantity"]), (ACCEPTED, u["id"], 2))
+            for text in ("2 packets cream cheese", "2 cream cheese", "2 packed cream cheese", "2 boxes cream cheese"):
+                self.assertIn("does not appear in the line", self.go(text, result(2, u, self.CHEESE), u).reason, text)
+
+    def test_the_size_becomes_the_amount(self):
+        pack = unit("pack")
+        for text, note, want in (("16 oz. package regular Oreo cookies", "regular", "regular, package"), ("8 oz. package cream cheese", "", "package"), ("8 oz pkg cream cheese", "", "pkg"),
+                                 ("8 oz. package cream cheese", "package", "package"), ("8 ozs. pack cream cheese", "", "pack")):
+            with self.subTest(text, note=note):
+                n = int(text.split("o")[0].strip(" -"))
+                d = self.go(text, result(n, pack, self.OREO if "Oreo" in text else self.CHEESE, note=note), pack)
+                self.assertEqual((d.status, d.line["quantity"], d.line["unit"]["id"], set(d.line["note"].split(", ")), d.line["originalText"]), (ACCEPTED, n, OUNCE["id"], set(want.split(", ")), text))
+
+    def test_the_size_stays_in_the_note(self):
+        pack, text = unit("pack"), "1 (8 oz.) package cream cheese"
+        self.assertEqual(self.go(text, result(1, pack, self.CHEESE, note="8 oz."), pack).line["note"], "8 oz.")
+        self.assertEqual(self.go("2 8 oz. packages cream cheese", result(2, pack, self.CHEESE, note="8 oz."), pack).line["quantity"], 2)
+        self.assertEqual(self.go(text, result(1, pack, self.CHEESE), pack).status, REJECTED)
+
+    def test_never_a_made_up_amount(self):
+        pack = unit("pack")
+        for text, res in [("16 oz. package cream cheese", result(1, pack, self.CHEESE)), ("16 oz. package cream cheese", result(1, pack, self.CHEESE, note="16 oz.")),
+                          ("16 oz. package cream cheese", result(16, pack, self.CHEESE, note="16 oz.")), ("16 oz. packages cream cheese", result(16, pack, self.CHEESE)),
+                          ("2 8 oz. packages cream cheese", result(8, pack, self.CHEESE)), ("2 8 oz. packages cream cheese", result(2, pack, self.CHEESE)),
+                          ("16 oz. cream cheese, 1 package", result(16, pack, self.CHEESE, note="1")), ("16 oz. package cream cheese", result(16, CUP, self.CHEESE)),
+                          ("16 oz. package cream cheese", result(16, pack, self.CHEESE, avg=0.84))]:
+            with self.subTest(text, res=res["ingredient"]["quantity"]):
+                self.assertEqual(self.go(text, res, pack).status, REJECTED)
+
+
 class SecondProofTests(unittest.TestCase):
     """A line just under the limit, and the parser's answer for the same line without its bracket."""
 
