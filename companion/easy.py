@@ -30,6 +30,7 @@ from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, has_s
 from .httpclient import NOT_FOUND, HttpError
 from .log import get_logger
 from .mealie import MealieClient
+from .mixed_numbers import without_more
 from .step_names import _same_word, _stem, _words
 from .store import _SAFE_ID, FAILED, PENDING, SnapshotStore, file_lock, read_checked, utc_now, write_json
 from .writer import (MARKERS, VerifyError, apply_change, find_or_create_tag, refuse_left_alone, slugify, with_tag)
@@ -248,7 +249,7 @@ def _decimal_times(text: str) -> str:
 def _times(text: str) -> list[tuple[float, float]]:
     """Every time in the text, as (seconds, seconds) from and to, in order."""
     out = []
-    for m in _WAIT.finditer(_decimal_times(checks._clean(text))):
+    for m in _WAIT.finditer(without_more(_decimal_times(checks._clean(text)))):
         unit = m.group(3).lower()
         each = 1 if unit.startswith("se") else 60 if unit.startswith("mi") else 86400 if unit[0] in "dt" else 3600
         low = float(m.group(1).replace(",", ".")) * each

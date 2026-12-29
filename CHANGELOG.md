@@ -100,6 +100,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
+- **"5 more minutes" is read as a time.** Before, Companion did not notice when the AI lost it, and refused "5 more minutes" for "another 5 minutes".
 - **"16 oz. package cream cheese" no longer stays text** because Mealie calls the unit "pack": package, pack and pkg are one unit now. The size is never lost. When the parser makes
   16 packages of it, the line becomes 16 ounces, with "package" in the note.
   "16 pack slider rolls" and "12-pack rolls" stay text: that is one pack of 16, not 16 packs.

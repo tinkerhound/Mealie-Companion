@@ -126,3 +126,11 @@ def left_open(text: str, at: int, fraction: bool) -> bool:
         return fraction and not re.compile(rf"{FRACTION}\s*(?:-|inch|cm\b|[\"”″])", re.I).match(text, at)
     return fraction and not (m["n"].isdigit() and _surely_named(front, m.start())) and (
         bool(re.search(r"[a-z&]", between, re.I)) or "," not in between and not m["n"].isalpha())
+
+
+_MORE_TIME = re.compile(r"(?<=[\d¼½¾⅓⅔⅛])[\s-]+(?:more|additional|extra|further)\s+(?=(?:hours?|hrs?|minutes?|mins?|seconds?|secs?|days?)\b)", re.I)
+
+
+def without_more(text: str) -> str:
+    """"5 more minutes" -> "5 minutes", so that it is read as a time."""
+    return _MORE_TIME.sub(" ", text)

@@ -41,7 +41,7 @@ from functools import lru_cache
 
 from . import details, food_weights, nots, step_times
 from .easy_words import _VERBS
-from .mixed_numbers import unmarked
+from .mixed_numbers import unmarked, without_more
 
 MAX_STEPS = 40
 MAX_STEP_CHARS = 1500
@@ -300,9 +300,10 @@ def _range_key(text: str) -> tuple:
     return tuple(_value(p) for p in parts if p)
 
 
-def times(text: str) -> set[tuple]:
+def times(text: str, more: bool = True) -> set[tuple]:
+    """``more``: "5 more minutes" is 5 minutes too."""
     out = set()
-    for m in _TIME_RE.finditer(_whole(text)):
+    for m in _TIME_RE.finditer(without_more(_whole(text)) if more else _whole(text)):
         out.add((_range_key(m.group(1)), TIME_UNITS[m.group(2).lower()]))
     return out
 
@@ -452,7 +453,7 @@ def check_suggestion(original_steps: list[dict], ingredients: list[dict], reply:
     for q in sorted(quantities(new_all, foods), key=str):
         if not _amount_known(q, known_q):
             p.append(f"amount not in the recipe: {_show(q[0])} {q[1]}" + (f" {q[2]}" if q[2] else ""))
-    new_times = times(new_all)
+    new_times = times(new_all, more=bool(_ANOTHER.search(source_all)))  # "20 minutes" may not become "20 more minutes"
     for t in sorted(times(must) - new_times, key=str):
         p.append(f"time lost or changed: {_show_key(t)}")
     for t in sorted(new_times - times(source_all), key=str):
