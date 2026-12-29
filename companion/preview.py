@@ -43,8 +43,9 @@ def measures_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings, 
 
 
 def no_percents_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings) -> str:
-    """See ``measure_feature.no_percents``. Not with new foods: they are only made for real, and then the line is linked."""
-    return "" if outcome.created_foods else measure_feature.no_percents(outcome.write.recipe if outcome.write else recipe, settings)
+    """See ``measure_feature.no_percents``. New foods are only made for real, and only then the line is linked."""
+    why = measure_feature.no_percents(outcome.write.recipe if outcome.write else recipe, settings)
+    return "Baker's percentages: not worked out yet, the new foods have to be in Mealie first." if why and outcome.created_foods else why
 
 
 def entry_of(recipe: dict, outcome: ParseOutcome, now: datetime, measures: list[str] | None = None, no_percents: str = "") -> dict:

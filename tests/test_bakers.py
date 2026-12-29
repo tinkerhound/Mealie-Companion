@@ -3,11 +3,12 @@
 import dataclasses
 import random
 import unittest
+from types import SimpleNamespace
 
 from companion import bakers
 from companion.history import describe_change, recipe_changes
 from companion.measure_feature import MeasureSettings, name_of, no_percents, plan
-from companion.preview import PreviewStore, mark
+from companion.preview import PreviewStore, mark, no_percents_of
 from companion.store import SnapshotStore
 from companion.writer import MARKERS, undo
 from tests import test_measure_feature as feature
@@ -200,6 +201,15 @@ class ServiceTests(feature.ServiceTest):
         self.assertRegex(entry["noPercents"], "^No baker's percentages: “.*yeast” is not linked to a food.$")
         self.assertNotIn("measures", entry)
         self.assertEqual(mark(entry), mark({k: v for k, v in entry.items() if k != "noPercents"}))  # writes the same
+
+    def test_dry_run_says_that_the_new_foods_come_first(self):
+        dough = recipe([*BREAD[:3], line(0, "gram", None, note="5 g instant yeast")], ("Knead and bake.",))
+        def look(r, new, settings=ON):
+            return no_percents_of(r, SimpleNamespace(created_foods=new, write=None), settings)
+        self.assertIn("is not linked to a food", look(dough, []))
+        self.assertIn("new foods have to be in Mealie first", look(dough, ["instant yeast"]))
+        self.assertEqual(look(dough, ["instant yeast"], MeasureSettings(steps=True)), "")
+        self.assertEqual(look(recipe([line(1, "cup", "sugar")], ("Stir.",)), ["syrup"]), "")  # no dough
 
     def test_what_one_recipe_gets_is_called(self):
         settings = MeasureSettings(steps=True, lines="amount", times=True, grams=True, bakers=True)
