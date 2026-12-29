@@ -751,6 +751,8 @@ class DashTests(unittest.TestCase):
         self.assertEqual([u["id"] for u in Catalog([], [OUNCE, POUND]).units_at_start("ozs. x")], [OUNCE["id"]])
 
     def test_an_old_unit(self):
+        for text, name in (("1 tea-cup flour", "tea-cup flour"), ("1 tea cup flour", "tea cup flour"), ("1 wine-glass sherry", "wine-glass sherry")):
+            self.assertIn("is a unit that Mealie does not have", self.go(text, result(1, None, {"id": None, "name": name}), []).reason, text)
         text, brandy = "¼ gill Brandy — Australia-S.Africa", food("brandy")
         for name in ("gill Brandy", "Brandy"):
             for foods in ([], [brandy]):
@@ -776,10 +778,19 @@ class PackageTests(unittest.TestCase):
             u = unit(name)
             for word in ("package", "packages", "pack", "packs", "pkg", "pkgs", "pkg.", "Package"):
                 with self.subTest(name, word=word):
-                    d = self.go(f"2 {word} cream cheese", result(2, u, self.CHEESE), u)
-                    self.assertEqual((d.status, d.line and d.line["unit"]["id"], d.line and d.line["quantity"]), (ACCEPTED, u["id"], 2))
+                    n = 1 if word == "pack" else 2  # "2 pack": see below
+                    d = self.go(f"{n} {word} cream cheese", result(n, u, self.CHEESE), u)
+                    self.assertEqual((d.status, d.line and d.line["unit"]["id"], d.line and d.line["quantity"]), (ACCEPTED, u["id"], n))
             for text in ("2 packets cream cheese", "2 cream cheese", "2 packed cream cheese", "2 boxes cream cheese"):
                 self.assertIn("does not appear in the line", self.go(text, result(2, u, self.CHEESE), u).reason, text)
+
+    def test_a_pack_of_16_is_not_16_packs(self):
+        for u in (unit("pack"), unit("package")):
+            for text, n in (("16 pack cream cheese", 16), ("16-pack cream cheese", 16), ("12 - pack cream cheese", 12), ("6-package cream cheese", 6), ("Six pack cream cheese", 6), ("2 pack cream cheese", 2)):
+                self.assertIn("how many are in one", self.go(text, result(n, u, self.CHEESE), u).reason, text)
+                self.assertEqual(self.go(text, result(1, u, self.CHEESE, note=str(n)), u).status, REJECTED, text)
+            for text, n in (("16 packs cream cheese", 16), ("1-pack cream cheese", 1), ("1/2 pack cream cheese", 0.5), ("2 pkg cream cheese", 2)):
+                self.assertEqual(self.go(text, result(n, u, self.CHEESE), u).line["quantity"], n, text)
 
     def test_the_size_becomes_the_amount(self):
         pack = unit("pack")

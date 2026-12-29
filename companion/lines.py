@@ -136,7 +136,7 @@ _DASH = re.compile(r"(?<=\s)[-–—](?=\s)(?!(?<=[\d" + FRACTIONS + r"]\s.)\s*[
 _STARTS_WITH_AMOUNT = re.compile(r"[\d" + FRACTIONS + r"]")
 # With one of these next to the dash it stands in the middle of a name: "all - purpose flour", "sugar - free syrup".
 _NAME_BEFORE_DASH = frozenset("all extra self low non semi half full reduced one two three whole multi pre".split())
-_NAME_AFTER_DASH = frozenset("purpose virgin free less fat rising raising sodium skim skimmed style in grain cut and or plus to x".split())
+_NAME_AFTER_DASH = frozenset("purpose virgin free less fat rising raising sodium skim skimmed style in grain cut sauce and or plus to x".split())
 _ONLY_A_UNIT = frozenset("""
     cup tablespoon tbsp tbs tb teaspoon tsp ounce oz fl fluid pound lb gram g gr kilogram kg milliliter millilitre ml liter litre l dl pint pt quart qt gallon
     gal pinch dash can tin jar package pkg pack packet box bag bottle bunch stick slice clove piece handful of a an t c
@@ -437,7 +437,7 @@ def _longer_name(text: str, names: list[str], lost: tuple[str, ...]) -> str:
 
 # Units of old recipes that Mealie and its parser do not know: "1/4 gill brandy". Without the unit the amount would be about something else.
 _OLD_UNIT = re.compile(r"(?:[\W\d_" + FRACTIONS + r"]|\b(?:" + "|".join(sorted(NUMBER_WORDS)) + r"|of|and)\b)+(?<![A-Za-z])(?P<unit>(?:gill|jigger|dram|drachm|peck|bushel|"
-                       r"firkin|hogshead|noggin|teacup|teacupful|wineglass|wineglassful|saltspoon|dessertspoon)(?:e?s)?)\b", re.IGNORECASE)
+                       r"firkin|hogshead|noggin|tea[- ]?cup(?:ful)?|wine[- ]?glass(?:ful)?|saltspoon|dessertspoon)(?:e?s)?)\b", re.IGNORECASE)
 
 
 def _with_old_unit(text: str, ing: dict, catalog: Catalog) -> tuple[dict, str]:
@@ -461,6 +461,15 @@ def _with_old_unit(text: str, ing: dict, catalog: Catalog) -> tuple[dict, str]:
 
 # "16 oz. package": the size and the package. Not "16 oz. packages": how many is not said.
 _SIZE_OF_PACKAGE = re.compile(r"[\s-]*(?:fl\.? ?oz|fluid ounces?|oz|ounces?|lbs?|pounds?|g|gr|grams?|kg|kilograms?|ml|l|lit(?:er|re)s?)\b\.?[\s-]*(?P<package>package|pack|pkg)\b", re.IGNORECASE)
+
+
+# "16 pack slider rolls", "12-pack rolls": one pack of 16, not 16 packs. "2 packs", "2 pkg" and "1 pack" are clear.
+_PACK_OF = re.compile(r"\s*-\s*(?:pack|package|pkg)s?\b|\s+pack\b", re.IGNORECASE)
+
+
+def _pack_of(text: str) -> bool:
+    first = next(iter(line_check.numbers(text)), None)
+    return bool(first and not text[:first.start].strip() and first.value > 1 and _PACK_OF.match(text, first.end))
 
 
 def _with_size(text: str, ing: dict, catalog: Catalog) -> dict:
@@ -534,6 +543,10 @@ def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: R
     ing, problem = _with_old_unit(text, ing, catalog)
     if problem:
         d.reason = problem
+        return d
+
+    if _pack_of(text):
+        d.reason = "it is not certain if the number says how many packs, or how many are in one"
         return d
 
     ing = _with_size(text, ing, catalog)

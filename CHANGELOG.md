@@ -97,6 +97,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 ### Fixed
 - **"16 oz. package cream cheese" no longer stays text** because Mealie calls the unit "pack": package, pack and pkg are one unit now. The size is never lost. When the parser makes
   16 packages of it, the line becomes 16 ounces, with "package" in the note.
+  "16 pack slider rolls" and "12-pack rolls" stay text: that is one pack of 16, not 16 packs.
 - **The question when you turn the dry run off** now names the parts that stay in one, as you ticked them in the same save. It names recipes and new foods only when the dry run of the ingredients
   really ends. With every part kept it says that Companion changes nothing by itself.
 - **A remark behind a dash is no part of the food any more:** "1 lb Bread Crumbs — United Kingdom" becomes Bread Crumbs, with "United Kingdom" in the note. Only a dash with spaces around it
