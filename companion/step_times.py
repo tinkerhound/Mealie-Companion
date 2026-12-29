@@ -23,7 +23,7 @@ _NUM = (rf"(?:\d+\s+\d/\d|\d/\d|\d+\s*[{_VULGAR}]|\d+(?:[.,]\d+)?|[{_VULGAR}]|"
         rf"\b(?:{'|'.join(sorted(_WORDS, key=len, reverse=True))})\b)")
 _UNIT = r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|h)\b"
 _TO = r"\s*(?:-|–|—|\bto\b|\bor\b)\s*"
-_MORE = r"(?:\s+(?:more|additional|extra|full|whole))?"
+_MORE = r"(?:\s+(?:more|additional|extra|further|full|whole))?"
 _ONE = rf"{_NUM}{_MORE}[\s-]*{_UNIT}\.?"
 # "1 hour 30 minutes", "1 hour and 30 minutes". Not "10 minutes 5 minutes": the second one has to be a smaller unit (see ``_seconds``).
 _WHOLE = rf"{_ONE}(?:\s*(?:,|and|&)?\s*(?:\d+|half an)[\s-]*{_UNIT}\.?)?"
@@ -36,6 +36,11 @@ _NOT_AFTER = re.compile(r"\b(?:every|each|after|last|first|final|within|up to|at
 # "30 minutes before baking", "5 minutes per side", "2 inches apart", "a 5-minute rice"
 _NOT_BEFORE = re.compile(r"\s*(?:\(?\s*(?:per|each|a side|(?:on|for) (?:each|the (?:other|second|first)|one|both)\b|on (?:low|high)\b.*\bon (?:low|high)\b|prior|ahead|in advance|"
                          r"/\s*side\b|earlier|later|after\b|less|longer than|old|apart|into|in,|left|remain))", re.I)
+# A time on top of another one, "5 more minutes", "another 5 minutes", "a few minutes longer", and what says that the step had one before it.
+_LONGER = r"(?:more|additional|extra|further)"
+_SOME = rf"(?:{_NUM}|\bfew\b|\bseveral\b|\bcouple(?:\s+of)?\b)"
+_ADDED = re.compile(rf"{_SOME}[\s-]+{_LONGER}[\s-]+{_UNIT}|\b(?:another|{_LONGER})\s+(?:(?:about|a)\s+)?(?:{_SOME}[\s-]*)?{_UNIT}|\b{_UNIT}\.?\s+(?:{_LONGER}|longer)\b(?!\s+than)", re.I)
+_BEFORE_IT = re.compile(rf"\b(?:until|till|few|several|couple|side)\b|{_ONE}", re.I)
 _KEEPING = re.compile(r"\b(?:keeps|will (?:keep|last)|keep (?:in|for|up)|lasts|stor(?:e|es|ed|age|ing)|leftovers?)\b", re.I)
 _BEFORE = re.compile(r"\s*before\b", re.I)  # "rest 5 minutes before slicing" is one, "heat the oven 30 minutes before baking" is not
 _TOTAL = re.compile(r"^\s*(?:in\s+)?(?:total|all\s+together|altogether|in all)\b", re.I)
@@ -123,6 +128,8 @@ def stated(text: str) -> int | None:
             return None
         found += times
     total = [x for x in found if x[2]]
+    if (added := _ADDED.search(text)) and not total and (len(found) > 1 or _BEFORE_IT.search(text[:added.start()])):
+        return None  # "Cook 5 minutes, turn, cook 5 more minutes": each is only a part
     if len(found) > 1:
         waits = [x for x in found if x[1]]
         found = total if len(total) == 1 else waits if len(waits) == 1 and waits[0][0] == max(x[0] for x in found) else []

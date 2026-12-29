@@ -104,6 +104,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   That also counts for an easy copy with such a tag. When a change can go two ways, only the way to the recipe with the tag is off.
 - **Import files** says how many files were not sent when its list was damaged while they were being sent.
 - **"5 more minutes" is read as a time.** Before, Companion did not notice when the AI lost it, and refused "5 more minutes" for "another 5 minutes".
+  Step times (`STEP_TIMES`) read it too, but never fill in only a part: "Cook 5 minutes, turn, cook 5 more minutes" gets no time.
 - **"16 oz. package cream cheese" no longer stays text** because Mealie calls the unit "pack": package, pack and pkg are one unit now. The size is never lost. When the parser makes
   16 packages of it, the line becomes 16 ounces, with "package" in the note.
   "16 pack slider rolls" and "12-pack rolls" stay text: that is one pack of 16, not 16 packs.
