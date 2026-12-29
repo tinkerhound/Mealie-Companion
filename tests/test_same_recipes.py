@@ -55,6 +55,13 @@ def one(a, b):
     return pairs[0] if pairs else None
 
 
+def split_in_two(text="Salt and pepper to taste", first="to taste", second="to taste", **more):
+    """Pancakes in which Companion made two lines of "salt and pepper to taste"."""
+    recipe = lines(*PANCAKES)
+    recipe["recipeIngredient"] += [{"quantity": 0, "unit": None, "food": {"name": f}, "note": note, "originalText": text, **more} for f, note in (("salt", first), ("pepper", second))]
+    return recipe
+
+
 class CompareTests(unittest.TestCase):
     def test_names(self):
         for a, b in (("The Best Easy Pancakes Recipe", "Pancake"), ("Pancakes (copy 2)", "Pancakes"), ("Pancakes - Copy", "pancakes"), ("Copy of Pancakes", "Pancakes"),
@@ -224,6 +231,31 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(more, [])
         self.assertLessEqual({pair_key(items[n]["id"], f"again {n}") for n in range(100)}, {pair_key(x["a"], x["b"]) for x in pairs})
         self.assertLess(len(pairs), 110)
+
+    def test_salt_and_pepper_as_two_lines_is_the_same_recipe(self):
+        whole, split = item("Pancakes", [*PANCAKES, "Salt and pepper to taste"]), item("Breakfast", split_in_two())
+        for a, b in ((whole, split), (split, whole), (split, item("Second", split_in_two()))):
+            got = one(a, b)
+            self.assertEqual((got["level"], got["copy"], got["why"]), (LIKELY, True, "Exactly the same ingredients."))
+        typed = item("Third", [*PANCAKES, "salt, to taste", "pepper, to taste"])  # two lines from the start
+        self.assertEqual(one(typed, split)["why"], "Exactly the same ingredients.")
+        said = {(x["a"], x["b"]): x["why"] for x in compare([whole, split, typed])[0]}
+        self.assertEqual([said["Pancakes", "Breakfast"], said["Breakfast", "Third"]], ["Exactly the same ingredients."] * 2)
+
+    def test_salt_and_pepper_that_does_not_say_the_same(self):
+        whole = item("Pancakes", [*PANCAKES, "Salt and pepper to taste"])
+        for name, other in (("a note was changed", split_in_two(second="white, to taste")), ("a word is gone", split_in_two(first="", second="")), ("an amount", split_in_two(quantity=1)),
+                            ("a unit", split_in_two(unit={"name": "pinch"})), ("a title between them", split_in_two(title="Sauce"))):
+            with self.subTest(name):
+                self.assertNotIn("joined", ingredients(other))
+                self.assertFalse((one(whole, item("Breakfast", other)) or {}).get("copy"))
+        kosher = item("Breakfast", split_in_two("Kosher salt and pepper", "Kosher", ""))
+        self.assertIn("joined", kosher)
+        self.assertFalse((one(whole, kosher) or {}).get("copy"))
+        less = split_in_two()
+        less["recipeIngredient"][0] = {**less["recipeIngredient"][0], "note": "9 cups flour"}  # another amount somewhere else
+        got = one(whole, item("Breakfast", less))
+        self.assertFalse((got or {}).get("copy"))
 
     def test_too_many_pairs(self):
         items = [item("Pancakes", PANCAKES, rid=f"{n:04}") for n in range(2000)]
@@ -489,7 +521,8 @@ class PageTests(WebTest):
         self.assertLessEqual({same_page.FILE, same_page.AWAY_FILE}, set(server.BELONGS))
         write_json(self.data / same_page.AWAY_FILE, {"pairs": 3})
         self.assertEqual(len(self.pairs(self.text(b))), 1)
-        for damage in ({"read": 1, "rule": same_page.RULE}, {"read": {}, "rule": same_page.RULE, "at": "x"}):
+        for damage in ({"read": 1, "rule": same_page.RULE}, {"read": {}, "rule": same_page.RULE, "at": "x"},
+                       {"read": {"x": {**ingredients(split_in_two()), "joined": {}, "updatedAt": "x", "copy": False, "uses": {}}}, "rule": same_page.RULE}):
             write_json(self.data / same_page.FILE, damage)
             self.assertIn("Nobody looked yet", self.text(b))
 

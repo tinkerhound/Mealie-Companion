@@ -199,12 +199,38 @@ def _food(text: str) -> list[str]:
     return food if set(food) - _DESCRIBES else list(dropwhile(_UNITS.__contains__, words)) or words
 
 
+def _one_line_again(lines: list[dict]) -> list[dict]:
+    """The lines with "salt" and "pepper" as "salt and pepper to taste" again, where Companion made two of one (SPLIT_TWO_FOODS). Only when the two
+    say the words of that line and no other, and have no amount: else a person changed them, and they are not the same any more."""
+    out, i = [], 0
+    while i < len(lines):
+        first, second = lines[i], lines[i + 1] if i + 1 < len(lines) else {}
+        text = " ".join(str(first.get("originalText") or "").split())
+        if (text and text == " ".join(str(second.get("originalText") or "").split()) and not second.get("title")
+                and all((x.get("food") or {}).get("name") and not x.get("quantity") and not x.get("unit") and not x.get("substitutions") and not x.get("referencedRecipe") for x in (first, second))):
+            both = [_words(f"{x['food']['name']} {x.get('note') or ''}") for x in (first, second)]
+            if both[0] != both[1] and {*both[0], *both[1]} == set(_words(text)) - {"and"}:
+                out.append({"note": text, "title": first.get("title")})
+                i += 2
+                continue
+        out.append(first)
+        i += 1
+    return out
+
+
 def ingredients(recipe: dict) -> dict[str, Any]:
+    """What ``_read`` gives, and with "joined" the same for the recipe before "salt and pepper to taste" became two lines."""
+    lines = recipe.get("recipeIngredient") or []
+    joined = _one_line_again(lines)
+    return {**_read(lines), **({"joined": _read(joined)} if len(joined) < len(lines) else {})}
+
+
+def _read(lines: list[dict]) -> dict[str, Any]:
     """{"foods": {ingredient: its amounts, "" if none}, "names": {ingredient: to show}, "notes": {ingredient: words behind it}, "mark"}.
     A line that is only text gives the same as when it was read into amount, unit and food. ``mark`` stands for every word and number of all lines: when two recipes have the same foods and
     the same mark, only the spelling and the order differ."""
     amounts, names, notes, marks = defaultdict(list), {}, defaultdict(list), []
-    for line in recipe.get("recipeIngredient") or []:
+    for line in lines:
         food = (line.get("food") or {}).get("name") or (line.get("referencedRecipe") or {}).get("name") or ""
         unit, note = (line.get("unit") or {}).get("name") or "", line.get("note") or ""
         quantity = float(line.get("quantity") or 0)
@@ -243,6 +269,13 @@ class _Recipe:
         self.keys = set(self.foods)
         self.lines = frozenset(self.foods.items())
         self.words = {w for key in self.keys for w in key.split()}
+        self.joined = _Recipe({**item, "joined": None, **item["joined"]}, name) if item.get("joined") else None
+        self.one_line = self.joined.keys - self.keys if self.joined else set()  # "salt and pepper"
+
+
+def _side_by_side(a: _Recipe, b: _Recipe) -> tuple[_Recipe, _Recipe]:
+    """With "salt and pepper to taste" as one line in both, when one of them has it so and in the other it became two."""
+    return a.joined if a.one_line & b.keys else a, b.joined if b.one_line & a.keys else b
 
 
 def _alike(a: _Recipe, b: _Recipe) -> bool:
@@ -327,7 +360,7 @@ def compare(items: list[dict], hidden: Iterable[str] = (), each: Callable[[], ob
     names_of = [(name_words(x["name"], counted=True), name_words(x["name"])) for x in items]
     recipes, hidden = [_Recipe(x, short if short in written else name) for x, (short, name) in zip(items, names_of)], set(hidden)
     pages, names, typed, rare = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
-    often = Counter(line for r in recipes for line in r.lines)
+    often = Counter(line for r in recipes for line in (r.lines | r.joined.lines if r.joined else r.lines))
     for i, r in enumerate(recipes):
         each()
         if r.page:
@@ -343,7 +376,7 @@ def compare(items: list[dict], hidden: Iterable[str] = (), each: Callable[[], ob
             i, j = j, i
         if (i, j) in seen:
             return
-        a, b = recipes[i], recipes[j]
+        a, b = _side_by_side(recipes[i], recipes[j])
         got = _judge(a, b, near, len(pages.get(a.page, ())) > CROWD)
         if got is None:
             return
@@ -368,14 +401,17 @@ def compare(items: list[dict], hidden: Iterable[str] = (), each: Callable[[], ob
                     look(i, j, near)
     for i, r in enumerate(recipes):
         each()
-        if len(r.keys) < FOODS:
+        if len(r.keys) < FOODS:  # (joined it has fewer)
             continue
-        order = sorted(r.lines, key=lambda line: (often[line], line))
-        first = order[:len(order) - ceil(ALIKE * SAME_AMOUNTS * len(order) - 1e-9) + 1]  # two lists that are ``_alike`` have one of these in common
+        first = {}
+        for x in filter(None, (r, r.joined)):
+            order = sorted(x.lines, key=lambda line: (often[line], line))
+            first |= dict.fromkeys(order[:len(order) - ceil(ALIKE * SAME_AMOUNTS * len(order) - 1e-9) + 1])  # two lists that are ``_alike`` have one of these in common
         for j in sorted({j for line in first for j in rare[line]}):
             # Such a pair is weak when it differs in a food; one with the same address was looked at above. A full level needs no more of them.
-            level = WEAK if r.keys != recipes[j].keys else LIKELY if r.notes == recipes[j].notes else None
-            if level not in more and _alike(r, recipes[j]):
+            a, b = _side_by_side(recipes[j], r)
+            level = WEAK if a.keys != b.keys else LIKELY if a.notes == b.notes else None
+            if level not in more and _alike(a, b):
                 look(j, i)
         for line in first:
             rare[line].append(i)

@@ -83,6 +83,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   Only when Mealie has exactly one food with the whole name; else the line stays as text, as before. Stock and broth are the same only if Mealie's own names say so.
 - **One unknown alternative no longer hides the others:** "butter, ghee or schmaltz" gets ghee as a substitute, also when Mealie has no schmaltz. All the words stay in the note.
 - **Messages say which ingredient lines stay as text, and why:** at most two are named, in plain words, and a dry run says that nothing was changed.
+- **Same recipes** knows that "salt and pepper to taste" on one line and as the two lines Companion made of it are the same. Only when the words are the same; amounts must
+  still be equal. It reads all recipes once more at the next look.
 - **Clearer steps notice more that got lost:** "and vanilla if using" may not go or become "and vanilla", "if you like" and "if using" stay with their own food, and "gently stir"
   is also missed when the step was joined with one that folds. Such a step keeps the recipe's own words. For English. A new Easy to follow copy gets a line under “Check”.
 - **Clearer steps keep small details that matter:** "room temperature butter" may not become "butter", "sift the flour" not "mix the flour", and "just begin to
