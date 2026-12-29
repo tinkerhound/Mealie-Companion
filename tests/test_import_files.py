@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -440,6 +440,30 @@ class PageTests(ImportTest):
         self.page.now = lambda: NOW + timedelta(days=7)
         self.page.clean_files()
         self.assertEqual((self.kept(), self.items()), ([], []))
+
+    def test_a_damaged_list_is_kept_and_said(self):
+        b = self.start()
+        self.assertNotIn("damaged", self.add(b, ("a.jpg", JPG)))
+        path = self.data / "imports" / import_page.FILE
+        for n, (text, name) in enumerate((('{"items": [', "list.json.damaged"), ('{"items": [{"id": 1}]}', "list.json.2.damaged")), 1):
+            path.write_text(text)
+            page = self.text(b)
+            self.assertIn("The list of files was damaged, so it started empty again.", page)
+            self.assertIn(f"imports/{name}", page)
+            self.assertEqual((path.with_name(name).read_text(), self.items(), self.sent()), (text, [], []))
+        file, now = self.kept()[0], datetime.now(timezone.utc)
+        os.utime(file, (now.timestamp(), now.timestamp()))
+        self.page.now = lambda: now + timedelta(days=6)
+        self.page.clean_files()
+        self.assertEqual(self.kept(), [file])  # as long as the list it was on
+        page = self.add(b, ("b.jpg", JPG + b"b"))  # the page works on
+        self.assertIn("Make 1 recipe?", page)
+        self.assertIn("damaged", page)
+        self.page.now = lambda: now + timedelta(days=7, minutes=1)
+        self.page.clean_files()
+        self.assertNotIn(file, self.kept())
+        self.assertNotIn("damaged", self.text(b))
+        self.assertTrue(path.with_name("list.json.damaged").exists())
 
     def test_not_in_a_backup(self):
         from companion import backup

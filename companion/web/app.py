@@ -644,7 +644,7 @@ def create_app(site: Site) -> Flask:
         running = bool(job and job.running)
         if not (why or ask or running):
             try:
-                view = import_page.build(config.data_dir, me, lambda slug: home.recipe_link(mealie, group, slug))
+                view = import_page.build(config.data_dir, me, lambda slug: home.recipe_link(mealie, group, slug), site.now())
             except OSError as exc:
                 log.error("Import files: %s", exc)
                 why = blanks_page.NO_FILE

@@ -85,6 +85,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Messages say which ingredient lines stay as text, and why:** at most two are named, in plain words, and a dry run says that nothing was changed.
 - **Same recipes** knows that "salt and pepper to taste" on one line and as the two lines Companion made of it are the same. Only when the words are the same; amounts must
   still be equal. It reads all recipes once more at the next look.
+- **Import files** says it when its list was damaged and started empty: the damaged list is kept, and its files stay as long as other files on the list, 7 days.
 - **Clearer steps notice more that got lost:** "and vanilla if using" may not go or become "and vanilla", "if you like" and "if using" stay with their own food, and "gently stir"
   is also missed when the step was joined with one that folds. Such a step keeps the recipe's own words. For English. A new Easy to follow copy gets a line under “Check”.
 - **Clearer steps keep small details that matter:** "room temperature butter" may not become "butter", "sift the flour" not "mix the flour", and "just begin to
