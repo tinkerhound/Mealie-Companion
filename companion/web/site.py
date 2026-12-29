@@ -752,14 +752,14 @@ class Site:
 
     # --- approving all of a kind --------------------------------------------------------------
 
-    def waiting_of(self, config: Config, kind: str) -> tuple[list, str, int]:
-        """(the items of a kind that can be approved all at once, what stands for this list, how many are left out)."""
+    def waiting_of(self, config: Config, kind: str) -> tuple[list, str, str]:
+        """(the items of a kind that can be approved all at once, what stands for this list, how many are left out and why)."""
         if kind not in waiting_page.all_at_once(config):
             raise Refused("Approving all of these at once is switched off. You can change that under Settings, General.", 409)
         there = [i for i in list_waiting(self.data_dir) if i.kind == kind]
-        away = waiting_page.archived(config, MealieClient(config.mealie_url, config.token, timeout=5, retries=0)) if config.archive_tag else set()
-        items = waiting_page.can_approve(self.data_dir, there, self.outdated, State.load(self.data_dir).versions(), away)
-        return items, waiting_page.mark_all(self.data_dir, items), len(there) - len(items)
+        away = waiting_page.left_alone(config, MealieClient(config.mealie_url, config.token, timeout=5, retries=0)) if any(config.leave_alone_tags) else {}
+        items, left_out = waiting_page.can_approve(self.data_dir, there, self.outdated, State.load(self.data_dir).versions(), away)
+        return items, waiting_page.mark_all(self.data_dir, items), left_out
 
     def approve_all(self, config: Config, kind: str, seen: str) -> None:
         """Approve everything of one kind, in the background."""

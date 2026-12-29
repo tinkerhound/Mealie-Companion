@@ -83,6 +83,11 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   Only when Mealie has exactly one food with the whole name; else the line stays as text, as before. Stock and broth are the same only if Mealie's own names say so.
 - **One unknown alternative no longer hides the others:** "butter, ghee or schmaltz" gets ghee as a substitute, also when Mealie has no schmaltz. All the words stay in the note.
 - **Messages say which ingredient lines stay as text, and why:** at most two are named, in plain words, and a dry run says that nothing was changed.
+- **Same recipes** knows that "salt and pepper to taste" on one line and as the two lines Companion made of it are the same. Only when the words are the same; amounts must
+  still be equal. It reads all recipes once more at the next look.
+- **Import files** says it when its list was damaged and started empty: the damaged list is kept, and its files stay as long as other files on the list, 7 days.
+- **Clearer steps notice more that got lost:** "and vanilla if using" may not go or become "and vanilla", "if you like" and "if using" stay with their own food, and "gently stir"
+  is also missed when the step was joined with one that folds. Such a step keeps the recipe's own words. For English. A new Easy to follow copy gets a line under “Check”.
 - **Clearer steps keep small details that matter:** "room temperature butter" may not become "butter", "sift the flour" not "mix the flour", and "just begin to
   turn golden" not "golden". Also "gently stir", "cool completely", and "beaten eggs" or "grated cheese" when the ingredient line does not say it. Such a step keeps the recipe's own words, and the Waiting page says why. For English. A new Easy to follow copy that lost one gets a line under “Check” on the Waiting page.
 - **Archive tag** and **Only recipes with this tag** are under Advanced options now (Settings, General), as this file said already.
@@ -113,7 +118,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Undo data after a clock that ran far ahead** is thrown away after `UNDO_DAYS` again, not years later. Only when the changes themselves prove how old they are; in doubt it is kept.
 - **What a recipe gets is named as it is:** the Dry run page and the log said "and baker's percentages" for every recipe when that setting was on.
   Now they, and the history, only name what this recipe gets.
-- **Approve all** leaves out what can't be approved (outdated, or about an archived recipe) and says how many. What came of it is shown once, not on every visit.
+- **Approve all** leaves out what can't be approved, and says how many and why, also beside the button: outdated, archived, or with your leave alone tag (that one was counted and then refused). What came of it is shown once, not on every visit.
 - **A writer's own note titled “Ingredients in metric” stays.** Companion took it for its own list and removed it when it worked on the measurements of that recipe again.
 - **`measure <recipe-slug>` after switching smaller or bigger units on or off:** done twice, the note under the recipe could disappear and a bracket no longer followed the settings.
 - **Curry leaves are not curry:** a line with curry, lime, grape, celery or tomato leaves (and a few more), or with stem ginger, is no longer linked to the food without "leaves".

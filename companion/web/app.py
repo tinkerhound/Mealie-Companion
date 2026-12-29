@@ -644,7 +644,7 @@ def create_app(site: Site) -> Flask:
         running = bool(job and job.running)
         if not (why or ask or running):
             try:
-                view = import_page.build(config.data_dir, me, lambda slug: home.recipe_link(mealie, group, slug))
+                view = import_page.build(config.data_dir, me, lambda slug: home.recipe_link(mealie, group, slug), site.now())
             except OSError as exc:
                 log.error("Import files: %s", exc)
                 why = blanks_page.NO_FILE
@@ -810,6 +810,7 @@ def create_app(site: Site) -> Flask:
                 if do == "all" and request.form.get("confirm") != "yes":
                     items, seen, left_out = site.waiting_of(config, request.form.get("all", ""))
                     if not items:
+                        g.person.note = {"text": f"Nothing was changed. {left_out}", "lines": [], "bad": False} if left_out else g.person.note
                         return redirect(back, 303)
                     confirm = {"kind": items[0].kind, "seen": seen, "names": [i.title for i in items], "left_out": left_out,
                                "what": waiting_page.how_many(items[0].kind, len(items))}
@@ -848,10 +849,10 @@ def create_app(site: Site) -> Flask:
         try:
             known = State.load(site.data_dir)
 
-            def archived() -> set[str]:
-                return waiting_page.archived(config, MealieClient(config.mealie_url, config.token, timeout=5, retries=0))
+            def left_alone() -> dict[str, str]:
+                return waiting_page.left_alone(config, MealieClient(config.mealie_url, config.token, timeout=5, retries=0))
             view = waiting_page.build(
-                site.data_dir, config, archived=archived, kind=kind, shown=shown, outdated=site.outdated, versions=known.versions(), kinds=kinds, no_idea=known.ai_failed_list if config.ai_on else (), first=again.about["id"] if again else "",
+                site.data_dir, config, left_alone=left_alone, kind=kind, shown=shown, outdated=site.outdated, versions=known.versions(), kinds=kinds, no_idea=known.ai_failed_list if config.ai_on else (), first=again.about["id"] if again else "",
                 at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                 link=lambda slug: home.recipe_link(mealie, group, slug))
         except Exception as exc:  # any shape of damage in a file

@@ -715,7 +715,7 @@ class WaitingTests(WebTest):
         tag(attic, self.fake.add_tag("Attic")), tag(old, self.fake.add_tag("Mine"))
         self.assertIn("Approve all 3 tag suggestions", b.get("/waiting").text)
         page = b.post("/waiting", {"do": "all", "all": "tags"}).text
-        for words in ("Approve 3 tag suggestions?", "1 more is left out: outdated or archived, so it can't be approved now."):
+        for words in ("Approve 3 tag suggestions?", "1 more is left out and can't be approved now: 1 archived."):
             self.assertIn(words, html.unescape(page))
         self.assertNotIn("Attic pie", page)
         self.all_of(b, "tags")
@@ -727,7 +727,23 @@ class WaitingTests(WebTest):
         self.tags_wait("Tart"), self.tags_wait("Bun")  # now it is known that Old is outdated
         self.assertIn("Approve all 2 tag suggestions", b.get("/waiting").text)
         page = html.unescape(b.post("/waiting", {"do": "all", "all": "tags"}).text)
-        self.assertIn("2 more are left out: outdated or archived, so they can't be approved now.", page)
+        self.assertIn("2 more are left out and can't be approved now: 1 archived, 1 outdated.", page)
+
+    def test_the_leave_alone_tag_is_left_out_too(self):
+        b = self.start(APPROVE_ALL="everything", LEAVE_ALONE_TAG="Hands off")
+        pie, jam, mine = (self.tags_wait(n) for n in ("Pie", "Jam", "My cake"))
+        tag = self.fake.add_tag("Hands off")
+        self.client.patch_recipe(mine["slug"], {"tags": [{k: tag[k] for k in ("id", "name", "slug")}]})
+        said = "1 more is left out and can't be approved now: 1 with your leave alone tag."
+        page = html.unescape(b.get("/waiting").text)
+        self.assertIn("Approve all 2 tag suggestions", page)
+        self.assertIn(said, page)
+        self.assertNotIn("This recipe is archived", page)
+        self.assertIn(said, html.unescape(b.post("/waiting", {"do": "all", "all": "tags"}).text))
+        self.all_of(b, "tags")
+        self.wait()
+        self.assertIn("Approved 2 of 2 tag suggestions.", b.get("/waiting").text)
+        self.assertEqual(self.names(mine), ["Hands off"])
 
     def test_archived_after_the_question(self):
         b = self.start(APPROVE_ALL="everything", ARCHIVE_TAG="Attic")

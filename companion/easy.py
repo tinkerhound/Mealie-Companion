@@ -1334,6 +1334,7 @@ def _lost_details(steps: list[dict], ingredients: list[dict], items: list[dict])
     lost = details.lost([_more_last(s.get("text") or "") for s in steps], [i["text"] for i in items], [[i["from"] - 1] if i["from"] else [] for i in items],
                         checks.ingredient_names(ingredients) or checks._food_guesses(ingredients), checks.ingredient_lines(ingredients))
     return [f"The recipe says “{x.removeprefix('detail lost: ')}”, and this version does not" if x.startswith("detail lost: ")
+            else f"In this version {x.partition(': ')[2].removesuffix(' now')}, and in the recipe it is not" if x.startswith("optional wording moved: ")
             else f"The recipe says {x.partition(': ')[2].replace(' became ', ', and this version says ')}" for x in lost]
 
 

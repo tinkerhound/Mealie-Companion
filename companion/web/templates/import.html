@@ -26,6 +26,7 @@
 {% if block %}<p><span class="pill">{{ 'Dry run' if dry_run else 'Note' }}</span> {{ block }} You can make the list, but nothing is sent to Mealie.</p>{% endif %}
 {% if ai_paused and not block %}<p><span class="pill">Note</span> {{ ai_paused }}. That is Companion's AI. If Mealie uses the same one, wait until it is back: a file that is sent now can fail.</p>{% endif %}
 {% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can go on here when that is done.</p>{% endif %}
+{% if view.damaged %}<p role="status"><span class="pill">Note</span> The list of files was damaged, so it started empty again. Nothing goes to Mealie by itself, but recipes may have been made before that: look in Mealie before you add the same files again. The damaged list is kept in Companion's data folder, as {% for name in view.damaged %}imports/{{ name }}{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
 {% if view.waiting %}
 <h2>Make {{ n(view.waiting | length, 'recipe') }}?</h2>
 <div class="card list">

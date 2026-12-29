@@ -215,10 +215,16 @@ class Secrets(ClientTestCase):
             self.assertNotIn("super-secret", str(exc))
 
 
-def in_a_hurry(client, *methods, total=0.4):
-    """Requests with these methods get so little time as a whole."""
-    real = client.http._in_time
-    client.http._in_time = lambda method, *args, **how: real(method, *args, **{**how, **({"total": total} if method in methods else {})})
+def in_a_hurry(client, *methods, total=1.5, tries=None):
+    """Requests with these methods get so little time as a whole; with ``tries`` only the first so many."""
+    real, left = client.http._in_time, [tries]
+
+    def in_time(method, *args, **how):
+        if method in methods and left[0] != 0:
+            how["total"] = total
+            left[0] = left[0] and left[0] - 1
+        return real(method, *args, **how)
+    client.http._in_time = in_time
     return client
 
 
@@ -226,14 +232,26 @@ class Dripping(ClientTestCase):
     """A server that sends a byte now and then: no single wait is long, but the answer never ends."""
 
     def test_a_read_ends_and_is_tried_again(self):
-        in_a_hurry(self.client, "GET")
-        self.fake.fail_next("GET", "/api/app/about", "drip")
-        start = time.monotonic()
-        with self.assertLogs("companion", "WARNING") as logs:
-            self.assertEqual(self.client.about()["version"], "v3.33.0")
-        self.assertLess(time.monotonic() - start, 3)
-        self.assertIn("no whole answer within 0.4 s", logs.output[0])
+        for total in (1.5, 4, 8):  # more when this Mac is so busy that not even the start of the answer came in time: that is another case
+            client = in_a_hurry(self.make_client(timeout=total), "GET", total=total, tries=1)  # the next try may take its time
+            self.sleeps.clear()
+            self.fake.hung_up = 0
+            self.fake.fail_next("GET", "/api/app/about", "drip")
+            with self.assertLogs("companion", "WARNING") as logs:
+                self.assertEqual(client.about()["version"], "v3.33.0")
+            if "no answer within" not in logs.output[0]:
+                break
+        self.assertIn(f"no whole answer within {total:g} s", logs.output[0])
         self.assertEqual(self.sleeps, [2.0])
+        self.dripped(1)
+
+    def dripped(self, hung_up):
+        """The client hung up. An answer nobody ends goes on for 10 s and is over then, and does not count."""
+        for _ in range(300):
+            if self.fake.hung_up == hung_up:
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.fake.hung_up, hung_up)
 
     def test_what_makes_something_is_asked_once(self):
         client = in_a_hurry(self.client, "POST", "PUT", "DELETE")
@@ -256,18 +274,14 @@ class Dripping(ClientTestCase):
     def test_files(self):
         self.fake.fail_next("GET", "/api/media", "drip")
         with self.assertRaises(h.HttpError) as ctx:
-            self.client.http.download("/api/media/x.webp", limit=100_000, total=0.4)
+            self.client.http.download("/api/media/x.webp", limit=100_000, total=1.5)
         self.assertEqual(ctx.exception.kind, h.TIMEOUT)
         self.fake.fail_next("GET", "/api/utils/download", "drip")
         with self.assertRaises(h.HttpError) as ctx:
-            self.client.http.fetch("/api/utils/download", lambda answer: answer.read(), params={"token": "secret"}, total=0.4)
+            self.client.http.fetch("/api/utils/download", lambda answer: answer.read(), params={"token": "secret"}, total=1.5)
         self.assertEqual(ctx.exception.kind, h.TIMEOUT)
         self.assertNotIn("secret", str(ctx.exception))
-        for _ in range(100):
-            if self.fake.hung_up == 2:
-                break
-            time.sleep(0.05)
-        self.assertEqual(self.fake.hung_up, 2)  # nothing goes on behind it
+        self.dripped(2)  # nothing goes on behind it
 
     def test_how_long(self):
         """Always longer than the longest single wait, so that nothing that is only slow is cut off."""

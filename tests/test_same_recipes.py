@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest import mock
 
-from companion import server
+from companion import same_recipes, server
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, person_mark
 from companion.same_recipes import LIKELY, MOST, WEAK, compare, ingredients, name_words, page_key, pair_key
 from companion.state import stop_writes
@@ -55,6 +55,39 @@ def one(a, b):
     return pairs[0] if pairs else None
 
 
+REFERENCE = 0.045  # seconds of processor time that ``reference`` takes on the Mac the limits are for, with nothing beside it
+
+
+def reference():
+    """How slow is this computer right now? The same kind of work as comparing recipes, and always as much."""
+    a, b, began = {f"a{n}" for n in range(12)}, {f"a{n}" for n in range(6, 18)}, time.process_time()
+    for _ in range(100_000):
+        len(a & b) / len(a | b)
+    return time.process_time() - began
+
+
+def quick(test, seconds, work):
+    """What ``work()`` gives, when it takes less than ``seconds`` of processor time. A busy computer needs more for the same work, so it gets as much
+    more as ``reference`` needs, and two more tries: something else may have come in between. Work that really is too slow is so every time."""
+    said = []
+    for _ in range(3):
+        before, began = reference(), time.process_time()
+        out = work()
+        took = time.process_time() - began
+        limit = seconds * max(1, before / REFERENCE, reference() / REFERENCE)
+        if took < limit:
+            return out
+        said.append(f"{took:.1f} s, and at most {limit:.1f} s")
+    test.fail(f"too slow, three times: {'; '.join(said)}")
+
+
+def split_in_two(text="Salt and pepper to taste", first="to taste", second="to taste", **more):
+    """Pancakes in which Companion made two lines of "salt and pepper to taste"."""
+    recipe = lines(*PANCAKES)
+    recipe["recipeIngredient"] += [{"quantity": 0, "unit": None, "food": {"name": f}, "note": note, "originalText": text, **more} for f, note in (("salt", first), ("pepper", second))]
+    return recipe
+
+
 class CompareTests(unittest.TestCase):
     def test_names(self):
         for a, b in (("The Best Easy Pancakes Recipe", "Pancake"), ("Pancakes (copy 2)", "Pancakes"), ("Pancakes - Copy", "pancakes"), ("Copy of Pancakes", "Pancakes"),
@@ -68,9 +101,7 @@ class CompareTests(unittest.TestCase):
             self.assertEqual(name_words(none), (), none)
         self.assertIsNone(one(item("🍕"), item("🍔")))
         self.assertIsNone(one(item("红烧牛肉面条", PANCAKES), item("红烧羊肉面条", OATS)))
-        began = time.process_time()
-        compare([item(f"{'a' * 20000} {n}{' ' * 20000}x", rid=str(n)) for n in range(5)])
-        self.assertLess(time.process_time() - began, 2)
+        quick(self, 2, lambda: compare([item(f"{'a' * 20000} {n}{' ' * 20000}x", rid=str(n)) for n in range(5)]))
 
     def test_a_number_behind_the_name_is_only_a_copy_when_the_name_without_it_is_there(self):
         nine, twelve, plain = item("Pizza Dough (9)"), item("Pizza Dough (12)"), item("Pizza dough")
@@ -115,10 +146,7 @@ class CompareTests(unittest.TestCase):
                                    ("3 cloves, crushed", "clov", "3.00 clove"), ("1 tsp ground cloves", "ground clov", "1.00 tsp"), ("1 cup half-and-half", "half and half", "1.00 cup")):
             self.assertEqual(foods(lines(text)), {food: amount}, text)
         self.assertEqual(foods(lines("2 cups flour", "1/4 cup flour")), {"flour": "0.25 cup + 2.00 cup"})
-        began = time.process_time()
-        for text in ("(" * 100000, "1" + " " * 100000 + "x", "1 and 1/2 " * 10000):
-            foods(lines(text))
-        self.assertLess(time.process_time() - began, 5)
+        quick(self, 5, lambda: [foods(lines(text)) for text in ("(" * 100000, "1" + " " * 100000 + "x", "1 and 1/2 " * 10000)])
 
     def test_exactly_the_same_only_when_nothing_but_the_spelling_and_order_differs(self):
         rest = ["1 onion", "2 cups rice", "3 carrots", "1 tsp salt", "2 bay leaves"]
@@ -218,18 +246,42 @@ class CompareTests(unittest.TestCase):
         pantry = [f"{a}{b}" for a in ("red", "blue", "old", "wild", "sea", "sun", "ice", "oak") for b in ("nut", "bean", "root", "leaf", "corn", "fig", "plum", "rye", "kale", "mint")]
         items = [item(f"Dish {chr(97 + i % 26)}{i}", [f"{rnd.randint(1, 9)} cups {f}" for f in rnd.sample(pantry, rnd.randint(5, 14))]) for i in range(4900)]
         items += [{**x, "id": f"again {n}", "name": f"Else {n}", "foods": dict(list(x["foods"].items())[:-1]) if len(x["foods"]) > 5 else x["foods"]} for n, x in enumerate(items[:100])]
-        began = time.process_time()
-        pairs, more = compare(items)
-        self.assertLess(time.process_time() - began, 10)
+        with mock.patch.object(same_recipes, "_alike", wraps=same_recipes._alike) as looked:
+            compare(items)
+        self.assertLess(looked.call_count, 1_000_000)  # of the 12.5 million pairs there are
+        pairs, more = quick(self, 10, lambda: compare(items))
         self.assertEqual(more, [])
         self.assertLessEqual({pair_key(items[n]["id"], f"again {n}") for n in range(100)}, {pair_key(x["a"], x["b"]) for x in pairs})
         self.assertLess(len(pairs), 110)
 
+    def test_salt_and_pepper_as_two_lines_is_the_same_recipe(self):
+        whole, split = item("Pancakes", [*PANCAKES, "Salt and pepper to taste"]), item("Breakfast", split_in_two())
+        for a, b in ((whole, split), (split, whole), (split, item("Second", split_in_two()))):
+            got = one(a, b)
+            self.assertEqual((got["level"], got["copy"], got["why"]), (LIKELY, True, "Exactly the same ingredients."))
+        typed = item("Third", [*PANCAKES, "salt, to taste", "pepper, to taste"])  # two lines from the start
+        self.assertEqual(one(typed, split)["why"], "Exactly the same ingredients.")
+        said = {(x["a"], x["b"]): x["why"] for x in compare([whole, split, typed])[0]}
+        self.assertEqual([said["Pancakes", "Breakfast"], said["Breakfast", "Third"]], ["Exactly the same ingredients."] * 2)
+
+    def test_salt_and_pepper_that_does_not_say_the_same(self):
+        whole = item("Pancakes", [*PANCAKES, "Salt and pepper to taste"])
+        for name, other in (("a note was changed", split_in_two(second="white, to taste")), ("a word is gone", split_in_two(first="", second="")), ("an amount", split_in_two(quantity=1)),
+                            ("a unit", split_in_two(unit={"name": "pinch"})), ("a title between them", split_in_two(title="Sauce"))):
+            with self.subTest(name):
+                self.assertNotIn("joined", ingredients(other))
+                self.assertFalse((one(whole, item("Breakfast", other)) or {}).get("copy"))
+        kosher = item("Breakfast", split_in_two("Kosher salt and pepper", "Kosher", ""))
+        self.assertIn("joined", kosher)
+        self.assertFalse((one(whole, kosher) or {}).get("copy"))
+        less = split_in_two()
+        less["recipeIngredient"][0] = {**less["recipeIngredient"][0], "note": "9 cups flour"}  # another amount somewhere else
+        got = one(whole, item("Breakfast", less))
+        self.assertFalse((got or {}).get("copy"))
+
     def test_too_many_pairs(self):
         items = [item("Pancakes", PANCAKES, rid=f"{n:04}") for n in range(2000)]
-        began = time.process_time()
-        pairs, more = compare(items)
-        self.assertLess(time.process_time() - began, 10)
+        pairs, more = quick(self, 10, lambda: compare(items))
         self.assertEqual((len(pairs), more), (MOST, [LIKELY, "name"]))
         put_away = {pair_key(x["a"], x["b"]) for x in pairs}
         pairs, _ = compare(items, put_away)  # these make room for others
@@ -239,23 +291,21 @@ class CompareTests(unittest.TestCase):
     def test_the_same_foods_everywhere_and_stop(self):
         """The slowest there is: every recipe has to be compared with every other one."""
         items = [item(f"Dish {n}", [f"{1 if k < 7 else n + 2} cups f{chr(97 + k)}x" for k in range(12)]) for n in range(3000)]
-        began = time.process_time()
-        self.assertEqual(compare(items), ([], []))
-        self.assertLess(time.process_time() - began, 25)  # about 8 on a busy Mac
+        self.assertEqual(quick(self, 25, lambda: compare(items)), ([], []))  # about 9 on a Mac with some other work
 
         class Enough(Exception):
             pass
 
-        calls = []
+        def stopped():
+            calls = []
 
-        def each():
-            calls.append(1)
-            if len(calls) > 7000:
-                raise Enough
-        began = time.process_time()
-        with self.assertRaises(Enough):
-            compare(items, each=each)
-        self.assertLess(time.process_time() - began, 10)
+            def each():
+                calls.append(1)
+                if len(calls) > 7000:
+                    raise Enough
+            with self.assertRaises(Enough):
+                compare(items, each=each)
+        quick(self, 10, stopped)
 
 
 class PageTests(WebTest):
@@ -489,7 +539,8 @@ class PageTests(WebTest):
         self.assertLessEqual({same_page.FILE, same_page.AWAY_FILE}, set(server.BELONGS))
         write_json(self.data / same_page.AWAY_FILE, {"pairs": 3})
         self.assertEqual(len(self.pairs(self.text(b))), 1)
-        for damage in ({"read": 1, "rule": same_page.RULE}, {"read": {}, "rule": same_page.RULE, "at": "x"}):
+        for damage in ({"read": 1, "rule": same_page.RULE}, {"read": {}, "rule": same_page.RULE, "at": "x"},
+                       {"read": {"x": {**ingredients(split_in_two()), "joined": {}, "updatedAt": "x", "copy": False, "uses": {}}}, "rule": same_page.RULE}):
             write_json(self.data / same_page.FILE, damage)
             self.assertIn("Nobody looked yet", self.text(b))
 

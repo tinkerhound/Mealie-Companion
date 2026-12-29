@@ -10,7 +10,8 @@ is "sending" on disk before Mealie is asked. No clear answer, or a restart in be
     {"items": [{"id", "who": user id, "at", "fresh": see server.py, "tags": may Mealie make new ones, "state", "why", "slug", "name", "recipe": id,
                 "files": [{"file": name here, "name": as shown, "kind", "size"}]}]}
 
-One item is one recipe. A file goes when its recipe is there, when someone removes it, and after KEEP.
+One item is one recipe. A file goes when its recipe is there, when someone removes it, and after KEEP. A damaged list is put aside as
+``list.json.damaged`` and the page says so for as long as KEEP; the files that were on it stay that long too.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from ..log import get_logger
 from ..mealie import MealieClient
 from ..people import IMPORT, SEE
 from ..state import iso, write_lock
-from ..store import Busy, Renames, check_rows, file_lock, read_checked, whole, write_json
+from ..store import Busy, Renames, check_rows, damaged_copies, file_lock, read_checked, whole, write_json
 from .blanks_page import NO_FILE, OTHER_MEALIE
 from .jobs import Job
 from .waiting_page import CantDo
@@ -104,6 +105,11 @@ def _check(data: dict) -> None:
 def load(data_dir: Path) -> list[dict]:
     """Raises OSError when it is there and can't be read."""
     return (read_checked(_folder(data_dir) / FILE, _check, strict=True) or {"items": []})["items"]
+
+
+def _damaged(data_dir: Path, now: datetime) -> list[str]:
+    """The damaged lists that were put aside not longer than KEEP ago. (Putting it aside is the last change of such a file, st_ctime.)"""
+    return [p.name for p in damaged_copies(_folder(data_dir) / FILE) if now.timestamp() - p.stat().st_ctime < KEEP.total_seconds()]
 
 
 def _change(data_dir: Path, change: Callable[[list[dict]], Any]) -> Any:
@@ -214,8 +220,9 @@ def clean(data_dir: Path, now: datetime, *, busy: Callable[[], bool]) -> None:
     if any(now - (when(x["at"]) or now) >= KEEP for x in load(data_dir)):
         _delete(data_dir, _change(data_dir, go))
     listed = {f["file"] for x in load(data_dir) if x["state"] != MADE for f in x["files"]}
+    keep = KEEP if _damaged(data_dir, now) else ORPHAN  # else the files of a damaged list are gone before someone can look at it
     for path in folder.iterdir():
-        if re.fullmatch(r"[0-9a-f]{32}", path.name) and path.name not in listed and now.timestamp() - path.stat().st_mtime >= ORPHAN.total_seconds():
+        if re.fullmatch(r"[0-9a-f]{32}", path.name) and path.name not in listed and now.timestamp() - path.stat().st_mtime >= keep.total_seconds():
             path.unlink(missing_ok=True)
 
 
@@ -249,13 +256,13 @@ def mine(data_dir: Path, who: str) -> tuple[list[dict], list[dict]]:
     return [x for x in items if x["fresh"] == fresh], [x for x in items if x["fresh"] != fresh]
 
 
-def build(data_dir: Path, who: str, link: Callable[[str], str]) -> dict[str, Any]:
+def build(data_dir: Path, who: str, link: Callable[[str], str], now: datetime) -> dict[str, Any]:
     """For the template, while nothing of this person is being sent."""
     items, old = mine(data_dir, who)
     waiting, renamed = [x for x in items if x["state"] == WAITING], Renames(data_dir).all()
     rows = [_row(x, link, renamed) for x in items]
     return {"waiting": [r for r in rows if r["state"] == WAITING], "seen": mark(waiting), "done": [r for r in rows if r["state"] != WAITING],
-            "failed": sum(r["state"] == FAILED for r in rows), "old": len(old), "any": bool(rows or old)}
+            "failed": sum(r["state"] == FAILED for r in rows), "old": len(old), "any": bool(rows or old), "damaged": _damaged(data_dir, now)}
 
 
 def question(data_dir: Path, who: str, item_id: str) -> dict[str, Any]:

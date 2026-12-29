@@ -3,9 +3,9 @@
 import unittest
 import unittest.mock
 
-from companion import details
+from companion import details, easy
 from companion.cleanup_checks import check_suggestion
-from companion.cleanup_feature import _checked
+from companion.cleanup_feature import _checked, _was_wrong
 from tests.clear_steps import CLEAR
 
 # (old step, new step) that say the same, as far as this check goes
@@ -122,6 +122,51 @@ WRONG = [
 ]
 
 
+V = "Add the milk, and vanilla if using."
+# Good rewrites with something you may leave out.
+MAY_SKIP = [
+    (V, "Add the milk and the vanilla, if using."),
+    (V, "Pour in the milk. Add the vanilla, if using."),
+    (V, "Pour in the milk. If using vanilla, add it."),
+    (V, "Add the milk and vanilla (optional)."),
+    (V, "Add the vanilla, if using, and the milk."),
+    (V, "Add the milk. You can add vanilla."),
+    ("Add the milk and vanilla extract, if using.", "Add the milk, and the vanilla if you use it."),
+    ("Add the salt and pepper, if using.", "Add the pepper and salt, if using."),
+    ("Stir in the walnuts (if using).", "Stir the walnuts into the batter, if using."),
+    ("If using, add the raisins to the dough.", "Add the raisins to the dough, if using."),
+    ("If using raisins, knead them in.", "Knead in the raisins, if using."),
+    ("If using frozen corn, cook 5 minutes.", "For frozen corn, cook 5 minutes."),
+    ("If using a stand mixer, mix the dough on low.", "With a stand mixer, mix the dough on low."),
+    ("Insert the skewers, if using.", "If using skewers, put them in."),
+    ("Top with nuts, if you like, and cream.", "Top with the cream, and with nuts if you like."),
+    ("Top with nuts and cream, if you like.", "If you like, top with nuts and cream."),
+    ("Top with nuts and cream, if you like.", "Top with cream and nuts, if desired."),
+    ("If you like, add the nuts. Stir into the batter.", "Stir the nuts into the batter, if you like."),
+    ("If desired, sprinkle the cake with sugar.", "Sprinkle with sugar, if desired."),
+    ("Garnish with mint, if desired.", "You may garnish with mint."),
+    ("Garnish with mint, if desired.", "Optional: garnish with mint."),
+    ("Serve with cream or yogurt if you like.", "If you like, serve with yogurt or cream."),
+    ("Add more chili if you like it hot.", "If you like it hot, add more chili."),
+    ("Drizzle the honey over the yogurt, if you like.", "If you like, drizzle honey over the yogurt."),
+    ("Add the nuts if using, and the raisins if using.", "Add the raisins, if using. Add the nuts, if using."),
+    ("Add the milk, then the vanilla if using, and stir until smooth.", "Add the milk. Add the vanilla if using. Stir until smooth."),
+]
+MAY_SKIP_WRONG = [
+    (V, "Add the milk."),
+    (V, "Add the milk and vanilla."),
+    (V, "Add the vanilla, and milk if using."),
+    ("Add the milk and the vanilla extract (if using).", "Add the milk, if using, and the vanilla extract."),
+    ("If using raisins, knead them in.", "Knead in the raisins."),
+    ("Top with nuts, if you like, and cream.", "Top with nuts and cream, if you like."),
+    ("Add the nuts if you like. Add the sugar.", "Add the nuts. Add the sugar if you like."),
+    ("Add the sugar. If you like, add nuts.", "If you like, add the sugar. Add nuts."),
+    ("Serve with cream, if desired. Add mint.", "Serve with cream. Add mint, if desired."),
+    ("Add the nuts if using, and the raisins if using.", "Add the nuts and the raisins if using."),
+]
+SKIP_FOODS = ("milk", "vanilla extract", "walnuts", "nuts", "raisins", "corn", "cream", "mint", "sugar", "chili", "honey", "salt", "black pepper", "yogurt")
+
+
 def lost(old, new, sources=None, foods=("flour", "beans", "onions", "carrots", "almonds", "red pepper"), lines=()):
     return details.lost(old, new, sources or [[n] for n in range(len(new))], list(foods), list(lines))
 
@@ -136,6 +181,37 @@ class DetailTests(unittest.TestCase):
         for old, new in WRONG:
             with self.subTest(old, new=new):
                 self.assertTrue(lost([old], [new]))
+
+    def test_what_you_may_leave_out(self):
+        for old, new in MAY_SKIP:
+            with self.subTest(old, new=new):
+                self.assertEqual(lost([old], [new], foods=SKIP_FOODS), [])
+        for old, new in MAY_SKIP_WRONG:
+            with self.subTest(old, new=new):
+                self.assertTrue(lost([old], [new], foods=SKIP_FOODS))
+        self.assertEqual(lost([V], ["Add the milk."], foods=SKIP_FOODS), ["detail lost: vanilla if using"])
+        self.assertEqual(lost(["Add nuts if you like. Add sugar."], ["Add nuts if desired. Add sugar if you like."], foods=SKIP_FOODS), ["optional wording moved: “if you like” is about “sugar” now"])
+        self.assertEqual(lost(["Stir the eggs, and sprinkles if using, into the bowl."], ["Stir the eggs into the bowl."]), ["detail lost: sprinkle if using"])  # in no ingredient line
+        # moved to another step, and said twice but kept once
+        self.assertEqual(lost(["Add milk, and nuts if using.", "Stir."], ["Add milk.", "Add the nuts if using. Stir."], foods=SKIP_FOODS), [])
+        self.assertTrue(lost(["Add nuts if using.", "Top with nuts if using."], ["Add nuts if using.", "Top with nuts."], foods=SKIP_FOODS))
+
+    def test_what_the_pages_say_about_it(self):
+        steps, foods = [{"text": "Add the nuts, if you like. Add the sugar."}], [{"food": {"name": n}} for n in ("nuts", "sugar")]
+        moved = check_suggestion(steps, foods, {"steps": [{"text": "Add the nuts. Add the sugar, if you like.", "from": [1]}], "additions": []}, amounts_stay=True).problems
+        self.assertIn("the AI had put “if you like” with another food (“sugar”)", _was_wrong(moved))
+        copy = easy._lost_details(steps, foods, [{"text": "Add the nuts. Add the sugar, if you like.", "from": 1}])
+        self.assertIn("In this version “if you like” is about “sugar”, and in the recipe it is not", copy)
+
+    def test_gently_joined_with_a_step_that_folds(self):
+        old = ["Gently stir the milk into the eggs.", "Fold in the cream."]
+        for new in ("Stir the milk into the eggs and fold in the cream.", "Stir the milk into the eggs. Fold in the cream.", "Stir the milk into the eggs, then gently fold in the cream."):
+            with self.subTest(new):
+                self.assertEqual(lost(old, [new], [[0, 1]]), ["detail lost: gently stir"])
+        for new in ("Gently stir the milk into the eggs and fold in the cream.", "Stir the milk gently into the eggs, then fold in the cream.", "Fold the milk into the eggs. Fold in the cream.",
+                    "Fold the milk into the eggs, then stir and fold in the cream.", "Carefully mix the milk and eggs. Fold in the cream."):
+            with self.subTest(new):
+                self.assertEqual(lost(old, [new], [[0, 1]]), [])
 
     def test_unchanged_and_upper_case(self):
         for step in [*CLEAR, *(x for pair in SAME + WRONG for x in pair)]:

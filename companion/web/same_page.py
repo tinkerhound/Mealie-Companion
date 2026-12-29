@@ -8,7 +8,7 @@ change of the recipe. ``same_recipes.py`` says which ones are alike.
 
     {"rule", "at", "count": recipes compared, "more": [the levels with too many pairs], "unread": [names],
      "recipes": {id: {"name", "slug", "added", "site"}} of the pairs, "pairs": [{"a", "b", "level", "why", "copy"}],
-     "read": {id: {"updatedAt", "copy", "foods", "names", "notes", "mark": see ``ingredients``, "uses": {id of a food or unit: its name}}}}
+     "read": {id: {"updatedAt", "copy", "foods", "names", "notes", "mark", "joined": see ``ingredients``, "uses": {id of a food or unit: its name}}}}
 
 ``<data>/not-the-same-recipes.json``: {"pairs": {"id|id": when a person said so}}. A file of its own, so that it can be written during a look.
 
@@ -41,7 +41,7 @@ log = get_logger("web")
 JOB = "same-recipes"
 FILE = "same-recipes.json"
 AWAY_FILE = "not-the-same-recipes.json"
-RULE = 3  # one more when ``ingredients`` or the reasons are not the same any more: then the last result is dropped and every recipe is read again
+RULE = 4  # one more when ``ingredients`` or the reasons are not the same any more: then the last result is dropped and every recipe is read again
 AWAY = "away"
 NEEDED = ("id", "name", "slug", "orgURL", "createdAt", "updatedAt")  # of each recipe: thousands of whole ones take too much memory
 NO_FILES = "Companion can't read or write its data folder{}. The log says why."
@@ -74,6 +74,8 @@ def _check(data: dict) -> None:
     if data.get("rule") != RULE:  # not used
         return
     for x in data["read"].values():
+        if "joined" in x and (not _texts(x["joined"], "mark") or not all(isinstance(v, str) for k in ("foods", "names", "notes") for v in x["joined"][k].values())):
+            raise ValueError("joined")
         if not _texts(x, "updatedAt", "mark") or not isinstance(x["copy"], bool) or not all(isinstance(v, str) for k in ("foods", "names", "notes", "uses") for v in x[k].values()):
             raise ValueError("read")
     if "at" in data:
