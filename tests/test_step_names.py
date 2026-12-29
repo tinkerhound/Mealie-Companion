@@ -7,7 +7,7 @@ import unittest
 from companion import commands, easy, step_names
 from companion.cleanup_feature import (CleanupRefused, Outdated, SuggestionStore, apply_suggestion, make_suggestion,
                                        reject_suggestion, suggest)
-from companion.step_names import NameSuggestionStore, NothingToName, check_names, check_sections, is_generic
+from companion.step_names import NameSuggestionStore, NothingToName, check_names, check_sections, is_generic, says_nothing
 from companion.store import SnapshotStore
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
 from companion.waiting import count_waiting, list_waiting
@@ -31,6 +31,17 @@ class CheckTest(unittest.TestCase):
             self.assertTrue(is_generic(name), name)
         for name in ("Bake", "Preparation of the dough", "Step aside", "Make the sauce"):
             self.assertFalse(is_generic(name), name)
+
+    def test_a_name_that_only_repeats_the_step_says_nothing(self):
+        text = "Melt the butter in a large pot. Cook the onion until soft."
+        for name in (text, text.rstrip("."), text.upper(), "Melt the butter in a large pot", " Melt the  butter in a large pot. "):
+            self.assertTrue(says_nothing({"summary": name, "text": text}), name)
+        for name, of in (("Melt the butter", text), ("Melt the butter in a", text), ("Melt the butter in a large", text), ("Cook the onion until soft in butter", text), ("Bake", "Bake."),
+                         ("Let the dough rest", "Let the dough rest."), ("Melt the butter in a large pot", "")):
+            self.assertFalse(says_nothing({"summary": name, "text": of}), name)
+        self.assertEqual([says_nothing(x) for x in ({"summary": None, "text": None}, {}, {"summary": "Step 1", "text": "Mix."})], [True, True, True])
+        found, dropped = check_names([{"summary": text, "text": text}], [{"step": 1, "name": "Cook the onion"}], "missing")
+        self.assertEqual((found, dropped), ({"1": "Cook the onion"}, []))
 
     def test_good_names_stay_and_bad_ones_are_dropped_with_a_reason(self):
         s = steps("Bake in the preheated oven for 8 minutes.", "Mix the flour in.", "Stir.", "Chop the nuts.",
@@ -139,6 +150,21 @@ class NameLoopTest(test_loop_ai.AiStageTest):
         self.assertEqual(self.chats(), 1)
         undone = undo(comp.client, SnapshotStore(self.data), recipe["slug"])
         self.assertEqual([s["summary"] for s in undone.recipe["recipeInstructions"]], ["", "", ""])
+
+    def test_names_that_repeat_the_steps_are_replaced_and_undone(self):
+        comp = self.names_only()
+        recipe = self.new_recipe(comp)
+        for s in self.fake.recipes[recipe["slug"]]["recipeInstructions"]:
+            s["summary"] = s["text"]
+        self.ai.replies.append(json.dumps(NAMES))
+        comp.cycle()
+        recipe = comp.client.get_recipe(recipe["id"])
+        long = [len(t.split()) > step_names.REPEATED_WORDS for t in STEPS]
+        self.assertIn(True, long)
+        new = [s["summary"] for s in self.apply(comp, recipe).recipe["recipeInstructions"]]
+        self.assertEqual(new, [name if more else text for name, more, text in zip(("Mix", "Baking", "Grease the pan"), long, STEPS)])
+        undone = undo(comp.client, SnapshotStore(self.data), recipe["slug"])
+        self.assertEqual([s["summary"] for s in undone.recipe["recipeInstructions"]], STEPS)
 
     def test_edited_steps_refuse_apply_and_rejected_names_are_not_asked_again(self):
         comp, recipe = self.made()

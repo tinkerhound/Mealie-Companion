@@ -65,6 +65,7 @@ def _schema(sections: bool) -> dict:
 
 # --- what counts as a name --------------------------------------------------------------------
 
+REPEATED_WORDS = 4  # a name longer than this that is also the text says nothing more
 _GENERIC = {
     "step", "steps", "directions", "direction", "method", "instructions", "instruction", "preparation", "procedure",
     "how to make it", "zubereitung", "anleitung", "schritt", "schritte", "préparation", "étape", "étapes", "etape",
@@ -95,6 +96,15 @@ def is_generic(name: str) -> bool:
     if not text or all(not c.isalpha() for c in text):
         return True
     return bool(_NUMBERED.match(text)) or re.sub(r"[\s\d.:]+$", "", text) in _GENERIC
+
+
+def says_nothing(step: dict) -> bool:
+    """A step without a name of its own: a generic one, or the text of the step (or its first sentence) once more, as some imports write it.
+    A short one such as "Bake" stays."""
+    name, text = (" ".join(_norm(step.get(key)).split()).strip(" .:;,-") for key in ("summary", "text"))
+    if is_generic(step.get("summary") or ""):
+        return True
+    return len(name.split()) > REPEATED_WORDS and (name == text or text.startswith(name) and text[len(name)] in ".:;!")
 
 
 def _words(text: str) -> list[str]:
@@ -189,7 +199,7 @@ def targets(recipe: dict, mode: str) -> list[int]:
     """The numbers of the steps that may get a name."""
     skip = no_steps(recipe)
     return [n for n, s in enumerate(recipe.get("recipeInstructions") or [], 1)
-            if n not in skip and (mode == "all" or is_generic(s.get("summary") or ""))]
+            if n not in skip and (mode == "all" or says_nothing(s))]
 
 
 def wants_sections(recipe: dict, sections: bool) -> bool:
@@ -226,7 +236,7 @@ def check_names(steps: list[dict], rows: list, mode: str, recipe_name: str = "",
             problem = "it is not a step of the recipe"
         elif n in seen:
             problem = "the step already has a suggestion"
-        elif mode != "all" and not is_generic(now):
+        elif mode != "all" and not says_nothing(steps[n - 1]):
             problem = "the step already has a name"
         elif _norm(name) == _norm(now) and name:
             continue  # the name it has now
