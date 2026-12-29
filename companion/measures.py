@@ -62,7 +62,7 @@ def _as_what(what: What | str) -> What:
 _CUP = 240.0
 _OF: dict[str, tuple[str, str, float]] = {}
 for _words, _what in (
-        ("ounce ounces oz", ("weight", US, 28.3495)), ("pound pounds lb lbs", ("weight", US, 453.592)),
+        ("ounce ounces oz ozs", ("weight", US, 28.3495)), ("pound pounds lb lbs", ("weight", US, 453.592)),
         ("gram grams gramme grammes g gr", ("weight", METRIC, 1.0)), ("kilogram kilograms kilo kilos kg", ("weight", METRIC, 1000.0)),
         ("cup cups", ("volume", US, _CUP)), ("pint pints pt", ("volume", US, 473.176)), ("quart quarts qt", ("volume", US, 946.353)),
         ("gallon gallons gal", ("volume", US, 3785.41)),
@@ -73,7 +73,7 @@ for _words, _what in (
         ("millimeter millimeters millimetre millimetres mm", ("length", METRIC, 0.1))):
     for _w in _words.split():
         _OF[_w] = _what
-for _w in ("fluid ounce", "fluid ounces", "fl oz", "fl. oz", "fl. oz.", "floz"):
+for _w in ("fluid ounce", "fluid ounces", "fl oz", "fl. oz", "fl. oz.", "floz", "fl ozs", "fl. ozs"):
     _OF[_w] = ("volume", US, 29.5735)
 
 # Nothing to add to these, but "1 cup plus 2 tablespoons (150 g)" belongs together.

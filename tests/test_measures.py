@@ -62,6 +62,12 @@ class TextTests(unittest.TestCase):
     def test_inside_brackets(self):
         self.check([("1 can (14 oz) tomatoes", "1 can (14 oz / 395 g) tomatoes")])
 
+    def test_ozs_is_oz(self):
+        for n in ("5 {}", "6½ {} suet", "6 1/2 {} suet", "8 {}. cream cheese", "4-5 {} nuts", "8 fl {} milk", "1 cup (8 {}) sugar", "16 {} (455 g)"):
+            for add in (BOTH, METRIC, US):
+                self.assertEqual(add_other(n.format("ozs"), add), add_other(n.format("oz"), add).replace(n.split("{")[0] + "oz", n.split("{")[0] + "ozs", 1), n)
+        self.check([("5 ozs suet", "5 ozs (140 g) suet")])
+
     def test_left_alone(self):
         self.same([
             "", "Mix.", "Bake 10 to 12 minutes.", "2 tablespoons oil and 1 tsp salt", "Set to 350 degrees", "a 9x13 pan", "at 350°",

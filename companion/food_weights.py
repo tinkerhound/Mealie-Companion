@@ -55,7 +55,7 @@ _GRAMS = {name.strip(): grams for grams, names in CUPS.items() for name in names
 _FINE = frozenset("""softened melted cold chilled warm warmed lukewarm hot room temperature at and cooled slightly divided cubed cut into small cubes
     pieces organic unsalted salted optional plus more extra for dusting the pan surface work rolling greasing brushing kneading as needed if
     good quality full fat whole freshly plain about approximately bowl to taste""".split())
-_WEIGHT = re.compile(r"\d\s*-?\s*(?:g|gr|grams?|grammes?|kgs?|kilos?|kilograms?|oz|ounces?|lbs?|pounds?)\b", re.I)
+_WEIGHT = re.compile(r"\d\s*-?\s*(?:g|gr|grams?|grammes?|kgs?|kilos?|kilograms?|ozs?|ounces?|lbs?|pounds?)\b", re.I)
 # The parser leaves these out of the note at times. "1-1/2 cups" is one number.
 _UNSURE = re.compile(r"\b(?:heap\w*|scant|rounded|generous|sifted|cooked)\b|\d\s*(?:[-–]|to)\s*\d+(?![\d/])", re.I)
 SAYS = r"about \d+(?:\.\d+)? k?g"

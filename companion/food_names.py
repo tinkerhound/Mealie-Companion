@@ -24,6 +24,7 @@ _SENTENCE = frozenset("""
 """.split())
 _UNITS = frozenset("""
     teaspoon tsp tablespoon tbsp tbs cup ounce oz pound lb gram kilogram kg milliliter millilitre ml liter litre pint quart gallon pinch dash handful
+    gill jigger dram drachm peck bushel firkin hogshead noggin teacup teacupful wineglass wineglassful saltspoon dessertspoon
     package pkg packet can tin jar bunch slice splash drizzle knob glug box bag bottle container inch cm
 """.split())
 _UNIT_NAMES = frozenset({("pound", "cake"), ("cup", "noodle"), ("cup", "noodles"), ("cup", "cakes"), ("cup", "cake"), ("tin", "loaf"), ("box", "cake"),

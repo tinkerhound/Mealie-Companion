@@ -122,9 +122,43 @@ _SHORT_FORM = re.compile(r"(?<=[\d" + FRACTIONS + r"])(\s*)(" + "|".join(sorted(
                          + r")(?:\.\s*|\s+)(?=[^\W\d_])", re.IGNORECASE)
 
 
+_OUNCES = re.compile(r"(?<![^\W\d_" + FRACTIONS + r"])ozs(?![^\W_])", re.IGNORECASE)
+
+
 def parser_text(text: str) -> str:
-    """"1 1/2 teas. salt" -> "1 1/2 teaspoon salt". The recipe keeps its own words in originalText."""
+    """"1 1/2 teas. salt" -> "1 1/2 teaspoon salt", "5 ozs flour" -> "5 oz flour". The recipe keeps its own words in originalText."""
+    text = _OUNCES.sub("oz", text)
     return _SHORT_FORM.sub(lambda m: f"{m.group(1) or ' '}{_SHORT_FORMS[m.group(2).lower()]} ", text)
+
+
+# "1 lb bread crumbs — United Kingdom": a dash with spaces around it, but not the one of a range ("1 - 2 cups").
+_DASH = re.compile(r"(?<=\s)[-–—](?=\s)(?!(?<=[\d" + FRACTIONS + r"]\s.)\s*[\d" + FRACTIONS + r"])")
+_STARTS_WITH_AMOUNT = re.compile(r"[\d" + FRACTIONS + r"]")
+# With one of these next to the dash it stands in the middle of a name: "all - purpose flour", "sugar - free syrup".
+_NAME_BEFORE_DASH = frozenset("all extra self low non semi half full reduced one two three whole multi pre".split())
+_NAME_AFTER_DASH = frozenset("purpose virgin free less fat rising raising sodium skim skimmed style in grain cut and or plus to x".split())
+_ONLY_A_UNIT = frozenset("""
+    cup tablespoon tbsp tbs tb teaspoon tsp ounce oz fl fluid pound lb gram g gr kilogram kg milliliter millilitre ml liter litre l dl pint pt quart qt gallon
+    gal pinch dash can tin jar package pkg pack packet box bag bottle bunch stick slice clove piece handful of a an t c
+""".split())
+
+
+def _split_remark(text: str) -> tuple[str, str]:
+    """(the line, the remark behind its dash): "1 lb bread crumbs — United Kingdom". The remark is "" when it is not certain that it is only a
+    remark. What needs to know the foods in Mealie is looked at in ``_with_remark``."""
+    m = next((m for m in _DASH.finditer(text) if text.count("(", 0, m.start()) == text.count(")", 0, m.start())), None)
+    if not m:
+        return text, ""
+    front, remark = text[:m.start()].strip(), text[m.end():].strip()
+    before, after = normalize(front).split(), normalize(remark).split()
+    if not after or remark.count("(") != remark.count(")") or _HAS_NUMBER.search(remark) or set(after) & (NUMBER_WORDS - {"a", "an"}) or remark[0] in "&+":
+        return text, ""
+    names = [w for w in before if not w.isdigit() and w not in NUMBER_WORDS and w not in _ONLY_A_UNIT and w.removesuffix("s") not in _ONLY_A_UNIT]
+    if not names or before[-1] in _NAME_BEFORE_DASH or after[0] in _NAME_AFTER_DASH:
+        return text, ""
+    if not _STARTS_WITH_AMOUNT.match(front) and (not set(after) <= PREP_WORDS or {"and", "or"} & set(before) or "&" in front):  # "Topping - sugar", but "butter - softened"
+        return text, ""
+    return front, remark
 
 
 @dataclass
@@ -135,7 +169,12 @@ class Pick:
     @property
     def sent(self) -> str:
         """What the parser gets."""
-        return parser_text(self.text)
+        return parser_text(_split_remark(self.text)[0])
+
+    @property
+    def remark(self) -> str:
+        """What stands behind a dash in the line. It goes to the note; the parser would take it for a part of the food."""
+        return _split_remark(self.text)[1]
 
 
 @dataclass
@@ -367,8 +406,54 @@ def _longer_name(text: str, names: list[str], lost: tuple[str, ...]) -> str:
     return ""
 
 
+# Units of old recipes that Mealie and its parser do not know: "1/4 gill brandy". Without the unit the amount would be about something else.
+_OLD_UNIT = re.compile(r"(?:[\W\d_" + FRACTIONS + r"]|\b(?:" + "|".join(sorted(NUMBER_WORDS)) + r"|of|and)\b)+(?<![A-Za-z])(?P<unit>(?:gill|jigger|dram|drachm|peck|bushel|"
+                       r"firkin|hogshead|noggin|teacup|teacupful|wineglass|wineglassful|saltspoon|dessertspoon)(?:e?s)?)\b", re.IGNORECASE)
+
+
+def _with_old_unit(text: str, ing: dict, catalog: Catalog) -> tuple[dict, str]:
+    """(the parser's answer, why it can't be used). When Mealie has the old unit and the parser took it for a part of the food, it becomes the unit."""
+    m = _OLD_UNIT.match(text)
+    if not m:
+        return ing, ""
+    named = catalog.units_at_start(text[m.start("unit"):])
+    if not named:
+        return ing, f"{m['unit']!r} is a unit that Mealie does not have"
+    if ing.get("unit"):
+        return ing, ""  # ``line_check`` looks whether it is this one
+    if len(named) > 1:
+        return ing, f"Mealie has more than one unit {m['unit']!r}"
+    food = ing.get("food") or {}
+    first, _, rest = (food.get("name") or "").strip().partition(" ")
+    if not food.get("id") and normalize(first) == normalize(m["unit"]):
+        food = {**food, "name": re.sub(r"^of\s+", "", rest.strip(), flags=re.I)}
+    return {**ing, "unit": named[0], "food": food or None}, ""
+
+
 def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Rules, *, known: tuple[dict, str] | None = None) -> Decision:
     """``known``: the food for ``Decision.unknown_food``, which these rules do not find, and the words that go to the note."""
+    d = _decide_line(pick, old, result, catalog, rules, known)
+    return _with_remark(d, pick.remark, catalog) if d.status == ACCEPTED and pick.remark else d
+
+
+def _with_remark(d: Decision, remark: str, catalog: Catalog) -> Decision:
+    """The line with the remark behind its dash in the note, or as text when that may be (a part of) the food: "1 cup butter - peanut"."""
+    food = d.line.get("food")
+    names = catalog.food_names(food) if food else [n for n in (d.create_food, d.unknown_food) if n]
+    words = normalize(remark).split()
+    plain = " ".join(w for w in words if w not in PREP_WORDS)
+    whole = [remark, plain] + [x for n in names for x in (f"{remark} {n}", f"{n} {remark}")]
+    if not food:  # nothing says yet that what stands in front of the dash is a food
+        whole += [" ".join(words[a:b]) for a in range(len(words)) for b in range(a + 1, len(words) + 1)]
+    if not names or plain and (set(plain.split()) <= _KIND_OF - {"boneless", "skinless"} or any(catalog.find_food_by_name(x) for x in whole)):
+        return Decision(d.index, REJECTED, f"“{remark}” behind the dash may belong to the food", text=d.text, parsed=d.parsed)
+    for line in (d.line, d.fallback_line):
+        if line:
+            line["note"] = _join_note(line["note"], remark)
+    return d
+
+
+def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Rules, known: tuple[dict, str] | None) -> Decision:
     text = pick.sent
     d = Decision(pick.index, REJECTED, "", text=pick.text, parsed=result if isinstance(result, dict) else {})
     if wrong := _wrong_type(result):
@@ -399,6 +484,11 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
         d.line, d.second = ({**copy.deepcopy(old), **same, "food": copy.deepcopy(food), "note": note} for food, note in two)
         d.second.update(referenceId=str(uuid.uuid4()), title=None)
         d.status, d.reason = ACCEPTED, "ok: two foods, so two lines"
+        return d
+
+    ing, problem = _with_old_unit(text, ing, catalog)
+    if problem:
+        d.reason = problem
         return d
 
     # unit: must be a known record, and visibly in the line
@@ -463,6 +553,9 @@ def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Ru
                     no_food = none_made + "the parser is not sure enough of the name"
                 elif junk := food_names.why_not(plain or name):
                     no_food = f"{plain or name!r} does not look like the name of a food, so it was not added to Mealie: {junk}"
+                elif _DASH.search(re.sub(r"\([^()]*\)", " ", text)):  # "Topping - 2 cups sugar"
+                    d.reason = f"no new food {plain or name!r}: it is not certain which side of the dash names the food"
+                    return d
                 else:
                     pending_name = plain or name
                     pending_note = _join_note(taken, note)
@@ -762,7 +855,7 @@ def without_bracket(d: Decision, result: dict, catalog: Catalog, rules: Rules) -
     if d.status != REJECTED or _wrong_type(result) or average is None or not rules.min_confidence - NEARLY <= average < rules.min_confidence:
         return None
     m = _LAST_BRACKET.fullmatch(d.text)
-    if not m:
+    if not m or Pick(d.index, d.text).remark:
         return None
     words = set(normalize(m[2]).split())
     # An amount in the bracket is one the cook needs: a person has to look at it.

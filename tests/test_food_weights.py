@@ -91,7 +91,7 @@ class TableTests(unittest.TestCase):
             self.assertLessEqual(abs(value - tenths / 10), 0.055 * tenths / 10, text)
 
     def test_a_weight_anywhere_is_enough(self):
-        for more in ({"note": "120 g"}, {"note": "(4 oz)"}, {"originalText": "1 cup (125g) flour"}):
+        for more in ({"note": "120 g"}, {"note": "(4 oz)"}, {"note": "4 ozs"}, {"originalText": "1 cup (125g) flour"}):
             self.assertIsNone(grams({**line(1, "cup", "flour"), **more}), more)
 
 

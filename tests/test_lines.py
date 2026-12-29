@@ -675,6 +675,95 @@ class AlternativeTests(unittest.TestCase):
         self.assertEqual(decide_line(Pick(0, text), text_line(text), result(1, CUP, CREAM), catalog, Rules()).line["substitutions"], [])
 
 
+GILL = unit("gill", "gills")
+OUNCE = unit("ounce", "ounces", "oz")
+POUND = unit("pound", "pounds", "lb")
+BUTTER_, PEANUT, CHEDDAR = food("butter"), food("peanut"), food("cheddar cheese", aliases=["cheddar"])
+CRUMBS, RED_ONION, ONION = food("bread crumbs"), food("red onion"), food("onion")
+
+
+class DashTests(unittest.TestCase):
+    """What stands behind a dash with spaces around it is a remark, when that is certain. Issue #185."""
+
+    def go(self, text, res, foods=(), units=(), rules=Rules(create_foods=True)):
+        catalog = Catalog([FLOUR, SUGAR, SALT, BUTTER_, *foods], [CUP, TBSP, TSP, OUNCE, POUND, *units])
+        return decide_line(Pick(0, text), text_line(text), res, catalog, rules)
+
+    def test_what_the_parser_gets(self):
+        for text, sent, remark in [
+                ("1 lb Bread Crumbs — United Kingdom", "1 lb Bread Crumbs", "United Kingdom"),
+                ("1 lb Bread Crumbs - United Kingdom", "1 lb Bread Crumbs", "United Kingdom"),
+                ("5 ozs Suet – Australia-S.Africa", "5 oz Suet", "Australia-S.Africa"),
+                ("butter - softened", "butter", "softened"),
+                ("2 eggs - beaten", "2 eggs", "beaten"),
+                ("1 cup sugar (fine - not icing) - sifted", "1 cup sugar (fine - not icing)", "sifted")]:
+            with self.subTest(text):
+                self.assertEqual((Pick(0, text).sent, Pick(0, text).remark), (sent, remark))
+
+    def test_not_a_remark(self):
+        for text in ("1 - 2 cups flour", "½ - 1 cup flour", "1 – 1 1/2 cups flour", "2 cups all-purpose flour", "2 cups all - purpose flour", "1 cup sugar - free syrup",
+                     "2 tbsp extra - virgin olive oil", "Topping - 2 cups sugar", "Topping - sugar", "1 cup - sugar", "8 oz. - cream cheese", "1 cup flour - 120 g",
+                     "1 cup flour - two spoons", "1 cup butter - or margarine", "1 cup sugar (fine - not icing)", "1 cup sugar (fine - not", "1 cup sugar —", "— 1 cup sugar",
+                     "1 cup half - and - half", "Salt and pepper - softened", "2 cups flour—sifted"):
+            with self.subTest(text):
+                self.assertEqual((Pick(0, text).sent, Pick(0, text).remark), (text, ""))
+
+    def test_the_remark_goes_to_the_note(self):
+        text = "1 lb Bread Crumbs — United Kingdom"
+        d = self.go(text, result(1, POUND, {"id": None, "name": "Bread Crumbs"}))
+        self.assertEqual((d.status, d.create_food, d.line["note"], d.fallback_line["note"], d.line["originalText"], d.text),
+                         (ACCEPTED, "Bread Crumbs", "United Kingdom", "Bread Crumbs, United Kingdom", text, text))
+        d = self.go("1 lb Bread Crumbs, fine — United Kingdom", result(1, POUND, CRUMBS, note="fine"), [CRUMBS])
+        self.assertEqual((d.status, d.line["food"]["id"], d.line["note"]), (ACCEPTED, CRUMBS["id"], "fine, United Kingdom"))
+        d = self.go(text, result(1, POUND, {"id": None, "name": "Bread Crumbs"}), rules=Rules())
+        self.assertEqual((d.status, d.line["food"], d.line["note"]), (ACCEPTED, None, "Bread Crumbs, United Kingdom"))
+        self.assertEqual(self.go(text, result(1, POUND, CRUMBS, avg=0.84), [CRUMBS]).status, REJECTED)
+
+    def test_it_may_be_the_food(self):
+        new = lambda name: {"id": None, "name": name}  # noqa: E731
+        for text, res, foods in [
+                ("1 cup Campbell's - tomato soup", result(1, CUP, new("Campbell's")), [TOMATO]),
+                ("1 cup butter - peanut", result(1, CUP, BUTTER_), [PEANUT]),
+                ("1 cup butter - salted", result(1, CUP, BUTTER_), []),
+                ("1 onion - red", result(1, None, ONION), [ONION]),
+                ("1 onion - deep red", result(1, None, ONION), [ONION, food("deep red onion")]),
+                ("1 cup cheese - cheddar", result(1, CUP, new("cheese")), [CHEDDAR]),
+                ("1 cup stuff - whatever", result(1, CUP, None, note="stuff"), [])]:
+            with self.subTest(text):
+                d = self.go(text, res, foods)
+                self.assertEqual((d.status, d.line, d.create_food), (REJECTED, None, None))
+                self.assertIn("behind the dash", d.reason)
+
+    def test_no_new_food_when_the_side_is_not_certain(self):
+        for text, name in (("Topping - 2 cups syrup", "syrup"), ("Topping - 2 cups syrup", "Topping - syrup"), ("2 cups Topping - 100 g syrup", "Topping")):
+            with self.subTest(text, name=name):
+                self.assertEqual(self.go(text, result(2, CUP, {"id": None, "name": name}, note=text)).status, REJECTED)
+        self.assertEqual(self.go("Topping - 2 cups sugar", result(2, CUP, SUGAR, note="Topping")).status, ACCEPTED)  # as before: nothing is lost
+        d = self.go("1 - 2 cups syrup", result(1, CUP, {"id": None, "name": "syrup"}), rules=Rules(create_foods=True, ranges="low"))
+        self.assertEqual((d.status, d.create_food), (ACCEPTED, "syrup"))
+
+    def test_short_forms(self):
+        for text in ("5 ozs sugar", "5 ozs. sugar", "5ozs sugar", "5 OZS sugar", "5 oz sugar"):
+            self.assertEqual(self.go(text, result(5, OUNCE, SUGAR)).status, ACCEPTED, text)
+        for text in ("5 lbs sugar", "5 lbs. sugar"):
+            self.assertEqual(self.go(text, result(5, POUND, SUGAR)).status, ACCEPTED, text)
+        self.assertEqual(self.go("5 ozs sugar", result(5, POUND, SUGAR)).status, REJECTED)
+        self.assertEqual([u["id"] for u in Catalog([], [OUNCE, POUND]).units_at_start("ozs. x")], [OUNCE["id"]])
+
+    def test_an_old_unit(self):
+        text, brandy = "¼ gill Brandy — Australia-S.Africa", food("brandy")
+        for name in ("gill Brandy", "Brandy"):
+            for foods in ([], [brandy]):
+                for rules in (Rules(), Rules(create_foods=True)):
+                    d = self.go(text, result(0.25, None, {"id": None, "name": name}), foods, rules=rules)
+                    self.assertEqual((d.status, d.reason), (REJECTED, "'gill' is a unit that Mealie does not have"))
+        d = self.go(text, result(0.25, None, {"id": None, "name": "gill Brandy"}), [brandy], [GILL])
+        self.assertEqual((d.status, d.line["quantity"], d.line["unit"]["id"], d.line["food"]["id"], d.line["note"]), (ACCEPTED, 0.25, GILL["id"], brandy["id"], "Australia-S.Africa"))
+        d = self.go("a gill of brandy", result(1, None, {"id": None, "name": "gill of brandy"}), [], [GILL])
+        self.assertEqual((d.status, d.create_food, d.line["unit"]["id"]), (ACCEPTED, "brandy", GILL["id"]))
+        self.assertEqual(self.go("1 cup brandy (2 gills)", result(1, CUP, brandy, note="2 gills"), [brandy]).status, ACCEPTED)
+
+
 class SecondProofTests(unittest.TestCase):
     """A line just under the limit, and the parser's answer for the same line without its bracket."""
 
