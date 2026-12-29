@@ -739,6 +739,8 @@ class WaitingTests(WebTest):
         self.assertIn("Approve all 2 tag suggestions", page)
         self.assertIn(said, page)
         self.assertNotIn("This recipe is archived", page)
+        self.assertEqual(page.count("This recipe has your leave alone tag, so this can't be approved now."), 1)
+        self.assertEqual(page.count('value="approve"'), 2)
         self.assertIn(said, html.unescape(b.post("/waiting", {"do": "all", "all": "tags"}).text))
         self.all_of(b, "tags")
         self.wait()

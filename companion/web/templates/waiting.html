@@ -57,7 +57,8 @@
 <form class="card wait" method="post" action="{{ here }}">{# the first button is what Enter in a checkbox presses: nothing #}<button hidden disabled></button>{{ hidden(w) }}
 <div class="row top"><h2 class="grow">{% if w.kind == 'steps' %}Clearer steps for {{ recipe(w) }}{% elif w.kind == 'names' %}Step names for {{ recipe(w) }}{% elif w.kind == 'titles' %}New title for {{ recipe(w) }}{% elif w.kind == 'easy' %}Easy to follow version of {{ recipe(w) }}{% elif w.kind == 'easy-sync' %}A change for {{ recipe(w) }} and its easy copy{% elif w.kind == 'tags' %}Tags for {{ recipe(w) }}{% elif w.kind == 'new-tag' %}New {{ w.what }}: {{ w.name }}{% else %}Delete the {{ w.what }} {{ w.name }}{% endif %}</h2><span class="soft sm">{{ w.at }}</span></div>
 {% if w.outdated %}<p><span class="pill bad">Outdated</span> {% if w.kind == 'titles' %}The recipe has another name by now, so this can't be approved any more. Reject takes it off the list.{% else %}The recipe was changed after the AI looked at it (its tags count too), so this can't be approved any more.{% if ai_on %} Let the AI look again, or reject it.{% endif %}{% endif %}</p>{% endif %}
-{% if w.archived %}<p><span class="pill">Archived</span> {% if w.archived == 'copy' %}The easy copy is archived, so this can't be approved now. Take the archive tag off the copy in Mealie first, or{% else %}This recipe is archived, so this can't be approved now. <a href="{{ url_for('recipe_page', recipe_id=w.recipe) }}">Take it out of the archive</a> first, or{% endif %} press {{ 'Leave them different' if w.kind == 'easy-sync' else 'Reject' }}.</p>{% endif %}
+{% if w.kept_by and w.kept_by != 'archived' %}<p><span class="pill">Left alone</span> {{ 'The easy copy' if w.archived == 'copy' else 'This recipe' }} has your leave alone tag, so this can't be approved now. Take the tag off in Mealie first, or press {{ 'Leave them different' if w.kind == 'easy-sync' else 'Reject' }}.</p>
+{% elif w.archived %}<p><span class="pill">Archived</span> {% if w.archived == 'copy' %}The easy copy is archived, so this can't be approved now. Take the archive tag off the copy in Mealie first, or{% else %}This recipe is archived, so this can't be approved now. <a href="{{ url_for('recipe_page', recipe_id=w.recipe) }}">Take it out of the archive</a> first, or{% endif %} press {{ 'Leave them different' if w.kind == 'easy-sync' else 'Reject' }}.</p>{% endif %}
 {% if w.kind == 'steps' %}
 <div class="ba">{{ parts.steps('Now', w.old) }}{{ parts.steps('Suggested', w.new) }}</div>
 {% if w.links %}<p class="soft sm">New links: Mealie shows these ingredients under the step, and their amounts change with the servings.</p>{% endif %}
@@ -85,7 +86,8 @@
 <div class="ba">{{ parts.steps('Now', way.old.steps) }}{{ parts.steps('After', way.new.steps) }}</div>{% endfor %}
 {% for text in w.manual %}<p><span class="pill">By hand</span> {{ text }}</p>{% endfor %}
 {% if w.both and w.ways %}<p>This was changed in both. Which one goes over?</p><input type="hidden" name="choose" value="yes">
-<div class="chips" role="group" aria-label="Which change goes over">{% for way in w.ways %}<label><input type="radio" name="on" value="{{ way.way }}"{% if w.ways | length == 1 %} checked{% endif %}><span>Change {{ way.where }}</span></label>{% endfor %}</div>{% endif %}
+<div class="chips" role="group" aria-label="Which change goes over">{% for way in w.ways %}<label><input type="radio" name="on" value="{{ way.way }}"{% if way.off %} disabled{% elif w.ways | length == 1 %} checked{% endif %}><span>Change {{ way.where }}</span></label>{% endfor %}</div>
+{% for way in w.ways if way.off %}<p class="soft sm">{{ way.where | capitalize }} has your leave alone tag, so nothing can go to it.</p>{% endfor %}{% endif %}
 {% elif w.kind == 'names' %}
 <input type="hidden" name="choose" value="yes">
 <div class="checks" role="group" aria-label="Step names for {{ w.name }}">

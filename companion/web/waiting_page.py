@@ -123,13 +123,16 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
     for item in wanted[:shown]:
         saved = saved_item(data_dir, item.id)
         if saved is not None:  # else: just handled somewhere else
-            cards.append({**_card(item, saved, link), "copy": saved.get("copyId") if item.kind == EASY_SYNC else "", "at": at(item.since), "seen": mark(saved),
+            cards.append({**_card(item, saved, link), "saved": saved, "at": at(item.since), "seen": mark(saved),
                           "outdated": (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions or {})})
     about, away = [c for c in cards if c["recipe"]], {}
     if any(config.leave_alone_tags) and (about or set(many) & set(ABOUT_ONE)):
         away = left_alone()
         for card in about:
-            card["archived"] = "recipe" if away.get(card["recipe"]) == ARCHIVED else "copy" if away.get(card["copy"]) == ARCHIVED else ""
+            saved = card["saved"]
+            card["kept_by"], card["archived"] = kept_off(data_dir, card["kind"], saved, away)
+            if card["kind"] == EASY_SYNC and not card["archived"]:  # only one of the two ways is refused
+                card["ways"] = [{**w, "off": bool(away.get(_side(saved, w["way"])))} for w in card["ways"]]
     as_is = AsIsStore(data_dir).all() if STEPS in kinds else {}
     slugs, there = Renames(data_dir).all(), [i.id for i in items]
     unused = [{"name": x["name"], "text": text, "at": at(x["at"]), "link": link(Renames.now_at(slugs, x["id"], x["slug"]))}
@@ -144,12 +147,34 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
             "bulk": [{"kind": k, "text": _all_text(k, len(good)), "left_out": left_out} for k, (good, left_out) in ready.items() if len(good) > 1]}
 
 
+def _side(saved: dict, way: str) -> str:
+    """The id of the recipe that this way of an easy copy's change writes to."""
+    return saved["copyId"] if easy_sync.TARGET[way] == "copy" else saved["recipeId"]
+
+
+def kept_off(data_dir: Path, kind: str, saved: dict, away: dict[str, str]) -> tuple[str, str]:
+    """(why Approve would be refused, by the tag of the "recipe" or of its "copy"), or two times "". ``away``: see ``left_alone``."""
+    rid = saved.get("recipeId") or ""
+    if not away or not rid:
+        return "", ""
+    if kind == EASY_SYNC:
+        sides = {rid: "recipe", saved["copyId"]: "copy"}
+        if side := next((x for x in sides if away.get(x) == ARCHIVED), ""):  # one archived, and neither changes
+            return ARCHIVED, sides[side]
+        to = [_side(saved, way) for way in easy_sync.ready_ways(saved)]
+        return (LEFT_ALONE, sides[to[0]]) if to and all(away.get(x) for x in to) else ("", "")
+    if away.get(rid):
+        return away[rid], "recipe"
+    copy_id = (easy.EasyStore(data_dir).pair(rid) or {}).get("copyId") if kind == EASY else ""
+    return (away[copy_id], "copy") if away.get(copy_id) else ("", "")
+
+
 def can_approve(data_dir: Path, items: list[Item], outdated: set, versions: dict[str, str], away: dict[str, str]) -> tuple[list[Item], str]:
-    """(those that can be approved, how many are left out and why). Left out: outdated, or about a recipe that is left alone (``away``)."""
+    """(those that can be approved, how many are left out and why). Left out: outdated, or one that is left alone (``kept_off``)."""
     good, why = [], Counter()
     for item in items:
         saved = (saved_item(data_dir, item.id) or {}) if item.kind in ABOUT_ONE else {}  # the others are about no recipe
-        if reason := saved and (away.get(saved.get("recipeId") or "") or ("outdated" if (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions) else "")):
+        if reason := saved and (kept_off(data_dir, item.kind, saved, away)[0] or ("outdated" if (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions) else "")):
             why[reason] += 1
         else:
             good.append(item)

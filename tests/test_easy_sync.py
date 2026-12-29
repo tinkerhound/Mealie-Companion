@@ -17,6 +17,8 @@ from companion.loop import Companion
 from companion.mealie import LeaveAlone, MealieClient
 from companion.state import stop_writes
 from companion.store import SnapshotStore, utc_now
+from companion.waiting import Item
+from companion.web import waiting_page
 from companion.writer import LeftAlone, apply_change, undo
 from tests import test_loop_ai
 from tests.test_easy import GOOD_EASY, EasyPageTest, EasyTest, answer
@@ -782,6 +784,52 @@ class SyncPageTest(EasyPageTest):
             self.assertNotIn("3 cups", json.dumps(copied["recipeIngredient"]))
             one["tags"] = was
         self.assertIn("has the change", self.click(self.b, "approve"))
+
+    def test_the_leave_alone_tag_only_stops_what_goes_to_that_recipe(self):
+        self.pair_up(LEAVE_ALONE_TAG="Hands off")
+        self.edit(3)
+        self.look()
+        tag, copied, original = self.fake.add_tag("Hands off"), self.copied(), self.fake.recipes[self.slug]
+        was = copied["tags"]
+        copied["tags"] = [*was, tag]
+        page = html.unescape(self.b.get("/waiting").text)
+        self.assertIn("The easy copy has your leave alone tag, so this can't be approved now.", page)
+        self.assertNotIn('value="approve"', page)
+        self.assertNotIn("is archived", page)
+        self.assertEqual(waiting_page.kept_off(self.data, "easy", {"recipeId": self.id}, {copied["id"]: waiting_page.LEFT_ALONE}), (waiting_page.LEFT_ALONE, "copy"))  # a new version for it
+        copied["tags"], original["tags"] = was, [*original["tags"], tag]
+        self.assertNotIn("leave alone tag, so", html.unescape(self.b.get("/waiting").text))
+        self.assertIn("has the change", self.click(self.b, "approve"))  # nothing is written to the original
+
+    def test_changed_in_both_only_offers_the_way_that_is_free(self):
+        self.pair_up(LEAVE_ALONE_TAG="Hands off")
+        self.edit(3)
+        copied = self.copied()
+        copied["recipeIngredient"][0]["note"], copied["updatedAt"] = "4 cups butter", self.fake.now()
+        self.look()
+        page = self.b.get("/waiting").text
+        self.assertRegex(page, 'value="to-copy"><span>')
+        copied["tags"] = [*copied["tags"], self.fake.add_tag("Hands off")]
+        page = self.b.get("/waiting").text
+        self.assertRegex(page, 'value="to-copy" disabled>')
+        self.assertRegex(page, 'value="to-original"><span>')
+        self.assertIn("The copy has your leave alone tag, so nothing can go to it.", page)
+        self.assertIn('value="approve"', page)
+
+    def test_which_ones_cant_be_approved(self):
+        plan = {"changes": {}}
+        saved = {"recipeId": "a", "copyId": "b", "ways": {"to-copy": plan}}
+        both = {**saved, "ways": {"to-copy": plan, "to-original": plan}}
+        archived, left = waiting_page.ARCHIVED, waiting_page.LEFT_ALONE
+        for item, away, want in ((saved, {}, ("", "")), (saved, {"b": archived}, (archived, "copy")), (saved, {"a": archived}, (archived, "recipe")),
+                                 (saved, {"b": left}, (left, "copy")), (saved, {"a": left}, ("", "")), (saved, {"a": left, "b": archived}, (archived, "copy")),
+                                 (both, {"b": left}, ("", "")), (both, {"a": left, "b": left}, (left, "copy")), ({**saved, "ways": {"to-copy": {"manual": "x"}}}, {"b": left}, ("", ""))):
+            self.assertEqual(waiting_page.kept_off(self.data, "easy-sync", item, away), want, (item, away))
+        items = [Item(f"easy-sync:{k}", "easy-sync", "A change", "", "") for k in ("one", "two")]
+        rows = {"easy-sync:one": saved, "easy-sync:two": {**saved, "recipeId": "c", "copyId": "d"}}
+        with mock.patch.object(waiting_page, "saved_item", lambda data, key: rows[key]), mock.patch.object(waiting_page, "mark", lambda saved: ""):
+            good, said = waiting_page.can_approve(self.data, items, set(), {}, {"b": archived})
+        self.assertEqual((good, said), (items[1:], "1 more is left out and can't be approved now: 1 archived."))
 
     def test_the_card_marks_the_steps_that_differ(self):
         way = {"old": {"lines": [], "steps": [{"title": "", "text": "Mix the flour and water."},
