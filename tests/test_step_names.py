@@ -37,7 +37,7 @@ class CheckTest(unittest.TestCase):
         for name in (text, text.rstrip("."), text.upper(), "Melt the butter in a large pot", " Melt the  butter in a large pot. "):
             self.assertTrue(says_nothing({"summary": name, "text": text}), name)
         for name, of in (("Melt the butter", text), ("Melt the butter in a", text), ("Melt the butter in a large", text), ("Cook the onion until soft in butter", text), ("Bake", "Bake."),
-                         ("Let the dough rest", "Let the dough rest."), ("Melt the butter in a large pot", "")):
+                         ("Let the dough rest", "Let the dough rest."), ("Melt the butter in a large pot", ""), ("Simmer it on low for 1", "Simmer it on low for 1.5 hours.")):
             self.assertFalse(says_nothing({"summary": name, "text": of}), name)
         self.assertEqual([says_nothing(x) for x in ({"summary": None, "text": None}, {}, {"summary": "Step 1", "text": "Mix."})], [True, True, True])
         found, dropped = check_names([{"summary": text, "text": text}], [{"step": 1, "name": "Cook the onion"}], "missing")

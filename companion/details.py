@@ -188,6 +188,11 @@ def _far(text: str) -> dict[str, dict[frozenset[str], str]]:
     return out
 
 
+# "Using a mixer if you like", "if you like, use your hands to mix the butter": that is about a tool, not about a food.
+_TOOL_BEFORE = re.compile(r"\bus(?:e|ing)\b([^,.;:]*)[\s,(]*$")
+_TOOL_AFTER = re.compile(r"[\s,]*(?:you\s+(?:can|may|could)\s+)?us(?:e|ing)\b([^,.;:]*?)(?=\s+(?:to|and|for|when|while)\b|[,.;:]|$)")
+
+
 def _names(text: str, known: frozenset[str]) -> list[str]:
     return [w for w in map(_one, _WORD.findall(text)) if w in known]
 
@@ -202,10 +207,32 @@ def _may_skip(text: str, known: frozenset[str]) -> list[tuple[str, bool, str, se
             of_it = (m["using"] or m[0] == "optional") and re.match(r"\s+(?!(?:to|and|or|then|in|on|for|with)\b)[a-z]", back)  # "if using raisins"
             first = of_it or _BEFORE_IT.search(front)
             side = re.split(r"[,.;:)]", back)[0] if of_it else back if first else front
-            if found := _names(_WHERE.sub(" ", side), known):
+            tool = not m["using"] and (_TOOL_AFTER.match(side) if first else _TOOL_BEFORE.search(side))
+            if not (tool and not _names(tool[1], known)) and (found := _names(_WHERE.sub(" ", side), known)):
                 out.append((found[0 if first and not of_it else -1], bool(m["using"]) and not front.rstrip().endswith(","), m[0], set(_names(side, known))))
             end = m.end()
     return out
+
+
+def _shorter_name(food: str, old: str, new: str, known: frozenset[str]) -> bool:
+    """"The parmesan cheese, if desired" may become "the parmesan, if desired", and "vanilla extract" just "the extract"."""
+    def words(text: str) -> list[str]:
+        return [_one(w) if w[0].isalpha() else w for w in re.findall(r"[a-z]+(?:-[a-z]+)*|[^\sa-z]", text)]
+
+    parts, there = known | {"extract"}, set()
+    for sentence in _SENTENCE.split(old):
+        row = words(sentence)
+        for n, w in enumerate(row):
+            if w == food and _MAY_SKIP.search(sentence):
+                there |= {x for x in row[n + 1:n + 2] if x in parts} | {x for x in row[max(n - 1, 0):n] if x[0].isalpha() and len(x) > 2 and x not in _NO_FOOD | _STOP}
+    for m in (m for s in _SENTENCE.split(new) for m in _MAY_SKIP.finditer(s)):
+        row = words(m.string[:m.start()])
+        while row and not row[-1][0].isalpha():
+            row.pop()
+        row, at = (row, [len(row) - 1]) if row else (rest := words(m.string[m.end():]), range(len(rest)))
+        if any(row[n] in there and not (n and row[n - 1] not in there | {food} and (row[n - 1] in known or row[n] == "extract" and row[n - 1] not in _STOP)) for n in at):  # not "the almond extract, if using"
+            return True
+    return False
 
 
 def _skips_lost(old: list[str], new: list[str], sources: list[list[int]], foods: list[str]) -> list[str]:
@@ -234,6 +261,8 @@ def _skips_lost(old: list[str], new: list[str], sources: list[list[int]], foods:
                 continue
             # "If using frozen corn, cook longer" may become "for frozen corn"
             if re.match(_IF_USING, said) and re.search(rf"\b{said}\s+[a-z]", old[k]) and any(re.search(rf"\b(?:for|with|when|unless)\s+(?:[a-z-]+\s+){{0,3}}{food}", new[n]) for n in mine):
+                continue
+            if any(_shorter_name(food, old[k], new[n], known) for n in mine):
                 continue
             out.append(f"detail lost: {food} {said}")
     could = {f for x in before for f in ({x[0]} if x[1] else x[3])}.union(*map(maybe, old))

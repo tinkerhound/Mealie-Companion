@@ -104,7 +104,7 @@ def says_nothing(step: dict) -> bool:
     name, text = (" ".join(_norm(step.get(key)).split()).strip(" .:;,-") for key in ("summary", "text"))
     if is_generic(step.get("summary") or ""):
         return True
-    return len(name.split()) > REPEATED_WORDS and (name == text or text.startswith(name) and text[len(name)] in ".:;!")
+    return len(name.split()) > REPEATED_WORDS and (name == text or text.startswith(name) and re.match(r"[.:;!](?:\s|$)", text[len(name):]) is not None)
 
 
 def _words(text: str) -> list[str]:
