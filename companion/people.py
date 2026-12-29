@@ -25,7 +25,7 @@ from .store import file_lock, read_json, utc_now, write_json
 
 USERS_FILE = "users.json"
 
-SEE, APPROVE, UNDO, TAGS, DELETE_TAGS, SETTINGS = "see", "approve", "undo", "tags", "delete-tags", "settings"
+SEE, APPROVE, UNDO, TAGS, DELETE_TAGS, IMPORT, SETTINGS = "see", "approve", "undo", "tags", "delete-tags", "import", "settings"
 # permission: (the name on the page, what it means)
 PERMISSIONS: dict[str, tuple[str, str]] = {
     SEE: ("See Home and History", "What Companion did, and whether all is well. Everything below needs this, so it comes "
@@ -34,6 +34,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     UNDO: ("Undo changes", "Take back what Companion changed in a recipe."),
     TAGS: ("Change the tags", "All of the Tags pages. That includes whether the AI asks before it adds tags."),
     DELETE_TAGS: ("Delete unused tags", "Say yes or no to deleting them from Mealie. Also needed to change “Tidy tags”."),
+    IMPORT: ("Import files", "Make new recipes from photos and PDFs, with the AI in Mealie. That can cost money."),
     SETTINGS: ("Change settings", "Settings, the dry run included. Not the Mealie connection, Notifications, Sign-in and "
                "People: those stay with admins."),
 }

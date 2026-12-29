@@ -60,7 +60,7 @@
 <div class="grow">{% if view.at %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if view.total %}{{ view.total }} group{{ 's' if view.total != 1 }} of names that may be the same.{% elif not view.damaged %}No names look the same.{% endif %}</div>
 {% else %}<div class="strong">Nobody looked yet</div><div class="soft sm">Companion compares the names, and reads your recipes one by one to see which use them. It changes nothing.</div>{% endif %}</div>
 <button class="b{{ ' p' if not view.at }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view.at else 'Look now' }}</button></form>
-{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}
+{% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can look when that is done.</p>{% endif %}
 {% if dry_run and view.total %}<p><span class="pill">Dry run</span> Merging is only possible with the dry run off. You can look, and say what is not the same.</p>{% endif %}
 {% if view.unread %}<p><span class="pill">Note</span> Companion could not read {{ n(view.unread) }}, so the numbers may be too low: {{ view.unread_names }}.</p>{% endif %}
 {% for g in view.groups %}

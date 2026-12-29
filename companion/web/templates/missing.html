@@ -27,7 +27,7 @@
 <div class="grow">{% if view %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if not view.count %}There are no recipes in Mealie yet.{% elif view.total %}{{ view.total }} of {{ n(view.count) }} {{ 'lacks' if view.total == 1 else 'lack' }} something. What you add in Mealie counts when you look again.{% else %}Nothing is missing in {{ n(view.count) }}.{% endif %}</div>
 {% else %}<div class="strong">Nobody looked yet</div><div class="soft sm">Companion reads your recipes one by one, and changes nothing. With many recipes the first time takes a while. After that it only reads the ones that were changed.</div>{% endif %}</div>
 <button class="b{{ ' p' if not view }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view else 'Look now' }}</button></form>
-{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}
+{% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can look when that is done.</p>{% endif %}
 {% endif %}
 {% if view %}
 {% if view.unread %}<p><span class="pill">Note</span> Companion could not read {{ n(view.unread) }}, so the ingredient lines were not checked there: {{ view.unread_names }}.</p>{% endif %}

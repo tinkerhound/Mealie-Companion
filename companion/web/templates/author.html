@@ -74,7 +74,7 @@
 {% if view.why %}<p class="soft">{{ view.why }}</p>
 {% else %}{% if view.earlier %}<p class="soft">This was looked up with an earlier version of Companion. “Look again” may find more.</p>{% endif %}
 <form class="row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><p class="soft sm grow">Mealie visits the source page once, and Companion shows what is published there: the author, nutrition, cuisine and diet. If the author's name is missing in Mealie's answer, Companion visits the page once too. Looking changes nothing.</p><button class="b{{ ' p' if not view.asked and not view.kept }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view.asked or view.kept else "Look at the recipe's page" }}</button></form>
-{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}{% endif %}
+{% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can look when that is done.</p>{% endif %}{% endif %}
 {% endif %}
 {% else %}
 <p class="soft">Mealie does not keep who wrote a recipe. Find a recipe here to see its author, or to look at the recipe's own web page for the author, nutrition, cuisine and diet. Only what the page itself says is kept, and only when you say so.</p>

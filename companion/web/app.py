@@ -29,7 +29,7 @@ from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import ai_page, api, author_page, blanks_page, foods_page, history_page, home, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
+from . import ai_page, api, author_page, blanks_page, foods_page, history_page, home, import_page, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, STILL_BUSY, Refused, Site, _in_words
 
@@ -44,7 +44,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "history_file": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "blanks": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
+         "easy_page": (APPROVE,), "import_files": (import_page.NEED,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "blanks": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -110,6 +110,8 @@ def create_app(site: Site) -> Flask:
             return check_key()
         if request.endpoint == "static":
             return None
+        if request.endpoint == "import_files" and request.method == "POST" and site.may_send_files(request.cookies.get(SESSION_COOKIE, "")):
+            request.max_content_length, request.max_form_parts = import_page.MAX_BODY, import_page.MAX_PARTS  # before the form is read
         if request.method == "POST":
             if (not same_origin(head.get("Origin", ""), request.host, public)
                     or not site.forms.ok(g.browser, request.form.get("form_token", ""))):
@@ -206,6 +208,8 @@ def create_app(site: Site) -> Flask:
 
     @app.errorhandler(HTTPException)
     def http_error(exc: HTTPException):
+        if exc.code == 413 and request.endpoint == "import_files":
+            return message("Too much at once", import_page.TOO_MUCH, 413)
         title = {404: "Page not found", 405: "Page not found", 413: "Too much text"}.get(exc.code, "That did not work")
         return message(title, "There is nothing here." if exc.code in (404, 405) else
                        "Go back and try again.", exc.code or 500)
@@ -254,7 +258,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("blanks"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
+        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("blanks"), url_for("import_files"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"), url_for("version_page"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
@@ -597,6 +601,56 @@ def create_app(site: Site) -> Flask:
         return render_template("blanks.html", title="Fill in the blanks", note=note, why=why, job=job, busy=site.jobs.busy(), ask=ask, view=view, block=blanks_page.why_not(config),
                                dry_run=config.dry_run, ai_on=config.ai_on, always=BY_KEY["MEASURE_LINES_ALWAYS"].label, more=shown + blanks_page.FIRST,
                                labels_link=f"{mealie}/group/data/labels" if mealie else "")
+
+    @app.route(import_page.PATH, methods=["GET", "POST"])
+    def import_files():
+        """Recipes from PDFs and photos, made by Mealie's own AI: choose files, say yes to the list, see how each one went. Everyone has a list of their own."""
+        config, me, ask, note = g.config, g.person.user_id, None, None
+
+        def busy() -> bool:
+            return site.importing(me)
+        if request.method == "POST":
+            do, item = request.form.get("do"), request.form.get("id", "")
+            try:
+                if do == "add":
+                    sent = [(f.filename, f.stream) for f in request.files.getlist("file") if f.filename]
+                    g.person.note = import_page.add(config, me, sent, together=request.form.get("how") == "together", tags=request.form.get("tags") == "yes", now=site.now())
+                elif do == "start":
+                    site.import_files(config, g.person, request.form.get("seen", ""))
+                elif do == "stop" and busy():
+                    site.stop_job(import_page.JOB)
+                elif do == "ask":
+                    ask = import_page.question(config.data_dir, me, item)
+                elif do == "again":
+                    seen = request.form.get("seen", "")
+                    sure = site.asked.ok(asked(item, seen), request.form.get("sure", ""))
+                    import_page.again(config.data_dir, me, item, sure=seen if sure else "", busy=busy)
+                elif do == "remove":
+                    import_page.remove(config.data_dir, me, item, busy=busy)
+                if do in ("add", "again", "remove") and (last := site.jobs.of(import_page.JOB)) and last.about["who"] == me:
+                    site.jobs.forget(import_page.JOB)  # the list is another one now than what the last run was about
+            except (Refused, waiting_page.CantDo, Busy) as exc:
+                g.person.note = refusal(exc)
+            except OSError as exc:
+                log.error("Import files: %s", exc)
+                said(blanks_page.NO_FILE, bad=True)
+            if ask is None:
+                return redirect(url_for("import_files"), 303)
+        else:
+            note, g.person.note = g.person.note, None
+        mealie, group = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
+        why, job, view = server.question(config.data_dir), site.jobs.of(import_page.JOB), None  # the job first: what it did is on the list then
+        job = job if job and job.about["who"] == me else None
+        running = bool(job and job.running)
+        if not (why or ask or running):
+            try:
+                view = import_page.build(config.data_dir, me, lambda slug: home.recipe_link(mealie, group, slug))
+            except OSError as exc:
+                log.error("Import files: %s", exc)
+                why = blanks_page.NO_FILE
+        return render_template("import.html", title="Import files", narrowed=bool(config.only_tag or config.only_users), ai_paused=site.ai_pause_words(), note=note, why=why, job=job, running=running, busy=site.jobs.busy(), ask=ask, view=view, mealie=mealie, block=blanks_page.why_not(config), dry_run=config.dry_run,
+                               sure=site.asked.make(asked(ask["id"], ask["seen"])) if ask else "", limits=import_page.LIMITS, days=import_page.KEEP.days,
+                               most={"files": import_page.MAX_FILES, "one": import_page.MAX_FILE, "all": import_page.MAX_ALL})
 
     @app.route("/author", methods=["GET", "POST"])
     def author():

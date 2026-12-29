@@ -29,7 +29,7 @@
 {% else %}
 {% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result.text %}{{ parts.outcome(job.result) }}{% endif %}
 {% if block %}<p><span class="pill">{{ 'Dry run' if dry_run else 'Note' }}</span> {{ block }} You can look.</p>{% endif %}
-{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can go on here when that is done.</p>{% endif %}
+{% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can go on here when that is done.</p>{% endif %}
 {% if view %}
 <h2>Units without a standard value</h2>
 <p class="soft sm">With a standard value, Mealie can convert the unit between metric and imperial. Companion then no longer adds the other amount (such as ml) to ingredient lines with that unit, unless “{{ always }}” is on in Settings.</p>

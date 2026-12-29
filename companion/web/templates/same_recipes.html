@@ -18,7 +18,7 @@
 <div class="grow">{% if view %}<div class="strong">Looked at {{ view.at }}</div><div class="soft sm">{% if not view.count %}There are no recipes in Mealie yet.{% else %}{{ n(view.count) }} compared: {% if view.likely %}{{ 'more than ' if view.over }}{{ n(view.likely, 'pair') }} {{ 'is' if view.likely == 1 else 'are' }} likely the same.{% else %}no pair is likely the same.{% endif %}{% if view.any %} What you change or delete in Mealie counts when you look again.{% endif %}{% endif %}</div>
 {% else %}<div class="strong">Nobody looked yet</div><div class="soft sm">Companion reads your recipes one by one, and changes nothing. With many recipes the first time takes a while. After that it only reads the ones that were changed.</div>{% endif %}</div>
 <button class="b{{ ' p' if not view }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view else 'Look now' }}</button></form>
-{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}
+{% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can look when that is done.</p>{% endif %}
 {% endif %}
 {% if view %}
 {% if view.unread %}<p><span class="pill">Note</span> Companion could not read {{ n(view.unread) }}, so the ingredients were not compared there: {{ view.unread_names }}.</p>{% endif %}

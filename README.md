@@ -183,6 +183,21 @@ Mealie, with a suggestion for each. Nothing is changed until you say yes to a qu
 - **Undo** is on the same page, for one or for all of a time (it needs the right to undo). It only empties what still has the value that Companion gave it.
 - In a dry run you can look and ask the AI, but nothing is filled in or undone.
 
+### Import files (recipes from PDFs and photos)
+The page **Import files** (linked on Home; it needs its own permission, which only admins have at first) makes recipes from JPG, PNG, WebP and HEIC photos and PDFs: at most 30 files,
+20 MB each and 100 MB together. Mealie does the work with **the AI provider that is set up in Mealie itself**, not with Companion's AI. Mealie v3.33.0 can do it;
+for an older one that can't, the page says so. For photos and scanned PDFs that provider has to be able to read pictures.
+
+- **Each file is a recipe**, or all files together are one, for photos of several pages. You can let Mealie make new tags and categories (off at first).
+- You see a list and say yes once. Mealie then makes one recipe at a time, and you can stop before the next. In a dry run nothing is sent.
+- For each file you see the new recipe or why there is none. Failed ones can be tried again without choosing the files again.
+- **Nothing is sent twice by itself.** Without a clear answer, or after a restart in the middle, it says "Not sure": look in Mealie first.
+- **No undo in Companion:** delete a recipe you don't want in Mealie. The recipes belong to Companion's own Mealie account, and History says who asked for them.
+  If Companion only handles recipes with a tag or of some people (`ONLY_TAG`, `ONLY_USERS`), it leaves the new ones alone unless they fit that.
+- **A pause of Companion's AI holds nothing back here.** The page says so: if Mealie uses the same AI, wait until it is back.
+- The files are in the folder `imports` in the data folder until their recipe is made, you remove them, or 7 days have passed. Each person only sees their own.
+- A reverse proxy in front of Companion or Mealie can have a lower limit for uploads, or stop waiting before the AI is done.
+
 ### Foods that may be the same
 Mealie easily ends up with "egg" and "eggs", or "tbsp" and "tablespoon". The page **Foods that may be the same** (linked on Home and What's missing; it
 needs the right to change settings) lists such pairs, for foods and for units, with the reason and how many recipes use each. Companion only
@@ -468,6 +483,7 @@ pages. On a phone, most of them are behind the **More** button.
 | Undo changes | The Undo buttons |
 | Change the tags | All Tags pages, so also whether the AI asks before it adds tags |
 | Delete unused tags | Those under Waiting, and the option "Tidy tags" (with Change the tags) |
+| Import files | Make recipes from photos and PDFs with the AI in Mealie, which can cost money. Only admins have it until you give it to a group or a person |
 | Change settings | Settings, the dry run included. Not the connection to Mealie, Notifications, Sign-in and People: those stay with admins |
 
 These are Companion's own groups; they have nothing to do with the groups and households in Mealie. Companion makes

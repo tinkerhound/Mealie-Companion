@@ -57,6 +57,7 @@
 {% endif %}
 {% if older %}<p class="soft sm">Companion leaves older recipes alone. <a href="{{ url_for('older_recipes') }}">Do older recipes</a></p>{% endif %}
 {% if 'settings' in can %}<p class="soft sm">Recipes without servings, a photo or a category: <a href="{{ url_for('whats_missing') }}">See what's missing</a><br>Recipes whose web page is gone: <a href="{{ url_for('source_links') }}">Source links</a><br>Foods and units that are new in Mealie: <a href="{{ url_for('new_foods') }}">New foods</a><br>Foods and units that Mealie has twice: <a href="{{ url_for('same_foods') }}">Foods that may be the same</a><br>Units without a standard value, foods without a shop label: <a href="{{ url_for('blanks') }}">Fill in the blanks</a><br>Recipes that you may have twice: <a href="{{ url_for('same_recipes') }}">Same recipes</a><br>Who wrote a recipe, its nutrition and more: <a href="{{ url_for('author') }}">From the recipe's page</a></p>{% endif %}
+{% if 'import' in can %}<p class="soft sm">Recipes on paper, as photos or PDFs: <a href="{{ url_for('import_files') }}">Import files</a></p>{% endif %}
 <h2>Latest changes</h2>
 {% if changes %}
 <div class="card list">

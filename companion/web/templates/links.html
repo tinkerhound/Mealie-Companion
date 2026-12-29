@@ -19,7 +19,7 @@
 {% elif away %}<div class="strong">The last look can't be shown while Mealie gives no answer</div>{% else %}<div class="strong">Nobody looked yet</div><div class="soft sm">Companion only looks when you press the button, up to {{ limit }} addresses at a time. This can take a while, and you can stop it.</div>{% endif %}</div>
 <button class="b{{ ' p' if not view and not away }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view or away else 'Look now' }}</button></form>
 <p class="soft sm">Companion visits the sites itself, from your server, because Mealie can't tell whether a page is gone. A site sees your internet address, as when you open its page, and nothing about you or your recipes.</p>
-{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can look when that is done.</p>{% endif %}
+{% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can look when that is done.</p>{% endif %}
 {% if view and view.count %}
 <div class="filters" role="group" aria-label="Show">
 {% for f in view.filters %}<a href="{{ url_for('source_links', kind=f.kind or none) }}"{% if f.kind == kind %} class="on" aria-current="true"{% endif %}>{{ f.word }} <span class="sm">{{ f.count }}</span></a>

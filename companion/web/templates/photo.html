@@ -37,7 +37,7 @@
 {% elif view.asked and view.asked.why %}<div class="card">{{ view.asked.why }} Nothing was changed.</div>{% endif %}
 {% if view.why %}<p class="soft">{{ view.why }}</p>
 {% else %}<form class="row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ view.id }}"><p class="soft sm grow">Mealie visits the source page once, and Companion shows where its photo is. Looking changes nothing.</p><button class="b{{ ' p' if not view.asked }}" name="do" value="look"{% if busy %} disabled{% endif %}>{{ 'Look again' if view.asked else 'Look up the photo' }}</button></form>
-{% if busy %}<p class="soft sm">Companion is busy with something else you started on these pages. You can go on when that is done.</p>{% endif %}{% endif %}
+{% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can go on when that is done.</p>{% endif %}{% endif %}
 {% endif %}
 {% endif %}
 {% endblock %}

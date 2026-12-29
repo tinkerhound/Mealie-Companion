@@ -56,8 +56,9 @@ OWN_KINDS = {SETTINGS_CHANGED: "Settings changed", TAG_LIST_CHANGED: "Tag list c
 ADMIN = "admin"
 MERGED = "foods-merged"  # two foods or units, or an attempt to: "title", "lines"
 BLANKS = "blanks-filled"  # empty details of foods and units filled in, or that taken back: "title", "lines"
+IMPORTED = "recipe-imported"  # a recipe that Mealie made from files, or maybe made: "title", "lines"
 KINDS = (TAG_CREATED, TAG_DELETED, NAME_APPROVED, NAME_REJECTED, DELETE_APPROVED, DELETE_REJECTED,
-         TAGS_SORTED, MERGED, BLANKS, *OWN_KINDS)
+         TAGS_SORTED, MERGED, BLANKS, IMPORTED, *OWN_KINDS)
 MAX_LINES, MAX_LINE = 40, 300
 log = get_logger("history")
 BY = (actor.SERVICE, actor.COMMAND, actor.WEB, actor.KEY)  # who did it; for a person on the web page also "who" (the name)
@@ -359,7 +360,7 @@ def describe_event(e: dict, *, lines: bool = True) -> str:
     if e.get("kind") in OWN_KINDS:
         words = OWN_KINDS[e["kind"]] + (" by hand, in the file" if e.get("byHand") else "")
         return words + (f": {'; '.join(map(str, e.get('lines') or []))}" if lines else "")
-    if e.get("kind") in (MERGED, BLANKS):
+    if e.get("kind") in (MERGED, BLANKS, IMPORTED):
         return str(e.get("title") or "Changed foods or units") + (f": {'; '.join(map(str, e.get('lines') or []))}" if lines else "")
     kind, item = e.get("kind", ""), f"{e.get('nameKind') or 'tag'} {e.get('name', '')}"
     if kind == TAG_CREATED:
