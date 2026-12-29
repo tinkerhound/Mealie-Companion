@@ -14,8 +14,8 @@ from .catalog import Catalog
 from .config import Config
 from .food_fit import use
 from .httpclient import FORBIDDEN, HttpError
-from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingredients, decide_lines,
-                    limit_new_foods, link_second_lines, needs_review, second_proof, select_lines, without_bracket)
+from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingredients, decide_lines, each_half,
+                    limit_new_foods, link_second_lines, needs_review, proof_of_halves, second_proof, select_lines, without_bracket)
 from .log import get_logger
 from .mealie import MealieClient
 from .new_foods import NewFoods
@@ -210,10 +210,21 @@ def _look_again(client: MealieClient, decisions: list[Decision], parsed: list[di
     """Lines just under MIN_CONFIDENCE get a second proof. Not with the AI as the parser: that would be one more question to it."""
     if settings.parser == "openai":
         return decisions
-    found = {n: x for n, (d, r) in enumerate(zip(decisions, parsed)) if (x := without_bracket(d, r, catalog, settings.rules))}
-    again = dict(zip(found, client.parse_ingredients([short.sent for short, _ in found.values()], settings.parser))) if found else {}
-    return [second_proof(d, parsed[n], *found[n], again[n], old_lines[d.index], catalog, settings.rules) if n in found else d
-            for n, d in enumerate(decisions)]
+    rules, asked, out = settings.rules, [], list(decisions)
+    for n, (d, r) in enumerate(zip(decisions, parsed)):
+        if halves := each_half(d, r, old_lines[d.index], catalog, rules):
+            asked.append((n, halves, None))
+        elif found := without_bracket(d, r, catalog, rules):
+            asked.append((n, [found[0]], found[1]))
+    if not asked:
+        return out
+    again = client.parse_ingredients([p.sent for _, picks, _ in asked for p in picks], settings.parser)
+    answers = iter(again)
+    for n, picks, words in asked:
+        d, got = decisions[n], [next(answers) for _ in picks]
+        about = old_lines[d.index], catalog, rules
+        out[n] = proof_of_halves(d, parsed[n], picks, got, *about) if words is None else second_proof(d, parsed[n], picks[0], words, got[0], *about)
+    return out
 
 
 def _needs_look(decisions: list[Decision], failed: list[str]) -> list[dict]:

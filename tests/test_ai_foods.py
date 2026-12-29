@@ -84,10 +84,10 @@ class FitTests(WebTest):
         self.assertEqual((new.status, new.line["food"]["name"], new.line["note"], new.line["quantity"]), (ACCEPTED, "vanilla extract", "pure", 1))
 
     def test_a_food_there_is_goes_before_a_new_one(self):
-        text = "1/2 cup (140g) homemade lemon curd or store-bought"
-        d, new = self.decided(text, result(0.5, CUP, {"name": "homemade lemon curd"}, note="140g or store-bought"), "lemon curd")
-        self.assertEqual(d.create_food, "homemade lemon curd")
-        self.assertEqual((new.create_food, new.line["food"]["name"], new.line["note"], new.line["originalText"]), (None, "lemon curd", "homemade, 140g or store-bought", text))
+        text = "1/2 cup (140g) organic lemon curd or store-bought"
+        d, new = self.decided(text, result(0.5, CUP, {"name": "organic lemon curd"}, note="140g or store-bought"), "lemon curd")
+        self.assertEqual(d.create_food, "organic lemon curd")
+        self.assertEqual((new.create_food, new.line["food"]["name"], new.line["note"], new.line["originalText"]), (None, "lemon curd", "140g, organic, or store-bought", text))
 
     def test_a_choice_that_does_not_fit_is_not_used(self):
         parsed = result(1, CUP, {"name": NAME})

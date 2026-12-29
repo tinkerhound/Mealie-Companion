@@ -7,7 +7,7 @@ from unittest import mock
 from companion import easy, easy_sync, measure_feature, same_recipes
 from companion.catalog import Catalog
 from companion.easy import EasyStore, line_pairs
-from companion.lines import (ACCEPTED, REJECTED, BuildError, Pick, Rules, build_ingredients, decide_line, link_second_lines, select_lines)
+from companion.lines import (ACCEPTED, REJECTED, BuildError, Pick, Rules, build_ingredients, decide_line, each_half, link_second_lines, proof_of_halves, select_lines)
 from companion.parse_feature import NOTHING_TO_DO, ParseSettings, process_recipe
 from companion.writer import EditedMeanwhile, EditedSince, VerifyError, take_back_undo, undo
 from tests.test_easy_sync import SyncTest
@@ -59,6 +59,27 @@ class DecideTests(unittest.TestCase):
         self.assertIsNone(decide(LINE, Catalog([*FOODS, food("Black pepper", aliases=["pepper"])], [])).second)
         sea = food("sea salt")
         self.assertEqual(decide("sea salt and pepper", Catalog([*FOODS, sea], [])).line["food"]["id"], sea["id"])  # the longest name
+
+    def test_the_parser_is_not_sure_of_the_whole_line(self):
+        """The real parser says 0.78 for it. Then each half has to be sure by itself."""
+        def look(text, halves, whole=answer(avg=0.78), rules=RULES, **old):
+            line = text_line(text, **old)
+            d = decide_line(Pick(0, text), line, whole, CATALOG, rules)
+            picks = each_half(d, whole, line, CATALOG, rules)
+            asked.append(picks and [p.text for p in picks])
+            return proof_of_halves(d, whole, picks, halves, line, CATALOG, rules) if picks else d
+        asked, salt, pepper = [], result(0, None, SALT, note="to taste"), result(0, None, PEPPER, note="to taste")
+        d = look(LINE, [salt, pepper], title="Stew")
+        self.assertEqual((asked[-1], d.status, d.line["food"]["id"], d.second["food"]["id"], d.line["note"], d.second["note"], d.line["title"], d.second["title"], d.line["originalText"]),
+                         (["Salt to taste", "pepper to taste"], ACCEPTED, SALT["id"], PEPPER["id"], "to taste", "to taste", "Stew", None, LINE))
+        for halves in ([result(0, None, SALT, note="to taste", avg=0.84), pepper], [salt, result(0, None, PEPPER, note="to taste", avg=0.84)], [pepper, salt], [salt, salt],
+                       [salt, result(1, None, PEPPER)], [salt, result(0, None, {"id": None, "name": "peppercorn"})], [salt, {}]):
+            d = look(LINE, halves)
+            self.assertEqual((d.status, d.second), (REJECTED, None))
+        for text, more in ((LINE, dict(rules=Rules())), (LINE, dict(whole=result(1, None, SALT, avg=0.78))), (LINE, dict(whole=answer(avg=None))), (LINE, dict(substitutions=[{"substituteFoodId": PARSLEY["id"]}])),
+                           ("salt and paprika to taste", {}), ("rice and beans", {}), ("1 tsp salt and pepper", {})):
+            self.assertEqual(look(text, None, **more).status, REJECTED)
+            self.assertIsNone(asked[-1])
 
     def test_off_unsure_an_amount_from_the_parser_or_a_substitute_by_hand(self):
         mine = [{"substituteFoodId": PARSLEY["id"], "note": "mine"}]

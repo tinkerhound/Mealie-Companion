@@ -127,6 +127,29 @@ class EndToEnd(unittest.TestCase):
         self.run_parse(slug, review_tag="")
         self.assertEqual([t["name"] for t in self.fake.recipes[slug]["tags"]], ["Dessert"])
 
+    def test_unsure_lines_are_asked_again_in_one_go(self):
+        salt, pepper, chicken, beef = (self.fake.add_food(x) for x in ("salt", "pepper", "chicken stock", "beef stock"))
+        lines = ["Salt and pepper to taste", "2 cups flour", "3 cups chicken or beef stock"]
+
+        def says(line, avg, qty, unit, food, note=""):
+            self.fake.parse_results[line] = {"input": line, "confidence": {"average": avg, "food": 0.9}, "ingredient": {
+                "quantity": qty, "unit": copy.deepcopy(unit), "food": copy.deepcopy(food), "note": note, "substitutions": []}}
+        cup = next(u for u in self.fake.units if u["name"] == "cup")
+        says(lines[0], 0.78, 0, None, salt, "and pepper to taste")
+        says(lines[2], 0.83, 3, cup, {"id": None, "name": "chicken or beef stock"})
+        says("Salt to taste", 0.9, 0, None, salt, "to taste"), says("pepper to taste", 0.9, 0, None, pepper, "to taste"), says("3 cups chicken stock", 0.95, 3, cup, chicken)
+        slug = self.add("Soup", lines)
+        before = copy.deepcopy(self.fake.recipes[slug])
+        self.run_parse(slug, rules=Rules(split_two=True))
+        asked = [r["body"]["ingredients"] for r in self.fake.requests if r["path"] == "/api/parser/ingredients"]
+        self.assertEqual(asked, [lines, ["Salt to taste", "pepper to taste", "3 cups chicken stock"]])
+        new = self.fake.recipes[slug]["recipeIngredient"]
+        self.assertEqual([(x["quantity"], x["food"]["name"], x["note"], x["originalText"]) for x in new][:2] + [(new[3]["quantity"], new[3]["food"]["name"], new[3]["note"], new[3]["originalText"])],
+                         [(0, "salt", "to taste", lines[0]), (0, "pepper", "to taste", lines[0]), (3, "chicken stock", "or beef stock", lines[2])])
+        self.assertEqual([x["substituteFoodId"] for x in new[3]["substitutions"]], [beef["id"]])
+        undo(self.client, self.store, slug)
+        self.assertEqual([x["note"] for x in self.fake.recipes[slug]["recipeIngredient"]], [x["note"] for x in before["recipeIngredient"]])
+
     def test_a_line_just_under_the_limit_is_parsed_once_more_without_its_bracket(self):
         cream, yogurt, line = self.fake.add_food("sour cream"), self.fake.add_food("Greek yogurt"), "2 tbsp sour cream (or Greek yogurt)"
         self.fake.parse_results[line] = {"input": line, "confidence": {"average": 0.83, "food": 0.9}, "ingredient": {

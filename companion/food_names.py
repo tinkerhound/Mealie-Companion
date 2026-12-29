@@ -20,7 +20,7 @@ _AFTER_COUNT = frozenset("and n half percent fat cream sour pounder pounders spi
 _SENTENCE = frozenset("""
     or is weight well ingredients you your if then until for into about approximately enough preferably depending following such optional divided needed taste garnish
     serving plus more very room temperature removed discarded reserved torn patted tightly loosely roughly coarsely thinly thickly finely freshly
-    level heaping sifted softened melted beaten whisked drained rinsed thawed trimmed halved quartered julienned
+    homemade bought level heaping sifted softened melted beaten whisked drained rinsed thawed trimmed halved quartered julienned
 """.split())
 _UNITS = frozenset("""
     teaspoon tsp tablespoon tbsp tbs cup ounce oz pound lb gram kilogram kg milliliter millilitre ml liter litre pint quart gallon pinch dash handful

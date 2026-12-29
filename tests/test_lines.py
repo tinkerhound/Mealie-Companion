@@ -7,7 +7,7 @@ from companion.line_check import numbers
 from companion.lines import (ACCEPTED, REJECTED, SKIPPED, UNCHANGED, BuildError, Decision, Pick, Rules,
                              build_ingredients, choose_range_amount, decide_line, decide_lines, is_range,
                              needs_parsing, parsed_line_text, range_amounts,
-                             needs_review, second_proof, select_lines, without_bracket, _find_known_food)
+                             needs_review, second_proof, select_lines, without_bracket, _find_known_food, _in_line_order)
 
 
 def uid():
@@ -348,7 +348,7 @@ class DecideTests(unittest.TestCase):
                    Rules(create_foods=True))
         self.assertEqual(d.status, ACCEPTED)
         self.assertEqual(d.line["food"]["id"], BASIL["id"])
-        self.assertEqual(d.line["note"], "leaves, large")
+        self.assertEqual(d.line["note"], "large, leaves")
         self.assertIsNone(d.create_food)
 
     def test_part_word_never_creates_food(self):
@@ -561,7 +561,7 @@ class AlternativeTests(unittest.TestCase):
                 ("2 cups chicken or beef stock", CUP, chicken, "", "chicken stock", ["beef stock"], "or beef stock"),
                 ("2 cups chicken or beef stock", CUP, c_stock, "", "chicken stock", ["beef stock"], "or beef stock"),
                 ("2 cups chicken or beef stock", CUP, b_stock, "", "chicken stock", ["beef stock"], "or beef stock"),
-                ("2 cups chicken (or beef) stock, hot", CUP, chicken, "hot", "chicken stock", ["beef stock"], "hot, or beef stock"),
+                ("2 cups chicken (or beef) stock, hot", CUP, chicken, "hot", "chicken stock", ["beef stock"], "or beef stock, hot"),
                 ("2 cups chicken or mushroom stock", CUP, chicken, "", "chicken stock", [], "or mushroom stock"),
                 ("2 cups chicken or vegetable stock", CUP, chicken, "", "chicken stock", [], "or vegetable stock"),  # there is only vegetable broth
                 ("2 cups chicken, beef or vegetable broth", CUP, chicken, "", "", [], ""),  # no beef broth
@@ -850,7 +850,17 @@ class SecondProofTests(unittest.TestCase):
     def test_not_even_tried(self):
         """No ``again`` here, so a second look would fail the test."""
         for text, first in [
-                ("2 Tbsp sour cream or Greek yogurt", result(2, TBSP, CREAM, avg=0.84)),
+                ("2 Tbsp sour cream or Greek yogurt", result(2, TBSP, CREAM, avg=0.79)),
+                ("2 Tbsp sour cream or 1 Tbsp Greek yogurt", result(2, TBSP, CREAM, avg=0.84)),
+                ("2 Tbsp sour cream or a cup yogurt", result(2, TBSP, CREAM, avg=0.84)),
+                ("2 Tbsp sour cream or more", result(2, TBSP, CREAM, avg=0.84)),
+                ("2 Tbsp sour cream or to taste", result(2, TBSP, CREAM, avg=0.84)),
+                ("2 Tbsp sour cream or yogurt or butter", result(2, TBSP, CREAM, avg=0.84)),
+                ("2 Tbsp sour cream and salt or butter", result(2, TBSP, CREAM, avg=0.84)),
+                ("2 Tbsp sour cream, cold or warm", result(2, TBSP, CREAM, avg=0.84)),
+                ("2 Tbsp sour cream or butter, soft", result(2, TBSP, CREAM, avg=0.84)),
+                ("1 or 2 cups sour cream", result(1, CUP, CREAM, avg=0.84)),
+                ("2 Tbsp sour cream or butter — melted", result(2, TBSP, CREAM, avg=0.84)),
                 (self.LINE, result(2, TBSP, CREAM, avg=0.79)),  # really unclear
                 (self.LINE, result(2, TBSP, CREAM, avg=None)),
                 ("1/2 cup flour (plus 2 Tbsp)", result(0.5, CUP, FLOUR, note="plus 2 Tbsp", avg=0.84)),
@@ -866,6 +876,98 @@ class SecondProofTests(unittest.TestCase):
                 ("(or yogurt)", result(0, None, YOGURT, avg=0.84))]:
             with self.subTest(text):
                 self.assertEqual(self.look(text, first).status, REJECTED)
+
+    def test_an_alternative_without_brackets(self):
+        """Issue #180."""
+        d = self.look("2 Tbsp sour cream or Greek yogurt.", result(2, TBSP, CREAM, avg=0.83), result(2, TBSP, CREAM))
+        self.assertEqual((d.status, d.line["note"], d.instead, d.line["substitutions"]), (ACCEPTED, "or Greek yogurt", ("Greek yogurt",), [{"substituteFoodId": YOGURT["id"], "note": None}]))
+        text, oil = "1/3 cup neutral oil or melted butter", {"id": None, "name": "neutral oil"}
+        for note in ("", "or melted butter"):
+            d = self.look(text, result(0.333, CUP, oil, note=note, avg=0.83), result(0.333, CUP, oil), Rules(create_foods=True))
+            self.assertEqual((d.status, d.text, d.create_food, d.line["quantity"], d.line["note"], d.fallback_line["note"], d.instead, d.line["originalText"]),
+                             (ACCEPTED, text, "neutral oil", 0.333, "or melted butter", "neutral oil, or melted butter", ("butter",), text))
+        self.assertEqual(self.look(text, result(0.333, CUP, oil, avg=0.83), result(0.333, CUP, oil)).status, REJECTED)  # no new foods wanted
+        for again in (result(0.333, CUP, oil, avg=0.84), result(0.333, CUP, oil, food_conf=0.8), result(0.333, CUP, BUTTER), result(0.333, CUP, {"name": "oil"}), result(1, CUP, oil)):
+            self.assertEqual(self.look(text, result(0.333, CUP, oil, avg=0.83), again, Rules(create_foods=True)).status, REJECTED)
+
+    def test_the_new_food_in_front_of_a_bracket(self):
+        text, paste = "1 teaspoon vanilla bean paste (or vanilla extract)", {"id": None, "name": "vanilla bean paste"}
+        d = self.look(text, result(1, TSP, paste, note="or vanilla extract", avg=0.83), result(1, TSP, paste), Rules(create_foods=True))
+        self.assertEqual((d.status, d.create_food, d.line["note"], d.fallback_line["note"]), (ACCEPTED, "vanilla bean paste", "or vanilla extract", "vanilla bean paste, or vanilla extract"))
+        other = {"id": None, "name": "vanilla extract"}
+        self.assertEqual(self.look(text, result(1, TSP, other, avg=0.83), result(1, TSP, paste), Rules(create_foods=True)).status, REJECTED)
+
+    def test_the_first_may_be_only_a_part_of_a_name(self):
+        for front, other in (("almond", "peanut butter"), ("milk", "dark chocolate"), ("milk", "dark chocolate chips"), ("red", "white"), ("whole", "skim milk"), ("dark brown", "light brown sugar"),
+                             ("chicken", "beef stock"), ("water", "beef stock"), ("red", "white wine"), ("whole wheat", "rye flour"), ("olive", "canola oil"), ("ground almond", "peanut butter")):
+            for name in ({"id": None, "name": front}, food(front)):
+                with self.subTest(front, other=other, known=bool(name["id"])):
+                    text = f"1 cup {front} or {other}"
+                    catalog = Catalog([*SECOND.foods.values(), *([name] if name["id"] else [])], [CUP])
+                    first, rules = result(1, CUP, name, avg=0.83), Rules(create_foods=True)
+                    d = decide_line(Pick(0, text), text_line(text), first, catalog, rules)
+                    if found := without_bracket(d, first, catalog, rules):
+                        d = second_proof(d, first, *found, result(1, CUP, name), text_line(text), catalog, rules)
+                    self.assertEqual(d.status, REJECTED)
+
+    def test_chicken_or_beef_stock_under_the_limit(self):
+        """The real parser says 0.83 for the whole line: "3 cups chicken stock" has to be sure by itself."""
+        chicken, beef, veg, plain = food("chicken stock"), food("beef stock"), food("vegetable stock"), food("chicken")
+        catalog = Catalog([chicken, beef, veg, plain], [CUP, TBSP])
+
+        def look(text, first, again, foods=catalog):
+            d = decide_line(Pick(0, text), text_line(text), first, foods, Rules(create_foods=True))
+            found = without_bracket(d, first, foods, Rules(create_foods=True))
+            asked.append(found and found[0].text)
+            return second_proof(d, first, *found, again, text_line(text), foods, Rules(create_foods=True)) if found else d
+        asked = []
+        for text, alone, note, instead in (
+                ("3 cups chicken or beef stock", "3 cups chicken stock", "or beef stock", [beef]), ("3 cups chicken (or beef) stock", "3 cups chicken stock", "or beef stock", [beef]),
+                ("3 cups chicken or beef or vegetable stock", "3 cups chicken stock", "or beef or vegetable stock", [beef, veg])):
+            for name in (plain, {"id": None, "name": "chicken or beef stock"}, beef):
+                with self.subTest(text, parser=name["name"]):
+                    d = look(text, result(3, CUP, name, avg=0.83), result(3, CUP, chicken))
+                    self.assertEqual((asked[-1], d.status, d.line["quantity"], d.line["food"]["id"], d.line["note"], d.line["originalText"], d.text), (alone, ACCEPTED, 3, chicken["id"], note, text, text))
+                    self.assertEqual([x["substituteFoodId"] for x in d.line["substitutions"]], [f["id"] for f in instead])
+        d = look("3 cups low sodium chicken or beef stock, hot", result(3, CUP, plain, avg=0.83, note="low sodium, hot"), result(3, CUP, chicken, note="low sodium, hot"))
+        self.assertEqual((asked[-1], d.status, d.line["note"]), ("3 cups low sodium chicken stock, hot", ACCEPTED, "low sodium, or beef stock, hot"))
+        text, first = "3 cups chicken or beef stock", result(3, CUP, plain, avg=0.83)
+        for again in (result(3, CUP, chicken, avg=0.84), result(3, CUP, plain), result(3, TBSP, chicken), result(2, CUP, chicken), result(3, None, chicken), {}):
+            self.assertEqual(look(text, first, again).status, REJECTED)
+        self.assertEqual(look(text, result(2, CUP, plain, avg=0.83), result(3, CUP, chicken)).status, REJECTED)
+        self.assertEqual(look(text, result(3, CUP, plain, avg=0.79), result(3, CUP, chicken)).status, REJECTED)
+        # Without chicken stock in Mealie, chicken is not it, and no new food is made.
+        self.assertEqual(look(text, first, result(3, CUP, plain), Catalog([plain, beef], [CUP])).status, REJECTED)
+
+    def test_homemade_is_not_in_the_name(self):
+        curd, text = food("lemon curd"), "1/2 cup (140g) homemade lemon curd or store-bought"
+        for note in ("140g or store-bought", "or store-bought, 140g", "140g, or store-bought"):
+            res = result(0.5, CUP, {"id": None, "name": "homemade lemon curd"}, note=note)
+            d = decide_line(Pick(0, text), text_line(text), res, SECOND, Rules(create_foods=True))
+            self.assertEqual((d.status, d.create_food, d.line["note"], d.line["originalText"]), (ACCEPTED, "lemon curd", "140g, homemade, or store-bought", text))
+            d = decide_line(Pick(0, text), text_line(text), res, Catalog([curd], [CUP]), Rules(create_foods=True))
+            self.assertEqual((d.status, d.create_food, d.line["food"]["id"], d.line["note"]), (ACCEPTED, None, curd["id"], "140g, homemade, or store-bought"))
+        for word in ("homemade", "Home-made", "store-bought", "store bought", "shop-bought"):
+            for name, new in (("lemon curd", "lemon curd"), ("frozen yogurt", "frozen yogurt"), ("fresh pasta", "pasta")):
+                text = f"1 cup {word} {name}"
+                d = decide_line(Pick(0, text), text_line(text), result(1, CUP, {"id": None, "name": f"{word} {name}"}), SECOND, Rules(create_foods=True))
+                self.assertEqual((d.status, d.create_food), (ACCEPTED, new), text)
+                self.assertTrue(d.line["note"].lower().startswith(word.lower()))
+            text = f"1 cup {word} lemon curd"  # Mealie found the food itself
+            self.assertEqual(decide_line(Pick(0, text), text_line(text), result(1, CUP, curd), Catalog([curd], [CUP]), Rules()).status, ACCEPTED, text)
+        text = "1 cup store lemon curd"
+        self.assertEqual(decide_line(Pick(0, text), text_line(text), result(1, CUP, curd), Catalog([curd], [CUP]), Rules()).status, REJECTED)
+
+    def test_the_note_has_the_order_of_the_line(self):
+        for text, note, want in [
+                ("8 oz. chocolate (candy coat, OR almond bark (melted))", "melted, candy coat, OR almond bark", "candy coat, OR almond bark, melted"),
+                ("2 cups flour, sifted, cold", "cold, sifted", "sifted, cold"),
+                ("2 cups cold flour, cold, sifted", "sifted, cold", "sifted, cold"),  # twice in the line
+                ("2 cups flour, sifted", "sifted, x", "sifted, x"),
+                ("2 cups flour (14 oz, cold), sifted", "sifted, (14 oz, cold)", "(14 oz, cold), sifted"),
+                ("2 cups flour", "", ""), ("2 cups flour, a b c", "b c, a b", "b c, a b")]:
+            with self.subTest(text):
+                self.assertEqual(_in_line_order(note, text), want)
 
     def test_every_other_check_stays(self):
         for text, first, again in [

@@ -72,6 +72,9 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   Tested with a made-up Mealie only, not with a real one yet.
 - **A clear line with words in brackets is no longer left as text:** when the parser is just not sure enough of "2 Tbsp sour cream (or Greek yogurt)", Companion
   asks it once more without the bracket. Only when that is sure, with the same amount, unit and food, the line is linked, with "or Greek yogurt" in the note.
+  The same without brackets, as in "1/3 cup neutral oil or melted butter", when the first is surely a whole name ("almond or peanut butter" stays text), and for a food that is new in Mealie.
+  "3 cups chicken or beef stock" is judged as "3 cups chicken stock", and "Salt and pepper to taste" as "Salt to taste" and "pepper to taste". Each has to be sure by itself; the limit is the same.
+- **"homemade" and "store-bought" are not part of a new food's name:** they go to the note. The note of a line has its words in the order of the line.
 - **An alternative in the recipe becomes a substitute in Mealie:** "2 Tbsp sour cream (or Greek yogurt)" is linked to sour cream, with Greek yogurt behind Mealie's swap icon, and
   the words stay in the note. Only what the recipe says itself, and only foods that Mealie has. "Salt and pepper" no longer gets pepper as a substitute for the salt.
   Needs a Mealie that has substitutes (seen in v3.33); without them only the note. Tested with a made-up Mealie only, not with a real one yet.

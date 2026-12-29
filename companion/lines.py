@@ -327,8 +327,15 @@ def _food_without_part_words(name: str, text: str, catalog: Catalog) -> tuple[di
     return food, " ".join(parts)
 
 
+# Who made it says nothing about which food it is: "homemade lemon curd".
+_MADE = re.compile(r"(?:home[- ]?made|(?:store|shop)[- ]?bought)(?![^\W_])", re.IGNORECASE)
+
+
 def _without_details(name: str) -> tuple[str, str]:
     """"dried oregano" -> ("oregano", "dried"). ("", "") if nothing can safely come off."""
+    if (m := _MADE.match(name)) and (more := name[m.end():].strip()):
+        rest, taken = _without_details(more)
+        return rest or more, " ".join(x for x in (m[0], taken) if x)
     written = name.split()
     words = [normalize(w) for w in written]
     n = 0
@@ -359,6 +366,28 @@ def _find_known_food(name: str, text: str, catalog: Catalog) -> tuple[dict | Non
         if food is not None:
             return food, " ".join(w for w in (taken, part_words) if w)
     return None, ""
+
+
+def _in_line_order(note: str, text: str) -> str:
+    """The parts of a note in the order they have in the line. As it was when one of them is not in the line exactly once."""
+    line = normalize(text).split()
+
+    def places(part: str) -> list[int]:
+        words = normalize(part).split()
+        return [n for n in range(len(line) - len(words) + 1) if line[n:n + len(words)] == words] if words else []
+    parts = []
+    for part in re.split(r",\s+(?![^()]*\))", note):  # "140g or store-bought": the parser put together what is not together in the line
+        parts += [part] if places(part) else re.split(r"\s+(?=or\s)(?![^()]*\))", part, maxsplit=1, flags=re.I)
+    if len(parts) < 2:
+        return note
+    found, taken = [], set()
+    for part in parts:
+        at, words = places(part), normalize(part).split()
+        if len(at) != 1 or taken & (place := set(range(at[0], at[0] + len(words)))):
+            return note
+        taken |= place
+        found.append((at[0], part))
+    return ", ".join(part for _, part in sorted(found))
 
 
 def _join_note(*parts: str | None) -> str:
@@ -627,6 +656,8 @@ def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: R
             d.unknown_food = _longer_name(text, names, result_.lost_words) if food and not result_.problem else ""
             return d
 
+    note, pending_note = _in_line_order(note, text), _in_line_order(pending_note, text)
+    base["note"] = note
     if note_food:
         fallback = {**copy.deepcopy(base), "food": None, "note": _join_note(note_food, note), "substitutions": copy.deepcopy(old.get("substitutions") or [])}
         if pending_name:
@@ -654,6 +685,8 @@ def _only_details(words: tuple[str, ...], food_name: str) -> bool:
     food_words = normalize(food_name).split()
     if not food_words or ("minced" in words and food_words[0] in _MEATS):
         return False
+    made = {w for some in ({"homemade"}, {"home", "made"}, {"store", "bought"}, {"shop", "bought"}) if some <= set(words) for w in some}
+    words = tuple(w for w in words if w not in made)
     return all(w in DETAIL_WORDS or food_words[-1] in DETAIL_WORDS_BEFORE.get(w, ()) for w in words)
 
 
@@ -711,6 +744,7 @@ class _Both:
     instead: list[dict]  # beef stock, if Mealie has it
     words: str  # "or beef stock"
     details: str  # "low sodium"
+    alone: str  # the line with only the first: "2 cups low sodium chicken stock"
 
 
 def _shared_ending(text: str, parsed_name: str, catalog: Catalog) -> _Both | None:
@@ -745,7 +779,7 @@ def _shared_ending(text: str, parsed_name: str, catalog: Catalog) -> _Both | Non
         return None
     words = " ".join([*([text[len(first):m.start()].lstrip(" ,").rstrip()] if between else []), f"or {m['last']} {shared}"])
     instead = {f["id"]: f for f in [*others, _one_food(f"{m['last']} {shared}", catalog)] if f and f["id"] != food["id"]}
-    return _Both(food, list(instead.values()), words, " ".join(front))
+    return _Both(food, list(instead.values()), words, " ".join(front), f"{first.rstrip(' ,')} {ending}{text[m.end():]}")
 
 
 def _one_food(name: str, catalog: Catalog) -> dict | None:
@@ -810,12 +844,17 @@ _ONE_THING = frozenset(frozenset(x.split()) for x in (
     "cookie cream", "ham cheese", "bacon egg", "sausage egg", "bread butter", "chicken waffle", "chicken dumpling", "lemon pepper", "garlic herb"))
 
 
+def _halves(text: str) -> tuple[list[str], str]:
+    """"Salt and pepper, to taste" -> (["Salt", "pepper"], "to taste")."""
+    end = _FOR_TWO.search(text)
+    return re.split(r"\s+and\s+|\s*&\s*", text[:end.start()] if end else text, flags=re.I), end[1] if end else ""
+
+
 def _two_foods(text: str, catalog: Catalog) -> list[tuple[dict, str]] | None:
     """"Salt and freshly ground black pepper, to taste" -> [(salt, "to taste"), (pepper, "freshly ground black, to taste")]. None unless it is
     certain: no amount, two names that are each exactly one food in Mealie, and salt is one of them or the end says that both are for the same."""
     text = " ".join(text.split()).rstrip(" .*")
-    end = _FOR_TWO.search(text)
-    both = re.split(r"\s+and\s+|\s*&\s*", text[:end.start()] if end else text, flags=re.I)
+    both, end = _halves(text)
     if len(both) != 2 or not all(re.fullmatch(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*", x) for x in both):
         return None
     if set(normalize(text).split()) & NUMBER_WORDS or any(catalog.units_at_start(w) for x in both for w in x.split()):
@@ -839,7 +878,7 @@ def _two_foods(text: str, catalog: Catalog) -> list[tuple[dict, str]] | None:
         return None
     if any(all(word_variants(w) & {last_a, last_b} for w in pair) for pair in _ONE_THING):
         return None
-    out = [(food, _join_note(front, end[1] if end else "")) for food, front in ((a, front_a), (b, front_b))]
+    out = [(food, _join_note(front, end)) for food, front in ((a, front_a), (b, front_b))]
     checked = line_check.check(text, qty=0, unit=None, food_names=[*catalog.food_names(a), *catalog.food_names(b)], notes=[note for _, note in out], catalog=catalog)
     return None if checked.problem or checked.lost_words else out
 
@@ -862,17 +901,26 @@ def decide_lines(picks: list[Pick], parsed: list[dict], old_lines: list[dict],
 # --- a second proof for a line just under the limit ------------------------------------------------
 
 NEARLY = 0.05  # so far under MIN_CONFIDENCE a second proof can still help
+_LAST_OR = re.compile(r"((?:[^(),;]|\([^()]*\)|(?<=\d),(?=\d))*[^\s(,;])\s+(or\s+([^(),;/]*[^\W\d_]))[\s.*]*", re.IGNORECASE)
 _LAST_BRACKET = re.compile(r"([^()]*[^()\s])\s*\(\s*([^()]*[^\W\d_][^()]*?)\s*\)[\s.,;*]*")
 
 
 def without_bracket(d: Decision, result: dict, catalog: Catalog, rules: Rules) -> tuple[Pick, str] | None:
-    """The line to parse once more, without the words in brackets at its end, and those words: "2 Tbsp sour cream (or Greek yogurt)".
+    """The line to parse once more, without the words in brackets at its end, and those words: "2 Tbsp sour cream (or Greek yogurt)". The same
+    without brackets: "1/3 cup neutral oil or melted butter", when that is one other food. "3 cups chicken or beef stock" is asked as "3 cups chicken stock".
     None when a second proof can't help: only for a line that has nothing against it but a confidence just under the limit."""
     average = ((result if isinstance(result, dict) else {}).get("confidence") or {}).get("average")
     if d.status != REJECTED or _wrong_type(result) or average is None or not rules.min_confidence - NEARLY <= average < rules.min_confidence:
         return None
+    if Pick(d.index, d.text).remark:
+        return None
+    if both := _shared_ending(d.text, ((result.get("ingredient") or {}).get("food") or {}).get("name") or "", catalog):
+        return Pick(d.index, both.alone), both.words
     m = _LAST_BRACKET.fullmatch(d.text)
-    if not m or Pick(d.index, d.text).remark:
+    if not m and (m := _LAST_OR.fullmatch(d.text)) and ({"or", "and", "plus"} & set(normalize(m[1]).split()) or re.search(r"[&+]", m[1])
+                                                        or not (_one_food(m[3], catalog) or _only_a_name(m[3], catalog))):
+        return None
+    if not m:
         return None
     words = set(normalize(m[2]).split())
     # An amount in the bracket is one the cook needs: a person has to look at it.
@@ -881,20 +929,59 @@ def without_bracket(d: Decision, result: dict, catalog: Catalog, rules: Rules) -
     return Pick(d.index, m[1]), m[2]
 
 
+def _own_name(name: str, other: str) -> bool:
+    """In "``name`` or ``other``", is the first surely a whole name? "neutral oil or melted butter", but not "almond or peanut butter", "milk or dark chocolate"."""
+    if _MADE.fullmatch(other):  # "lemon curd or store-bought"
+        return True
+    first, then = normalize(name).split(), normalize(_without_details(other)[0] or other).split()
+    if set(first) <= _KIND_OF:  # "red or white"
+        return False
+    if len(then) == 1:
+        return True
+    return first[-1] in _WHOLE and (len(first) > 1 or then[-1] in _WHOLE) and not re.fullmatch(_SHARED, then[-1])
+
+
 def second_proof(d: Decision, result: dict, short: Pick, bracket: str, again: dict, old: dict, catalog: Catalog, rules: Rules) -> Decision:
     """The line as accepted when the parser is sure of it without its bracket (``again``), and both answers pass every other check with
-    the same amount, unit and food in Mealie. The words in brackets go to the note as they are. Else ``d``."""
+    the same amount, unit and food. The words in brackets go to the note as they are. Else ``d``."""
     clear = decide_line(short, old, again, catalog, rules)
     ing = result.get("ingredient") or {}
+    shared = _shared_ending(d.text, (ing.get("food") or {}).get("name") or "", catalog)
+    bare = not shared and not _LAST_BRACKET.fullmatch(d.text)  # "neutral oil or melted butter"
     # The bracket is kept in the note anyway, so what the first answer made of it does not matter.
-    unsure = {**result, "ingredient": {**ing, "note": _join_note(ing.get("note"), bracket), "substitutions": []}}
+    unsure = {**result, "ingredient": {**ing, "note": _join_note(ing.get("note"), bracket), "substitutions": [{"note": bracket}] if bare else []}}
     first = decide_line(Pick(d.index, d.text), old, unsure, catalog, replace(rules, min_confidence=0))
-    if any(x.status != ACCEPTED or x.review or x.create_food or not x.line["quantity"] or not x.line["food"] for x in (clear, first)):
+    if any(x.status != ACCEPTED or x.review or not x.line["quantity"] or not (x.line["food"] or x.create_food) for x in (clear, first)):
         return d
-    if any(clear.line[k] != first.line[k] for k in ("quantity", "unit", "food")):
+    if any(clear.line[k] != first.line[k] for k in ("quantity", "unit", "food")) or clear.create_food != first.create_food:
         return d
-    line = {**clear.line, "note": _join_note(clear.line["note"], bracket), "substitutions": first.line["substitutions"] or clear.line["substitutions"]}
-    return replace(clear, text=d.text, line=line, instead=first.instead or clear.instead, reason="ok: just as clear without the words in brackets", parsed=d.parsed)
+    if bare and not _own_name(clear.create_food or clear.line["food"]["name"], bracket.split(None, 1)[1]):
+        return d
+    line = {**clear.line, "note": _in_line_order(_join_note(clear.line["note"], bracket), d.text), "substitutions": first.line["substitutions"] or clear.line["substitutions"]}
+    fallback = clear.fallback_line and {**clear.fallback_line, "note": _join_note(clear.fallback_line["note"], bracket)}
+    return replace(clear, text=d.text, line=line, fallback_line=fallback, instead=first.instead or clear.instead, reason=clear.reason if clear.create_food else "ok: just as clear without the alternative" if bare or shared else "ok: just as clear without the words in brackets", parsed=d.parsed)
+
+
+def each_half(d: Decision, result: dict, old: dict, catalog: Catalog, rules: Rules) -> list[Pick] | None:
+    """"Salt and pepper to taste", when the parser is not sure of it: "Salt to taste" and "pepper to taste", to parse each alone. How unsure it was
+    does not matter: the words say that these are two foods in Mealie without an amount, and each half has to be sure by itself."""
+    average = ((result if isinstance(result, dict) else {}).get("confidence") or {}).get("average")
+    if d.status != REJECTED or _wrong_type(result) or average is None or average >= rules.min_confidence:
+        return None
+    if not decide_line(Pick(d.index, d.text), old, result, catalog, replace(rules, min_confidence=0)).second:
+        return None
+    both, end = _halves(" ".join(d.text.split()).rstrip(" .*"))
+    return [Pick(d.index, f"{x} {end}".strip()) for x in both]
+
+
+def proof_of_halves(d: Decision, result: dict, halves: list[Pick], again: list[dict], old: dict, catalog: Catalog, rules: Rules) -> Decision:
+    """The line as two lines when the parser is sure of each half alone, with the food that the words say and no amount. Else ``d``."""
+    two = decide_line(Pick(d.index, d.text), old, result, catalog, replace(rules, min_confidence=0))
+    for half, answer, line in zip(halves, again, (two.line, two.second)):
+        x = decide_line(half, old, answer, catalog, replace(rules, create_foods=False, split_two=False))
+        if x.status != ACCEPTED or x.review or x.line["quantity"] or x.line["unit"] or (x.line["food"] or {}).get("id") != line["food"]["id"]:
+            return d
+    return two
 
 
 def limit_new_foods(decisions: list[Decision], catalog: Catalog, rules: Rules, made_today: int) -> list[Decision]:
