@@ -5,6 +5,7 @@
 - An action that is more than mixing: "sift the flour" may not become "mix the flour".
 - How it is done: "gently stir" may not become "stir", and "cool completely" not "cool". Folding is gentle by itself.
 - How far a sign of doneness goes: "just begin to turn golden" is not "golden", and not "lightly golden".
+- What you may leave out: "and vanilla if using" may not go or become "and vanilla", and "if you like" stays with its food.
 
 Each old step is read beside the new steps made of it. What another new step still says about the same food is not lost. English, and
 only what is certain: a detail in words that this file does not know is not noticed. A state or sign that is gone as a whole with its food or
@@ -89,6 +90,26 @@ _SIMPLY = re.compile(r"(?:^|[.!?;,:]\s*|\b(?:and|then|can|or|to|you|now)\s+)$") 
 _NOT_TOO_MUCH = re.compile(r"\bover-?\s?(?:mix|work|beat|stir|blend)\w*")
 
 
+# --- a "gently" that was joined with a step that folds ---
+
+_FOLD = re.compile(r"\bfold\w*")
+_GENTLE_FOLD = re.compile(r"\b(?:gently|lightly|carefully|slowly)\s+fold\w*|\bfold\w*\s+(?:in\s+)?(?:gently|lightly|carefully|slowly)\b")
+_CLAUSE = re.compile(r"(?<=[.!?;])\s+|\n+|(?:,\s*|(?<!ly)\s+)(?:(?:and|then|before|while|after)\s+)*(?=(?:\w+ly\s+)?(?:fold|stir|mix|combin|blend|whisk|beat|add|pour)(?:e|ing|ming)?\b)")
+
+# --- what you may leave out ---
+
+_IF_USING = r"if\s+(?:you(?:'re|\s+are)?\s+)?(?:using|used|including|adding|use|have)(?:\s+(?:it|them|any|some|one))?"
+_MAY_SKIP = re.compile(rf"\b(?P<using>{_IF_USING})\b|\b(?:if\s+(?:you\s+)?(?:like|liked|wish|want|prefer|preferred|desired|wanted)|optional(?:ly)?)\b")
+_USED = re.compile(rf"([a-z]+)[\s,(]+{_IF_USING}\b(?!\s+[a-z])")  # "the sprinkles, if using": also when no ingredient line has them
+_MAYBE = re.compile(r"\b(?:may|might|can|could|option|choose|needed|or\s+(?:not|leave|skip))\b")
+_BEFORE_IT = re.compile(r"(?:^|\b(?:and|then|or|but|next|also)\b)[\s,:(]*$")
+# "Into the batter" is where it goes, not what you may leave out. In "stir in the nuts" the "in" belongs to the verb.
+_VERB_IN = "".join(rf"(?<!\b{v} )" for v in "fold stir mix beat whisk blend toss pour sprinkle spoon scatter put drizzle rub swirl spread knead".split())
+_WHERE = re.compile(_VERB_IN + r"\b(?:in|on|over|to|into|onto|from|of)\s+(?:(?:the|a|an|your|each)\s+)?(?:[a-z-]+\s+){0,2}?[a-z-]+(?=\s*(?:$|[,.;:()]|(?:and|with|if|or|then)\b))")
+_NO_FOOD = frozenset("""fresh freshly large small medium ground dried dry whole chopped sliced diced grated minced cold hot warm unsalted salted plain pure extra all purpose more taste
+  cup cups teaspoon teaspoons tablespoon tablespoons gram grams ounce ounces pound pounds pinch can cans clove cloves piece pieces extract""".split())
+
+
 def _plain(text: str) -> str:
     return (text or "").replace("’", "'").lower()
 
@@ -167,6 +188,59 @@ def _far(text: str) -> dict[str, dict[frozenset[str], str]]:
     return out
 
 
+def _names(text: str, known: frozenset[str]) -> list[str]:
+    return [w for w in map(_one, _WORD.findall(text)) if w in known]
+
+
+def _may_skip(text: str, known: frozenset[str]) -> list[tuple[str, bool, str, set[str]]]:
+    """(food, is it only about that one, as written, all foods it can be about) for "the milk, and vanilla if using" and "if you like, add nuts"."""
+    out = []
+    for sentence in _SENTENCE.split(text.replace("pepper and salt", "salt and pepper")):
+        end = 0  # what stands before one of them is not about the next one
+        for m in _MAY_SKIP.finditer(sentence):
+            front, back = sentence[end:m.start()], sentence[m.end():]
+            of_it = (m["using"] or m[0] == "optional") and re.match(r"\s+(?!(?:to|and|or|then|in|on|for|with)\b)[a-z]", back)  # "if using raisins"
+            first = of_it or _BEFORE_IT.search(front)
+            side = re.split(r"[,.;:)]", back)[0] if of_it else back if first else front
+            if found := _names(_WHERE.sub(" ", side), known):
+                out.append((found[0 if first and not of_it else -1], bool(m["using"]) and not front.rstrip().endswith(","), m[0], set(_names(side, known))))
+            end = m.end()
+    return out
+
+
+def _skips_lost(old: list[str], new: list[str], sources: list[list[int]], foods: list[str]) -> list[str]:
+    """An "if using" or "if you like" that is gone from its food, or is about another one now."""
+    known = frozenset({_one(w) for f in foods for w in _WORD.findall(_plain(f)) if len(w) > 2 and w not in _NO_FOOD | _STOP}) | _FOODS
+    known |= {_one(m[1]) for t in old for s in _SENTENCE.split(t) for m in _USED.finditer(_WHERE.sub(" ", s)) if len(m[1]) > 2 and m[1] not in _NO_FOOD | _STOP}
+    was = [_may_skip(t, known) for t in old]
+    if not (before := sum(was, [])):
+        return []
+    now = [_may_skip(t, known) for t in new]
+    after = sum(now, [])
+
+    def maybe(text: str) -> set[str]:
+        return {f for s in _SENTENCE.split(text) if _MAYBE.search(s) for f in _names(s, known)}
+
+    out = []
+    for k, step in enumerate(was):
+        mine = [n for n, of in enumerate(sources) if k in of]
+        if not mine or any(new[n] == old[k] for n in mine):
+            continue
+        for food, only, said, _ in step:
+            def same(x: tuple) -> bool:
+                return food == x[0] or food in x[3] and not (only and x[1])
+
+            if any(same(x) for n in mine for x in now[n]) or any(food in maybe(new[n]) for n in mine) or sum(map(same, after)) >= sum(x[0] == food for x in before):
+                continue
+            # "If using frozen corn, cook longer" may become "for frozen corn"
+            if re.match(_IF_USING, said) and re.search(rf"\b{said}\s+[a-z]", old[k]) and any(re.search(rf"\b(?:for|with|when|unless)\s+(?:[a-z-]+\s+){{0,3}}{food}", new[n]) for n in mine):
+                continue
+            out.append(f"detail lost: {food} {said}")
+    could = {f for x in before for f in ({x[0]} if x[1] else x[3])}.union(*map(maybe, old))
+    named = set(_names("\n".join(old), known)) - could
+    return out + [f"optional wording moved: “{said}” is about “{food}” now" for text, step in zip(new, now) if text not in old for food, _, said, _ in step if food in named]
+
+
 def lost(old_texts: list[str], new_texts: list[str], sources: list[list[int]], foods: list[str], lines: list[str] = ()) -> list[str]:
     """What is wrong. ``sources``: for each new step the old ones (from 0) it is made of. ``foods``: the names of the ingredients.
     ``lines``: all that the ingredient lines say, so "beaten" that stands there is not lost."""
@@ -184,14 +258,19 @@ def lost(old_texts: list[str], new_texts: list[str], sources: list[list[int]], f
                     and not (state in _DONE_BEFORE and any(food in words and _STATES[state][1].search(line) for line, words in listed))):
                 out.append(f"detail lost: {said} {food}")
         for action, (said, same, there) in _ACTIONS.items():
-            if len(same.findall(everywhere)) >= len(same.findall(before)):  # it went to another step: "then tip it into a colander"
+            if len(same.findall(_GENTLE_FOLD.sub("fold", everywhere))) >= len(same.findall(_GENTLE_FOLD.sub("fold", before))):  # it went to another step: "then tip it into a colander"
                 continue
             for sentence in _SENTENCE.split(text):
-                if same.search(mine) or not (written := said.search(sentence)) or there and not there.search(mine):
+                here, parts = mine, _SENTENCE.split(everywhere)
+                together = {j for of in sources if k in of for j in of if 0 <= j < len(old)}
+                if action == "stir gently" and any(_FOLD.search(s) for j in together for s in _SENTENCE.split(old[j]) if s != sentence):
+                    # The folding was there already: it does not say that the stirring is gentle.
+                    here, parts = "\n".join(c for c in _CLAUSE.split(mine) if not _FOLD.search(c)), _CLAUSE.split(everywhere)
+                if same.search(here) or not (written := said.search(sentence)) or there and not there.search(mine):
                     continue
                 words = set(map(_one, _WORD.findall(sentence)))
                 about = words & heads or {w for w in words if len(w) > 3 and not said.search(w)}
-                if not any(same.search(s) and about & set(map(_one, _WORD.findall(s))) for s in _SENTENCE.split(everywhere)):
+                if not any(same.search(s) and about & set(map(_one, _WORD.findall(s))) for s in parts):
                     out.append(f"detail lost: {written[0] if there else action}")
         was, now = _far(text), _far(mine)
         for sign, levels in was.items():
@@ -203,4 +282,4 @@ def lost(old_texts: list[str], new_texts: list[str], sources: list[list[int]], f
                     out.append(f"sign of doneness changed: “{said}” became “{next(iter(has.values()))}”")
             if sign != "combined" and not any(levels):
                 out += [f"sign of doneness changed: “{next(iter(levels.values()))}” became “{said}”" for far, said in has.items() if far]
-    return list(dict.fromkeys(out))
+    return list(dict.fromkeys(out + _skips_lost(old, new, sources, foods)))

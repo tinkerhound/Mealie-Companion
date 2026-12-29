@@ -548,7 +548,7 @@ MOST_TRIES, _MOST_READ = 40, 60_000  # how often the whole recipe is checked for
 MOST_TOGETHER, _MOST_AT_ONCE = 16, 4  # changes that are tried together, and how many of them at once
 _WHAT_WAS_WRONG = [(re.compile(pattern), words) for pattern, words in (
     (r"step \d+: amount added to the step text: (.+)", _AMOUNT_ADDED.rstrip(".")),
-    (r"optional wording", "the AI had left out that something is optional"),
+    (r"optional wording dropped", "the AI had left out that something is optional"),
     (r"(?:a|the) \"not\"", "the AI had left out a “not”, or put it with something else"),
     (r"an approximate amount", "the AI had made an “about” exact"),
     (r"(?:the )?temperatures? ", "the AI had lost, added or changed a temperature"),
@@ -558,10 +558,11 @@ _WHAT_WAS_WRONG = [(re.compile(pattern), words) for pattern, words in (
     (r"\"each\" or \"per\"", "the AI had left out “each” or “per” beside an amount"),
     (r"ingredient no longer mentioned: (.+)", "the AI had left out “{}”"),
     (r"detail lost: (.+)", "the AI had left out “{}”"),
+    (r"optional wording moved: (.+) is about (.+) now", "the AI had put {} with another food ({})"),
     (r"sign of doneness changed: (.+) became (.+)", "the AI had made {} into {}"))]
 
 
-_SMALL_DETAIL = re.compile(r"detail lost: |sign of doneness changed: ")
+_SMALL_DETAIL = re.compile(r"detail lost: |optional wording moved: |sign of doneness changed: ")
 
 
 def _was_wrong(problems: list[str]) -> str:

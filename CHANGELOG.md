@@ -83,6 +83,8 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   Only when Mealie has exactly one food with the whole name; else the line stays as text, as before. Stock and broth are the same only if Mealie's own names say so.
 - **One unknown alternative no longer hides the others:** "butter, ghee or schmaltz" gets ghee as a substitute, also when Mealie has no schmaltz. All the words stay in the note.
 - **Messages say which ingredient lines stay as text, and why:** at most two are named, in plain words, and a dry run says that nothing was changed.
+- **Clearer steps notice more that got lost:** "and vanilla if using" may not go or become "and vanilla", "if you like" and "if using" stay with their own food, and "gently stir"
+  is also missed when the step was joined with one that folds. Such a step keeps the recipe's own words. For English. A new Easy to follow copy gets a line under “Check”.
 - **Clearer steps keep small details that matter:** "room temperature butter" may not become "butter", "sift the flour" not "mix the flour", and "just begin to
   turn golden" not "golden". Also "gently stir", "cool completely", and "beaten eggs" or "grated cheese" when the ingredient line does not say it. Such a step keeps the recipe's own words, and the Waiting page says why. For English. A new Easy to follow copy that lost one gets a line under “Check” on the Waiting page.
 - **Archive tag** and **Only recipes with this tag** are under Advanced options now (Settings, General), as this file said already.
