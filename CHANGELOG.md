@@ -100,6 +100,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
+- **"5 more minutes" is read as a time.** Before, Companion did not notice when the AI lost it, and refused "5 more minutes" for "another 5 minutes".
 - **"16 oz. package cream cheese" no longer stays text** because Mealie calls the unit "pack": package, pack and pkg are one unit now. The size is never lost. When the parser makes
   16 packages of it, the line becomes 16 ounces, with "package" in the note.
 - **The question when you turn the dry run off** now names the parts that stay in one, as you ticked them in the same save. It names recipes and new foods only when the dry run of the ingredients

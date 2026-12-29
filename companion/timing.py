@@ -34,7 +34,7 @@ import html
 import re
 from dataclasses import dataclass
 
-from .mixed_numbers import joined
+from .mixed_numbers import joined, without_more
 from .tagsettings import TagSettings, name_key
 
 QUICK, QUICK_PREP, OVERNIGHT, EASY, WEEKNIGHT = "Quick", "Quick Prep", "Overnight", "Easy", "Weeknight"
@@ -113,7 +113,7 @@ def _step_times(sentence: str) -> list[float]:
     """The times in a sentence that follow the other steps: not a head start ("30 minutes before
     baking, heat the pot") and not "every 5 minutes" or "after 20 minutes"."""
     found = []
-    sentence = joined(html.unescape(sentence))
+    sentence = without_more(joined(html.unescape(sentence)))
     for m in _DURATION.finditer(sentence):
         before, after = sentence[:m.start()], sentence[m.end():]
         if _LEAD_BEFORE.fullmatch(before) and re.match(r"\s*before\b", after, re.I):

@@ -3,6 +3,7 @@
 import unittest
 from fractions import Fraction
 
+from companion import easy, timing
 from companion.ai import AiReply, check_schema
 from companion.cleanup_feature import TASKS, make_suggestion
 from companion.options import CLEANUP_LEVELS
@@ -663,6 +664,26 @@ class NoNumberTests(unittest.TestCase):
                 ("Bake on the middle rack.", "Bake on the center rack."), ("Serve some of the cream with the butter.", "Serve cream with butter."), ("Remove the lid and simmer.", "Simmer uncovered."), ("Add a generous pinch of sugar.", "Add a generous pinch of sugar.")):
             with self.subTest(old, new=new):
                 self.assertEqual(self.answer(old, new).problems, [])
+
+
+class MoreMinutesTests(unittest.TestCase):
+    """"5 more minutes" is a time too: here, in easy copies and in the hands-on time."""
+
+    def test_read(self):
+        for text, minutes in (("Cook 5 more minutes.", 5), ("Cook 1 more minute.", 1), ("Simmer 20 additional minutes.", 20), ("Rest for 1 1/2 more hours.", 90)):
+            self.assertEqual((timing._step_times(text), easy._times(text)), ([minutes], [(minutes * 60, minutes * 60)]), text)
+            self.assertEqual(len(times(text)), 1, text)
+        for text in ("Add 5 more eggs.", "Fry 2 more. Minutes later, serve."):
+            self.assertEqual((timing._step_times(text), easy._times(text), times(text)), ([], [], set()), text)
+
+    def test_kept(self):
+        def problems(old, new):
+            return check_suggestion([{"text": old}], [], {"steps": [{"text": new, "from": [1]}], "additions": []}).problems
+        self.assertEqual(problems("Fry 8 minutes. Add the garlic and cook another 5 minutes.", "Fry 8 minutes. Add the garlic and cook 5 more minutes."), [])
+        self.assertEqual(problems("Fry 8 minutes. Add the garlic and cook 5 more minutes.", "Fry 8 minutes. Add the garlic and cook for 5 minutes more."), [])
+        self.assertIn("time lost or changed: 5 min", problems("Fry 8 minutes. Cook 5 more minutes.", "Fry 8 minutes. Cook on."))
+        self.assertTrue(problems("Fry 8 minutes. Cook 5 more minutes.", "Fry 8 minutes. Cook 5 more hours."))
+        self.assertTrue(problems("Simmer 20 minutes.", "Simmer 20 more minutes."))
 
 
 class OrUntilTests(unittest.TestCase):
