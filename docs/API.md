@@ -8,7 +8,7 @@ For your own script, dashboard, Home Assistant, or a small program on the comput
 - [Addresses](#addresses)
 - [Errors](#errors)
 - [Jobs](#jobs)
-- [Control your AI](#control-your-ai): start, stop, pause or wake it
+- [Control your AI](#control-your-ai): start, stop, pause or wake it, or [pause until something is done](#pause-until-something-is-done)
 - [A helper for the AI computer](#a-helper-for-the-ai-computer)
 - [Short examples](#short-examples)
 - [What changed](#what-changed)
@@ -47,7 +47,7 @@ Every key may **look** (all the `GET` addresses). Each thing it may **start** is
 | Check for recipes now | `check` | `POST /api/v1/check` | The normal check. It does what Companion does by itself, with your settings, so it can change recipes |
 | Ask for suggestions | `suggest` | `POST /api/v1/suggest` | Nothing in Mealie. The suggestion waits for your OK. Uses your AI |
 | Run tests | `test` | `POST /api/v1/tests` | Nothing. A report only. Uses your AI (the parser test uses the parser) |
-| Say that the AI is paused | `pause` | `POST /api/v1/ai` | What Companion says about the AI, and whether it asks the AI by itself during a pause |
+| Say that the AI is paused | `pause` | `POST /api/v1/ai` | What Companion says about the AI, and whether it asks the AI anything (during a pause it does not) |
 | Also from outside your home | | | See below |
 
 **No key can approve, reject, undo, restore or change a setting.** Those addresses do not exist. A key is not a sign-in for the web page, and a sign-in does not count here.
@@ -66,10 +66,10 @@ Every key may **look** (all the `GET` addresses). Each thing it may **start** is
 | Requests of one key | 120 in any 60 seconds | As the oldest ones turn 60 seconds old. `Retry-After` says when |
 | Recipes for suggestions and tests, one key | 100 a day, together | At 00:00 **UTC**. `Retry-After` says how long that is |
 | Checks asked for, all keys together | 1 every 30 seconds | `Retry-After` |
-| Jobs, all keys together | 1 at a time | When the running one ends |
+| Jobs, all keys together | 1 at a time, and 5 that [wait for the AI](#jobs) | When the running one ends |
 | Wrong keys from one address | after 10, that address waits 15 minutes | `Retry-After`. Good keys keep working |
 
-- A recipe counts when its job **starts**, also if the job fails or is stopped.
+- A recipe counts when its job **starts**, also if the job fails or is stopped. A job that goes on after a pause does not count again.
 - Refused requests count towards the 120 too, except those refused for the key itself or for coming from outside.
 
 ### Removing a key
@@ -168,7 +168,7 @@ Switch: none. Fields sent: none. Flat, and always with the same names.
 | `changed_today` | Recipes changed by Companion today (by the server's time zone) |
 | `last_check` | When the last check ran |
 | `last_good_check` | When the last check without trouble ran |
-| `job_running` | `true`: a job of an access key is running |
+| `job_running` | `true`: a job of an access key is running. One that only waits for the AI does not count |
 
 **Waiting for your OK** (numbers; `null` if the list can't be read)
 
@@ -196,6 +196,8 @@ Switch: none. Fields sent: none. Flat, and always with the same names.
 | `ai_paused_until` | When the pause ends by itself |
 | `ai_failed_reason` | A [failed reason](#reasons), when a program said the AI can't be started |
 | `ai_failed_text` | The reason and note in words |
+| `ai_busy` | `true`: Companion has a question to the AI running right now |
+| `ai_can` | What this version can do for a program that pauses the AI, the same list as `can` [there](#post-apiv1ai) |
 | `ai_last_seen` | When the AI last answered Companion, since Companion started |
 | `ai_waiting` | Recipes that Companion will ask the AI about by itself; `0` with AI off, `null` while starting |
 
@@ -236,7 +238,8 @@ curl -H @companion-key.txt http://companion.local:9926/api/v1/status
  "last_check": "2026-12-28T22:55:00Z", "last_good_check": "2026-12-28T22:55:00Z",
  "mealie": "connected", "mealie_version": "v3.33.0",
  "ai": "ready", "ai_paused_reason": null, "ai_paused_text": null, "ai_paused_until": null,
- "ai_failed_reason": null, "ai_failed_text": null, "ai_last_seen": "2026-12-28T22:55:09Z", "ai_waiting": 7,
+ "ai_failed_reason": null, "ai_failed_text": null, "ai_busy": false, "ai_can": ["failed", "alive", "again_within", "busy", "wait"],
+ "ai_last_seen": "2026-12-28T22:55:09Z", "ai_waiting": 7,
  "dry_run": true, "writing_stopped": false, "background_stopped": false, "background_stopped_since": null,
  "working_on": null, "working_recipe": null, "working_done": null, "working_total": null, "job_running": false,
  "version": "0.1.0", "build": "aaaaaaa", "build_date": "2026-12-21T18:00:00Z", "update_available": true}
@@ -334,7 +337,7 @@ curl -H @companion-key.txt http://companion.local:9926/api/v1/jobs
 ```
 ```json
 {"items": [{"id": "85d904ce1850478e", "kind": "test", "test": "parse", "parser": "nlp", "state": "done", "done": 1, "total": 1,
-  "started": "2026-12-28T22:55:25Z", "finished": "2026-12-28T22:55:25Z", "problem": ""}]}
+  "started": "2026-12-28T22:55:25Z", "finished": "2026-12-28T22:55:25Z", "problem": "", "waiting_for_ai": false}]}
 ```
 Errors: only those for every call.
 
@@ -347,7 +350,7 @@ curl -H @companion-key.txt http://companion.local:9926/api/v1/jobs/36772ea3b623c
 ```
 ```json
 {"id": "36772ea3b623c5f1", "kind": "suggest", "what": "steps", "recipe": "tomato-soup", "state": "done", "done": 1, "total": 1,
- "started": "2026-12-28T22:55:12Z", "finished": "2026-12-28T22:55:13Z", "problem": "",
+ "started": "2026-12-28T22:55:12Z", "finished": "2026-12-28T22:55:13Z", "problem": "", "waiting_for_ai": false,
  "results": [{"recipe": "tomato-soup", "name": "Tomato Soup", "result": "There is a new suggestion for Tomato Soup.", "report": ""}]}
 ```
 Errors: `not_found` (404): this key has no such job.
@@ -362,7 +365,7 @@ curl -X POST -H @companion-key.txt http://companion.local:9926/api/v1/jobs/e3927
 ```
 ```json
 {"id": "e3927d77af47e2bd", "kind": "test", "test": "cleanup", "level": "light", "state": "running", "done": 0, "total": 3,
- "started": "2026-12-28T22:55:29Z", "finished": null, "problem": ""}
+ "started": "2026-12-28T22:55:29Z", "finished": null, "problem": "", "waiting_for_ai": false}
 ```
 Errors: `not_found` (404).
 
@@ -398,7 +401,7 @@ Switch: `pause`. For a program of your own that knows how the AI is. See [the he
 
 | `state` | Means | Effect |
 |---|---|---|
-| `paused` | Don't use the AI for now | Companion does not ask it by itself, and suggestions and AI tests with keys are refused. Ends at `until`, or with `back` |
+| `paused` | Don't use the AI for now | Companion asks it nothing, whoever wants something. What it was doing [waits and goes on afterwards](#pause-until-something-is-done). New jobs of keys are refused, unless they say `wait`. Ends at `until`, or with `back` |
 | `failed` | It can't be started | Only told on Home; holds nothing up. Ends with `back`, or when Companion sees the AI answer |
 | `back` | It can be used again | Ends both. Companion tries the AI at its next check |
 | `alive` | Only: my program still runs | Nothing about the AI changes |
@@ -417,6 +420,8 @@ Switch: `pause`. For a program of your own that knows how the AI is. See [the he
 | `until` | With `paused`: when the pause ends by itself; else `null` |
 | `expected` | When you must speak again at the latest; `null` without `again_within` |
 | `ai_waiting` | Recipes that wait for the AI; `0` with AI off, `null` while starting. Enough to decide whether to start the AI |
+| `busy` | `true`: Companion has a question to the AI running right now. After `paused`: once it is `false`, no question comes until the pause is over. Send `paused` again to look; that is harmless |
+| `can` | What this version can do: `failed`, `alive`, `again_within`, `busy`, `wait`. No `can` in the answer: an older version, that refuses fields it does not know |
 | `message` | Words for a person |
 
 ```bash
@@ -424,8 +429,8 @@ curl -H @companion-key.txt --json '{"state": "paused", "reason": "in_use", "note
 ```
 ```json
 {"state": "paused", "reason": "in_use", "text": "its computer is being used for something else (“Video call”)",
- "until": "2026-12-28T23:10:12Z", "expected": "2026-12-28T23:05:12Z", "ai_waiting": 7,
- "message": "The pause ends by itself at that time. Say paused again before then to go on."}
+ "until": "2026-12-28T23:10:12Z", "expected": "2026-12-28T23:05:12Z", "ai_waiting": 7, "busy": false,
+ "can": ["failed", "alive", "again_within", "busy", "wait"], "message": "The pause ends by itself at that time. Say paused again before then to go on."}
 ```
 ```bash
 curl -H @companion-key.txt --json '{"state": "failed", "reason": "updating", "again_within": 10}' http://companion.local:9926/api/v1/ai
@@ -433,9 +438,9 @@ curl -H @companion-key.txt --json '{"state": "alive", "again_within": 10}' http:
 curl -H @companion-key.txt --json '{"state": "back"}' http://companion.local:9926/api/v1/ai
 ```
 ```json
-{"state": "failed", "reason": "updating", "text": "it is stuck in an update", "until": null, "expected": "2026-12-28T23:05:12Z", "ai_waiting": 7, "message": "This ends when a program says back, or when Companion sees the AI answer."}
-{"state": "alive", "reason": null, "text": null, "until": null, "expected": "2026-12-28T23:05:12Z", "ai_waiting": 7, "message": "Noted. This changes nothing about the AI."}
-{"state": "back", "reason": null, "text": null, "until": null, "expected": null, "ai_waiting": 7, "message": "Companion tries the AI at its next check, which starts in a moment."}
+{"state": "failed", "reason": "updating", "text": "it is stuck in an update", "until": null, "expected": "2026-12-28T23:05:12Z", "ai_waiting": 7, "busy": false, "can": ["failed", "alive", "again_within", "busy", "wait"], "message": "This ends when a program says back, or when Companion sees the AI answer."}
+{"state": "alive", "reason": null, "text": null, "until": null, "expected": "2026-12-28T23:05:12Z", "ai_waiting": 7, "busy": false, "can": ["failed", "alive", "again_within", "busy", "wait"], "message": "Noted. This changes nothing about the AI."}
+{"state": "back", "reason": null, "text": null, "until": null, "expected": null, "ai_waiting": 7, "busy": false, "can": ["failed", "alive", "again_within", "busy", "wait"], "message": "Companion tries the AI at its next check, which starts in a moment."}
 ```
 Errors: `bad_request` (400), `switched_off` (403), `not_now` (503).
 
@@ -474,13 +479,14 @@ Switch: `suggest`. The AI makes one suggestion for one recipe; it waits for your
 |---|---|---|---|
 | `recipe` | text | the last part of the recipe's address in Mealie, such as `tomato-soup`, or its whole address | **yes** |
 | `what` | text | `steps`, `names`, `easy`, `tags` | **yes** |
+| `wait` | `true` or `false` | `true`: during a pause of the AI, start the job and let it wait. Without it you get `ai_paused` then | no |
 
 ```bash
 curl -H @companion-key.txt --json '{"recipe": "tomato-soup", "what": "steps"}' http://companion.local:9926/api/v1/suggest
 ```
 ```json
 {"id": "36772ea3b623c5f1", "kind": "suggest", "what": "steps", "recipe": "tomato-soup", "state": "running", "done": 0, "total": 1,
- "started": "2026-12-28T22:55:12Z", "finished": null, "problem": "", "results": []}
+ "started": "2026-12-28T22:55:12Z", "finished": null, "problem": "", "waiting_for_ai": false, "results": []}
 ```
 Errors: `bad_request` (400), `switched_off` (403), `ai_off`, `ai_paused`, `ai_away`, `busy` (409), `enough_for_today` (429), `not_now` (503).
 A recipe that is not there is only found out by the job: it ends as `failed`.
@@ -495,6 +501,7 @@ Switch: `test`. Tries the clean-up, the tags or the parser on recipes. Saves not
 | `recipes` | list of text | 1 to 10, written as for `suggest`; doubles count once | | **yes** |
 | `level` | text | `light`, `normal`, `thorough`; only with `cleanup` | your setting | no |
 | `parser` | text | `nlp`, `brute`, `openai`; only with `parse` | your setting | no |
+| `wait` | `true` or `false` | as for `suggest`; no effect with `parse` | `false` | no |
 
 `parse` needs no AI of Companion's.
 
@@ -503,7 +510,7 @@ curl -H @companion-key.txt --json '{"kind": "parse", "recipes": ["tomato-soup"]}
 ```
 ```json
 {"id": "85d904ce1850478e", "kind": "test", "test": "parse", "parser": "nlp", "state": "running", "done": 0, "total": 1,
- "started": "2026-12-28T22:55:25Z", "finished": null, "problem": "", "results": []}
+ "started": "2026-12-28T22:55:25Z", "finished": null, "problem": "", "waiting_for_ai": false, "results": []}
 ```
 Errors: `bad_request` (400), `switched_off` (403), `ai_off`, `ai_paused`, `ai_away` (not for `parse`), `busy` (409), `enough_for_today` (429), `not_now` (503).
 
@@ -522,9 +529,9 @@ Where a wait is given, it is in the **`Retry-After` header**, in seconds. There 
 | `switched_off` | 403 | This switch is off for the key | An admin switches it on | none |
 | `not_found` | 404 or 405 | No such address or job, or the wrong method | Check the address | none |
 | `ai_off` | 409 | The AI is off in Companion | Set it up first | none |
-| `ai_paused` | 409 | A program paused the AI | Try again later | 60 |
+| `ai_paused` | 409 | A program paused the AI | Try again later, or send `"wait": true` | 60 |
 | `ai_away` | 409 | Nobody was there at the last look (every 5 minutes) | Try again later | 60 |
-| `busy` | 409 | Another job runs, or Companion's pages started something | Try again later | 60 |
+| `busy` | 409 | Another job runs, Companion's pages started something, or 5 jobs wait for the AI already | Try again later | 60 |
 | `too_much` | 413 | The request is too large. Above 64 KiB you get plain text instead | Send less | none |
 | `unknown_address` | 421 | Companion does not know the name you called it by | Use the IP address, or set `PUBLIC_ADDRESS` | none |
 | `too_many_wrong_keys` | 429 | Too many wrong keys from your address | Fix the key, then wait | up to 900 |
@@ -559,9 +566,13 @@ Suggestions and tests take a while, so they run as jobs.
 | `done`, `total` | Recipes finished, and in all |
 | `started`, `finished` | Times; `finished` is `null` while running |
 | `problem` | Why it failed or stopped, in words; `""` if it did not |
+| `waiting_for_ai` | `true`: a program paused the AI, and the job goes on by itself after that. `state` stays `running` meanwhile |
 | `results` | One per recipe done: `recipe`, `name`, `result` (short words for a person) and `report` (the long text of a test; `""` for a suggestion). Not in the list of jobs or the answer to stop |
 
-- **One job at a time**, for all keys together.
+- **One job at a time**, for all keys together. Jobs that wait for the AI don't count; at most 5 can wait.
+- **During a pause** a job that runs already waits, also without `wait`. After the pause it goes on with the recipe that was cut off; `results` keeps what was done.
+  It reads that recipe again. The settings of that moment count, but what you sent, such as `level`, stays.
+- **It waits at most 12 hours**, all pauses together. Then it ends as `failed`, and `problem` says so. Stop it any time.
 - **The last 20 jobs** (of all keys) are kept, in memory. **A restart forgets them all**, also a running one.
 - A key only sees its own jobs.
 - Removing the key, or switching off its task, stops the job before the next recipe.
@@ -724,7 +735,7 @@ Complete examples: [A helper for the AI computer](#a-helper-for-the-ai-computer)
 
 ### Pause it
 
-Send `paused` with a [reason](#reasons) to [`POST /api/v1/ai`](#post-apiv1ai). Companion then does not ask the AI by itself, and Home calmly says why.
+Send `paused` with a [reason](#reasons) to [`POST /api/v1/ai`](#post-apiv1ai). Companion then asks the AI nothing, and Home calmly says why, and what waits.
 A pause does not stop the AI itself: do that in the same script.
 
 **While other programs run:** the [helper below](#a-helper-for-the-ai-computer) does this, with a list of programs.
@@ -744,6 +755,37 @@ On Windows, Task Scheduler can run the same `curl` line from a script. Use `save
 curl -H @companion-key.txt --json '{"state": "paused", "reason": "by_hand", "minutes": 120}' http://companion.local:9926/api/v1/ai
 curl -H @companion-key.txt --json '{"state": "back"}' http://companion.local:9926/api/v1/ai
 ```
+
+### Pause until something is done
+
+For "I need the memory for something else now, go on afterwards". Works for any program that can send a web request.
+
+1. **Say `paused`**, with a `reason`, `minutes` and `again_within`.
+2. **Is `busy` `true` in the answer?** Then Companion is still getting one answer. Send `paused` again every few seconds until it is `false`,
+   or until you don't want to wait any longer. An answer can take minutes.
+3. **Free the memory:** stop the AI or unload its model. If a question was still running, it is cut off. That does no harm.
+4. **Go on saying `paused`** within `minutes` and `again_within`, for as long as it takes.
+5. **Start the AI, then say `back`** when it answers.
+
+```bash
+curl -H @companion-key.txt --json '{"state": "paused", "reason": "in_use", "minutes": 10, "again_within": 10}' http://companion.local:9926/api/v1/ai   # until "busy": false
+# stop the AI, do the other thing; every 5 minutes the same line again; start the AI
+curl -H @companion-key.txt --json '{"state": "back"}' http://companion.local:9926/api/v1/ai
+```
+
+| What was going on | What happens |
+|---|---|
+| Recipes that Companion does by itself | They wait. After `back` they are tried at once. It is not a failed try, and there is no alert |
+| A button on a page, or a job of a key | It waits and says so. After the pause it goes on with the recipe or part that was cut off, and reads it again |
+| Sorting all tags | Starts again from the beginning: it saves nothing before its end |
+| The food in an ingredient line (`AI_FOODS`) | **Not done again:** the line is read without the AI |
+| A command run by hand in the container | **Not done again:** it says that the AI is paused. `busy` does not see its questions |
+| A job that waits when Companion restarts | **Gone**, as every job. Recipes that Companion does by itself are not |
+
+- **You stopped the AI first?** When a question fails and `paused` comes within 5 seconds, it still counts as cut off by the pause.
+- **The pause runs out** without `back`: Companion goes on as after `back`. If the AI is not there then, a job that waited ends as `failed`.
+- A job also stops waiting after 12 hours, when someone stops it, and when its key or person may not do it any more.
+- The button "Show the models on this server" under Settings, AI still works during a pause: it asks for a list, and loads no model.
 
 ### Stop, unload or sleep
 
@@ -783,7 +825,7 @@ is one (not tried). Put the gateway's address in `AI_BASE_URL`, and the name it 
 
 A small program on the computer that runs the AI ([other ways](#control-your-ai)). Every few minutes it:
 
-- stops the AI when a program on your list runs (a game, a video editor), and says `paused`;
+- says `paused` and stops the AI when a program on your list runs (a game, a video editor);
 - starts the AI when recipes wait and it is down, and says `back`, or `failed`;
 - else only says it is there.
 
@@ -803,7 +845,7 @@ Companion never starts or stops anything on another computer. It does not come w
 
 ```
 every 3 minutes
- ├─ listed program running? ── yes ─> stop the AI, say paused
+ ├─ listed program running? ── yes ─> say paused, stop the AI
  └─ no
      ├─ AI answers? ── yes ─> say back (once), then alive
      └─ no ─> say alive, look at ai_waiting
@@ -843,8 +885,8 @@ function Send-State($State, $More = @{}) {   # nothing comes back when Companion
 $said = ''
 while ($true) {
     if (Get-Process $Busy -ErrorAction SilentlyContinue) {
+        if (Send-State 'paused' @{ reason = 'in_use'; minutes = 10 }) { $said = 'paused' }   # first: then a question that is cut off is asked again later
         Stop-Ai
-        if (Send-State 'paused' @{ reason = 'in_use'; minutes = 10 }) { $said = 'paused' }
     } elseif (Test-Ai) {
         $state = if ($said -eq 'back') { 'alive' } else { 'back' }
         if (Send-State $state) { $said = 'back' }
@@ -903,8 +945,9 @@ def tell(state, **more):  # the answer, or None when Companion can't be reached 
 
 def once(said):  # one round; said: the last state Companion took from us
     if busy():
+        heard = tell("paused", reason="in_use", minutes=10)  # first: then a question that is cut off is asked again later
         stop_ai()
-        return "paused" if tell("paused", reason="in_use", minutes=10) else said
+        return "paused" if heard else said
     if ai_up():
         return "back" if tell("alive" if said == "back" else "back") else said
     answer = tell("alive")
@@ -976,3 +1019,5 @@ New in this version (see also the [CHANGELOG](../CHANGELOG.md)):
 - `AI_HELPER_URL`: Companion calls your own program when it needs the AI, and when it is done ([Control your AI](#control-your-ai)).
 - `kind` for `GET /api/v1/waiting`, and `since` for `GET /api/v1/history`.
 - `GET /api/v1/` also lists `ai_failed_reasons`.
+- [Pause until something is done](#pause-until-something-is-done): during a pause nothing asks the AI, and jobs wait instead of failing.
+  `busy` and `can` in the answer of `POST /api/v1/ai`, `ai_busy` and `ai_can` in the status, `wait` for suggestions and tests, `waiting_for_ai` in a job.

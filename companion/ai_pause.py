@@ -19,9 +19,11 @@ can't be read says nothing.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Callable
 
 from .access_keys import PAUSE, AccessKeys
 from .log import get_logger
@@ -34,6 +36,8 @@ PAUSE_FILE, SIGNS_FILE = "ai_pause.json", "ai_signs.json"
 PAUSED, FAILED, BACK, ALIVE = "paused", "failed", "back", "alive"  # all a program can say; alive: only that the program itself still runs
 MINUTES, MAX_MINUTES = 15, 24 * 60  # how long a pause lasts unless it is renewed
 MAX_NOTE = 80
+SOON, LOOK = 5, 0.25  # so many seconds after a question failed, "paused" still explains it; how often that is looked at
+CAN = ("failed", "alive", "again_within", "busy", "wait")  # what a program can count on here; older versions know less
 # Why, as a program says it: how Home says it, after "The AI is paused: ".
 REASONS = {
     "in_use": "its computer is being used for something else",
@@ -121,6 +125,15 @@ def read(data_dir: Path) -> Pause | None:
 def current(data_dir: Path, now: datetime) -> Pause | None:
     pause = read(data_dir)
     return pause if pause and pause.active(now) else None
+
+
+def cut_off(data_dir: Path, now: Callable[[], datetime], wait: bool) -> Pause | None:
+    """A question to the AI just failed: the pause that explains it. A program can stop the AI a moment before it says so. So with ``wait``
+    this waits a few seconds for that, but only when there is a program that may say it."""
+    end = time.monotonic() + SOON if wait and AccessKeys(data_dir).anyone_may(PAUSE) else 0
+    while (pause := current(data_dir, now())) is None and time.monotonic() < end:
+        time.sleep(LOOK)
+    return pause
 
 
 def failed(data_dir: Path) -> Pause | None:

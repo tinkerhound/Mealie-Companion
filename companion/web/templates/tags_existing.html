@@ -1,7 +1,7 @@
 {% extends "_app.html" %}
 {% import "_parts.html" as parts with context %}
 {% block title %}{{ title }} · Tags{% endblock %}
-{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5;url={{ here }}">{% endif %}{% endblock %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="{{ 30 if job.waits else 5 }};url={{ here }}">{% endif %}{% endblock %}
 {% block above %}<p class="above"><a href="{{ url_for('tags') }}">Tags</a></p>{% endblock %}
 {% macro sort_button(text, kind) %}
 <form method="post" action="{{ here }}">{{ parts.token() }}<button class="b {{ kind }}" name="do" value="sort">{{ text }}</button></form>

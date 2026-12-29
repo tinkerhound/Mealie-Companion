@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from .. import actor, ai_pause, merge, server
+from .. import actor, merge, server
 from ..ai import AiBadReply, AiClient
 from ..blank_rules import SIZES, blank_food, blank_unit, in_words, known_unit, label_for, shelves
 from ..config import Config
@@ -382,8 +382,9 @@ def _schema(numbers: dict) -> dict:
         "properties": {"food": {"type": "integer"}, "label": numbers, "sure": {"type": "boolean"}}}}}}
 
 
-def ask(config: Config, ai: AiClient, client: MealieClient, job: Job, now: Callable[[], datetime]) -> dict:
-    """The job: a label for the foods that the rules don't know. It only suggests: Mealie is read, not changed. What was answered is kept."""
+def ask(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
+    """The job: a label for the foods that the rules don't know. It only suggests: Mealie is read, not changed. What was answered is kept,
+    so after a pause of the AI, when it is called again, only the others are asked about."""
     if why := server.confirm(config.data_dir, client):
         raise CantDo(why)
     fresh, labels = server.fresh_mark(config.data_dir), _sound(client.list_labels())
@@ -393,13 +394,13 @@ def ask(config: Config, ai: AiClient, client: MealieClient, job: Job, now: Calla
     known = load(config.data_dir)["ai"]
     _, rest, _ = _suggested(foods, labels, known)
     todo = [f for f in rest if (known.get(f["id"]) or {}).get("name") != f["name"] or known[f["id"]]["of"] != mark]
-    job.total, found, unusable, in_a_row, end = len(todo), 0, 0, 0, ""
+    kept = job.kept
+    kept.setdefault("tried", set()), kept.setdefault("found", 0), kept.setdefault("unusable", 0)
+    todo = [f for f in todo if f["id"] not in kept["tried"]]
+    job.total, in_a_row, end = job.done + len(todo), 0, ""
     for start in range(0, len(todo), BATCH):
         if job.about.get("stop"):
             end = "Stopped, as you asked. "
-            break
-        if ai_pause.current(config.data_dir, now()):
-            end = "The AI is paused now. Ask again later for the others. "
             break
         batch = todo[start:start + BATCH]
         data = {"labels": [{"number": n, "name": tidy(x["name"])} for n, x in enumerate(labels, 1)], "foods": [{"number": n, "name": tidy(f["name"])} for n, f in enumerate(batch, 1)]}
@@ -409,9 +410,10 @@ def ask(config: Config, ai: AiClient, client: MealieClient, job: Job, now: Calla
             in_a_row = 0
         except AiBadReply as exc:
             log.warning("The AI gave no usable labels for %d foods: %s", len(batch), exc)
-            in_a_row, unusable = in_a_row + 1, unusable + len(batch)
+            in_a_row, kept["unusable"] = in_a_row + 1, kept["unusable"] + len(batch)
             if in_a_row > 1:
                 raise
+            kept["tried"].update(f["id"] for f in batch)
             job.done += len(batch)
             continue
         answers: dict[int, list[dict]] = {}
@@ -421,15 +423,17 @@ def ask(config: Config, ai: AiClient, client: MealieClient, job: Job, now: Calla
         for n, f in enumerate(batch, 1):
             one = answers.get(n, [])
             if len(one) != 1 or not 0 <= one[0]["label"] <= len(labels):  # no answer, two, or a label that is not there
-                unusable += 1
+                kept["unusable"] += 1
                 continue
             label, called = (labels[one[0]["label"] - 1][k] for k in ("id", "name")) if one[0]["label"] and one[0]["sure"] else ("", "")
             said[f["id"]] = {"name": f["name"], "label": label, "called": called, "of": mark}
-            found += bool(label)
+            kept["found"] += bool(label)
         with write_lock(config.data_dir, timeout=LOCK_WAIT):  # (a switch to another Mealie takes it too)
             if server.fresh_mark(config.data_dir) != fresh or server.question(config.data_dir):
                 raise CantDo(OTHER_MEALIE)
             _change(config.data_dir, lambda data: data["ai"].update(said))
+        kept["tried"].update(f["id"] for f in batch)
         job.done += len(batch)
+    found, unusable = kept["found"], kept["unusable"]
     text = f"{end}The AI suggests a label for {found} food{'s' if found != 1 else ''}. Nothing was changed in Mealie."
     return {"text": text, "lines": [f"No usable answer for {unusable} food{'s' if unusable != 1 else ''}. You can ask again."] if unusable else [], "bad": False}

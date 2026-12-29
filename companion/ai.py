@@ -18,6 +18,9 @@ Used only when the AI is on (``AI_BASE_URL`` and ``AI_MODEL`` set). Rules:
 - **No retries here.** An asleep or unreachable AI raises ``AiUnavailable``: the caller
   leaves the recipe waiting and tries again next cycle. It never makes the container
   unhealthy and never alerts.
+- **Never during a pause** (``ai_pause.py``). ``_post`` looks before each question, so no caller has to: ``AiPaused``. A question that is
+  being answered when the pause comes goes on, and its answer counts. When it fails then, it was cut off: ``AiPaused`` too.
+  Lists of models (``check``, ``there``, ``models``) are no questions: they load nothing.
 """
 
 from __future__ import annotations
@@ -26,11 +29,15 @@ import json
 import re
 import threading
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
 
+from . import ai_pause
 from .ai_extra import bare
 from .httpclient import AUTH, BAD_RESPONSE, FORBIDDEN, NOT_FOUND, NOT_SENT, TIMEOUT, TOO_BIG, HttpError, JsonClient
 from .log import get_logger, hide
+from .store import utc_now
 
 log = get_logger("ai")
 
@@ -128,6 +135,22 @@ class AiUnavailable(AiError):
         return text + " Nothing was changed."
 
 
+class AiPaused(AiUnavailable):
+    """A program said that the AI is paused: the question was not asked, or cut off. Nothing is wrong, and it can be asked again after the pause."""
+
+    def __init__(self, pause: ai_pause.Pause):
+        self.why = paused_words(pause)
+        super().__init__(self.why[0].lower() + self.why[1:], said=self.why, asked=False)
+
+    @property
+    def for_people(self) -> str:
+        return f"{self.why}. Nothing was changed."
+
+
+def paused_words(pause: ai_pause.Pause) -> str:
+    return f"The AI is paused{f': {pause.why}' if pause.why else ''}"
+
+
 class AiBadReply(AiError):
     """The AI answered, but the answer cannot be used (cut off, not JSON, wrong shape)."""
 
@@ -145,7 +168,8 @@ class AiReply:
 
 class AiClient:
     def __init__(self, base_url: str, model: str, api_key: str = "", *, timeout: float = 180,
-                 http: JsonClient | None = None, extra: dict | None = None, room: int = 0, context: int = 0):
+                 http: JsonClient | None = None, extra: dict | None = None, room: int = 0, context: int = 0,
+                 data_dir: Path | None = None, now: Callable[[], datetime] = utc_now):
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._key = api_key
         self.model = model
@@ -155,15 +179,17 @@ class AiClient:
         self.context = context  # tokens the model can hold (AI_CONTEXT), only for Ollama; 0 = the server's own
         self.http = http or JsonClient(base_url, headers, timeout=timeout, retries=0)
         self._own = JsonClient(self.http.base_url.removesuffix("/v1"), headers, timeout=timeout, retries=0)  # Ollama's own address
+        self._data_dir, self._now = data_dir, now  # where a pause is noted; None: never paused
         self._roomy = False  # answers were cut off before, and more room without thinking helped
 
     @classmethod
-    def from_config(cls, config) -> "AiClient | None":
+    def from_config(cls, config, now: Callable[[], datetime] = utc_now) -> "AiClient | None":
         """The client, or None when the AI is off."""
         if not config.ai_on:
             return None
         return cls(config.ai_base_url, config.ai_model, config.ai_api_key, timeout=config.ai_timeout_seconds,
-                   extra=json.loads(config.ai_extra or "{}"), room=config.ai_max_tokens, context=config.ai_context)
+                   extra=json.loads(config.ai_extra or "{}"), room=config.ai_max_tokens, context=config.ai_context,
+                   data_dir=config.data_dir, now=now)
 
     def __repr__(self) -> str:  # the http client holds the key
         return f"AiClient({self.http.base_url!r}, {self.model!r})"
@@ -242,6 +268,19 @@ class AiClient:
         self._roomy = True
         return reply
 
+    def _refuse_paused(self) -> None:
+        """Called with the lock, just before a question: so once a pause is noted and ``busy`` is False, no question comes any more."""
+        if self._data_dir is not None and (pause := ai_pause.current(self._data_dir, self._now())):
+            raise AiPaused(pause)
+
+    def _failed(self, exc: HttpError, **about: bool) -> AiUnavailable:
+        """What to raise for a question without an answer. An answer about the question itself (4xx) was not cut off by anyone."""
+        if self._data_dir is not None and (exc.status is None or exc.status >= 500) and exc.kind != NOT_SENT:
+            if pause := ai_pause.cut_off(self._data_dir, self._now, wait=exc.kind not in (TIMEOUT, TOO_BIG)):
+                log.info("A question was cut off by the pause of the AI")
+                return AiPaused(pause)
+        return _unavailable(exc, **about)
+
     def _post(self, body: dict, form: dict) -> Any:
         """Ask in the best way this server accepts. Only an error about that way itself leads to the next one."""
         where, ways = (self.http.base_url, self.model), list(WAYS)
@@ -252,13 +291,14 @@ class AiClient:
                 if native:
                     client, path, sent = self._own, "/api/chat", _native(sent, self.context)
                 with _ONE_AT_A_TIME:
+                    self._refuse_paused()
                     _questions[0] += 1
                     answer = client.request("POST", path, body=sent, retry=False, total=self.timeout, limit=ANSWER_BYTES)
             except HttpError as exc:
                 if native and exc.status == 404:  # no such model, or another server lives there now: look again next time
                     _ollama.pop(self.http.base_url, None)
                 if way == WORDS or not _refuses_format(exc):
-                    raise _unavailable(exc, extra=bool(self.extra), question=True) from None
+                    raise self._failed(exc, extra=bool(self.extra), question=True) from None
                 log.info("The AI server refuses to be asked %s: %s", WAYS[way].partition(" (")[0], server_error(exc.detail))
                 continue
             if _known_ways.get(where) != way:
@@ -275,10 +315,11 @@ class AiClient:
         sure = True
         try:
             with _ONE_AT_A_TIME:
+                self._refuse_paused()
                 found = self._own.request("GET", "/api/version", total=min(self.timeout, LIST_SECONDS), limit=LIST_BYTES)
         except HttpError as exc:
             if exc.status is None and exc.kind not in (BAD_RESPONSE, TOO_BIG, TIMEOUT):
-                raise _unavailable(exc) from None  # nobody there
+                raise self._failed(exc) from None  # nobody there
             found, sure = None, exc.kind != TIMEOUT and (exc.status is None or exc.status < 500 and exc.status not in (401, 403, 429))
         yes = isinstance(found, dict) and set(found) == {"version"} and isinstance(found["version"], str)
         if not sure:

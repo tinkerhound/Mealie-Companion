@@ -76,7 +76,7 @@ from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, DATA, HARD, RI
 from .as_is import AsIsStore
 from .gone import SURE_AFTER, GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
-from .ai import AiBadReply, AiClient, AiUnavailable, way_of
+from .ai import AiBadReply, AiClient, AiPaused, AiUnavailable, way_of
 from .ai import busy as ai_busy
 from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, follow_recipe,
                               is_cleaned, nothing_to_check, suggest, suggestions_after_parse)
@@ -218,7 +218,7 @@ class Companion:
                        "suggestions": 0, "stepsApplied": 0, "tagged": 0, "tagSuggestions": 0, "tidied": 0, "tagsDeleted": 0,
                        "measured": 0, "nameSuggestions": 0, "easySuggestions": 0,
                        "titleSuggestions": 0, "titlesApplied": 0}
-        self.ai = (ai or AiClient.from_config(config)) if config.uses_ai else None
+        self.ai = (ai or AiClient.from_config(config, now)) if config.uses_ai else None
         self.suggestions = SuggestionStore(self.data_dir)
         self.tag_suggestions = tagging.TagSuggestionStore(self.data_dir)
         self.name_suggestions = step_names.NameSuggestionStore(self.data_dir)
@@ -590,7 +590,7 @@ class Companion:
             self.settings, self.measure = parse_settings, measure
             self._dry_seen.clear()  # after a dry run these recipes are still to do
         if _ai_settings(old) != _ai_settings(new):
-            self.ai = AiClient.from_config(new) if new.uses_ai else None
+            self.ai = AiClient.from_config(new, self.now) if new.uses_ai else None
             self.ai_down_since = self._ai_next_try = None  # try the new one at once
             self.ai_last_error = ""
             self.ai_seen = self._ai_light = self._looked = None
@@ -1522,7 +1522,7 @@ class Companion:
 
     def _easy_ai(self) -> AiClient | None:
         """For Easy to follow with only chosen recipes, the loop has no AI of its own: nothing else asks it."""
-        return self.ai or (AiClient.from_config(self.config) if self.config.easy else None)
+        return self.ai or (AiClient.from_config(self.config, self.now) if self.config.easy else None)
 
     @_step(background.EASY)
     def _remake_easy(self, now: datetime) -> None:
@@ -1720,7 +1720,7 @@ class Companion:
         seen = easy_sync.look(self.easy, self.sync, *recipes, ai=self._easy_ai(), style=self.config.easy_style,
                               wait=wait, now=self.now)
         if seen.trouble:
-            self._ai_failed(str(seen.trouble), now)
+            self._ai_failed(str(seen.trouble), now, seen.trouble if isinstance(seen.trouble, AiPaused) else None)
         waits = []
         for item in seen:
             if not item["fresh"]:
@@ -2175,6 +2175,8 @@ class Companion:
                              updated_at=recipe["updatedAt"], reason=f"{what}: {exc}", now=self.now(), said=said)
 
     def _ai_failed(self, error: str, now: datetime, exc: Exception | None = None) -> None:
+        if isinstance(exc, AiPaused):  # not a failed try: the recipe waits, and is asked about again after the pause
+            return
         if getattr(exc, "answered", False):  # someone is there, but it does not work
             self._only_list = True
         if self.ai_down_since is None:

@@ -85,6 +85,9 @@ def _ask(config: Config, recipe: dict, lines: list, catalog: Catalog) -> list[di
                       for n, (d, found) in enumerate(lines, 1)]}
     try:
         reply = ai.AiClient.from_config(config).ask(TASK, data, SCHEMA, schema_name="known_foods", max_tokens=1024 + 80 * len(lines))
+    except ai.AiPaused:
+        log.info("The AI did not choose foods for %r: it is paused. Its lines are done without it", recipe.get("name"))
+        return []
     except ai.AiError as exc:
         if isinstance(exc, (ai.AiUnavailable, ai.AiCutOff)):
             _silent[config.ai_base_url, config.ai_model] = time.monotonic() + REST

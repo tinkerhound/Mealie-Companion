@@ -794,8 +794,9 @@ for this. Your program sends `POST /api/v1/ai` with a `state`: `paused`, `failed
   Companion does.
 - **A pause ends by itself**, so a program that crashed can't leave the AI paused for long. Send `paused` again before that
   to go on, for example every 5 minutes. A long pause that is stuck ends when you delete `ai_pause.json` in the data folder.
-- **During a pause** Companion does not ask the AI by itself, other access keys can't use it, and no alerts about it are
-  sent. Buttons you press yourself on the page still ask it. Ingredients are still read, and `AI_UNAVAILABLE` and
+- **During a pause** Companion asks the AI nothing, and no alerts about it are sent. What needs the AI waits and goes on by itself
+  afterwards, also what was cut off in the middle and a button you press on a page (for at most 12 hours, and not after a restart of
+  Companion). New jobs of access keys are refused, unless they ask to wait. Ingredients are still read, and `AI_UNAVAILABLE` and
   `AI_WAIT_HOURS` count as always.
 - **After `back`**, or when the pause ends, Companion tries the AI at once. If it doesn't answer, Home says so.
 - **`failed`** is for a program that tried to start the AI and could not, for example because it is stuck in an update. Home says so,

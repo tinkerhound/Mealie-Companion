@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
-from .. import access_keys, actor, background, backup, mealie_backup, merge, people, release, server, settings as files
+from .. import access_keys, actor, ai_pause, background, backup, mealie_backup, merge, people, release, server, settings as files
 from ..loop import container_tz
-from ..ai import AiBadReply, AiClient, AiUnavailable
+from ..ai import AiBadReply, AiClient, AiPaused, AiUnavailable, paused_words
 from ..ai_helper import AiHelper
 from ..config import Config, ConfigError, SettingsChanged, check_notify_url, finish_setup, load_saved, save_changes
 from ..health import BACKUP_RIGHTS, read_status
@@ -46,6 +46,9 @@ SETUP_MINUTES = 60
 SETUP_TRIES, SETUP_WAIT = 5, 15 * 60
 TRY_RECIPES = 10  # "Try it": how many of the newest recipes
 STILL_BUSY = "Companion is still busy with something else you started on these pages. Try again when it is done."
+STILL_WAITS = "This waits for the AI already, and goes on by itself after the pause."
+LONGEST_WAIT = 12 * 3600  # seconds one job waits for the AI, all its pauses together
+LOOK_AGAIN = 2  # seconds between two looks whether a job that waits can go on
 TESTS, TESTS_WAIT = 5, 10 * 60  # test messages one person may send in that many seconds
 ALERT_EVERY = 3600  # at most one message an hour about wrong passwords
 
@@ -110,7 +113,7 @@ class Site:
         self.pictures = Pictures(clock)
         self.updates = release.Updates(self.data_dir, now=now)
         self.outdated: set[tuple[str, str]] = set()  # (item, mark): the recipe changed since
-        self.make_ai = AiClient.from_config  # tests put a fake here
+        self.make_ai = lambda config: AiClient.from_config(config, now)  # tests put a fake here
         self.code_limit = TryLimit(clock)
         self.setup_code = new_setup_code()
         self.connected = threading.Event()  # set when setup has saved the connection
@@ -216,6 +219,8 @@ class Site:
         """Around work in the background: what can go wrong, as a JobFailed for the person."""
         try:
             yield
+        except AiPaused:  # nothing went wrong: see through_pauses
+            raise
         except AiUnavailable as exc:
             if exc.asked and not exc.answered:
                 self.ai_helper.want(gone=True)
@@ -232,25 +237,98 @@ class Site:
         except waiting_page.CantDo as exc:
             raise JobFailed(str(exc)) from None
 
-    def _ask_ai(self, kind: str, config: Config, work: Callable[[Job, AiClient, MealieClient], Any], **about: Any) -> None:
-        """Ask the AI in the background; the page shows how far it is."""
+    def through_pauses(self, job: Any, config: Config, work: Callable[[Config], Any], wanted: Callable[[Config], bool], my_turn: Callable[[], bool]) -> Any:
+        """Do ``work``. When a program pauses the AI (before it, or in the middle), wait until that is over and do it again, with the settings as they
+        are then: ``work`` skips what is done, and reads everything else anew. ``wanted`` raises when the job must not go on; it is asked all the time.
+        True from it: don't wait any more, ``work`` only has to say what was done.
+        ``my_turn``: may it run now, beside the others? ``job`` is a Job or a KeyJob; only its ``waits`` is used."""
+        mealie, waited = server.fresh_mark(self.data_dir), 0.0
+        while True:
+            if not job.waits:
+                try:
+                    with self.in_words():
+                        return work(config)
+                except AiPaused as exc:
+                    job.waits = exc.why
+                    log.info("A job waits until the AI is not paused any more")
+            since = self.clock()
+            while True:
+                threading.Event().wait(LOOK_AGAIN)  # holds nothing, and a service that stops does not wait for this thread
+                config = self.config() or config
+                if wanted(config):
+                    job.waits = ""
+                    break
+                if server.fresh_mark(self.data_dir) != mealie:
+                    raise JobFailed("Companion was connected to another Mealie in the meantime, so this was stopped.")
+                if not config.ai_on:
+                    raise JobFailed("The AI was switched off in the meantime, so this was stopped.")
+                if waited + self.clock() - since >= LONGEST_WAIT:
+                    raise JobFailed(f"The AI was paused for {LONGEST_WAIT // 3600} hours, so this does not wait any longer. What was done until then stays. "
+                                    "Start it again when the AI is back.")
+                if pause := ai_pause.current(self.data_dir, self.now()):
+                    job.waits = paused_words(pause)
+                elif my_turn():
+                    break
+                else:
+                    job.waits = "The AI is back, and Companion finishes something else first"
+            waited += self.clock() - since
+            self.ai_helper.want()
+            log.info("The pause of the AI is over: a job goes on")
+
+    def ai_pause_words(self) -> str:
+        """Why the AI is paused now, "" when it is not."""
+        pause = ai_pause.current(self.data_dir, self.now())
+        return paused_words(pause) if pause else ""
+
+    def _still_may(self, who: actor.Actor, need: str) -> bool:
+        """For a job that waits: may the person who started it still do that? By the People page, and by what Mealie said last about admins."""
+        if who.by != actor.WEB:
+            return True
+        try:
+            person = self.people.load()["people"].get(who.user_id)
+        except (PeopleDamaged, OSError):
+            return False
+        return person is not None and need in self.people.access(who.user_id, person.get("admin") is True)
+
+    def _ask_ai(self, kind: str, config: Config, need: str, work: Callable[[Job, Config, AiClient, MealieClient], Any],
+                on: Callable[[Config], bool] = lambda config: True, gone: Callable[[], str] = str, **about: Any) -> None:
+        """Ask the AI in the background; the page shows how far it is. During a pause of the AI it waits, and after that ``work`` starts again: it keeps
+        in ``job.kept`` what is not to be done twice. ``need``: the permission for this. ``on``: is it still switched on in the settings?
+        ``gone``: why there is nothing to ask about any more, "" while there is."""
         if not config.ai_on:
             raise Refused("This needs the AI. Set it up under Settings, AI.", 409)
-        ai, client = self.make_ai(config), MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+        who, parts = actor.current(), "stop" in about  # parts: after Stop it says itself what was done until then
 
         def run(job: Job) -> Any:
-            with self.in_words():
-                return work(job, ai, client)
+            def wanted(now: Config) -> bool:
+                if job.about.get("stop") and not parts:
+                    raise JobFailed("Stopped, as you asked. Nothing was changed.")
+                if not self._still_may(who, need):
+                    raise JobFailed("The person who started this may not do it any more, so it was stopped.")
+                if not on(now):
+                    raise JobFailed("This was switched off in the settings in the meantime, so it was stopped.")
+                if why := gone():
+                    raise JobFailed(why)
+                return bool(job.about.get("stop"))
+
+            def once(config: Config) -> Any:
+                if why := gone():
+                    raise JobFailed(why)
+                return work(job, config, self.make_ai(config), MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags))
+
+            return self.through_pauses(job, config, once, wanted, lambda: self.jobs.go_on(job))
 
         self.ai_helper.want()
-        if not self.jobs.start(kind, run, **about):
-            raise Refused(STILL_BUSY, 409)
+        if not self.jobs.start(kind, run, waits=self.ai_pause_words(), **about):
+            same = self.jobs.of(kind, about.get("id"))
+            raise Refused(STILL_WAITS if same and same.waits else STILL_BUSY, 409)
 
     def sort_tags(self, config: Config) -> None:
         """Let the AI sort the tags and categories in Mealie again, as a proposal in tags.yml."""
-        settings, _ = self.tags()
+        self.tags()  # a mistake in the file is said at once
 
-        def work(job: Job, ai: AiClient, client: MealieClient) -> dict:
+        def work(job: Job, config: Config, ai: AiClient, client: MealieClient) -> dict:
+            settings = tagsettings.load(self.data_dir, create=False)
             if why := server.confirm(self.data_dir, client):
                 raise JobFailed(why)
             tags, categories, recipes = client.list_tags(), client.list_categories(), list(client.iter_recipes())
@@ -268,7 +346,7 @@ class Site:
                 raise JobFailed("Not saved: someone marked the sorting as right in the meantime.") from None
             return {"wrote": wrote, "stopped": False}
 
-        self._ask_ai("sort", config, work, stop=False)
+        self._ask_ai("sort", config, people.TAGS, work, stop=False)
 
     def try_tag(self, config: Config, tag: Mapping[str, str], new: bool) -> None:
         """Which of the newest recipes would get this own tag? Asks exactly as for a new recipe.
@@ -283,17 +361,17 @@ class Site:
         def has(names) -> bool:
             return any(tagsettings.name_key(n) == key for n in names)
 
-        def work(job: Job, ai: AiClient, client: MealieClient) -> list[dict]:
+        def work(job: Job, config: Config, ai: AiClient, client: MealieClient) -> list[dict]:
             if why := server.confirm(self.data_dir, client):
                 raise JobFailed(why)
-            wanted = list(client.iter_recipes())[-TRY_RECIPES:][::-1]
-            job.total, out = len(wanted), []
+            kept = job.kept.setdefault("rows", {})  # recipe -> its row
+            wanted = [r for r in list(client.iter_recipes())[-TRY_RECIPES:][::-1] if r["id"] not in kept][:TRY_RECIPES - len(kept)]
+            job.total = len(kept) + len(wanted)
             for r in wanted:
                 if job.about["stop"]:
                     break
                 recipe = client.get_recipe(r["id"])
                 row = {"name": recipe["name"], "slug": recipe["slug"], "would": False, "word": "No", "why": ""}
-                out.append(row)
                 if has(t.get("name") or "" for t in recipe.get("tags") or []):
                     row["word"] = "Has it already"
                 else:
@@ -307,10 +385,11 @@ class Site:
                         row["would"] = has(picks.tags + picks.ask)
                         row["word"] = "Yes" if row["would"] else "No"
                         row["why"] = next((d.split(": ", 1)[1] for d in picks.dropped if has([d.split(": ", 1)[0]])), "")
+                kept[r["id"]] = row
                 job.done += 1
-            return out
+            return list(kept.values())
 
-        self._ask_ai("try", config, work, tag=dict(tag), new=new, stop=False)
+        self._ask_ai("try", config, people.TAGS, work, tag=dict(tag), new=new, stop=False)
 
     # --- what waits for an OK -----------------------------------------------------------------
 
@@ -343,20 +422,26 @@ class Site:
         if saved is None or item_id.partition(":")[0] not in (waiting_page.STEPS, waiting_page.NAMES, waiting_page.EASY, waiting_page.EASY_SYNC,
                                                             waiting_page.TAGS):
             raise Refused("That one is not waiting any more.", 409)
-        self._ask_ai("again", config, lambda job, ai, client: waiting_page.suggest_again(config, ai, client, item_id),
-                     id=item_id, name=saved.get("name") or saved.get("slug") or "?")
+
+        def gone() -> str:  # someone can decide while this waits for the AI
+            now = waiting_page.saved_item(self.data_dir, item_id)
+            return "" if now and now.get("createdAt") == saved.get("createdAt") else "It was decided or replaced in the meantime, so the AI was not asked again."
+
+        self._ask_ai("again", config, people.APPROVE, lambda job, config, ai, client: waiting_page.suggest_again(config, ai, client, item_id),
+                     gone=gone, id=item_id, name=saved.get("name") or saved.get("slug") or "?")
 
     # --- Easy to follow -----------------------------------------------------------------------
 
     def make_easy(self, config: Config, recipe_id: str, name: str) -> None:
-        self._ask_ai(easy_page.JOB, config, lambda job, ai, client: easy_page.one(config, ai, client, recipe_id),
-                     what="one", name=name or "the recipe")
+        self._ask_ai(easy_page.JOB, config, people.APPROVE, lambda job, config, ai, client: easy_page.one(config, ai, client, recipe_id),
+                     on=lambda config: config.easy, what="one", name=name or "the recipe")
 
     def ask_about(self, config: Config, kind: str, recipe_id: str) -> None:
         """From the page of one recipe."""
         if kind not in recipe_page.kinds(config):
             raise Refused("Companion can't ask for that. Was it switched off in the settings?")
-        self._ask_ai(recipe_page.JOB, config, lambda job, ai, client: recipe_page.ask(config, ai, client, kind, recipe_id),
+        self._ask_ai(recipe_page.JOB, config, people.APPROVE, lambda job, config, ai, client: recipe_page.ask(config, ai, client, kind, recipe_id),
+                     on=lambda config: kind in recipe_page.kinds(config),
                      id=recipe_id, name=recipe_page.KINDS[kind][0])
 
     def archive(self, config: Config, recipe_id: str, inside: bool, seen: str) -> dict:
@@ -378,8 +463,8 @@ class Site:
         return note
 
     def easy_older(self, config: Config) -> None:
-        self._ask_ai(easy_page.JOB, config, lambda job, ai, client: easy_page.batch(config, ai, client, job),
-                     what="older", stop=False)
+        self._ask_ai(easy_page.JOB, config, people.APPROVE, lambda job, config, ai, client: easy_page.batch(config, ai, client, job),
+                     on=lambda config: config.easy, what="older", stop=False)
 
     def stop_easy(self) -> None:
         job = self.jobs.of(easy_page.JOB)
@@ -586,7 +671,7 @@ class Site:
         self._blanks_job(config, blanks_page.UNDO, lambda job, client, blocked: blanks_page.undo(config, client, job, number, only, blocked))
 
     def ask_about_blanks(self, config: Config) -> None:
-        self._ask_ai(blanks_page.JOB, config, lambda job, ai, client: blanks_page.ask(config, ai, client, job, self.now), what=blanks_page.ASK, stop=False)
+        self._ask_ai(blanks_page.JOB, config, people.SETTINGS, lambda job, config, ai, client: blanks_page.ask(config, ai, client, job), what=blanks_page.ASK, stop=False)
 
     # --- source links ------------------------------------------------------------------------------
 
@@ -658,9 +743,9 @@ class Site:
         if not self.jobs.start("all", work, what=kind, stop=False, told=set()):
             raise Refused(STILL_BUSY, 409)
 
-    def stop_job(self, kind: str) -> None:
-        """It stops before its next item or question to the AI."""
-        job = self.jobs.of(kind)
+    def stop_job(self, kind: str, about_id: str | None = None) -> None:
+        """It stops before its next item or question to the AI, and at once while it waits for the AI."""
+        job = self.jobs.of(kind, about_id)
         if job and job.running:
             job.about["stop"] = True
 

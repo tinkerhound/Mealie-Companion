@@ -91,7 +91,7 @@ class LookTests(ApiTest):
         self.assertEqual((good["state"], good["healthy"], good["waiting"], good["waiting_steps"], good["mealie"], good["ai"],
                           good["last_check"], good["dry_run"]), ("ok", True, 1, 1, "connected", "ready", iso(NOW), False))
         self.assertEqual(set(good), set(starting))
-        self.assertTrue(all(v is None or isinstance(v, (str, int, bool)) for v in good.values()))
+        self.assertTrue(all(v is None or isinstance(v, (str, int, bool)) for k, v in good.items() if k != "ai_can"))  # that one is a list of words
         self.assertEqual(r.headers["Cache-Control"], "no-store")
         self.assertNotIn("Set-Cookie", r.headers)
         self.assertNotIn("Access-Control-Allow-Origin", r.headers)

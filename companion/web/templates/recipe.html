@@ -1,6 +1,6 @@
 {% extends "_app.html" %}
 {% import "_parts.html" as parts with context %}
-{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="{{ 30 if job.waits else 5 }}">{% endif %}{% endblock %}
 {% block content %}
 {% if move %}
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="inside" value="{{ 'yes' if move.inside else '' }}"><input type="hidden" name="seen" value="{{ move.seen }}">
@@ -13,7 +13,8 @@
 {% else %}
 {% if name %}<div class="card"><div class="strong">{{ name }}</div>{% if link %}<a href="{{ link }}">Back to the recipe in Mealie</a>{% endif %}</div>{% endif %}
 {% if note %}{{ parts.outcome(note) }}{% endif %}
-{% if job and job.running %}<p class="card tint" role="status" data-busy>The AI is working on this recipe: {{ job.about.name }}. This can take a few minutes.</p>
+{% if job and job.running and job.waits %}{{ parts.paused(job) }}{{ parts.stop(job) }}
+{% elif job and job.running %}<p class="card tint" role="status" data-busy>The AI is working on this recipe: {{ job.about.name }}. This can take a few minutes.</p>
 {% elif job and job.error %}{{ parts.problem(job.error) }}{% elif outcome %}{{ parts.outcome(outcome) }}{% endif %}
 {% if outcome and outcome.waits %}<p><a class="b" href="{{ url_for('waiting', kind=outcome.waits) }}">Open the Waiting page</a></p>{% endif %}
 {% if why %}<div class="card">{{ why }}</div>
@@ -23,7 +24,7 @@
 {% if busy and not (job and job.running) %}<p class="soft">Companion is busy with something else you started on these pages. Reload this page when it is done.</p>{% endif %}
 <div class="card list">
 {% for r in rows %}<div class="row"><div class="grow"><div class="strong">{{ r.name }}</div><div class="soft sm">{{ r.about }}</div>{% if r.waits %}<div class="sm"><a href="{{ url_for('waiting', kind=r.waits) }}">{{ 'A new tag name' if r.waits == 'new-tag' else 'A suggestion' }} waits for your OK</a></div>{% endif %}</div>
-<form method="post" action="{{ here }}">{{ parts.token() }}<button class="b" name="kind" value="{{ r.kind }}" aria-label="{{ 'Ask again' if r.waits else 'Ask' }}: {{ r.name }}"{% if busy %} disabled{% endif %}>{{ 'Ask again' if r.waits else 'Ask' }}</button></form></div>
+<form method="post" action="{{ here }}">{{ parts.token() }}<button class="b" name="kind" value="{{ r.kind }}" aria-label="{{ 'Ask again' if r.waits else 'Ask' }}: {{ r.name }}"{% if busy or (job and job.running) %} disabled{% endif %}>{{ 'Ask again' if r.waits else 'Ask' }}</button></form></div>
 {% endfor %}
 </div>
 {% endif %}

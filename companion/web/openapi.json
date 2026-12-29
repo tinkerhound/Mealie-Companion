@@ -568,6 +568,11 @@
            "easy",
            "tags"
           ]
+         },
+         "wait": {
+          "type": "boolean",
+          "default": false,
+          "description": "During a pause of the AI: true starts the job, and it waits until the pause is over. false: the answer is ai_paused."
          }
         },
         "additionalProperties": false
@@ -659,6 +664,11 @@
            "brute",
            "openai"
           ]
+         },
+         "wait": {
+          "type": "boolean",
+          "default": false,
+          "description": "During a pause of the AI: true starts the job, and it waits until the pause is over. false: the answer is ai_paused. No effect with parse."
          }
         },
         "additionalProperties": false
@@ -902,6 +912,8 @@
      "ai_paused_until",
      "ai_failed_reason",
      "ai_failed_text",
+     "ai_busy",
+     "ai_can",
      "ai_last_seen",
      "ai_waiting",
      "dry_run",
@@ -1071,6 +1083,17 @@
        "string",
        "null"
       ]
+     },
+     "ai_busy": {
+      "type": "boolean",
+      "description": "Companion has a question to the AI running right now."
+     },
+     "ai_can": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "What this version can do for a program that pauses the AI: failed, alive, again_within, busy, wait. Missing: an older version."
      },
      "ai_last_seen": {
       "type": [
@@ -1354,7 +1377,8 @@
      "total",
      "started",
      "finished",
-     "problem"
+     "problem",
+     "waiting_for_ai"
     ],
     "properties": {
      "id": {
@@ -1467,6 +1491,10 @@
         }
        }
       }
+     },
+     "waiting_for_ai": {
+      "type": "boolean",
+      "description": "A program paused the AI, and the job goes on by itself after that. state stays running meanwhile."
      }
     }
    },
@@ -1501,7 +1529,9 @@
      "until",
      "expected",
      "message",
-     "ai_waiting"
+     "ai_waiting",
+     "busy",
+     "can"
     ],
     "properties": {
      "state": {
@@ -1548,6 +1578,17 @@
        "null"
       ],
       "description": "Recipes that wait for the AI."
+     },
+     "busy": {
+      "type": "boolean",
+      "description": "Companion has a question to the AI running right now. After paused: once it is false, no new question comes until the pause is over. Say paused again to look."
+     },
+     "can": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "What this version can do for a program that pauses the AI: failed, alive, again_within, busy, wait. Missing: an older version."
      }
     }
    }

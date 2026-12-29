@@ -7,6 +7,10 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of that file, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **A smooth pause of the AI:** when your own program says `paused`, Companion asks the AI nothing any more, not even between two questions about one recipe. What was cut off is
+  not a failure: it waits, and goes on by itself after `back` or when the pause ends. That now also counts for buttons on the pages and jobs of access keys, which used to fail. They say
+  that they wait and why, can be stopped, and wait at most 12 hours. For programs: `busy` and `can` in the answer of `POST /api/v1/ai` (`ai_busy` and `ai_can` in the status), `"wait": true` for a
+  job during a pause, and `waiting_for_ai` in a job. The whole order is in docs/API.md, "Pause until something is done". Tested with a made-up AI only.
 - **Archive old or failed recipes** (`ARCHIVE_TAG`, under Advanced options, empty = off): the page of one recipe gets a button that puts a tag on it, or takes
   it off, with a question first and Undo. Companion leaves archived recipes alone and out of its lists of things to do. Mealie's own list of all recipes and its
   search still show them; a cookbook in Mealie can leave the tag out. Tested with a made-up Mealie only, not with a real one yet.

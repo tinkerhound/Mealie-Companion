@@ -279,7 +279,8 @@ def create_app(site: Site) -> Flask:
         config = g.config
         view = home.build(site.data_dir, config, now=site.now(), tz=site.tz, today=site.today_start(),
                           mealie=site.mealie_link(config, g.near), group=site.connection(config).get("groupSlug") or "",
-                          kinds=waiting_page.kinds_for(g.can), may_undo=UNDO in g.can, progress=site.progress, sees=may_read_event)
+                          kinds=waiting_page.kinds_for(g.can), may_undo=UNDO in g.can, progress=site.progress, sees=may_read_event,
+                          jobs=site.jobs.waiting() + site.key_jobs.waiting())
         note, g.person.note = g.person.note, None
         return render_template("home.html", title="Home", note=note, connected="connected" in request.args,
                                moved=MOVED.get(request.args.get("moved", ""), ""),
@@ -744,6 +745,10 @@ def create_app(site: Site) -> Flask:
                 need(running is None or running.about["what"] in kinds)
                 site.stop_job("all")
                 return redirect(back, 303)
+            if do == "stop-again":  # who may ask for these may also stop it
+                need(APPROVE in g.can)
+                site.stop_job("again", item or None)
+                return redirect(back, 303)
             need((request.form.get("all", "") if do == "all" else waiting_page.STEPS if do == "ask" else item.partition(":")[0]) in kinds)
             for done in ("again", "all"):  # its outcome has been read by now
                 site.jobs.forget(done)
@@ -780,7 +785,7 @@ def create_app(site: Site) -> Flask:
                                        sure=site.asked.make(asked(ask["id"], ask["seen"], ask["card"], ask["on"])))
         note, g.person.note = g.person.note, None
         mealie, group = site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or ""
-        now, again, all_of = site.now(), site.jobs.of("again"), site.jobs.of("all")
+        now, again, all_of, held = site.now(), site.jobs.of("again"), site.jobs.of("all"), site.jobs.of_waiting("again")
         if all_of and not all_of.running:  # each person reads the outcome once
             if g.person.user_id in all_of.about["told"]:
                 all_of = None
@@ -799,7 +804,7 @@ def create_app(site: Site) -> Flask:
             log.error("The waiting list can't be shown", exc_info=exc)
             view = None
         return render_template("waiting.html", title="Waiting for you", view=view, kind=kind, shown=shown, note=note,
-                               more=shown + waiting_page.SHOWN, confirm=confirm, again=again,
+                               more=shown + waiting_page.SHOWN, confirm=confirm, again=again, held=held, held_ids={j.about["id"] for j in held},
                                all=all_of, ai_on=config.ai_on, dry_run=config.dry_run,
                                dry_kinds=[k for k, part in waiting_page.PART.items() if part in config.dry_parts], dry_parts=shown_as("DRY_RUN_PARTS", config.dry_run_parts))
 
@@ -861,6 +866,9 @@ def create_app(site: Site) -> Flask:
                 except (waiting_page.CantDo, HttpError) as exc:
                     g.person.note = refusal(exc)
             return redirect(url_for("recipe_page", recipe_id=rid), 303)
+        if request.method == "POST" and request.form.get("do") == "stop":
+            site.stop_job(recipe_pages.JOB, rid)
+            return redirect(url_for("recipe_page", recipe_id=rid), 303)
         if request.method == "POST":
             site.jobs.forget(recipe_pages.JOB)  # its outcome has been read by now
             try:
@@ -869,9 +877,7 @@ def create_app(site: Site) -> Flask:
                 g.person.note = {"text": str(exc), "lines": [], "bad": True}
             return redirect(url_for("recipe_page", recipe_id=rid), 303)
         note, g.person.note = g.person.note, None
-        job, status, recipe, why = site.jobs.of(recipe_pages.JOB), 200, None, server.question(config.data_dir)
-        if job and job.about["id"] != rid:  # that one is for another page
-            job = None
+        job, status, recipe, why = site.jobs.of(recipe_pages.JOB, rid), 200, None, server.question(config.data_dir)
         try:
             recipe = None if why else recipe_pages.read(MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), rid)
             if recipe:

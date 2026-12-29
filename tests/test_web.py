@@ -634,7 +634,7 @@ class HomeTests(WebTest):
         self.assertNotIn("Not answering", page)
         self.assertNotIn("<b>jobs", page)
         ai_pause.start(self.data, "", "", 15, NOW)
-        self.assertIn("The AI is paused. Recipes that need it", self.home(**ai))
+        self.assertIn("The AI is paused. Companion goes on by itself after that. Nothing waits for it now.", self.home(**ai))
         ai_pause.end(self.data, NOW)
         self.assertIn("<h2>The AI is not answering</h2>", self.home(**ai))
         ai_pause.start(self.data, "", "", 15, NOW - timedelta(minutes=16))  # over by itself

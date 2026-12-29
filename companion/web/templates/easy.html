@@ -1,6 +1,6 @@
 {% extends "_app.html" %}
 {% import "_parts.html" as parts with context %}
-{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="{{ 30 if job.waits else 5 }}">{% endif %}{% endblock %}
 {% block content %}
 <p class="soft">A second copy of a recipe with one thing to do in every step. You approve each one on the Waiting page, and the original stays as it is. This is experimental: read a version before you cook from it. Only for recipes in English for now.</p>
 {% if note %}{{ parts.outcome(note) }}{% endif %}
@@ -8,6 +8,9 @@
 {% if job.about.what == 'older' %}
 {{ parts.progress(job, 'Stopping after this recipe' if job.about.stop else 'Making easy versions of older recipes') }}
 <form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b" name="do" value="stop"{% if job.about.stop %} disabled{% endif %}>Stop</button></div></form>
+{% elif job.waits %}
+{{ parts.paused(job) }}
+{{ parts.stop(job) }}
 {% else %}
 <p class="card tint" role="status" data-busy>The AI is working on {{ job.about.name }}. This can take a few minutes.</p>
 {% endif %}
@@ -18,7 +21,7 @@
 {% if recipes %}
 <div class="card list">
 {% for r in recipes %}<div class="row"><div class="grow"><div class="strong">{{ r.name }}</div>{% if r.note %}<div class="soft sm">{{ r.note }}</div>{% endif %}</div>
-{% if r.may and ai_on %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="name" value="{{ r.name }}"><button class="b" name="do" value="make"{% if busy %} disabled{% endif %}>Make an easy version</button></form>{% endif %}</div>
+{% if r.may and ai_on %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="name" value="{{ r.name }}"><button class="b" name="do" value="make"{% if busy or (job and job.running) %} disabled{% endif %}>Make an easy version</button></form>{% endif %}</div>
 {% endfor %}
 </div>
 {% elif find and not note %}<div class="card soft">No recipe with that name.</div>{% endif %}
@@ -37,7 +40,7 @@
 <div class="row end"><a class="b" href="{{ url_for('easy_page', count=1) }}">Count them</a></div>
 {% elif count.count %}
 <p>{{ count.count }} recipe{{ 's have' if count.count != 1 else ' has' }} no easy version.</p>
-{% if ai_on %}<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b p" name="do" value="older"{% if busy %} disabled{% endif %}>Do {{ count.next }}</button></div></form>{% endif %}
+{% if ai_on %}<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b p" name="do" value="older"{% if busy or (job and job.running) %} disabled{% endif %}>Do {{ count.next }}</button></div></form>{% endif %}
 {% else %}
 <p>Every recipe has an easy version, waits for your OK, was turned down, or is not in English.</p>
 {% endif %}

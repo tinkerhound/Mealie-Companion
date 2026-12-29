@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, Response, g, jsonify, request
 
-from .. import __version__, actor, ai_pause, background, commands, server
+from .. import __version__, actor, ai as asking, ai_pause, background, commands, server
 from ..access_keys import ASK_PER_DAY, CHECK, PAUSE, PREFIX, SUGGEST, TASKS, TEST, AccessKey, KeyProblem, KeysDamaged
 from ..config import Config
 from ..health import ADDRESS, HARD, TOKEN, UNREACHABLE, evaluate, read_status, status_now
@@ -49,6 +49,7 @@ CHECK_EVERY = 30  # seconds between two checks that keys ask for
 MAX_RECIPES = 10  # in one test
 MAX_ITEMS = 100  # in one answer
 KEEP_JOBS = 20
+MAX_WAITING = 5  # jobs that wait for the AI at the same time, all keys together
 KINDS = (STEPS, NAMES, EASY, EASY_SYNC, TITLES, TAGS, NEW_TAG, DELETE_TAG)  # of what waits
 MAX_TEXT = 250  # Home Assistant refuses a state of more than 255 characters
 DESCRIPTION = Path(__file__).with_name("openapi.json")  # OpenAPI; a test keeps it in step with the addresses here
@@ -93,17 +94,19 @@ class KeyJob:
     results: list[dict[str, Any]] = field(default_factory=list)
     error: str = ""
     finished: datetime | None = None
+    waits: str = ""  # for the AI, while a program has paused it: why, in words. ``state`` stays "running", as programs know it
     stop: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def to_data(self, results: bool = True) -> dict[str, Any]:
         return {"id": self.id, "kind": self.kind, **self.about, "state": self.state, "done": len(self.results), "total": self.total,
                 "started": _time(self.started), "finished": _time(self.finished), "problem": self.error,
+                "waiting_for_ai": bool(self.waits),
                 **({"results": list(self.results)} if results else {})}
 
 
 class KeyJobs:
-    """One at a time for all keys together, so the AI gets one question at a time from here. The last ones are
-    kept in memory, so a script can come back for the outcome. A restart forgets them."""
+    """One at a time for all keys together, so the AI gets one question at a time from here; those that wait for the AI
+    (``Site.through_pauses``) don't count. The last ones are kept in memory, so a script can come back for the outcome. A restart forgets them."""
 
     def __init__(self, now: Callable[[], datetime]):
         self.now = now
@@ -112,7 +115,23 @@ class KeyJobs:
 
     def busy(self) -> bool:
         with self._lock:
-            return any(j.state == RUNNING for j in self._jobs.values())
+            return self._busy()
+
+    def _busy(self) -> bool:
+        return any(j.state == RUNNING and not j.waits for j in self._jobs.values())
+
+    def waiting(self) -> int:
+        """How many wait for the AI."""
+        with self._lock:
+            return sum(j.state == RUNNING and bool(j.waits) for j in self._jobs.values())
+
+    def go_on(self, job: KeyJob) -> bool:
+        """It waited long enough. False while another one runs."""
+        with self._lock:
+            if self._busy():
+                return False
+            job.waits = ""
+            return True
 
     def of(self, key_id: str) -> list[KeyJob]:
         """The jobs of this key, the newest first."""
@@ -124,17 +143,17 @@ class KeyJobs:
         return next((j for j in self.of(key_id) if j.id == job_id), None)
 
     def start(self, key_id: str, kind: str, about: dict[str, Any], total: int, count: Callable[[], None],
-              work: Callable[[KeyJob], None]) -> KeyJob | None:
-        """None if another one is still running. ``count`` runs when it is sure that this one starts; what it
+              work: Callable[[KeyJob], None], waits: str = "") -> KeyJob | None:
+        """None if another one is still running, or too many wait. ``waits``: it starts with waiting for the AI. ``count`` runs when it is sure that this one starts; what it
         raises means it does not."""
         with self._lock:
-            if any(j.state == RUNNING for j in self._jobs.values()):
+            if sum(j.state == RUNNING and bool(j.waits) for j in self._jobs.values()) >= MAX_WAITING if waits else self._busy():
                 return None
             count()
-            job = KeyJob(secrets.token_hex(8), key_id, kind, about, self.now(), total)
+            job = KeyJob(secrets.token_hex(8), key_id, kind, about, self.now(), total, waits=waits)
             self._jobs[job.id] = job
-            while len(self._jobs) > KEEP_JOBS:
-                self._jobs.popitem(last=False)
+            for old in [j.id for j in self._jobs.values() if j.state != RUNNING][:max(len(self._jobs) - KEEP_JOBS, 0)]:
+                del self._jobs[old]
 
         def run() -> None:
             state = FAILED
@@ -149,7 +168,7 @@ class KeyJobs:
                 log.error("The job %r of an access key failed", kind, exc_info=exc)
                 job.error = "Something went wrong. The log of the container says more."
             finally:
-                job.finished, job.state = self.now(), state  # the state last: then everything else is there
+                job.waits, job.finished, job.state = "", self.now(), state  # the state last: then everything else is there
 
         try:  # with the context of this request, so the history knows which key it was
             threading.Thread(target=contextvars.copy_context().run, args=(run,), name=f"key-{kind}", daemon=True).start()
@@ -203,8 +222,9 @@ def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
         paused = ai_pause.current(site.data_dir, site.now())
         failed = None if paused else ai_pause.failed(site.data_dir)
         ai_word = "paused" if paused else "failed" if failed else "ready" if ai.get("answering") else "not_answering"
-    else:
-        ai_word = "paused" if str(ai.get("stage")).startswith("paused") else "not_used"
+    else:  # it asks nothing by itself; a job with a key still can
+        paused = ai_pause.current(site.data_dir, site.now())
+        ai_word = "paused" if paused or str(ai.get("stage")).startswith("paused") else "not_used"
     return {
         "state": "starting" if data is None else "problem" if not healthy else "look" if problems else "ok",
         "healthy": healthy,
@@ -231,6 +251,8 @@ def status(site: Site, config: Config, busy: bool) -> dict[str, Any]:
         "ai_paused_until": _time(paused.until) if paused else None,
         "ai_failed_reason": failed.reason or None if failed else None,  # these two only when a program said that it can't be started
         "ai_failed_text": failed.why or None if failed else None,
+        "ai_busy": asking.busy(),
+        "ai_can": list(ai_pause.CAN),
         "ai_last_seen": ai.get("lastSeen") if config.ai_on else None,
         "ai_waiting": None if data is None else _for_the_ai(s) if config.ai_on else 0,
         "dry_run": config.dry_run,
@@ -402,19 +424,27 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
             raise ApiError(400, "bad_request", "A recipe is the last part of its address in Mealie, for example tomato-soup.")
         return text
 
-    def need_ai() -> None:
+    def need_ai(data: dict[str, Any]) -> str:
+        """Why a job starts with waiting; "" when it can ask at once. ``wait``: the sender is fine with a job that waits for the end of a pause."""
+        wait = data.get("wait", False)
+        if type(wait) is not bool:
+            raise ApiError(400, "bad_request", "wait must be true or false.")
         if not g.config.ai_on:
             raise ApiError(409, "ai_off", "This needs the AI, and that is off in Companion.")
-        paused = ai_pause.current(site.data_dir, site.now())
-        if paused:
-            raise ApiError(409, "ai_paused", "This needs the AI, and a program said that it is paused. Try again later.", wait=60)
+        if paused := site.ai_pause_words():
+            if wait:
+                return paused
+            raise ApiError(409, "ai_paused", "This needs the AI, and a program said that it is paused. Try again later, or send \"wait\": true.", wait=60)
         site.ai_helper.want()
         ai = (status_now(site.data_dir / STATUS_FILE) or {}).get("ai") or {}
         if ai.get("stage") == "on" and ai.get("away"):  # nobody there at the last look: don't let a job wait for its time limit
             raise ApiError(409, "ai_away", "This needs the AI, and nobody is there. " + ("Your AI helper is told. Try again in a minute."
                            if g.config.ai_helper_url else "Companion looks again within 5 minutes."), wait=60)
+        return ""
 
-    def start(task: str, kind: str, about: dict[str, Any], recipes: int, note: str, work: Callable[[KeyJob], None]):
+    def start(task: str, kind: str, about: dict[str, Any], recipes: int, note: str, work: Callable[[KeyJob, Config], None],
+              waits: str = "", chosen: Callable[[Config], Config] = lambda config: config):
+        """``work`` starts again after a pause of the AI, with the settings of then; ``chosen`` puts back what the sender chose."""
         key = allowed(task)
 
         def count() -> None:
@@ -423,17 +453,26 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
                 raise ApiError(429, "enough_for_today", f"This key may have at most {ASK_PER_DAY} recipes looked at in a day "
                                                         "(UTC).", wait=86400 - (now.hour * 3600 + now.minute * 60 + now.second))
 
-        if site.jobs.busy():  # people go first
+        def run(job: KeyJob) -> None:
+            def wanted(_now: Config) -> bool:
+                go_on(job, task)
+                return False
+
+            site.through_pauses(job, config, lambda now: work(job, chosen(now)), wanted, lambda: not site.jobs.busy() and jobs.go_on(job))
+
+        config = g.config
+        if site.jobs.busy() and not waits:  # people go first
             raise ApiError(409, "busy", "Companion is busy with something that was started on its pages. Try again later.", wait=60)
         try:
-            job = jobs.start(key.id, kind, about, recipes, count, work)
+            job = jobs.start(key.id, kind, about, recipes, count, run, waits)
         except KeyProblem as exc:  # the key was removed a moment ago
             raise ApiError(401, "wrong_key", str(exc)) from None
         except (Busy, OSError, KeysDamaged) as exc:
             log.error("A job of an access key was not started: %s", type(exc).__name__)
             raise ApiError(503, "not_now", "Companion can't write to its data folder right now. Nothing was started.", wait=60) from None
         if job is None:
-            raise ApiError(409, "busy", "Another job of an access key is still running. One at a time.", wait=60)
+            raise ApiError(409, "busy", f"{MAX_WAITING} jobs wait for the AI already." if waits else
+                           "Another job of an access key is still running. One at a time.", wait=60)
         log.info("The access key %s started: %s", key.name, note)
         note_change(site.data_dir, ACCESS_KEYS, [note], need=ADMIN)
         return jsonify(job.to_data()), 202
@@ -543,23 +582,25 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
         if again is not None and (type(again) is not int or not 1 <= again <= ai_pause.MAX_MINUTES):
             raise ApiError(400, "bad_request", f"again_within must be a whole number of minutes from 1 to {ai_pause.MAX_MINUTES}.")
         now, data = site.now(), status_now(site.data_dir / STATUS_FILE)
+        can = {"can": list(ai_pause.CAN)}
         work = {"ai_waiting": None if data is None else _for_the_ai(data) if g.config.ai_on else 0}  # enough to decide whether to start the AI
         try:
             expected = _time(ai_pause.expect(site.data_dir, g.key.id, again, now))
             if state == ai_pause.ALIVE:
-                return jsonify(state=state, reason=None, text=None, until=None, expected=expected, **work,
+                return jsonify(state=state, reason=None, text=None, until=None, expected=expected, **work, **can, busy=asking.busy(),
                                message="Noted. This changes nothing about the AI.")
             if state == ai_pause.FAILED:
                 said, new = ai_pause.fail(site.data_dir, reason, note, now)
                 if new:
                     log.info("The access key %s said that the AI can't be started", g.key.name)
-                return jsonify(state=state, reason=said.reason or None, text=said.why or None, until=None, expected=expected, **work,
+                return jsonify(state=state, reason=said.reason or None, text=said.why or None, until=None, expected=expected, **work, **can, busy=asking.busy(),
                                message="This ends when a program says back, or when Companion sees the AI answer.")
             if state == ai_pause.PAUSED:
                 pause, new = ai_pause.start(site.data_dir, reason, note, minutes, now)
                 if new:
                     log.info("The access key %s said that the AI is paused", g.key.name)
-                return jsonify(state=state, reason=pause.reason or None, text=pause.why or None, until=_time(pause.until), expected=expected, **work,
+                return jsonify(state=state, reason=pause.reason or None, text=pause.why or None, until=_time(pause.until), expected=expected, **work, **can,
+                               busy=asking.busy(),  # after the pause was noted: from False on, no question comes any more
                                message="The pause ends by itself at that time. Say paused again before then to go on.")
             if ai_pause.end(site.data_dir, now):
                 log.info("The access key %s said that the AI is back", g.key.name)
@@ -572,36 +613,35 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
                 last_back[0] = site.clock()
         if soon:
             site.check_now.set()
-        return jsonify(state=state, reason=None, text=None, until=None, expected=expected, **work, message="Companion tries the AI at its next check"
+        return jsonify(state=state, reason=None, text=None, until=None, expected=expected, **work, **can, busy=asking.busy(), message="Companion tries the AI at its next check"
                                                                    f"{', which starts in a moment' if soon else ''}.")
 
     @app.post("/api/v1/suggest")
     def api_suggest():
         allowed(SUGGEST)
-        data = body(recipe=True, what=True)
-        kind, recipe, config = one_of(data, "what", (STEPS, NAMES, EASY, TAGS)), slug(data["recipe"]), g.config
-        need_ai()
+        data = body(recipe=True, what=True, wait=False)
+        kind, recipe = one_of(data, "what", (STEPS, NAMES, EASY, TAGS)), slug(data["recipe"])
+        waits = need_ai(data)
 
-        def work(job: KeyJob) -> None:
-            with site.in_words():
-                go_on(job, SUGGEST)
-                client = mealie(config)
-                found = client.get_recipe(recipe)
-                said = waiting_page.suggest_again(config, site.make_ai(config), client, f"{kind}:{found['id']}")
-                job.results.append({"recipe": found["slug"], "name": found["name"], "result": said["text"], "report": ""})
+        def work(job: KeyJob, config: Config) -> None:
+            go_on(job, SUGGEST)
+            client = mealie(config)
+            found = client.get_recipe(recipe)
+            said = waiting_page.suggest_again(config, site.make_ai(config), client, f"{kind}:{found['id']}")
+            job.results.append({"recipe": found["slug"], "name": found["name"], "result": said["text"], "report": ""})
 
-        return start(SUGGEST, "suggest", {"what": kind, "recipe": recipe}, 1, f"Asked the AI for new {kind} for {recipe}", work)
+        return start(SUGGEST, "suggest", {"what": kind, "recipe": recipe}, 1, f"Asked the AI for new {kind} for {recipe}", work, waits)
 
     @app.post("/api/v1/tests")
     def api_tests():
         allowed(TEST)
-        data = body(kind=True, recipes=True, level=False, parser=False)
+        data = body(kind=True, recipes=True, level=False, parser=False, wait=False)
         kind = one_of(data, "kind", ("cleanup", "tags", "parse"))
         if not isinstance(data["recipes"], list) or len(data["recipes"]) > MAX_RECIPES:
             raise ApiError(400, "bad_request", f"recipes must be a list of at most {MAX_RECIPES} recipes.")
         recipes = list(dict.fromkeys(slug(r) for r in data["recipes"]))
         about: dict[str, Any] = {"test": kind}
-        config = g.config
+        config, waits = g.config, ""
         if "level" in data:
             if kind != "cleanup":
                 raise ApiError(400, "bad_request", "level is only for the test cleanup.")
@@ -612,9 +652,13 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
             config = dataclasses.replace(config, parser=one_of(data, "parser", PARSERS))
         about |= {"level": config.cleanup_level} if kind == "cleanup" else {"parser": config.parser} if kind == "parse" else {}
         if kind != "parse":
-            need_ai()
+            waits = need_ai(data)
 
-        def work(job: KeyJob) -> None:
+        def chosen(now: Config) -> Config:
+            return dataclasses.replace(now, cleanup_level=config.cleanup_level, parser=config.parser)
+
+        def work(job: KeyJob, config: Config) -> None:
+            left = [r for r in recipes if r not in {x["recipe"] for x in job.results}]  # after a pause: what is done stays
             said = io.StringIO()
 
             def each(asked: str, name: str, result: str, report: str) -> None:
@@ -622,21 +666,20 @@ def add_to(app: Flask, site: Site) -> Callable[[], Any]:
                 if len(job.results) < job.total:
                     go_on(job, TEST)
 
-            with site.in_words():
-                go_on(job, TEST)
-                client = mealie(config)
-                if why := server.confirm(site.data_dir, client):
-                    raise JobFailed(why)
-                if kind == "parse":
-                    commands.eval_parse(config, None, said, client=client, slugs=recipes, each=each)
-                else:
-                    run = commands.eval_cleanup if kind == "cleanup" else commands.eval_tags
-                    run(config, None, said, client=client, ai=site.make_ai(config), slugs=recipes, each=each)
+            go_on(job, TEST)
+            client = mealie(config)
+            if why := server.confirm(site.data_dir, client):
+                raise JobFailed(why)
+            if kind == "parse":
+                commands.eval_parse(config, None, said, client=client, slugs=left, each=each)
+            else:
+                run = commands.eval_cleanup if kind == "cleanup" else commands.eval_tags
+                run(config, None, said, client=client, ai=site.make_ai(config), slugs=left, each=each)
             if not job.results:  # refused before the first one, for example a mistake in tags.yml
                 raise JobFailed(_short(said.getvalue().strip()) or "Nothing was tested.")
 
         words = {"cleanup": f"clean-up ({config.cleanup_level})", "tags": "tags", "parse": f"parser ({config.parser})"}[kind]
         return start(TEST, "test", about, len(recipes),
-                     f"Started a test: {words}, {len(recipes)} recipe{'s' if len(recipes) != 1 else ''}", work)
+                     f"Started a test: {words}, {len(recipes)} recipe{'s' if len(recipes) != 1 else ''}", work, waits, chosen)
 
     return check_key

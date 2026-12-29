@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from companion import ai_pause, author, cleanup_checks as checks, commands, easy, titles
-from companion.ai import AiClient
+from companion.ai import AiClient, AiPaused
 from companion.cleanup_feature import Outdated, SuggestionRejected
 from companion.httpclient import HttpError
 from companion.mealie import MealieClient
@@ -1138,7 +1138,8 @@ class EasyPageTest(WebTest):
         self.recipe("One"), self.recipe("Two")
         self.assertIn("Stopped, as you asked", self.batch(stop=True)[1]["text"])
         ai_pause.start(self.data, "", "", 30, utc_now())
-        self.assertIn("paused the AI", self.batch()[1]["text"])
+        with self.assertRaises(AiPaused):  # the page then waits: tests/test_smooth_pause.py
+            self.batch()
         self.assertEqual(self.ai.requests, [])
         ai_pause.end(self.data, utc_now())
         self.ai.replies.append(answer(GOOD_EASY))

@@ -66,9 +66,9 @@ def _safe(what: str, read, fallback):
 
 
 def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime, mealie: str, group: str,
-          kinds: tuple[str, ...], may_undo: bool, progress: background.Progress, sees=None) -> dict:
+          kinds: tuple[str, ...], may_undo: bool, progress: background.Progress, sees=None, jobs: int = 0) -> dict:
     """Everything the template needs, as plain text and numbers. ``kinds``: what this person can approve;
-    ``sees``: whether they may read an event."""
+    ``sees``: whether they may read an event. ``jobs``: how many of a page or a key wait for the AI."""
     tz = tz or timezone.utc
     status = status_now(Path(data_dir) / STATUS_FILE)
     problems = [p for p in (status or {}).get("problems") or [] if isinstance(p, dict)]
@@ -88,7 +88,7 @@ def build(data_dir: Path, config: Config, *, now: datetime, tz, today: datetime,
     return {
         "live": doing,
         "head": _stopped_head(doing["stopped"], now, tz, _head(status, problems, _done_today(changes, today), now, len(waiting or ()), len(skipped),
-                      ai_down=ai_card["tone"] == "bad", paused=paused if ai_card["word"] == PAUSED else None,
+                      ai_down=ai_card["tone"] == "bad", paused=paused if ai_card["word"] == PAUSED else None, jobs=jobs,
                       failed=failed if ai_card["word"] == FAILED else None,
                       silent=day_and_time(background.iso(silent), now, tz) if silent else "")),
         "skipped": [{"name": s["name"], "reason": s["reason"], "at": day_and_time(s["at"], now, tz)}
@@ -165,7 +165,7 @@ def needs_ok(n: int) -> str:
 
 def _head(status: dict | None, problems: list[dict], done: int, now: datetime, waiting: int,
           skipped: int = 0, ai_down: bool = False, paused: ai_pause.Pause | None = None,
-          failed: ai_pause.Pause | None = None, silent: str = "") -> dict:
+          failed: ai_pause.Pause | None = None, silent: str = "", jobs: int = 0) -> dict:
     """The top box. Green: all good. Orange: something for you to look at. Red: something does not work."""
     if status is None:
         return {"title": "Starting", "text": "The first check is not finished yet. Reload this page in a minute.",
@@ -183,7 +183,10 @@ def _head(status: dict | None, problems: list[dict], done: int, now: datetime, w
     if skipped:
         text += f" {skipped} recipe{'s were' if skipped != 1 else ' was'} skipped."
     if paused:  # nothing is wrong, so no color of its own
-        text += f" The AI is paused{f': {paused.why}' if paused.why else ''}. Recipes that need it wait until it is back."
+        text += f" The AI is paused{f': {paused.why}' if paused.why else ''}. Companion goes on by itself after that."
+        recipes = background.for_the_ai((status.get("background") or {}).get("waits") or [])
+        waits = [f"{n} {word}{'s' if n != 1 else ''}" for n, word in ((recipes, "recipe"), (jobs, "started job")) if n]
+        text += f" Until then {' and '.join(waits)} wait{'s' if recipes + jobs == 1 else ''}." if waits else " Nothing waits for it now."
     if failed:
         text += f" A program says that the AI can't be started{f': {failed.why}' if failed.why else ''}."
     if silent:
@@ -225,7 +228,7 @@ def _ai_card(status: dict | None, config: Config, paused: ai_pause.Pause | None,
     note = f"Last seen: {day_and_time(ai['lastSeen'], now, tz)}" if seen else ""
     if not config.ai_on:
         word, tone = "Off", ""
-    elif stage == "on" and paused:
+    elif paused:  # also when Companion asks nothing by itself: what someone starts waits too
         word, tone, note = PAUSED, "", ""
     elif stage == "on" and failed:
         word, tone = FAILED, "bad"

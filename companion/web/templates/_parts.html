@@ -149,9 +149,18 @@ same question again, so the person goes on by themselves. #}
 
 {# Work in the background: the page loads itself again until it is done. #}
 {% macro progress(job, text, things='recipes') %}
+{% if job.waits and not job.about.stop %}{{ paused(job, things) }}{% else %}
 <div class="card" role="status"><p class="strong">{{ text }}</p>
 {% if job.total %}<p>{{ job.done }} of {{ job.total }} {{ things }} done.</p><progress max="{{ job.total }}" value="{{ job.done }}"></progress>{% else %}<progress></progress>{% endif %}
 <p class="soft sm">This can take a few minutes. You can leave this page and come back.</p></div>
+{% endif %}
+{% endmacro %}
+
+{# The same while it waits because a program paused the AI. #}
+{% macro paused(job, things='recipes') %}
+<div class="card" role="status"><p class="strong">Waiting for the AI</p>
+<p>{{ job.waits }}. Companion goes on by itself after that.{% if job.total %} {{ job.done }} of {{ job.total }} {{ things }} done.{% endif %}</p>
+<p class="soft sm">You can leave this page and come back. After a restart of Companion you have to start this again.</p></div>
 {% endmacro %}
 
 {% macro stop(job) %}<form method="post" action="{{ here }}">{{ token() }}<div class="row end"><button class="b" name="do" value="stop"{% if job.about.stop %} disabled{% endif %}>Stop</button></div></form>{% endmacro %}

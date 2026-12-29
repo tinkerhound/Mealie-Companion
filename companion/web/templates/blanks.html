@@ -2,7 +2,7 @@
 {% import "_parts.html" as parts with context %}
 {% macro n(count, thing) %}{{ count }} {{ thing }}{{ 's' if count != 1 }}{% endmacro %}
 {% macro size(name, value) %}{{ "Mealie’s own " ~ value[2:] if value == "1 " ~ name | lower else value }}{% endmacro %}
-{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="{{ 30 if job.waits else 5 }}">{% endif %}{% endblock %}
 {% block above %}<p class="above"><a href="{{ here if ask else url_for('home_page') }}">{{ 'Fill in the blanks' if ask else 'Home' }}</a></p>{% endblock %}
 {% block content %}
 {% if note %}{{ parts.outcome(note) }}{% endif %}

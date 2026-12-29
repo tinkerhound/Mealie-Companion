@@ -7,14 +7,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from .. import ai_pause, easy, easy_sync, server
+from .. import easy, easy_sync, server
 from ..ai import AiBadReply, AiClient
 from ..as_is import AsIsStore
 from ..cleanup_feature import CleanupRefused, SuggestionRejected
 from ..config import Config
 from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from ..mealie import MealieClient
-from ..store import utc_now
 from ..tagsettings import name_key
 from ..writer import left_alone_by, not_chosen
 from .jobs import Job
@@ -103,18 +102,16 @@ def make(config: Config, ai: AiClient, store: easy.EasyStore, recipe: dict) -> d
 
 
 def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
-    """The job for the next older recipes. Stops between two recipes when ``job.about["stop"]`` is set."""
+    """The job for the next older recipes. Stops between two recipes when ``job.about["stop"]`` is set.
+    After a pause of the AI it is called again, and goes on with the recipes it did not do yet."""
     if why := server.confirm(config.data_dir, client):
         return _result(why, bad=True)
     store = easy.EasyStore(config.data_dir)
-    wanted = older(config, client, store)
-    job.total = min(BATCH, len(wanted))
-    good, lines, paused = [], [], False
+    tried, good, lines = (job.kept.setdefault(k, new) for k, new in (("tried", set()), ("good", []), ("lines", [])))
+    wanted = [r for r in older(config, client, store) if r["id"] not in tried]
+    job.total = min(BATCH, job.done + len(wanted))
     for summary in wanted:
         if job.done >= job.total or job.about.get("stop"):
-            break
-        if ai_pause.current(config.data_dir, utc_now()):  # asked between two recipes, as the loop does
-            paused = True
             break
         try:
             recipe = client.get_recipe(summary["id"])
@@ -125,6 +122,7 @@ def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
                 raise
             lines.append(f"{summary.get('name') or summary['slug']}: Mealie could not give this recipe.")
             job.done += 1
+            tried.add(summary["id"])
             continue
         if store.is_copy(recipe) or not any((s.get("text") or "").strip() for s in recipe["recipeInstructions"]):
             continue
@@ -137,9 +135,9 @@ def batch(config: Config, ai: AiClient, client: MealieClient, job: Job) -> dict:
             lines.append(f"{recipe['name']}: the AI's version did not pass the checks.")
         except CleanupRefused as exc:
             lines.append(f"{exc}.")
+        tried.add(recipe["id"])
         job.done += 1
-    stopped = (" Stopped, as you asked." if job.about.get("stop") else
-               " Stopped: a program has paused the AI. Try again later." if paused else "")
+    stopped = " Stopped, as you asked." if job.about.get("stop") else ""
     return {**_result(f"{_count(len(good))}{stopped}", lines), "waits": good}
 
 
