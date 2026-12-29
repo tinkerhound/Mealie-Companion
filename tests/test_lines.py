@@ -801,6 +801,15 @@ class PackageTests(unittest.TestCase):
                 d = self.go(text, result(n, pack, self.OREO if "Oreo" in text else self.CHEESE, note=note), pack)
                 self.assertEqual((d.status, d.line["quantity"], d.line["unit"]["id"], set(d.line["note"].split(", ")), d.line["originalText"]), (ACCEPTED, n, OUNCE["id"], set(want.split(", ")), text))
 
+    def test_the_real_parser_says_one_package(self):
+        pack = unit("pack")
+        for text, note, n, want in (("16 oz. package cream cheese", "", 16, "package"), ("16 oz. package cream cheese", "16 oz.", 16, "package"), ("16 oz. package cream cheese", "(16 oz)", 16, "package"),
+                                    ("16 oz. package cream cheese", "16 ounce", 16, "package"), ("16 oz. package cream cheese", "16 ounces", 16, "package"), ("16 oz. package cream cheese", "16 oz. package", 16, "package"),
+                                    ("8 oz package cream cheese, softened", "8 oz, softened", 8, "package, softened"), ("1 lb. package cream cheese", "", 1, "package"), ("1.5 lb pkg cream cheese", "1.5 lb", 1.5, "pkg")):
+            with self.subTest(text, note=note):
+                d = self.go(text, result(1, pack, self.CHEESE, note=note), pack)
+                self.assertEqual((d.status, d.line and d.line["quantity"], d.line and d.line["unit"]["id"], d.line and d.line["note"]), (ACCEPTED, n, (POUND if "lb" in text else OUNCE)["id"], want), d.reason)
+
     def test_the_size_stays_in_the_note(self):
         pack, text = unit("pack"), "1 (8 oz.) package cream cheese"
         self.assertEqual(self.go(text, result(1, pack, self.CHEESE, note="8 oz."), pack).line["note"], "8 oz.")
@@ -809,8 +818,9 @@ class PackageTests(unittest.TestCase):
 
     def test_never_a_made_up_amount(self):
         pack = unit("pack")
-        for text, res in [("16 oz. package cream cheese", result(1, pack, self.CHEESE)), ("16 oz. package cream cheese", result(1, pack, self.CHEESE, note="16 oz.")),
-                          ("16 oz. package cream cheese", result(16, pack, self.CHEESE, note="16 oz.")), ("16 oz. packages cream cheese", result(16, pack, self.CHEESE)),
+        for text, res in [("16 oz. package cream cheese", result(1, pack, self.CHEESE, note="8 oz.")), ("16 oz. package cream cheese", result(1, pack, self.CHEESE, note="16 oz. or 2")), ("16 oz. package cream cheese", result(1, pack, self.CHEESE, note="16 cups")),
+                          ("16 oz. packages cream cheese", result(1, pack, self.CHEESE)), ("2 16 oz. package cream cheese", result(1, pack, self.CHEESE)), ("16 oz. package cream cheese", result(2, pack, self.CHEESE)),
+                          ("16 pack cream cheese", result(1, pack, self.CHEESE)), ("16 oz. cream cheese, 1 package", result(1, pack, self.CHEESE, note="16 oz.")), ("16 oz. package cream cheese", result(16, pack, self.CHEESE, note="16 oz.")), ("16 oz. packages cream cheese", result(16, pack, self.CHEESE)),
                           ("2 8 oz. packages cream cheese", result(8, pack, self.CHEESE)), ("2 8 oz. packages cream cheese", result(2, pack, self.CHEESE)),
                           ("16 oz. cream cheese, 1 package", result(16, pack, self.CHEESE, note="1")), ("16 oz. package cream cheese", result(16, CUP, self.CHEESE)),
                           ("16 oz. package cream cheese", result(16, pack, self.CHEESE, avg=0.84))]:

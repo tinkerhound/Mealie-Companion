@@ -81,10 +81,10 @@ def quick(test, seconds, work):
     test.fail(f"too slow, three times: {'; '.join(said)}")
 
 
-def split_in_two(text="Salt and pepper to taste", first="to taste", second="to taste", **more):
+def split_in_two(text="Salt and pepper to taste", first="to taste", second="to taste", pepper="pepper", **more):
     """Pancakes in which Companion made two lines of "salt and pepper to taste"."""
     recipe = lines(*PANCAKES)
-    recipe["recipeIngredient"] += [{"quantity": 0, "unit": None, "food": {"name": f}, "note": note, "originalText": text, **more} for f, note in (("salt", first), ("pepper", second))]
+    recipe["recipeIngredient"] += [{"quantity": 0, "unit": None, "food": {"name": f}, "note": note, "originalText": text, **more} for f, note in (("salt", first), (pepper, second))]
     return recipe
 
 
@@ -263,6 +263,13 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(one(typed, split)["why"], "Exactly the same ingredients.")
         said = {(x["a"], x["b"]): x["why"] for x in compare([whole, split, typed])[0]}
         self.assertEqual([said["Pancakes", "Breakfast"], said["Breakfast", "Third"]], ["Exactly the same ingredients."] * 2)
+
+    def test_black_pepper_for_the_pepper_next_to_salt(self):
+        for text, note in (("Salt and pepper to taste", "to taste"), ("Salt and pepper", ""), ("Salt and black pepper to taste", "to taste")):
+            whole, split = item("Pancakes", [*PANCAKES, text]), item("Breakfast", split_in_two(text, note, note, "black pepper"))
+            self.assertEqual(one(whole, split)["why"], "Exactly the same ingredients.", text)
+        for pepper, text in (("white pepper", "Salt and pepper to taste"), ("black pepper", "Salt and white pepper to taste"), ("black bean", "Salt and bean to taste"), ("black pepper", "Parsley and pepper to taste")):
+            self.assertNotIn("joined", ingredients(split_in_two(text, pepper=pepper)), text)
 
     def test_salt_and_pepper_that_does_not_say_the_same(self):
         whole = item("Pancakes", [*PANCAKES, "Salt and pepper to taste"])

@@ -22,7 +22,7 @@ from math import ceil
 from typing import Any, Callable, Iterable
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
-from .catalog import FRACTIONS
+from .catalog import FRACTIONS, normalize
 from .easy_values import UNITS, _SPOONS
 from .lines import DETAIL_WORDS, NUMBER_WORDS, PREP_WORDS
 from .mixed_numbers import _COUNTS, spoken
@@ -201,7 +201,8 @@ def _food(text: str) -> list[str]:
 
 def _one_line_again(lines: list[dict]) -> list[dict]:
     """The lines with "salt" and "pepper" as "salt and pepper to taste" again, where Companion made two of one (SPLIT_TWO_FOODS). Only when the two
-    say the words of that line and no other, and have no amount: else a person changed them, and they are not the same any more."""
+    say the words of that line and no other, and have no amount: else a person changed them, and they are not the same any more.
+    "black pepper" may stand for "pepper" next to salt, as ``lines._halves`` makes it when Mealie has only that one."""
     out, i = [], 0
     while i < len(lines):
         first, second = lines[i], lines[i + 1] if i + 1 < len(lines) else {}
@@ -209,7 +210,10 @@ def _one_line_again(lines: list[dict]) -> list[dict]:
         if (text and text == " ".join(str(second.get("originalText") or "").split()) and not second.get("title")
                 and all((x.get("food") or {}).get("name") and not x.get("quantity") and not x.get("unit") and not x.get("substitutions") and not x.get("referencedRecipe") for x in (first, second))):
             both = [_words(f"{x['food']['name']} {x.get('note') or ''}") for x in (first, second)]
-            if both[0] != both[1] and {*both[0], *both[1]} == set(_words(text)) - {"and"}:
+            said, names = set(_words(text)) - {"and"}, {normalize(x["food"]["name"]) for x in (first, second)}
+            if "black pepper" in names and {"salt", "pepper"} <= said:
+                said.add("black")
+            if both[0] != both[1] and {*both[0], *both[1]} == said:
                 out.append({"note": text, "title": first.get("title")})
                 i += 2
                 continue

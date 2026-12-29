@@ -473,15 +473,23 @@ def _pack_of(text: str) -> bool:
 
 
 def _with_size(text: str, ing: dict, catalog: Catalog) -> dict:
-    """The parser's answer for "16 oz. package cookies", when it made 16 packages of it: the amount is 16 ounces, and "package" goes to the note."""
+    """The parser's answer for "16 oz. package cookies", when it made 16 packages or 1 package of it: the amount is 16 ounces, and "package"
+    goes to the note. Of 1 package, the size may be in the note already: it is the amount now, so it goes out there."""
     unit = catalog.units.get((ing.get("unit") or {}).get("id") or "")
     first, qty = next(iter(line_check.numbers(text)), None), ing.get("quantity")
-    if not unit or "packages" not in catalog.unit_forms(unit) or not first or text[:first.start].strip() or not qty or not line_check.same_amount(qty, first.value):
+    if not unit or "packages" not in catalog.unit_forms(unit) or not first or text[:first.start].strip() or not qty or not (qty == 1 or line_check.same_amount(qty, first.value)):
         return ing
     m, named = _SIZE_OF_PACKAGE.match(text, first.end), catalog.units_at_start(text[first.end:])
-    if not m or len(named) != 1 or named[0]["id"] == unit["id"] or line_check.numbers(ing.get("note") or ""):
+    if not m or len(named) != 1 or named[0]["id"] == unit["id"]:
         return ing
-    return {**ing, "unit": named[0], "note": _with_words(ing.get("note") or "", [m["package"]])}
+    note = ing.get("note") or ""
+    if not line_check.same_amount(qty, first.value):
+        units = "|".join(sorted((re.escape(f.strip(" .")) for f in catalog.unit_forms(named[0])), key=len, reverse=True))
+        size = rf"{re.escape(text[:first.end].strip())}[\s.-]*(?:{units})\.?(?:[\s-]*{m['package']})?\.?"
+        note = re.sub(rf"^\s*(?:\(\s*{size}\s*\)|{size}(?=\s*(?:,|$)))[\s,]*", "", note, flags=re.I)
+    if line_check.numbers(note):
+        return ing
+    return {**ing, "quantity": first.value, "unit": named[0], "note": _with_words(note, [m["package"]])}
 
 
 def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Rules, *, known: tuple[dict, str] | None = None) -> Decision:
@@ -857,17 +865,23 @@ _ONE_THING = frozenset(frozenset(x.split()) for x in (
     "cookie cream", "ham cheese", "bacon egg", "sausage egg", "bread butter", "chicken waffle", "chicken dumpling", "lemon pepper", "garlic herb"))
 
 
-def _halves(text: str) -> tuple[list[str], str]:
-    """"Salt and pepper, to taste" -> (["Salt", "pepper"], "to taste")."""
+def _halves(text: str, catalog: Catalog) -> tuple[list[str], str]:
+    """"Salt and pepper, to taste" -> (["Salt", "pepper"], "to taste"). Next to salt, "pepper" is black pepper when Mealie has only that one."""
     end = _FOR_TWO.search(text)
-    return re.split(r"\s+and\s+|\s*&\s*", text[:end.start()] if end else text, flags=re.I), end[1] if end else ""
+    both = re.split(r"\s+and\s+|\s*&\s*", text[:end.start()] if end else text, flags=re.I)
+    last = [(normalize(x).split() or [""])[-1] for x in both]
+    if sorted(last) == ["pepper", "salt"] and not catalog.find_food_by_name("pepper") and catalog.find_food_by_name("black pepper"):
+        n = last.index("pepper")
+        if set(words := normalize(both[n]).split()) <= _PEPPER_KINDS | {"pepper"} and "black" not in words:
+            both[n] = re.sub(r"(?=pepper$)", "black ", both[n], flags=re.I)
+    return both, end[1] if end else ""
 
 
 def _two_foods(text: str, catalog: Catalog) -> list[tuple[dict, str]] | None:
     """"Salt and freshly ground black pepper, to taste" -> [(salt, "to taste"), (pepper, "freshly ground black, to taste")]. None unless it is
     certain: no amount, two names that are each exactly one food in Mealie, and salt is one of them or the end says that both are for the same."""
     text = " ".join(text.split()).rstrip(" .*")
-    both, end = _halves(text)
+    both, end = _halves(text, catalog)
     if len(both) != 2 or not all(re.fullmatch(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*", x) for x in both):
         return None
     if set(normalize(text).split()) & NUMBER_WORDS or any(catalog.units_at_start(w) for x in both for w in x.split()):
@@ -983,7 +997,7 @@ def each_half(d: Decision, result: dict, old: dict, catalog: Catalog, rules: Rul
         return None
     if not decide_line(Pick(d.index, d.text), old, result, catalog, replace(rules, min_confidence=0)).second:
         return None
-    both, end = _halves(" ".join(d.text.split()).rstrip(" .*"))
+    both, end = _halves(" ".join(d.text.split()).rstrip(" .*"), catalog)
     return [Pick(d.index, f"{x} {end}".strip()) for x in both]
 
 

@@ -106,7 +106,8 @@ Nothing is lost: take the lines it names out of those files, or go forward again
 - **"5 more minutes" is read as a time.** Before, Companion did not notice when the AI lost it, and refused "5 more minutes" for "another 5 minutes".
   Step times (`STEP_TIMES`) read it too, but never fill in only a part: "Cook 5 minutes, turn, cook 5 more minutes" gets no time.
 - **"16 oz. package cream cheese" no longer stays text** because Mealie calls the unit "pack": package, pack and pkg are one unit now. The size is never lost. When the parser makes
-  16 packages of it, the line becomes 16 ounces, with "package" in the note.
+  16 packages or 1 package of it, the line becomes 16 ounces, with "package" in the note.
+- **"Salt and pepper to taste" also becomes two lines when Mealie only has "black pepper"** and no "pepper": next to salt, that is the pepper that is meant.
   "16 pack slider rolls" and "12-pack rolls" stay text: that is one pack of 16, not 16 packs.
 - **A step name that only repeats the step** (as in recipes that Mealie's AI makes of a PDF) counts as no name, so Companion suggests a short one.
 - **The dry run says why a bread has no baker's percentages yet** when one of its foods is new in Mealie.

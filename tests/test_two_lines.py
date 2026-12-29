@@ -81,6 +81,27 @@ class DecideTests(unittest.TestCase):
             self.assertEqual(look(text, None, **more).status, REJECTED)
             self.assertIsNone(asked[-1])
 
+    def test_mealie_has_only_black_pepper(self):
+        black = food("black pepper")
+        catalog = Catalog([SALT, black, food("white pepper"), PARSLEY], [CUP, TSP])
+        for text, note in ((LINE, "to taste"), ("Pepper & salt", ""), ("salt and freshly ground pepper to taste", "freshly ground, to taste"), ("Salt and black pepper to taste", "to taste")):
+            with self.subTest(text):
+                d = decide(text, catalog, res=result(0, None, SALT, note="to taste"))
+                self.assertEqual(d.status, ACCEPTED, d.reason)
+                line = next(x for x in (d.line, d.second) if x["food"]["id"] == black["id"])
+                self.assertEqual((line["note"], line["originalText"]), (note, text))
+        for text in ("salt and bell pepper to taste", "salt and red pepper to taste", "parsley and pepper to taste", "salt and pepper flakes to taste", "1 tsp salt and pepper"):
+            self.assertIsNone(decide(text, catalog, res=result(0, None, SALT, note="to taste")).second, text)
+        self.assertIsNone(decide(LINE, Catalog([SALT, food("white pepper")], [])).second)
+        whole, old = result(0, None, SALT, note="and pepper to taste", avg=0.78), text_line(LINE)
+        d = decide_line(Pick(0, LINE), old, whole, catalog, RULES)
+        picks = each_half(d, whole, old, catalog, RULES)
+        self.assertEqual([p.text for p in picks], ["Salt to taste", "black pepper to taste"])
+        d = proof_of_halves(d, whole, picks, [result(0, None, SALT, note="to taste"), result(0, None, black, note="to taste")], old, catalog, RULES)
+        self.assertEqual((d.status, d.second["food"]["id"]), (ACCEPTED, black["id"]))
+        new = build_ingredients([old], [d], catalog)
+        self.assertEqual([(x["food"]["name"], x["note"], x["originalText"]) for x in new], [("salt", "to taste", LINE), ("black pepper", "to taste", LINE)])
+
     def test_off_unsure_an_amount_from_the_parser_or_a_substitute_by_hand(self):
         mine = [{"substituteFoodId": PARSLEY["id"], "note": "mine"}]
         for d in (decide(LINE, rules=Rules()), decide(LINE, res=answer(avg=0.6)), decide(LINE, res=result(1, None, SALT)), decide(LINE, substitutions=mine)):
