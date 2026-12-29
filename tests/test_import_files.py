@@ -465,6 +465,23 @@ class PageTests(ImportTest):
         self.assertNotIn("damaged", self.text(b))
         self.assertTrue(path.with_name("list.json.damaged").exists())
 
+    def test_the_list_is_damaged_while_files_are_sent(self):
+        b = self.start()
+        self.add(b, *((f"{n}.jpg", JPG + n.encode()) for n in ("a", "b", "c")))
+        self.fake.during_import = lambda: (self.data / "imports" / import_page.FILE).write_text('{"items": [')
+        page = self.yes(b)
+        self.assertIn("1 new recipe in Mealie. 2 recipes not sent. The list of files was damaged in the meantime. Choose the files that were not sent again.", page)
+        self.assertEqual((len(self.sent()), self.items()), (1, []))
+
+    def test_one_that_was_removed_is_no_damage(self):
+        b = self.start()
+        self.add(b, ("a.jpg", JPG + b"a"), ("b.jpg", JPG + b"b"))
+        last = self.items()[1]["id"]
+        self.fake.during_import = lambda: import_page.remove(self.data, self.items()[1]["who"], last, busy=lambda: True)
+        page = self.yes(b)
+        self.assertIn("1 new recipe in Mealie.", page)
+        self.assertNotIn("not sent", page)
+
     def test_not_in_a_backup(self):
         from companion import backup
         b = self.start()

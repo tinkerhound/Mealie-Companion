@@ -335,7 +335,7 @@ def send(config: Config, client: MealieClient, job: Job, ids: list[str], now: Ca
     """The job, after a yes to the list. ``blocked``: why nothing may be sent now, asked again before each one."""
     data_dir, fresh, made, end = config.data_dir, server.fresh_mark(config.data_dir), [], ""
     counts = dict.fromkeys(STATES, 0)
-    job.total = len(ids)
+    job.total, lost, before = len(ids), 0, set(_damaged(data_dir, now()))
 
     def look() -> str:
         return blocked() or (OTHER_MEALIE if server.fresh_mark(data_dir) != fresh else "")
@@ -375,8 +375,8 @@ def send(config: Config, client: MealieClient, job: Job, ids: list[str], now: Ca
             log.error("Import files: %s", exc)
             end = NO_FILE
             break
-        if item is None:  # removed since
-            job.done += 1
+        if item is None:  # removed since, or the list was damaged and started empty again
+            job.done, lost = job.done + 1, lost + 1
             continue
         try:
             state, why, slug, name, recipe, end = *_send(client, _folder(data_dir), item), ""
@@ -401,10 +401,12 @@ def send(config: Config, client: MealieClient, job: Job, ids: list[str], now: Ca
         job.done += 1
         if end:
             break
-    left = len(ids) - job.done
+    left, gone = len(ids) - job.done, ""
+    if lost and set(_damaged(data_dir, now())) - before:
+        left, gone = left + lost, "The list of files was damaged in the meantime. Choose the files that were not sent again."
     text = f"{_n(counts[MADE], 'new recipe')} in Mealie." if counts[MADE] else "No recipe was made, as far as Companion knows." if counts[UNSURE] else "No new recipes."
     text += (f" {counts[FAILED]} not made." if counts[FAILED] else "") + (f" {counts[UNSURE]} not sure: look in Mealie first." if counts[UNSURE] else "")
-    return {"text": " ".join(filter(None, [text, end, f"{_n(left, 'recipe')} not sent." if left else ""])), "lines": [], "bad": bool(counts[FAILED] or counts[UNSURE] or end and not job.about.get("stop"))}
+    return {"text": " ".join(filter(None, [text, end, f"{_n(left, 'recipe')} not sent." if left else "", gone])), "lines": [], "bad": bool(counts[FAILED] or counts[UNSURE] or gone or end and not job.about.get("stop"))}
 
 
 def _send(client: MealieClient, folder: Path, item: dict) -> tuple[str, str, str, str, str]:
