@@ -25,7 +25,7 @@
 <form class="card tint" method="post" action="{{ here }}">{{ hidden(confirm) }}
 <h2>{{ 'Delete' if confirm.kind == 'delete-tag' else 'Approve' }} {{ confirm.what }}?</h2>
 <ul>{% for n in confirm.names %}<li>{{ n }}</li>{% endfor %}</ul>
-{% if confirm.left_out %}<p>{{ confirm.left_out }} more {{ 'is' if confirm.left_out == 1 else 'are' }} left out: outdated or archived, so {{ 'it' if confirm.left_out == 1 else 'they' }} can't be approved now.</p>{% endif %}
+{% if confirm.left_out %}<p>{{ confirm.left_out }}</p>{% endif %}
 <p>{% if confirm.kind in dry_kinds %}Dry run is on, so this only shows what would happen.{% elif confirm.kind == 'delete-tag' %}They are on no recipe. Each one is checked once more before it goes.{% else %}This changes your recipes in Mealie. What is switched off on the page before this one counts as on here.{% endif %}</p>
 <input type="hidden" name="all" value="{{ confirm.kind }}"><input type="hidden" name="confirm" value="yes">
 <div class="row end"><a class="b" href="{{ url_for('waiting', kind=kind or none) }}">Cancel</a><button class="b p" name="do" value="all">Yes, {{ 'delete' if confirm.kind == 'delete-tag' else 'approve' }} them</button></div>
@@ -48,7 +48,7 @@
 {% endif %}{% endfor %}
 </div>
 {% endif %}
-{% for b in view.bulk %}<form class="row end bulk" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="all" value="{{ b.kind }}"><button class="b" name="do" value="all">{{ b.text }}</button></form>
+{% for b in view.bulk %}<form class="row end bulk" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="all" value="{{ b.kind }}">{% if b.left_out %}<span class="soft sm">{{ b.left_out }}</span>{% endif %}<button class="b" name="do" value="all">{{ b.text }}</button></form>
 {% endfor %}
 {% if view.unused %}<div class="card list">
 {% for u in view.unused %}<div role="status"><span class="pill">AI</span> <span class="strong">{{ recipe(u) }}</span><div class="sm">{{ u.text }}</div><div class="soft sm">{{ u.at }} · The recipe stays as it is.</div></div>

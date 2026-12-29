@@ -112,7 +112,7 @@ Nothing is lost: take the lines it names out of that file, or go forward again. 
 - **Undo data after a clock that ran far ahead** is thrown away after `UNDO_DAYS` again, not years later. Only when the changes themselves prove how old they are; in doubt it is kept.
 - **What a recipe gets is named as it is:** the Dry run page and the log said "and baker's percentages" for every recipe when that setting was on.
   Now they, and the history, only name what this recipe gets.
-- **Approve all** leaves out what can't be approved (outdated, or about an archived recipe) and says how many. What came of it is shown once, not on every visit.
+- **Approve all** leaves out what can't be approved, and says how many and why, also beside the button: outdated, archived, or with your leave alone tag (that one was counted and then refused). What came of it is shown once, not on every visit.
 - **A writer's own note titled “Ingredients in metric” stays.** Companion took it for its own list and removed it when it worked on the measurements of that recipe again.
 - **`measure <recipe-slug>` after switching smaller or bigger units on or off:** done twice, the note under the recipe could disappear and a bracket no longer followed the settings.
 - **Curry leaves are not curry:** a line with curry, lime, grape, celery or tomato leaves (and a few more), or with stem ginger, is no longer linked to the food without "leaves".

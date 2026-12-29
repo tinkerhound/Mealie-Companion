@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +36,7 @@ from ..step_names import NameSuggestionStore
 from ..waiting import DELETE_TAG, EASY, EASY_SYNC, NAMES, NEW_TAG, STEPS, TAGS, TITLES, Item, TagQueue, kinds_for, list_waiting
 from ..writer import EditedMeanwhile, LeftAlone, VerifyError, has_tag, refuse_left_alone, slugify
 
+ARCHIVED, LEFT_ALONE = "archived", "with your leave alone tag"
 ABOUT_ONE = (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS)  # the kinds that are about one recipe
 SHOWN = 20  # how many at first, and how many more each time
 LOCK_WAIT = 15  # seconds; a page should not hang while Companion writes a recipe
@@ -109,10 +111,10 @@ def mark_all(data_dir: Path, items: Iterable[Item]) -> str:
 
 def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: set, at: Callable[[str], str],
           link: Callable[[str], str], first: str = "", versions: dict[str, str] | None = None, kinds: tuple[str, ...] = tuple(KINDS),
-          no_idea: Iterable[dict] = (), archived: Callable[[], set[str]] = set) -> dict[str, Any]:
+          no_idea: Iterable[dict] = (), left_alone: Callable[[], dict[str, str]] = dict) -> dict[str, Any]:
     """Everything the template needs. ``kind``: "" for all; ``first``: the item to put on top;
     ``kinds``: what this person may see; ``versions``: recipe id -> the newest updatedAt Companion knows;
-    ``no_idea``: ``State.ai_failed_list``; ``archived``: the ids of the archived recipes, only asked for when it matters."""
+    ``no_idea``: ``State.ai_failed_list``; ``left_alone``: see the function with that name, only asked for when it matters."""
     items = [i for i in list_waiting(data_dir) if i.kind in kinds]
     counts = {k: sum(i.kind == k for i in items) for k in kinds}
     many = [k for k in kinds if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
@@ -123,41 +125,44 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
         if saved is not None:  # else: just handled somewhere else
             cards.append({**_card(item, saved, link), "copy": saved.get("copyId") if item.kind == EASY_SYNC else "", "at": at(item.since), "seen": mark(saved),
                           "outdated": (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions or {})})
-    about, away = [c for c in cards if c["recipe"]], set()
-    if config.archive_tag and (about or set(many) & set(ABOUT_ONE)):
-        away = archived()
+    about, away = [c for c in cards if c["recipe"]], {}
+    if any(config.leave_alone_tags) and (about or set(many) & set(ABOUT_ONE)):
+        away = left_alone()
         for card in about:
-            card["archived"] = "recipe" if card["recipe"] in away else "copy" if card["copy"] in away else ""
+            card["archived"] = "recipe" if away.get(card["recipe"]) == ARCHIVED else "copy" if away.get(card["copy"]) == ARCHIVED else ""
     as_is = AsIsStore(data_dir).all() if STEPS in kinds else {}
     slugs, there = Renames(data_dir).all(), [i.id for i in items]
     unused = [{"name": x["name"], "text": text, "at": at(x["at"]), "link": link(Renames.now_at(slugs, x["id"], x["slug"]))}
               for x in sorted(no_idea, key=lambda x: x["at"], reverse=True)
               if x.get("said") and x["id"] not in as_is and (text := not_used(x, there, tuple(k for k in kinds if kind in ("", k))))]
-    ready = {k: len(can_approve(data_dir, [i for i in items if i.kind == k], outdated, versions or {}, away)) for k in many}
+    ready = {k: can_approve(data_dir, [i for i in items if i.kind == k], outdated, versions or {}, away) for k in many}
     return {"filters": [{"kind": "", "word": "All", "count": len(items)},
                         *({"kind": k, "word": KINDS[k][0], "count": counts[k]} for k in kinds)],
             "as_is": [{"id": rid, "name": x["name"], "link": link(x["slug"]), "at": at(x["at"])}
                       for rid, x in sorted(as_is.items(), key=lambda kv: kv[1]["at"], reverse=True)],
             "unused": unused, "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
-            "bulk": [{"kind": k, "text": _all_text(k, n)} for k, n in ready.items() if n > 1]}
+            "bulk": [{"kind": k, "text": _all_text(k, len(good)), "left_out": left_out} for k, (good, left_out) in ready.items() if len(good) > 1]}
 
 
-def can_approve(data_dir: Path, items: list[Item], outdated: set, versions: dict[str, str], away: set[str]) -> list[Item]:
-    """Without those that have no Approve button of their own: outdated, or about an archived recipe (``away``)."""
-    out = []
+def can_approve(data_dir: Path, items: list[Item], outdated: set, versions: dict[str, str], away: dict[str, str]) -> tuple[list[Item], str]:
+    """(those that can be approved, how many are left out and why). Left out: outdated, or about a recipe that is left alone (``away``)."""
+    good, why = [], Counter()
     for item in items:
         saved = (saved_item(data_dir, item.id) or {}) if item.kind in ABOUT_ONE else {}  # the others are about no recipe
-        if not saved or not ((item.id, mark(saved)) in outdated or _edited_since(item, saved, versions) or saved.get("recipeId") in away):
-            out.append(item)
-    return out
+        if reason := saved and (away.get(saved.get("recipeId") or "") or ("outdated" if (item.id, mark(saved)) in outdated or _edited_since(item, saved, versions) else "")):
+            why[reason] += 1
+        else:
+            good.append(item)
+    n = sum(why.values())
+    return good, f"{n} more {'is' if n == 1 else 'are'} left out and can't be approved now: {', '.join(f'{why[r]} {r}' for r in (ARCHIVED, LEFT_ALONE, 'outdated') if why[r])}." if n else ""
 
 
-def archived(config: Config, client: MealieClient) -> set[str]:
-    """Only to say so on the page: when Mealie does not answer, nothing is said. The button itself is refused anyway."""
+def left_alone(config: Config, client: MealieClient) -> dict[str, str]:
+    """Recipe id -> why Companion leaves it alone. Only to say so on the page: when Mealie does not answer, nothing is said. The button itself is refused anyway."""
     try:
-        return {r["id"] for r in client.iter_recipes() if has_tag(r, config.archive_tag)}
+        return {r["id"]: ARCHIVED if has_tag(r, config.archive_tag) else LEFT_ALONE for r in client.iter_recipes() if any(has_tag(r, tag) for tag in config.leave_alone_tags)}
     except HttpError:
-        return set()
+        return {}
 
 
 def _edited_since(item: Item, saved: dict, versions: dict[str, str]) -> bool:
