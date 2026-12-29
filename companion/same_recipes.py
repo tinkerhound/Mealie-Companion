@@ -409,7 +409,9 @@ def compare(items: list[dict], hidden: Iterable[str] = (), each: Callable[[], ob
             first |= dict.fromkeys(order[:len(order) - ceil(ALIKE * SAME_AMOUNTS * len(order) - 1e-9) + 1])  # two lists that are ``_alike`` have one of these in common
         for j in sorted({j for line in first for j in rare[line]}):
             # Such a pair is weak when it differs in a food; one with the same address was looked at above. A full level needs no more of them.
-            a, b = _side_by_side(recipes[j], r)
+            a, b = recipes[j], r
+            if a.joined or b.joined:  # millions of pairs: no call for those without
+                a, b = _side_by_side(a, b)
             level = WEAK if a.keys != b.keys else LIKELY if a.notes == b.notes else None
             if level not in more and _alike(a, b):
                 look(j, i)
