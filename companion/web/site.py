@@ -675,10 +675,10 @@ class Site:
 
     # --- names of foods -----------------------------------------------------------------------------
 
-    def _food_names_job(self, config: Config, what: str, work: Callable[[Job, MealieClient, Callable[[], str]], Any]) -> None:
+    def _food_names_job(self, config: Config, what: str, work: Callable[[Job, MealieClient, Callable[[], str]], Any], also: Callable[[Config], str] = lambda now: "") -> None:
         def blocked() -> str:  # asked again before each one
             now = self.config()
-            return food_names_page.why_not(now) or (food_names_page.OTHER_STYLE if what == food_names_page.RENAME and (now.food_names, now.my_food_names) != (config.food_names, config.my_food_names) else "")
+            return food_names_page.why_not(now) or also(now) or (food_names_page.OTHER_STYLE if what == food_names_page.RENAME and (now.food_names, now.my_food_names) != (config.food_names, config.my_food_names) else "")
 
         if why := blocked():
             raise Refused(f"Nothing was changed. {why}", 409)
@@ -695,6 +695,27 @@ class Site:
 
     def rename_foods(self, config: Config, rows: list[dict]) -> None:
         self._food_names_job(config, food_names_page.RENAME, lambda job, client, blocked: food_names_page.rename(config, client, job, rows, self.now, blocked))
+
+    def _bare_blocked(self, now: Config) -> str:
+        """Going on without a backup of Mealie is what the service would do, so what stops the service stops this too."""
+        if background.stopped(self.data_dir):
+            return "Companion is stopped. Press Continue on Home first."
+        return "" if now.rename_foods else "“Rename foods by itself” is off."
+
+    def food_names_bare(self, config: Config, mark: str | None = None) -> dict | None:
+        """The question to rename without a backup of Mealie, or with ``mark`` the yes to it. For this one time: nothing about it is saved."""
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+        if why := food_names_page.why_not(config) or self._bare_blocked(config) or server.confirm(config.data_dir, client):
+            raise Refused(f"Nothing was changed. {why}", 409)
+        if mealie_backup.running(self.data_dir):
+            raise Refused("Nothing was changed. A backup of Mealie is being made now. Look again when it is done.", 409)
+        if mealie_backup.opened_backup_there(self.data_dir, client, self.now()):
+            raise Refused("Nothing was changed. There is a good backup of Mealie now: Companion renames them by itself at its next check.", 409)
+        if mark is None:
+            return food_names_page.question_bare(client, config, self.now())
+        rows = food_names_page.rows_bare(client, config, self.now(), mark)
+        self._food_names_job(config, food_names_page.RENAME, lambda job, client, blocked: food_names_page.rename(config, client, job, rows, self.now, blocked, bare=True), self._bare_blocked)
+        return None
 
     def undo_food_names(self, config: Config, number: int, only: str) -> None:
         self._food_names_job(config, food_names_page.UNDO, lambda job, client, blocked: food_names_page.undo(config, client, job, number, only, blocked))

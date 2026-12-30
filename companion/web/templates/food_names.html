@@ -10,15 +10,18 @@
 <div class="card">{{ why }}</div>
 {% elif ask %}
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
-<h2>{% if ask.do == 'restore' %}Put back the original {{ 'names' if ask.count != 1 else 'name' }} of {{ n(ask.count, 'food') }}?{% else %}Rename {{ n(ask.count, 'food') }}?{% endif %}</h2>
+<h2>{% if ask.do == 'restore' %}Put back the original {{ 'names' if ask.count != 1 else 'name' }} of {{ n(ask.count, 'food') }}?{% else %}Rename {{ n(ask.count, 'food') }}{{ ' without a backup of Mealie' if ask.do == 'rename-bare' }}?{% endif %}</h2>
+{% if ask.do == 'rename-bare' %}<p role="alert"><span class="pill bad">Check</span> There is no backup of Mealie from the last 24 hours that opens. {{ ask.none }} If something goes wrong in Mealie itself, you can't go back to how it was.</p>
+<p>Undo and “Put the original names back” on this page only cover the names of these foods, one and more than one. Companion saves those in its own data folder first. They bring nothing else back.</p>
+<p class="soft sm">This is for these foods and this one time. Next time Companion waits for a backup again.</p>{% endif %}
 <ul>{% for r in ask.rows %}<li>{{ change(r) }}</li>{% endfor %}</ul>
 {% if ask.left %}<p><span class="pill">Left out</span></p><ul>{% for x in ask.left %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
 <p class="soft sm">Only capitals change. No recipe is written: Mealie shows the new name in each recipe by itself. Companion reads each food again first, and one that was changed since is left as it is. A shopping list, a cookbook or another program that keeps the old name as text does not follow.</p>
-{% if ask.do == 'rename' %}<p class="soft sm">Companion first saves how all foods are called now, so that you can put the original names back later, also after another style. A name that is all capitals or all small letters now: only brands and places that Companion knows get their capital.</p>
+{% if ask.do != 'restore' %}<p class="soft sm">Companion first saves how all foods are called now, so that you can put the original names back later, also after another style. A name that is all capitals or all small letters now: only brands and places that Companion knows get their capital.</p>
 {% else %}<p class="soft sm">These are the names from before Companion renamed them.{% if by_itself %} “Rename foods by itself” in Settings is switched off too, else Companion would rename them again.{% endif %}</p>{% endif %}
 {% if block %}<p class="error" role="alert">{{ block }}</p>{% endif %}
 <input type="hidden" name="picks" value="{{ ask.picks }}">
-<div class="row end"><a class="b" href="{{ here }}">Cancel</a>{% if not block %}<button class="b p" name="do" value="{{ ask.do }}">{{ 'Yes, put them back' if ask.do == 'restore' else 'Yes, rename' }}</button>{% endif %}</div>
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a>{% if not block %}<button class="b p" name="do" value="{{ ask.do }}">{{ 'Yes, put them back' if ask.do == 'restore' else 'Yes, rename without a backup' if ask.do == 'rename-bare' else 'Yes, rename' }}</button>{% endif %}</div>
 </form>
 {% else %}
 <p class="soft">Foods in Mealie whose name is not written the way you chose. Now: <span class="strong">{{ style }}</span> ({{ example }}) <a href="{{ url_for('settings_group', slug='parsing') }}">Change it in Settings</a>, under Advanced options. A brand or name that Companion does not know goes under “My own names” there.</p>
@@ -29,7 +32,9 @@
 {% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result.text %}{{ parts.outcome(job.result) }}{% endif %}
 {% if block %}<p><span class="pill">{{ 'Dry run' if dry_run else 'Note' }}</span> {{ block }} You can look.</p>{% endif %}
 {% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can go on here when that is done.</p>{% endif %}
-{% if view and by_itself and not as_written %}<div class="card"><p><span class="strong">Companion renames foods by itself</span>, those below too. It looks every 10 minutes.</p>{% if view.auto %}<p>{{ view.auto }}</p>{% endif %}</div>{% endif %}
+{% if view and by_itself and not as_written %}<div class="card"><p><span class="strong">Companion renames foods by itself</span>, those below too. It looks every 10 minutes.</p>{% if view.auto %}<p>{{ view.auto }}</p>{% endif %}{% if view.bare %}
+<p class="soft sm">You can also go on without a backup of Mealie, for this one time. You first see what that means.</p>
+<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b" name="do" value="ask-bare"{% if busy or block %} disabled{% endif %}>Go on without a backup…</button></div></form>{% endif %}</div>{% endif %}
 {% if view and view.given_up and by_itself %}<div class="card">Mealie did not take the new name of these: <span class="strong">{{ view.given_up }}</span>. After an error Companion tries again once a day. If Mealie refused the name or kept the old one, it does not try again. You can rename them below.</div>{% endif %}
 {% if view %}
 <h2>Foods written another way</h2>

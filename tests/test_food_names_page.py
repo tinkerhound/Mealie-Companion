@@ -10,7 +10,7 @@ import time
 from datetime import timedelta
 from unittest import mock
 
-from companion import backup, commands, mealie_backup, merge, server, settings
+from companion import background, backup, commands, mealie_backup, merge, server, settings
 from companion.config import save_changes
 from companion.food_case import styled
 from companion.loop import Companion
@@ -503,6 +503,103 @@ class ByItselfTests(FoodNamesTest):
         self.assertEqual(len(self.fake.backups), 2)
         self.assertEqual(self.puts(), 21)
         self.assertNotIn("wait for a new name", self.text(b))
+
+    def waiting(self, n=21, why="Not an admin.", **env):
+        """The service waits: no backup of Mealie, and none is coming."""
+        b = self.many(n, **env)
+        failed = mock.patch.object(mealie_backup, "backup_now", return_value=mealie_backup.Outcome(mealie_backup.FAILED, why))
+        failed.start(), self.addCleanup(failed.stop)
+        self.cycle(), self.cycle(1)
+        return b
+
+    def test_go_on_without_a_backup_once(self):
+        b = self.waiting()
+        page = self.text(b)
+        self.assertIn("21 foods wait for a new name. Companion first needs a backup of Mealie that opens. Not an admin.", page)
+        self.assertIn('value="ask-bare"', page)
+        picks = self.ask(b, do="ask-bare")
+        for words in ("Rename 21 foods without a backup of Mealie?", "Not an admin.", "only cover the names of these foods", "this one time", "Food Number 020", "Yes, rename without a backup"):
+            self.assertIn(words, self.asked)
+        self.assertEqual(self.puts(), 0)
+        self.send(b, do="rename-bare", picks=picks)
+        self.assertEqual((self.puts(), self.names()[20]), (21, ("food number 020", None)))
+        page = self.text(b)
+        self.assertIn("Renamed 21 foods.", page)
+        for words in ("wait for a new name", 'value="ask-bare"'):
+            self.assertNotIn(words, page)
+        self.assertIn("Without a backup of Mealie, as chosen on the page.", self.text(b, "/history"))
+        self.cycle()
+        self.set(FOOD_NAMES="upper")  # and the next time it waits again, also after a restart
+        self.assertEqual(self.puts(), 21)
+        self.loop = Companion(load_saved(self.data), self.loop.client, notifier=Recorder(), now=lambda: self.moment, backup_run=lambda work: work())
+        self.cycle(), self.cycle()
+        self.assertEqual(self.puts(), 21)
+        self.assertIn("21 foods wait for a new name", self.text(b))
+        self.send(b, do="undo", n="1")
+        self.assertEqual(self.names()[0], ("Food Number 000", None))
+
+    def test_without_a_backup_is_refused(self):
+        b = self.waiting()
+        picks = self.ask(b, do="ask-bare")
+
+        def refused(why, picks=picks, by=b):
+            self.assertNotIn("without a backup of Mealie?", html.unescape(b.post(PAGE, {"do": "ask-bare"}, page=PAGE).text)) if picks and why != "changed" else None
+            self.send(by, do="rename-bare", picks=picks)
+            self.assertIn({"changed": page_.DIFFERENT}.get(why, why), self.text(by))
+            self.assertEqual(self.puts(), 0)
+        for wrong in ("", "x"):
+            refused("changed", wrong)
+        self.foods[0]["name"] = "Another Name"  # since the question
+        refused("changed")
+        self.foods[0]["name"] = "Food Number 000"
+        save_changes(self.data, {"DRY_RUN": "true"})
+        refused("The dry run is on")
+        save_changes(self.data, {"DRY_RUN": "false"})
+        background.stop(self.data, "Alex", NOW)
+        refused("Companion is stopped. Press Continue on Home first.")
+        background.go_on(self.data)
+        save_changes(self.data, {"RENAME_FOODS": "false"})
+        self.assertNotIn('value="ask-bare"', self.text(b))
+        refused("“Rename foods by itself” is off.")
+        save_changes(self.data, {"RENAME_FOODS": "true"})
+        with mock.patch.object(mealie_backup, "running", return_value=True):
+            refused("A backup of Mealie is being made now")
+        with mock.patch.object(mealie_backup, "opened_backup_there", return_value=True):
+            refused("There is a good backup of Mealie now")
+        self.send(b, keep=self.foods[0]["id"])
+        refused("20 foods or fewer need no backup")
+        self.send(b, offer="all")
+        self.assertEqual(b.raw_post(PAGE, {"do": "rename-bare", "picks": picks}).status_code, 400)  # no form token
+        self.page.people.start_in("look")
+        for do in ("ask-bare", "rename-bare"):
+            self.assertEqual(self.signed_in("robin").post(PAGE, {"do": do, "picks": picks}, page="/").status_code, 403)
+        self.assertEqual(self.puts(), 0)
+        self.send(b, do="rename-bare", picks=picks)  # and the same one is fine when all is well
+        self.assertEqual(self.puts(), 21)
+
+    def test_no_button_when_nothing_failed(self):
+        b = self.many()
+        self.assertNotIn('value="ask-bare"', self.text(b))
+        self.send(b, do="rename-bare", picks="x")
+        self.assertIn("does not wait for a backup of Mealie now", self.text(b))
+        self.loop.backups = mock.Mock(run=lambda work: None)  # still busy with it
+        self.cycle()
+        page = self.text(b)
+        self.assertIn("It is being made now.", page)
+        self.assertNotIn('value="ask-bare"', page)
+        self.assertEqual(self.puts(), 0)
+
+    def test_stop_and_switching_off_end_it(self):
+        for change, why in ((lambda: background.stop(self.data, "Alex", NOW), "Companion is stopped."), (lambda: save_changes(self.data, {"RENAME_FOODS": "false"}), "is off"), (lambda: save_changes(self.data, {"DRY_RUN": "true"}), "The dry run is on")):
+            b, puts = self.waiting(), self.puts()
+            picks = self.ask(b, do="ask-bare")
+            self.fake.put_does = lambda item: change() and None
+            self.send(b, do="rename-bare", picks=picks)
+            self.fake.put_does = None
+            self.assertEqual(self.puts() - puts, 1)
+            self.assertIn(why, self.text(b, "/history"))
+            background.go_on(self.data)
+            save_changes(self.data, {"RENAME_FOODS": "true", "DRY_RUN": "false"})
 
     def test_twenty_need_none(self):
         self.many(20)

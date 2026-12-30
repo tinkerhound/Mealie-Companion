@@ -202,7 +202,8 @@ the way you chose with `FOOD_NAMES`, each with the old and the new name. You tic
   If that file is damaged, nothing is renamed. Companion's own backup (Settings, Backup) has the original names too, so keep one after the first rename.
 - **By itself** (`RENAME_FOODS`, Settings, Ingredients, Advanced options, off): Companion then renames all foods that are not written that way, and looks every 10 minutes for new ones. Settings
   says how many that are before you save it. The same rules count, and History has one entry for each time. Before more than 20 foods at once there must be a backup of Mealie from the last 24
-  hours that opens; Companion makes one itself, and without one it renames nothing and says why on this page. A food that you gave its old name again in Mealie, or that Mealie refused, is
+  hours that opens; Companion makes one itself, and without one it renames nothing and says why on this page. When Companion may not make one, or it failed, the page then has **Go on without a backup**: a question with a warning and what Undo covers
+  (only the names), and a yes counts for those foods and that one time. A dry run and Stop on Home stop it too. A food that you gave its old name again in Mealie, or that Mealie refused, is
   not tried again. After an error of Mealie on one food it tries that food again after half an hour, after three hours, and then once a day, and names it on this page. Putting the original names back
   switches this off.
 - A name that was all capitals (or all small) before Companion: only the brands and places that Companion knows get their capital.

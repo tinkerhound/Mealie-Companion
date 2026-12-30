@@ -17,7 +17,7 @@ names of all foods that Companion renamed, and the others are called as they wer
     {"renamed": [{"n", "at", "by", "items": [{"id", "name", "plural", "to", "toPlural", "done"}]}], the newest last: what Undo can take back. "done"
         is false from before Mealie is asked until the new name was seen there: such a row says nothing, see ``_settle``
      "first": {food id: {"name", "plural", "at"}}, the original names of the foods that have one from Companion, once more
-     "keep": {food id: name}, "Not this one"; "auto": {"at", "text"}, why the service waits
+     "keep": {food id: name}, "Not this one"; "auto": {"at", "text", "none": only when there is no backup of Mealie and none is coming: why}, why the service waits
      "refused": {food id: {"name", "to", "tries", "next"}}, what Mealie did not take, and from when the service tries again ("" = never)}
 """
 
@@ -55,6 +55,8 @@ log = get_logger("web")
 JOB = "food-names"
 FILE, ORIGINALS = "food-names.json", "food-originals.json"
 RENAME, UNDO, RESTORE = "rename", "undo", "restore"  # what the job is doing
+BARE = "rename-bare"  # the yes to go on without a backup of Mealie, for that one time
+MAKING = "It is being made now."  # why there is no backup yet: then nobody has to go on without one
 FIRST, MOST = 100, 300  # foods on the page; more would make the form of the question too big
 BIG = 20  # by itself, more than this in one go only with a backup of Mealie
 SHOWN = 5  # names in a message
@@ -385,11 +387,13 @@ def build(config: Config, client: MealieClient, *, shown: int, at: Callable[[str
     file = _originals(config.data_dir)
     rows, twins = plan(foods, config.food_names, saved or {}, config.my_food_names)
     rows, there = [r for r in rows if r["id"] not in data["keep"]], {f["id"] for f in foods}
+    # After a yes to go on without a backup the old reason is still there, until the service looks again.
+    many = not data["auto"].get("none") or len(_to_do(foods, config.food_names, data, saved or {}, own=config.my_food_names)) > BIG
     given_up = [tidy(r["name"]) for r in rows if (no := data["refused"].get(r["id"])) and no["to"] == r["to"] and (not no["next"] or no["tries"] >= len(TRY_AGAIN))]
     return {"given_up": ", ".join(given_up[:MOST]) + (f" and {len(given_up) - MOST} more" if len(given_up) > MOST else ""), "again": at(file["again"]) if file and "again" in file else "", "lost": bool(file and file.get("lost")), "gone": not file and bool(saved), "first": len(data["first"]),
             "rows": [_shown(r) for r in rows[:shown]], "count": len(rows), "left": max(0, len(rows) - shown), "more": shown < MOST, "twins": [{**_shown(r), "others": ", ".join(map(tidy, r["others"]))} for r in twins],
             "keep": sorted(({"id": k, "name": tidy(n)} for k, n in data["keep"].items() if k in there), key=lambda x: x["name"].casefold()), "refused": {r["id"] for r in rows if (data["refused"].get(r["id"]) or {}).get("to") == r["to"]},
-            "auto": data["auto"].get("text", "") if config.rename_foods else "", "saved": len(saved or {}), "back": len(_back(foods, saved or {})[0]),
+            "auto": data["auto"].get("text", "") if config.rename_foods and many else "", "bare": bool(config.rename_foods and many and data["auto"].get("none")), "saved": len(saved or {}), "back": len(_back(foods, saved or {})[0]),
             "renamed": [{**x, "at": at(x["at"]), "items": [_shown(i) for i in x["items"]]} for x in reversed(data["renamed"]) if x["items"]]}
 
 
@@ -419,6 +423,27 @@ def question(client: MealieClient, config: Config, ids: list[str]) -> dict[str, 
         raise CantDo("Nothing to rename. " + ("These foods are different now." if ids else "Tick at least one first."))
     gone = len(set(ids)) - len(rows)
     return {"do": RENAME, "count": len(rows), "rows": [_shown(r) for r in rows], "left": [f"{gone} that {'is' if gone == 1 else 'are'} different now."] if gone else [], "picks": json.dumps(rows, ensure_ascii=False)}
+
+
+def rows_bare(client: MealieClient, config: Config, now: datetime, mark: str | None = None) -> list[dict]:
+    """What the service would rename now if it had a backup of Mealie. ``mark``: what ``question_bare`` showed. Raises CantDo."""
+    data = load(config.data_dir)
+    if not config.rename_foods or not data["auto"].get("none"):
+        raise CantDo("Nothing was changed. Companion does not wait for a backup of Mealie now.")
+    foods = client.list_foods()
+    _settle(data, foods)
+    rows = _to_do(foods, config.food_names, data, originals(config.data_dir) or {}, iso(now), config.my_food_names)
+    if len(rows) <= BIG:
+        raise CantDo(f"Nothing was changed. {BIG} foods or fewer need no backup: Companion renames them by itself at its next check.")
+    if mark is not None and _mark(rows) != mark:
+        raise CantDo(DIFFERENT)
+    return rows
+
+
+def question_bare(client: MealieClient, config: Config, now: datetime) -> dict[str, Any]:
+    """All that waits for a backup. Raises CantDo."""
+    rows = rows_bare(client, config, now)
+    return {"do": BARE, "count": len(rows), "rows": [_shown(r) for r in rows], "left": [], "picks": _mark(rows), "none": load(config.data_dir)["auto"].get("none", "")}
 
 
 def question_back(client: MealieClient, config: Config) -> dict[str, Any]:
@@ -472,8 +497,9 @@ def _told(config: Config, job: Job, title: str, first: str, done: list[dict], le
     return {"text": f"{f'{title} {count}.' if done else 'Nothing was changed.'} {end}".strip(), "lines": ([f"{len(left)} left as {'it is' if len(left) == 1 else 'they are'}:"] if left else []) + left[:TOLD] + more, "bad": bool(end) and not stopped}
 
 
-def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now: Callable[[], datetime], blocked: Callable[[], str]) -> dict:
-    """The job, after a yes to ``question`` or by the service itself. ``blocked``: why nothing may be changed now, asked again before each one."""
+def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now: Callable[[], datetime], blocked: Callable[[], str], bare: bool = False) -> dict:
+    """The job, after a yes to ``question`` or by the service itself. ``blocked``: why nothing may be changed now, asked again before each one.
+    ``bare``: someone said yes to doing it without a backup of Mealie."""
     settle(config, client)
     data_dir, number, foods, style = config.data_dir, _last_number(load(config.data_dir)) + 1, client.list_foods(), config.food_names
     twins, who = {r["id"] for r in plan(foods, style, originals(data_dir) or {}, config.my_food_names)[1]}, actor.current().name
@@ -525,7 +551,7 @@ def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now
             raise
         _after(config, lambda data: _sure(data, row["id"], number))
     done, left, end = _each(config, client, job, rows, blocked, one)
-    return _told(config, job, "Renamed", f"Only capitals changed. {style_name(style)}. Undo is on the page Names of foods.", done, left, end)
+    return _told(config, job, "Renamed", f"{'Without a backup of Mealie, as chosen on the page. ' if bare else ''}Only capitals changed. {style_name(style)}. Undo is on the page Names of foods.", done, left, end)
 
 
 def undo(config: Config, client: MealieClient, job: Job, number: int, only: str, blocked: Callable[[], str]) -> dict:
@@ -609,19 +635,22 @@ def by_itself(config: Config, client: MealieClient, job: Job, now: Callable[[], 
     shows too. Raises HttpError or OSError."""
     settle(config, client)
     data = load(config.data_dir)
-    rows, text = _to_do(client.list_foods(), config.food_names, data, originals(config.data_dir) or {}, iso(now()), config.my_food_names), ""
+    rows = _to_do(client.list_foods(), config.food_names, data, originals(config.data_dir) or {}, iso(now()), config.my_food_names)
+    text = none = ""
     if rows:
         some = ", ".join(f"{tidy(r['name'])} → {tidy(r['to'])}" for r in rows[:SHOWN]) + (f" and {len(rows) - SHOWN} more" if len(rows) > SHOWN else "")
         if why := blocked():
             text = f"{why} Companion would rename {len(rows)} food{'s' if len(rows) != 1 else ''}: {some}."
         elif len(rows) > BIG and (why := backup()):
             text = f"{len(rows)} foods wait for a new name. Companion first needs a backup of Mealie that opens. {why}"
+            none = "" if why == MAKING else why
         else:
             result = rename(config, client, job, rows, now, blocked)
             text = " ".join([result["text"], *result["lines"]]) if result["bad"] or result["lines"] else ""
             log.info("Names of foods: %s", " ".join([result["text"], *result["lines"]]))
-    if text != load(config.data_dir)["auto"].get("text", ""):
+    before = load(config.data_dir)["auto"]
+    if (text, none) != (before.get("text", ""), before.get("none", "")):
         if text:
             log.info("Names of foods: %s", text)
-        _change(config.data_dir, lambda data: data.update(auto={"at": iso(now()), "text": text} if text else {}))
+        _change(config.data_dir, lambda data: data.update(auto={"at": iso(now()), "text": text, **({"none": none} if none else {})} if text else {}))
     return text

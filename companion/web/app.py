@@ -621,6 +621,8 @@ def create_app(site: Site) -> Flask:
                     ask = food_names_page.question(client, config, request.form.getlist("food")) if do == "ask" else food_names_page.question_back(client, config)
                 elif do == "rename":
                     site.rename_foods(config, food_names_page.picks(request.form.get("picks", "")))
+                elif do in ("ask-bare", food_names_page.BARE):
+                    ask = site.food_names_bare(config, None if do == "ask-bare" else request.form.get("picks", ""))
                 elif do == "undo":
                     need(UNDO in g.can)
                     site.undo_food_names(config, request.form.get("n", 0, type=int), request.form.get("id", ""))

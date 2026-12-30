@@ -17,6 +17,8 @@ Nothing is lost: take the lines it names out of those files, or go forward again
 - **My own names** (`MY_FOOD_NAMES`, Settings, Ingredients, Advanced options): brands and names in foods that Companion does not know, such as Fage or Club House. They are written just as you type them.
 - **Original names of foods in Companion's backup file:** the names from before Companion renamed any can come back when its data folder is lost. A part of its own when you restore, only for the
   same Mealie, and never over other names that are there unless you choose that. A backup file can now be up to 8 MB; before, the page refused one above 64 kB.
+- **Go on without a backup of Mealie:** when Companion wants to rename more than 20 foods by itself and can't make a backup of Mealie, the page Names of foods has a button to do it anyway, that one
+  time, after a clear warning. By itself Companion still waits. Tested with a made-up Mealie only.
 - **A smooth pause of the AI:** when your own program says `paused`, Companion asks the AI nothing any more, not even between two questions about one recipe. What was cut off is
   not a failure: it waits, and goes on by itself after `back` or when the pause ends. That now also counts for buttons on the pages and jobs of access keys, which used to fail. They say
   that they wait and why, can be stopped, and wait at most 12 hours. For programs: `busy` and `can` in the answer of `POST /api/v1/ai` (`ai_busy` and `ai_can` in the status), `"wait": true` for a

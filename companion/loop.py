@@ -770,7 +770,9 @@ class Companion:
             log.warning("The names of foods wait: %s", exc)
 
     def _backup_for_names(self, now: datetime) -> str:
-        """Before many foods get another name: "" when Mealie has a backup from the last 24 hours that opens. Else one is made, beside the checks."""
+        """Before many foods get another name (when nobody chose to go on without one, on the page Names of foods): "" when Mealie has a backup from the last 24 hours that opens. Else one is made, beside the checks."""
+        from .web.food_names_page import MAKING
+
         def there() -> bool:
             return mealie_backup.opened_backup_there(self.data_dir, self.client, self.now())
 
@@ -786,7 +788,7 @@ class Companion:
             if there():
                 return ""
         self._next_names = None  # look at the next check
-        return "It is being made now."
+        return MAKING
 
     def _drop_deleted(self, now: datetime) -> None:
         """Suggestions for recipes that were deleted in Mealie go off the Waiting list."""
