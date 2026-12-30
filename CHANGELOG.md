@@ -108,6 +108,7 @@ Nothing is lost: take the lines it names out of those files, or go forward again
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
+- **Names of foods with an apostrophe:** "Olio d'Oliva" and "Huile d'Olive" now become olio d'oliva and huile d'olive. A place keeps its capital: piment d'Espelette, jambon d'Auvergne.
 - **Waiting: no Approve where it would be refused.** A suggestion for a recipe with your `LEAVE_ALONE_TAG` says so now, like an archived one, instead of a button that was refused.
   That also counts for an easy copy with such a tag. When a change can go two ways, only the way to the recipe with the tag is off.
 - **Import files** says how many files were not sent when its list was damaged while they were being sent.

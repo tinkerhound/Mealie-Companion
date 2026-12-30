@@ -82,6 +82,12 @@ baby black blue bottled brown chopped cooked cooking crushed cubed diced dried d
 mixed organic peeled plain purple raw red roasted salted shredded sliced small smoked soft sour sweet toasted unsalted virgin white whole wild yellow
 russia russian
 """.split())
+# The same behind "d'" and "l'", in French and Italian: "Olio d'Oliva". Any other word keeps its capital there, it is mostly a place ("jambon d'Auvergne").
+_ELIDED = re.compile(r"((?:d|l|all|dall|dell|nell|sull)['’])(.+)", re.I | re.S)
+_AFTER_D = frozenset("""
+abricot acciuga acciughe aceto acqua agneau agnello aglio ail alga alghe amande amandes amandier aneth anice anis arachide arachides arancia arance artichaut asperge avena avoine
+eau échalote échalotes épeautre épinard épices érable erbe estragon herbe herbes huile huiles huître œuf œufs oeuf oeufs oca oie oignon oignons oliva olive origan origano orge orzo uova uovo uva
+""".split())
 # In the middle of a title these stay small.
 _SMALL = frozenset("a al and at by de del di for from in la of on or the to with".split())
 _WORD = re.compile(r"[^\W_\u0300-\u036f]+(?:[\u0300-\u036f'’]+[^\W_\u0300-\u036f]+)*[\u0300-\u036f]*")
@@ -156,8 +162,19 @@ def _known(words: list[re.Match], name: str) -> dict[int, str]:
 
 
 def _is_common(word: str) -> bool:
+    if elided := _ELIDED.fullmatch(word):
+        return _key(elided[2]) in _AFTER_D_KEYS or _is_common(elided[2])
     key = _key(word)
     return key in _COMMON or key.removesuffix("s") in _COMMON or key.removesuffix("es") in _COMMON or key.endswith("ies") and key[:-3] + "y" in _COMMON
+
+
+_AFTER_D_KEYS = frozenset(map(_key, _AFTER_D))
+
+
+def _titled(word: str) -> str:
+    """"Olive", and "d'Olive"."""
+    elided = _ELIDED.fullmatch(word)
+    return _small(elided[1]) + _capital(elided[2]) if elided else _capital(word)
 
 
 def _initial(m: re.Match, name: str, shouted: bool) -> bool:
@@ -181,9 +198,9 @@ def styled(name: str, style: str) -> str:
     longer = [w for w in (words[n] for n in cased) if sum(_is_big(c) or c.islower() for c in w) > 1]
     shouted = bool(longer) and not any(c.islower() for w in longer for c in w)  # "OLIVE OIL"
     # Not "SunButter", or the C of "vitamin C": those stay, unless the whole name is in capitals.
-    plain = [n for n in rest if not _initial(found[n], name, shouted) and (shouted or not (any(map(_is_big, words[n][1:])) or n and len(words[n]) == 1 and _is_big(words[n])))]
+    plain = [n for n in rest if not _initial(found[n], name, shouted) and (shouted or _ELIDED.fullmatch(words[n]) and _is_common(words[n]) or not (any(map(_is_big, words[n][1:])) or n and len(words[n]) == 1 and _is_big(words[n])))]
     # A capital on a later word means something only beside a word that has none: "smoked Fage", but "Olive Oil".
-    telling = [n for n in plain if n in cased and _key(words[n]) not in _SMALL]
+    telling = [n for n in plain if n in cased and _key(words[n]) not in _SMALL and not ((d := _ELIDED.fullmatch(words[n])) and _starts_big(d[2]))]
     if style == SENTENCE:  # the first word has a capital anyway
         keep = not shouted and any(not _starts_big(words[n]) for n in telling if n)
     else:
@@ -191,7 +208,7 @@ def styled(name: str, style: str) -> str:
     out = list(words)
     for n in plain:
         if style == TITLE:
-            out[n] = _small(words[n]) if n and _key(words[n]) in _SMALL else _capital(words[n])
+            out[n] = _small(words[n]) if n and _key(words[n]) in _SMALL else _titled(words[n]) if n else _capital(words[n])
         elif not n or not keep or _is_common(words[n]):
             out[n] = _small(words[n])
     for n, pattern in known.items():

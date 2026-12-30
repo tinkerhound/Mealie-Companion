@@ -51,6 +51,12 @@ class StyleTests(unittest.TestCase):
         for cheese in "asiago brie camembert cheddar colby cotija edam feta fontina gorgonzola gouda havarti manchego mozzarella provolone".split():
             self.check(LOWER, (cheese.title(), cheese), (f"smoked {cheese.title()}", f"smoked {cheese}"))
 
+    def test_a_word_behind_an_apostrophe(self):
+        self.check(LOWER, ("Olio d'Oliva", "olio d'oliva"), ("olio d'Oliva", "olio d'oliva"), ("Huile D’Olive", "huile d’olive"), ("OLIO D'OLIVA", "olio d'oliva"), ("L'Huile d'Olive", "l'huile d'olive"), ("Spaghetti all'Uovo", "spaghetti all'uovo"), ("huile d'olive Zorba", "huile d'olive Zorba"),
+                   ("Piment d'Espelette", "piment d'Espelette"), ("Piment d’Espelette", "piment d’Espelette"), ("Land O'Lakes", "Land O'Lakes"), ("land o'lakes butter", "Land O'Lakes butter"), ("Jambon d'Auvergne", "jambon d'Auvergne"), ("D'Artagnan duck", "D'Artagnan duck"))
+        self.check(TITLE, ("huile d'olive", "Huile d'Olive"), ("HUILE D’OLIVE", "Huile d’Olive"), ("l'aglio", "L'aglio"))
+        self.check(SENTENCE, ("Huile d'Olive Vierge", "Huile d'olive vierge"), ("huile d'olive Zorba", "Huile d'olive Zorba"))
+
     def test_names_that_were_missing(self):
         self.check(LOWER, *((x.lower(), x) for x in ("Snickers bars", "Skittles", "Twix", "Rolos", "Ferrero Rocher", "Milky Way bars", "Mars bars", "Saskatoon berries", "Nanaimo bars", "Quebec maple syrup",
                                                      "Quaker oats", "Chobani yogurt", "Robin Hood flour")), ("Snickers Bar", "Snickers bar"), ("Québec", "Québec"), ("Bar", "bar"))
@@ -78,7 +84,7 @@ class StyleTests(unittest.TestCase):
 
     def test_nothing_but_capitals_changes_and_twice_is_once(self):
         rnd = random.Random(188)
-        words = ["olive", "Oil", "OIL", "MSG", "a", "A", "C", "of", "And", "McX", "dE", "ß", "ẞx", "İstanbul", "ı", "ǅ", "ﬁg", "ΣΑΣ", "ς", "e\u0301", "ÉCLAIR", "'s", "½", "7", ".", "T-", "X.", "Paprika", "7Up", "K", "ſ", "ŉ", "_", "日本", "\u0301", "’", "", "Ꭰ", "ꭰ",
+        words = ["olive", "Oil", "OIL", "MSG", "a", "A", "C", "of", "And", "McX", "dE", "ß", "ẞx", "İstanbul", "ı", "ǅ", "ﬁg", "ΣΑΣ", "ς", "e\u0301", "ÉCLAIR", "'s", "½", "7", ".", "T-", "X.", "Paprika", "7Up", "K", "ſ", "ŉ", "_", "日本", "\u0301", "’", "d'Olive", "D’OLIVA", "l'Zorba", "d'", "", "Ꭰ", "ꭰ",
                  *(rnd.choice((str.lower, str.upper, str.title, str))(" ".join(p)) for p in _KNOWN.values())]
         letters = "aAbBzZéÉßİıǅǆſKς ΣΩώ'’-.&_ \t½7\u0301\u0345ﬁŉ日"
         for _ in range(15000):
