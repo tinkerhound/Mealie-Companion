@@ -79,6 +79,7 @@ Nothing is lost: take the lines it names out of those files, or go forward again
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Changed
+- **The menu on the left** is as high as the page and starts at its edge, and the soft orange glow comes from behind it. On a phone it comes from the menu at the bottom.
 - **Stop on Home is always there**, also when Companion is not busy and nothing waits, for example just before you end the dry run.
 - **"Salt and pepper to taste" becomes two lines** (`SPLIT_TWO_FOODS`, Settings, Ingredients, Advanced options, on): one for salt and one for pepper, both linked, each with "to taste".
   Only without an amount and when Mealie has both foods; the dry run shows both lines, and undo makes it one line again. A step that links to the line links to both.
