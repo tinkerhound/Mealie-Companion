@@ -199,6 +199,10 @@ the way you chose with `FOOD_NAMES`, each with the old and the new name. You tic
 - **The original names.** Before the first rename, Companion saves how all your foods are called (`food-originals.json` in its data folder). Each style is made from those names, so changing to `upper` and back
   loses nothing. **Put the original names back** gives every food that Companion renamed its first name again, except those that someone called otherwise, merged or deleted since. You can also download the list.
   If that file is damaged, nothing is renamed.
+- **By itself** (`RENAME_FOODS`, Settings, Ingredients, Advanced options, off): Companion then renames all foods that are not written that way, and looks every 10 minutes for new ones. Settings
+  says how many that are before you save it. The same rules count, and History has one entry for each time. Before more than 20 foods at once there must be a backup of Mealie from the last 24
+  hours that opens; Companion makes one itself, and without one it renames nothing and says why on this page. A food that you gave its old name again in Mealie, or that Mealie did not take, is
+  not tried again. Putting the original names back switches this off.
 - A name that was all capitals (or all small) before Companion: only the brands and places that Companion knows get their capital.
 - What another program keeps as text, such as a shopping list that is there already, does not follow.
 - In a dry run you can look, but nothing is renamed or undone.
@@ -331,6 +335,7 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 | `DONE_TAG` | *(empty)* | A tag for each recipe whose ingredients Companion has done from now on, for example `Parsed by Companion`, to find them in Mealie. A tag of its own, not one of the others here. Empty = no tag |
 | `CREATE_FOODS` | `false` | Add foods Mealie does not know yet. Needs "User can manage group data"; without it the name stays in the note, and Home says so |
 | `FOOD_NAMES` | `lower` | How Companion writes the name of a food it adds: `lower`, `all_lower`, `title`, `sentence`, `upper` or `as_written`. See below |
+| `RENAME_FOODS` | `false` | Rename the foods in Mealie that are not written like `FOOD_NAMES`, by itself: those there now and later ones. See [Names of foods](#names-of-foods-one-way-of-writing-them) |
 | `NEW_FOODS_PER_RECIPE` | `20` | With `CREATE_FOODS`: so many new foods at most from one recipe. Lines above it stay as text and get the review tag. 0 = no limit |
 | `NEW_FOODS_PER_DAY` | `100` | The same for all recipes together in 24 hours. 0 = no limit |
 | `AI_FOODS` | `false` | Let the AI pick a food that is already in Mealie when Companion finds none. See below. Needs the AI |

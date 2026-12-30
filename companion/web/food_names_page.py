@@ -1,4 +1,5 @@
-"""The page Names of foods: the foods in Mealie whose name is not written as FOOD_NAMES says, and one yes to rename them.
+"""The page Names of foods: the foods in Mealie whose name is not written as FOOD_NAMES says, and one yes to rename them. With RENAME_FOODS the
+service does the same by itself (``by_itself``).
 
 Only capitals of ``name`` and ``pluralName`` ever change (``food_case.styled``). Recipes point to a food by its id, so no recipe is written. Asking,
 reading again, saving and comparing go as on the page Fill in the blanks. Two foods with the same name are never renamed into each other.
@@ -12,7 +13,7 @@ letters since starts anew. A damaged file stays where it is, and nothing is rena
 
 ``food-names.json``:
     {"renamed": [{"n", "at", "by", "items": [{"id", "name", "plural", "to", "toPlural"}]}], the newest last: what Undo can take back
-     "keep": {food id: name}, "Not this one"; "refused": {food id: {"name", "to"}}, what Mealie did not take}
+     "keep": {food id: name}, "Not this one"; "refused": {food id: {"name", "to"}}, what Mealie did not take; "auto": {"at", "text"}, why the service waits}
 """
 
 from __future__ import annotations
@@ -46,7 +47,9 @@ log = get_logger("web")
 JOB = "food-names"
 FILE, ORIGINALS = "food-names.json", "food-originals.json"
 RENAME, UNDO, RESTORE = "rename", "undo", "restore"  # what the job is doing
-FIRST, MOST = 100, 500  # foods on the page
+FIRST, MOST = 100, 300  # foods on the page; more would make the form of the question too big
+BIG = 20  # by itself, more than this in one go only with a backup of Mealie
+SHOWN = 5  # names in a message
 OTHER_STYLE = "The way food names are written was changed in Settings in the meantime."
 BAD_ORIGINALS = f"The saved original names ({ORIGINALS} in Companion's data folder) can't be read, so no food is renamed. The file stays as it is. Put back a good copy of it, or move it away: then Companion saves the names as they are at that moment."
 
@@ -64,7 +67,7 @@ class OriginalsBad(OSError):
 def _check(data: dict) -> None:
     if not isinstance(data.get("last", 0), int) or not all(isinstance(x, str) for x in data["keep"].values()):
         raise ValueError("keep")
-    if not all(isinstance(x[k], str) for x in data["refused"].values() for k in ("name", "to")):
+    if not all(isinstance(x[k], str) for x in data["refused"].values() for k in ("name", "to")) or not all(isinstance(x, str) for x in data["auto"].values()):
         raise ValueError("refused")
     check_rows(data["renamed"])
     for x in data["renamed"]:
@@ -80,7 +83,7 @@ def _is_row(row: dict) -> bool:
 
 def load(data_dir: Path) -> dict:
     """Raises OSError when it is there and can't be read."""
-    return read_checked(Path(data_dir) / FILE, _check, strict=True) or {"renamed": [], "keep": {}, "refused": {}}
+    return read_checked(Path(data_dir) / FILE, _check, strict=True) or {"renamed": [], "keep": {}, "refused": {}, "auto": {}}
 
 
 def _change(data_dir: Path, change: Callable[[dict], None]) -> None:
@@ -198,6 +201,13 @@ def plan(foods: list[dict], style: str, saved: dict[str, dict]) -> tuple[list[di
     return sorted(rows, key=lambda r: r["name"].casefold()), sorted(twins, key=lambda r: r["name"].casefold())
 
 
+def _to_do(foods: list[dict], style: str, data: dict, saved: dict[str, dict]) -> list[dict]:
+    """What the service renames by itself: not what a person keeps, or gave its old name again in Mealie, nor what Mealie did not take."""
+    given = {i["id"]: i for x in data["renamed"] for i in x["items"]}
+    return [r for r in plan(foods, style, saved)[0] if r["id"] not in data["keep"] and (data["refused"].get(r["id"]) or {}).get("to") != r["to"]
+            and not (r["id"] in given and (given[r["id"]]["to"], given[r["id"]]["name"]) == (r["to"], r["name"]))]
+
+
 def _back(foods: list[dict], saved: dict[str, dict]) -> tuple[list[dict], list[str]]:
     """(the foods to give their original name again, what is left alone and why)."""
     there, rows, left = {f["id"]: f for f in _sound(foods)}, [], []
@@ -220,7 +230,7 @@ def build(config: Config, client: MealieClient, *, shown: int, at: Callable[[str
     rows, there = [r for r in rows if r["id"] not in data["keep"]], {f["id"] for f in foods}
     return {"rows": [_shown(r) for r in rows[:shown]], "count": len(rows), "left": max(0, len(rows) - shown), "more": shown < MOST, "twins": [{**_shown(r), "others": ", ".join(map(tidy, r["others"]))} for r in twins],
             "keep": sorted(({"id": k, "name": tidy(n)} for k, n in data["keep"].items() if k in there), key=lambda x: x["name"].casefold()), "refused": {r["id"] for r in rows if (data["refused"].get(r["id"]) or {}).get("to") == r["to"]},
-            "saved": len(saved or {}), "back": len(_back(foods, saved or {})[0]),
+            "auto": data["auto"].get("text", "") if config.rename_foods else "", "saved": len(saved or {}), "back": len(_back(foods, saved or {})[0]),
             "renamed": [{**x, "at": at(x["at"]), "items": [_shown(i) for i in x["items"]]} for x in reversed(data["renamed"])]}
 
 
@@ -230,6 +240,12 @@ def _shown(row: dict) -> dict:
 
 def style_name(style: str) -> str:
     return CHOICES["FOOD_NAMES"][style][0]
+
+
+def how_many(config: Config, client: MealieClient, style: str) -> tuple[int, int, int]:
+    """(so many foods RENAME_FOODS would rename with this style, of so many, so many have a twin). Raises HttpError, OSError."""
+    foods, saved = client.list_foods(), originals(config.data_dir) or {}
+    return len(_to_do(foods, style, load(config.data_dir), saved)), len(foods), len(plan(foods, style, saved)[1])
 
 
 # --- the question, and doing it ------------------------------------------------------------------------------------
@@ -276,7 +292,7 @@ def _values(name: str, plural: str | None) -> dict[str, str]:
 
 def _told(config: Config, job: Job, title: str, first: str, done: list[dict], left: list[str], end: str) -> dict:
     stopped, count = bool(job.about.get("stop")), f"{len(done)} food{'s' if len(done) != 1 else ''}"
-    if done or end and not stopped:
+    if done or end and not (stopped or job.about.get("auto")):
         note_change(config.data_dir, FOODS_RENAMED, [*([first] if done else []), *(f"{tidy(r['name'])} → {tidy(r['to'])}" for r in done[:35]), *([f"And {len(done) - 35} more."] if len(done) > 35 else []),
                                                      *([end] if end else [])], need=SEE, title=f"{title} {count}" if done else "No food was renamed")
     more = [f"And {len(left) - TOLD} more."] if len(left) > TOLD else []
@@ -319,16 +335,16 @@ def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now
         except _Left:
             _change(data_dir, refused)
             raise
-        except _NotSaved as exc:  # Mealie said yes and has another name, or fails on this one
+        except _NotSaved as exc:  # Mealie said yes and has another name, or fails on this one: not again and again
             _change(data_dir, refused)
-            raise _Left(f"{exc}") from None
+            raise _Left(f"{exc} Companion does not try this one again by itself.") from None
     done, left, end = _each(config, client, job, rows, blocked, one)
     return _told(config, job, "Renamed", f"Only capitals changed. {style_name(style)}. Undo is on the page Names of foods.", done, left, end)
 
 
 def undo(config: Config, client: MealieClient, job: Job, number: int, only: str, blocked: Callable[[], str]) -> dict:
     """The job: the name of before that time again, for all or only one. Only where it still has what Companion gave it. It counts as "Not this
-    one"."""
+    one": else the service would rename it again at its next check."""
     rows = [{**i, "name": i["to"], "plural": i["toPlural"], "to": i["name"], "toPlural": i["plural"]}
             for x in load(config.data_dir)["renamed"] if x["n"] == number for i in x["items"] if not only or i["id"] == only]
     if not rows:
@@ -344,7 +360,7 @@ def undo(config: Config, client: MealieClient, job: Job, number: int, only: str,
         except _Left:
             _change(config.data_dir, forget)
             raise
-        _change(config.data_dir, lambda data: data["keep"].update({row["id"]: row["to"]}))
+        _change(config.data_dir, lambda data: data["keep"].update({row["id"]: row["to"]}))  # first: the service must not come in between
         try:
             _save(client, FOOD, was, _values(row["to"], row["toPlural"]))
         except (_Left, _End) as exc:
@@ -353,7 +369,7 @@ def undo(config: Config, client: MealieClient, job: Job, number: int, only: str,
             raise
         _after(config, forget)
     done, left, end = _each(config, client, job, rows, blocked, one)
-    return _told(config, job, "Took back the names of", "They have the name of before, and are not offered again.", done, left, end)
+    return _told(config, job, "Took back the names of", "They have the name of before, and Companion does not rename them again by itself.", done, left, end)
 
 
 def restore(config: Config, client: MealieClient, job: Job, blocked: Callable[[], str]) -> dict:
@@ -395,3 +411,28 @@ def keep(config: Config, client: MealieClient, food_id: str, stays: bool) -> dic
         raise CantDo("That food is not in Mealie any more.")
     _change(config.data_dir, lambda data: data["keep"].update({food_id: food["name"]}))
     return {"text": f"“{tidy(food['name'])}” stays as it is.", "lines": [], "bad": False}
+
+
+# --- by itself -------------------------------------------------------------------------------------------------------
+
+
+def by_itself(config: Config, client: MealieClient, job: Job, now: Callable[[], datetime], blocked: Callable[[], str], backup: Callable[[], str]) -> str:
+    """RENAME_FOODS, for the service. ``backup``: why there is no backup of Mealie that opens. Returns why it could not do (all of) it, which the page
+    shows too. Raises HttpError or OSError."""
+    data = load(config.data_dir)
+    rows, text = _to_do(client.list_foods(), config.food_names, data, originals(config.data_dir) or {}), ""
+    if rows:
+        some = ", ".join(f"{tidy(r['name'])} → {tidy(r['to'])}" for r in rows[:SHOWN]) + (f" and {len(rows) - SHOWN} more" if len(rows) > SHOWN else "")
+        if why := blocked():
+            text = f"{why} Companion would rename {len(rows)} food{'s' if len(rows) != 1 else ''}: {some}."
+        elif len(rows) > BIG and (why := backup()):
+            text = f"{len(rows)} foods wait for a new name. Companion first needs a backup of Mealie that opens. {why}"
+        else:
+            result = rename(config, client, job, rows, now, blocked)
+            text = " ".join([result["text"], *result["lines"]]) if result["bad"] or result["lines"] else ""
+            log.info("Names of foods: %s", " ".join([result["text"], *result["lines"]]))
+    if text != load(config.data_dir)["auto"].get("text", ""):
+        if text:
+            log.info("Names of foods: %s", text)
+        _change(config.data_dir, lambda data: data.update(auto={"at": iso(now()), "text": text} if text else {}))
+    return text

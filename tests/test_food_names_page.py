@@ -5,17 +5,21 @@ import html
 import json
 import re
 import time
+from datetime import timedelta
 from unittest import mock
 
-from companion import merge, server
+from companion import backup, mealie_backup, merge, server, settings
 from companion.config import save_changes
 from companion.food_case import styled
-from companion.options import FOOD_STYLES
+from companion.loop import Companion
+from companion.options import BY_KEY, FOOD_STYLES
 from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, SETTINGS, UNDO, person_mark
 from companion.state import stop_writes, write_lock
 from companion.store import read_json, write_json
 from companion.web import blanks_page, food_names_page as page_
-from tests.test_web import NOW, WebTest
+from tests import test_web
+from tests.test_loop import Recorder
+from tests.test_web import NOW, WebTest, load_saved
 
 PAGE = "/food-names"
 NAMES = [("Olive Oil", None), ("Fage Yogurt", "Fage Yogurts"), ("SunButter", None), ("GREEK YOGURT", None), ("crème Fraîche", None), ("Weißwurst", "Weißwürste"), ("butter", None)]
@@ -369,14 +373,229 @@ class TroubleTests(FoodNamesTest):
         self.assertIn("5000 foods.", page)
         self.assertEqual(page.count('name="food"'), 100)
         self.assertEqual(self.fake.count("GET", "/api/food/"), 0)
-        ids = re.findall(r'name="food" value="([^"]+)"', self.text(b, PAGE + "?show=500"))
-        self.assertEqual(len(ids), 500)
+        ids = re.findall(r'name="food" value="([^"]+)"', self.text(b, PAGE + "?show=300"))
+        self.assertEqual(len(ids), 300)
         r = b.post(PAGE, {"do": "ask", "food": ids})
-        self.assertIn("Rename 500 foods?", r.text)
+        self.assertIn("Rename 300 foods?", r.text)
         picks = html.unescape(re.search(r'name="picks" value="([^"]*)"', r.text)[1])
         with mock.patch.object(type(self.page), "rename_foods") as job:
             self.assertEqual(b.post(PAGE, {"do": "rename", "picks": picks}).status_code, 303)  # not too big a form
-        self.assertEqual(len(job.call_args[0][1]), 500)
+        self.assertEqual(len(job.call_args[0][1]), 300)
+
+class ByItselfTests(FoodNamesTest):
+    """RENAME_FOODS: the service does it."""
+    form, save = (vars(test_web.SettingsTests)[k] for k in ("form", "save"))
+
+    def start(self, names=NAMES, **env):
+        b = super().start(names, **{"RENAME_FOODS": "true", **env})
+        self.moment = NOW
+        config = load_saved(self.data)
+        self.loop = Companion(config, self.page._client(self.fake.url, config.token), notifier=Recorder(), now=lambda: self.moment, backup_run=lambda work: work())
+        return b
+
+    def cycle(self, minutes=11):
+        self.moment += timedelta(minutes=minutes)
+        self.loop.cycle()
+
+    def set(self, **changes):
+        save_changes(self.data, changes)
+        with mock.patch("companion.settings.age", return_value=9):
+            self.cycle(0)
+
+    def many(self, n=21, **env):
+        return self.start([(f"Food Number {x:03d}", None) for x in range(n)], **env)
+
+    def test_off_and_as_written_do_nothing(self):
+        for env in ({"RENAME_FOODS": "false"}, {"FOOD_NAMES": "as_written"}):
+            self.start(**env)
+            gets = self.fake.count("GET", "/api/foods")
+            self.cycle()
+            self.assertEqual((self.names(), self.fake.count("GET", "/api/foods") - gets, (self.data / page_.ORIGINALS).exists()), (NAMES, 0, False))
+        self.assertIs(BY_KEY["RENAME_FOODS"].default, False)
+
+    def test_those_there_and_later_ones(self):
+        b = self.start()
+        self.cycle()
+        self.assertEqual(self.names()[0], ("olive oil", None))
+        puts = self.puts()
+        history = self.text(b, "/history")
+        for words in ("Renamed 4 foods", "by Companion"):
+            self.assertIn(words, history)
+        late = self.fake.add_food("Late Import")
+        self.cycle(1)
+        self.assertEqual(late["name"], "Late Import")  # not at every check
+        self.cycle()
+        self.assertEqual((late["name"], self.puts()), ("late import", puts + 1))
+        page = self.text(b)
+        self.assertIn("Companion renames foods by itself", page)
+        self.send(b, do="undo", n="2")
+        self.cycle(), self.cycle()
+        self.assertEqual(late["name"], "Late Import")  # what a person took back stays
+        self.assertEqual(self.text(b, "/history").count("Renamed 1 food"), 1)
+
+    def test_a_quiet_check_asks_for_one_list(self):
+        self.start([(f"food number {n}", None) for n in range(5000)])
+        self.cycle(0)
+        before = len(self.fake.requests)
+        began = time.monotonic()
+        self.cycle()
+        self.assertLess(time.monotonic() - began, 5)
+        foods = [r for r in self.fake.requests[before:] if "food" in str(r)]
+        self.assertLessEqual(len(foods), 60)  # pages of the list, none for one food
+        self.assertFalse([r for r in foods if "/food/" in str(r).replace("/foods", "")] and self.puts())
+        self.assertFalse((self.data / page_.ORIGINALS).exists())
+
+    def test_dry_run_and_stopped(self):
+        b = self.start(DRY_RUN="true")
+        for changes in ({"DRY_RUN": "true"}, {"DRY_RUN": "false", "DRY_RUN_PARTS": "ingredients"}):
+            self.set(**changes)
+            page = self.text(b)
+            self.assertIn("The dry run is on, so nothing is changed in Mealie. Companion would rename 4 foods: ", page)
+            self.assertEqual((self.names(), self.fake.count("PUT")), (NAMES, 0))
+        self.set(DRY_RUN_PARTS="")
+        self.assertEqual(self.names()[0][0], "olive oil")
+        self.assertNotIn("would rename", self.text(b))
+        b = self.start()
+        stop_writes(self.data, "a test", now=NOW)
+        self.cycle()
+        self.assertEqual(self.names(), NAMES)
+
+    def test_not_this_one_twins_and_what_mealie_did_not_take(self):
+        b = self.start([("Olive Oil", None), ("Sugar", None), ("SUGAR", None), ("Leek", None), ("Flour", None)])
+        self.send(b, keep=self.foods[0]["id"])
+        self.fake.put_does = lambda item: item.update(name="LEEK") if item["name"] == "leek" else None
+        self.cycle()
+        want = ["Olive Oil", "Sugar", "SUGAR", "LEEK", "flour"]
+        self.assertEqual([n for n, _ in self.names()], want)
+        self.assertIn("Mealie did not save “Leek”", self.text(b))
+        puts = self.puts()
+        self.cycle(), self.cycle()
+        self.assertEqual(([n for n, _ in self.names()], self.puts()), (want, puts))  # never again and again
+        self.fake.put_does = None
+        self.foods[4]["name"] = "Flour"  # by hand in Mealie: no tug of war
+        self.cycle()
+        self.assertEqual(self.foods[4]["name"], "Flour")
+
+    def test_a_big_rename_needs_a_backup_that_opens(self):
+        b = self.many()
+        with mock.patch.object(mealie_backup, "opened_backup_there", return_value=False), mock.patch.object(mealie_backup, "backup_now", return_value=mealie_backup.Outcome(mealie_backup.FAILED, "No room left.")) as made:
+            self.cycle(), self.cycle()
+            self.assertEqual(made.call_count, 1)  # not at every check
+            self.assertEqual(self.puts(), 0)
+            page = self.text(b)
+            self.assertIn("21 foods wait for a new name. Companion first needs a backup of Mealie that opens. No room left.", page)
+            self.cycle(61)
+            self.assertEqual(made.call_count, 2)
+        self.cycle(61)
+        self.cycle(1)
+        self.assertIn("a backup of Mealie that opens. Companion's Mealie user is not an admin", self.text(b))
+        self.fake.user["admin"], good, self.fake.backup_file = True, self.fake.backup_file, b"junk"
+        self.cycle(61)
+        self.assertEqual((len(self.fake.backups), self.puts()), (1, 0))  # one that does not open is none
+        self.fake.backup_file = good
+        self.cycle(61)
+        self.assertEqual(len(self.fake.backups), 2)
+        self.assertEqual(self.puts(), 21)
+        self.assertNotIn("wait for a new name", self.text(b))
+
+    def test_twenty_need_none(self):
+        self.many(20)
+        self.cycle()
+        self.assertEqual((self.puts(), self.fake.backups), (20, []))
+
+    def test_switched_off_or_stopped_while_it_renames(self):
+        for change in (lambda: save_changes(self.data, {"RENAME_FOODS": "false"}), lambda: save_changes(self.data, {"FOOD_NAMES": "title"}), lambda: save_changes(self.data, {"DRY_RUN": "true"}), self.halt):
+            b, puts = self.start(), self.puts()
+            self.fake.put_does = lambda item: change()
+            self.cycle()
+            self.fake.put_does = None
+            self.assertEqual(self.puts() - puts, 1)
+            self.assertIn("Renamed 1 food", self.text(b, "/history"))
+            save_changes(self.data, {"RENAME_FOODS": "true", "FOOD_NAMES": "lower", "DRY_RUN": "false"})
+
+    def halt(self):
+        self.loop.stop.set()
+
+    def test_mealie_away_and_damaged_files(self):
+        b = self.start()
+        with mock.patch.object(type(self.loop.client), "list_foods", side_effect=page_.HttpError("network", "gone")):
+            self.cycle()
+        self.assertEqual(self.names(), NAMES)
+        (self.data / page_.ORIGINALS).write_text("{")
+        self.cycle()
+        self.assertEqual((self.names(), (self.data / page_.ORIGINALS).read_text()), (NAMES, "{"))
+        self.assertIn("can't be read, so no food is renamed", self.text(b))
+        (self.data / page_.ORIGINALS).unlink()
+        self.cycle()
+        self.assertEqual(self.names()[0][0], "olive oil")
+
+    def test_no_right_to_manage_foods(self):
+        b = self.start()
+        with mock.patch("companion.mealie.MealieClient.update_item", side_effect=page_.HttpError("forbidden", "no", status=403)):
+            self.cycle(), self.cycle()
+        self.assertIn("(403)", self.text(b))
+        self.assertNotIn("No food was renamed", self.text(b, "/history"))
+        self.cycle()
+        self.assertEqual(self.names()[0][0], "olive oil")
+
+    def test_the_original_names_back_switch_it_off(self):
+        b = self.start()
+        self.cycle()
+        self.ask(b, do="ask-restore")
+        self.assertIn("is switched off too", self.asked)
+        self.send(b, do="restore")
+        self.assertEqual((self.names(), load_saved(self.data).rename_foods), (NAMES, False))
+        with mock.patch("companion.settings.age", return_value=9):
+            self.cycle()
+        self.assertEqual(self.names(), NAMES)
+        self.set(RENAME_FOODS="true")  # and on again works
+        self.assertEqual(self.names()[0][0], "olive oil")
+
+    def test_each_style_and_back(self):
+        self.start()
+        for style in ("upper", "title", "all_lower", "sentence", "lower"):
+            before = self.names()
+            self.set(FOOD_NAMES=style)
+            self.cycle()
+            first = [f if a[0].casefold() == f[0].casefold() else a for a, f in zip(before, NAMES)]
+            self.assertEqual(self.names(), [(styled(n, style), p and styled(p, style)) for n, p in first], style)
+
+    def test_an_update_and_an_old_backup_rename_nothing(self):
+        b = self.start(RENAME_FOODS="false", CREATE_FOODS="true")
+        path = settings.settings_path(self.data)
+        path.write_text("".join(line for line in path.read_text().splitlines(True) if "FOOD_NAMES" not in line and "RENAME_FOODS" not in line))
+        config = load_saved(self.data)
+        self.assertEqual((config.create_foods, config.food_names, config.rename_foods), (True, "lower", False))
+        self.cycle(), self.cycle()
+        self.assertEqual((self.names(), self.puts()), (NAMES, 0))
+        old = json.loads(backup.as_file(backup.make(self.data, config)))
+        for key in ("FOOD_NAMES", "RENAME_FOODS"):
+            old["settings"].pop(key, None)
+        self.rename(b)
+        saved = (self.data / page_.ORIGINALS).read_bytes()
+        self.set(FOOD_NAMES="title", RENAME_FOODS="true")
+        plan = backup.plan(self.data, load_saved(self.data), backup.read(json.dumps(old).encode()))
+        self.assertEqual(plan.problems, {})
+        backup.restore(self.data, plan, set(plan.lines))
+        load_saved(self.data)
+        self.assertEqual(json.loads(saved)["foods"].keys(), json.loads((self.data / page_.ORIGINALS).read_bytes())["foods"].keys())
+        self.send(b, do="restore")
+        self.assertEqual(self.names(), NAMES)
+
+    def test_saving_the_setting_asks_first(self):
+        b = self.start(names=[*NAMES, ("Sugar", None), ("sugar", None)], RENAME_FOODS="false")
+        r = self.save(b, "parsing", RENAME_FOODS="true")
+        for words in ("Rename foods by itself?", "4 of the 9 foods in Mealie get another name", "1 more has a twin and stays as it is"):
+            self.assertIn(words, html.unescape(r.text))
+        self.assertFalse(load_saved(self.data).rename_foods)
+        self.assertEqual(self.save(b, "parsing", RENAME_FOODS="true", confirm="yes").status_code, 303)
+        self.assertTrue(load_saved(self.data).rename_foods)
+        self.assertIn("Rename foods by itself?", self.save(b, "parsing", FOOD_NAMES="upper").text)
+        self.assertEqual(self.save(b, "parsing", DONE_TAG="Done").status_code, 303)  # nothing to ask
+        self.assertIn("Food names too:", self.save(b, "parsing", FOOD_NAMES="upper", BACKFILL="true").text)
+        self.assertEqual(self.save(b, "parsing", FOOD_NAMES="as_written").status_code, 303)
+        with mock.patch("companion.mealie.MealieClient.list_foods", side_effect=page_.HttpError("network", "gone")):
+            self.assertIn("say now how many foods", html.unescape(self.save(b, "parsing", FOOD_NAMES="title").text))
 
 
 if __name__ == "__main__":

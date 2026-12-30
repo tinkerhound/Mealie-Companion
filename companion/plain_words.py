@@ -141,6 +141,9 @@ HELP = {
                     "the right “manage group data”.",
     "FOOD_NAMES": "For the foods that Companion adds to Mealie. A food that is in Mealie already keeps its name: rename those on the page Names of foods (link on Home). Small letters are for English: "
                   "for German, where every noun has a capital, choose “First word with a capital” or “As the recipe has it”.",
+    "RENAME_FOODS": "Every food in Mealie then follows the choice above, also one that you add in Mealie yourself. Only capitals change. The names from "
+                    "before are saved first, and the page Names of foods puts them back. Before more than 20 at once, Companion makes a backup of Mealie. "
+                    "Off = only on that page, where you say yes first.",
     "NEW_FOODS_PER_RECIPE": "Only while Companion creates missing foods. Lines above the limit stay as text, and the recipe gets the review tag. "
                             "0 = no limit.",
     "NEW_FOODS_PER_DAY": "The same for all recipes together. With a Mealie that has no foods yet and many recipes to do, you may want "

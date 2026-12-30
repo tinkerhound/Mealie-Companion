@@ -66,6 +66,7 @@ from urllib.parse import quote
 from . import TESTED_MEALIE_VERSIONS, __version__, release
 from .catalog import Catalog, normalize
 from . import settings as settings_files
+from .food_case import AS_WRITTEN
 from .config import Config, ConfigError, check_notify_url, describe_changes, load_saved, note_settings_by_hand
 from .history import EASY_PAIR, note_change
 from .people import APPROVE
@@ -109,6 +110,8 @@ AI_RETRY_EVERY = timedelta(minutes=10)  # while the AI is down, try it again thi
 LOOK_EVERY = 5 * 60  # seconds between two looks whether the AI is there: not more often, for a computer that wants to sleep
 TIDY_PER_CYCLE = 5  # existing recipes tidied per cycle (existing_recipes: auto)
 SETTINGS_QUIET = 2  # seconds a settings file must be unchanged before it is read
+NAMES_EVERY = timedelta(minutes=10)  # look this often whether a food in Mealie is written another way
+NAMES_BACKUP_AGAIN = timedelta(hours=1)  # after a backup for that failed
 OLDER_EVERY = timedelta(minutes=10)  # look this often whether an older recipe with the other measurements was edited
 TIDY_EVERY = timedelta(hours=1)  # look for unused tags (and recipes to tidy) this often
 
@@ -241,6 +244,9 @@ class Companion:
         self._archived_seen: dict[str, list] = {}  # the same, of a pair with an archived recipe
         self._tags_file_problem = ""
         self._next_tidy: datetime | None = None  # None: at the next cycle
+        self._next_names: datetime | None = None  # the same, for RENAME_FOODS
+        self._names_backup: tuple[datetime, str] | None = None  # the last one made for that: when, and why it failed
+        self._names_thread = None
         self._tidy_left_alone: set[tuple[str, str]] = set()  # (id, updatedAt): undone, locked or refused
         self.ai_down_since: datetime | None = None  # in memory: a restart tries the AI at once
         self.ai_last_error = ""
@@ -476,7 +482,7 @@ class Companion:
             memory.clear()
         self._notes.clear()
         self.user = self.mealie_version = self.last_good = None
-        self._next_self_test = self._next_tidy = self._next_forget = self._next_older = None
+        self._next_self_test = self._next_tidy = self._next_forget = self._next_older = self._next_names = self._names_backup = None
         self._clear(STATE)
         if not self.state.usable:
             self._raise(STATE, HARD, self.state.problem or "state file problem")
@@ -597,7 +603,7 @@ class Companion:
             self._look_away = self._only_list = False
             self._look_now.set()
         self.client.leave_alone = new.leave_alone_tags
-        self._next_tidy = self._next_forget = None
+        self._next_tidy = self._next_forget = self._next_names = None
         self._tidy_left_alone.clear()
         self._archived_seen.clear()
 
@@ -639,6 +645,7 @@ class Companion:
         self._author_stage()
         self._sync_stage(now)
         self._tidy_stage(now)
+        self._food_names_stage(now)
         self._check_tag_queue()
         self._drop_deleted(now)
         self._forget_undo_data(now)
@@ -727,6 +734,59 @@ class Companion:
                 self._raise(code, WARNING, message)
             else:
                 self._clear(code)
+
+    @_step(background.FOODS)
+    def _food_names_stage(self, now: datetime) -> None:
+        """RENAME_FOODS: foods in Mealie that are not written as FOOD_NAMES says. One list of all foods, now and then; the page Names of foods does the
+        rest and shows what waits."""
+        c = self.config
+        if (not c.rename_foods or c.food_names == AS_WRITTEN or self._halt() or any(p.level == HARD for p in self.problems.values())
+                or self._next_names is not None and now < self._next_names):
+            return
+        self._next_names = now + NAMES_EVERY
+        from .web import food_names_page  # here: the web part imports modules that import this one
+        from .web.jobs import Job
+        job = Job(food_names_page.JOB, {"auto": True})
+
+        def blocked() -> str:  # asked again before each food: it can take minutes, and someone may switch it off
+            if self._halt():
+                return "Companion was stopped. It goes on later."
+            try:
+                new = c if settings_files.version(self.data_dir) == self._settings_seen else load_saved(self.data_dir)
+            except (ConfigError, Busy, OSError):
+                return "The settings can't be read now."
+            if (new.rename_foods, new.food_names) != (c.rename_foods, c.food_names):
+                return "The settings were changed in the meantime."
+            if job.total:
+                self.progress.at("", job.done, job.total)
+                if job.done % 20 == 0:
+                    self.write_status()
+            return food_names_page.why_not(new)
+        try:
+            food_names_page.by_itself(c, self.client, job, self.now, blocked, lambda: self._backup_for_names(now))
+        except HttpError as exc:
+            log.warning("The names of foods wait: Mealie could not be read (%s)", exc)
+        except (Busy, OSError, food_names_page.CantDo) as exc:
+            log.warning("The names of foods wait: %s", exc)
+
+    def _backup_for_names(self, now: datetime) -> str:
+        """Before many foods get another name: "" when Mealie has a backup from the last 24 hours that opens. Else one is made, beside the checks."""
+        def there() -> bool:
+            return mealie_backup.opened_backup_there(self.data_dir, self.client, self.now())
+
+        def make() -> None:
+            made = mealie_backup.backup_now(self.data_dir, self.client, keep=self.config.mealie_backup_keep, now=self.now, tz=self.tz, label="Before renaming foods", check=True)
+            self._names_backup = (self.now(), "" if made.result == mealie_backup.DONE else made.message)
+        if there():
+            return ""
+        if not (self._names_thread is not None and self._names_thread.is_alive() or mealie_backup.running(self.data_dir)):
+            if self._names_backup and now < self._names_backup[0] + NAMES_BACKUP_AGAIN:
+                return f"{self._names_backup[1] or 'The one that was made can not be used.'} Companion tries again within an hour. You can also make one under Settings, Backup."
+            self._names_thread = self.backups.run(make)
+            if there():
+                return ""
+        self._next_names = None  # look at the next check
+        return "It is being made now."
 
     def _drop_deleted(self, now: datetime) -> None:
         """Suggestions for recipes that were deleted in Mealie go off the Waiting list."""

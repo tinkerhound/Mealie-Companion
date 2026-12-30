@@ -178,6 +178,9 @@ OPTIONS: tuple[Option, ...] = (
            "For the foods that Companion makes. lower = olive oil, and names keep their capital (Greek yogurt); all_lower = everything small (greek yogurt); "
            "title = Olive Oil; sentence = Olive oil; upper = OLIVE OIL; as_written = as the recipe has it. "
            "Lower is for English. For German, where every noun has a capital, choose sentence or as_written.", choices=FOOD_STYLES),
+    Option("RENAME_FOODS", PARSING, "bool", False, "Rename foods by itself",
+           "Rename all foods in Mealie that are not written like that, those there now and those that come later. Only capitals change. Off = only on the page "
+           "Names of foods, where you say yes first."),
     Option("NEW_FOODS_PER_RECIPE", PARSING, "int", 20, "New foods in one recipe, at most",
            "With Create missing foods. The lines above this limit stay as text and the recipe gets the review tag. 0 = no limit.",
            minimum=0, maximum=1000, unit="foods"),

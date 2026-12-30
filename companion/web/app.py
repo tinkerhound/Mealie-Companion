@@ -648,7 +648,7 @@ def create_app(site: Site) -> Flask:
                 why = str(exc) if isinstance(exc, food_names_page.OriginalsBad) else food_names_page.NO_FILE
         name, example = CHOICES["FOOD_NAMES"][config.food_names]
         return render_template("food_names.html", title="Names of foods", note=note, why=why, job=job, busy=site.jobs.busy(), ask=ask, view=view, block=food_names_page.why_not(config), style=name, example=example,
-                               as_written=config.food_names == food_names_page.AS_WRITTEN, dry_run=config.part("ingredients").dry_run, more=shown + food_names_page.FIRST)
+                               by_itself=config.rename_foods, as_written=config.food_names == food_names_page.AS_WRITTEN, dry_run=config.part("ingredients").dry_run, more=shown + food_names_page.FIRST)
 
     @app.get("/food-names/original.csv")
     def food_originals():
@@ -1153,8 +1153,9 @@ def create_app(site: Site) -> Flask:
                 return redirect(url_for("settings_group", slug=slug), 303)
             asks = ("dry-run" if changes.get("DRY_RUN") == "false" else
                     "parts" if (ends := settings_page.dry_run_ends(config, changes)) else
-                    "older" if changes.get("BACKFILL") == "true" and not config.dry_run else "")  # from here on it changes many recipes
-            if asks and (backup_wanted("Before turning the dry run off" if asks != "older" else "Before older recipes")
+                    "older" if changes.get("BACKFILL") == "true" and not config.dry_run else
+                    "names" if site.rename_question(config, changes) else "")  # from here on it changes many recipes
+            if asks and (backup_wanted({"older": "Before older recipes", "names": "Before renaming foods"}.get(asks, "Before turning the dry run off"))
                          or request.form.get("confirm") != "yes"):
                 confirm = asks
                 off = settings_page.dry_run_off(config, changes) if asks == "dry-run" else {}
@@ -1184,7 +1185,7 @@ def create_app(site: Site) -> Flask:
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else ai_page.notes(config, site.ai_helper if g.person.admin else None, day_and_time) if slug == "ai" else None,
                 people=site.people_to_choose(config) if slug == "running" else None), models=models, tested=tested, problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
-            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, off=off, preview=preview_page.safe_summary(config, off["measurements"]) if off.get("ingredients") else None,
+            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, renames=site.rename_question(config, changes) if confirm else "", dry_names=config.part("ingredients").dry_run, off=off, preview=preview_page.safe_summary(config, off["measurements"]) if off.get("ingredients") else None,
             offer=site.backup_offer(config, day_and_time) if confirm else None, ends=ends,
             saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status
 

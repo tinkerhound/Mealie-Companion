@@ -26,7 +26,12 @@
 {% for f in more %}{{ parts.field(f) }}{% if f.key == 'AI_HELPER_KEY' %}{{ parts.helper_test(tested) }}{% endif %}{% endfor %}
 </details>
 {% endif %}
-{% if confirm == 'older' %}
+{% if renames %}{% if confirm != 'names' %}<div class="ask" role="alert"><p><span class="strong">Food names too:</span> {{ renames }} Only capitals change.</p></div>{% endif %}{% endif %}
+{% if confirm == 'names' %}
+<div class="ask" role="alert"><p><span class="strong">Rename foods by itself?</span> {{ renames }} Only capitals change, and no recipe is written. The names from before are saved first: <a href="{{ url_for('food_names') }}">Names of foods</a> shows each change and can put all original names back.{% if dry_names %} The dry run is on, so for now Companion only shows what it would rename.{% endif %}</p>
+<p class="soft sm">Before more than 20 foods at once, Companion makes a backup of Mealie by itself, if there is none from the last 24 hours that opens.</p>
+<div class="row"><button class="b p" name="confirm" value="yes">Rename them and save</button><a class="b" href="{{ here }}">Leave them</a></div></div>
+{% elif confirm == 'older' %}
 <div class="ask" role="alert"><p><span class="strong">Include older recipes?</span> The dry run is off, so Companion then really changes the recipes that were in Mealie before it, by itself. That can be your whole library. Each change can be undone, recipe by recipe, but new foods stay in Mealie.</p>
 {{ parts.backup_offer(offer) }}
 <div class="row"><button class="b p" name="confirm" value="yes">Include them and save</button><a class="b" href="{{ here }}">Leave them out</a></div></div>

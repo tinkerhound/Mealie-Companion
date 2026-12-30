@@ -24,7 +24,7 @@ from ..log import add_secrets, get_logger
 from ..mealie import MealieClient, renew_sign_in, sign_in
 from ..my_notify import (SIGNIN, Changed, Courier, MySettings, Note, check_address, new_topic, tidy_address, topic_of)
 from ..notify import notify_policy
-from ..options import BY_KEY, check, default
+from ..options import BY_KEY, FOOD_STYLES, check, default
 from ..people import People, PeopleDamaged, PeopleError
 from ..state import STATUS_FILE, State
 from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
@@ -700,7 +700,29 @@ class Site:
         self._food_names_job(config, food_names_page.UNDO, lambda job, client, blocked: food_names_page.undo(config, client, job, number, only, blocked))
 
     def restore_food_names(self, config: Config) -> None:
+        """All of them, and RENAME_FOODS goes off first: else the service would rename them again."""
+        if why := food_names_page.why_not(self.config()):
+            raise Refused(f"Nothing was changed. {why}", 409)
+        food_names_page.originals(config.data_dir)
+        if self.jobs.busy():
+            raise Refused(STILL_BUSY, 409)
+        if self.config().rename_foods:
+            with self._save_lock:
+                self._saved(lambda: save_changes(self.data_dir, {"RENAME_FOODS": "false"}))
         self._food_names_job(config, food_names_page.RESTORE, lambda job, client, blocked: food_names_page.restore(config, client, job, blocked))
+
+    def rename_question(self, config: Config, changes: Mapping[str, str]) -> str:
+        """What saving these settings does to the foods in Mealie, by itself. "" = nothing new."""
+        on, style = changes.get("RENAME_FOODS", str(config.rename_foods).lower()) == "true", changes.get("FOOD_NAMES", config.food_names)
+        if not on or not {"RENAME_FOODS", "FOOD_NAMES"} & set(changes) or style not in FOOD_STYLES or style == "as_written":
+            return ""
+        try:
+            count, of, twins = food_names_page.how_many(config, MealieClient(config.mealie_url, config.token, timeout=10, retries=0), style)
+        except (HttpError, OSError) as exc:
+            log.warning("Could not count the foods to rename: %s", exc)
+            return "Companion can't say now how many foods in Mealie get another name: Mealie or the saved names can't be read. It can be many."
+        return (f"{count} of the {of} foods in Mealie {'gets' if count == 1 else 'get'} another name at the next check, and later ones too." if count else "All foods in Mealie are written like that already. Later ones are renamed too.") + (
+            f" {twins} more {'has' if twins == 1 else 'have'} a twin and {'stays as it is' if twins == 1 else 'stay as they are'}." if twins else "")
 
     # --- recipes from files -------------------------------------------------------------------------
 
