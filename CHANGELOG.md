@@ -108,6 +108,8 @@ Nothing is lost: take the lines it names out of those files, or go forward again
 - **"16 oz. package cream cheese" no longer stays text** because Mealie calls the unit "pack": package, pack and pkg are one unit now. The size is never lost. When the parser makes
   16 packages or 1 package of it, the line becomes 16 ounces, with "package" in the note.
 - **"Salt and pepper to taste" also becomes two lines when Mealie only has "black pepper"** and no "pepper": next to salt, that is the pepper that is meant.
+- **"1/3 cup olive oil or melted butter" gets butter as a substitute** in Mealie, also when the parser does not name one: only when the line ends with one other food that Mealie has.
+  "Almond or peanut butter" and "milk or dark chocolate" are not certain, so there the words only stay in the note.
   "16 pack slider rolls" and "12-pack rolls" stay text: that is one pack of 16, not 16 packs.
 - **A step name that only repeats the step** (as in recipes that Mealie's AI makes of a PDF) counts as no name, so Companion suggests a short one.
 - **The dry run says why a bread has no baker's percentages yet** when one of its foods is new in Mealie.

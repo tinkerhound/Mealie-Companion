@@ -766,6 +766,45 @@ class DashTests(unittest.TestCase):
         self.assertEqual(self.go("1 cup brandy (2 gills)", result(1, CUP, brandy, note="2 gills"), [brandy]).status, ACCEPTED)
 
 
+class ClearOrTests(unittest.TestCase):
+    """The parser is sure of the line and names no substitute, but the words are clear. Issue #180."""
+    FOODS = {n: food(n) for n in ("olive oil", "butter", "almond", "almond butter", "peanut butter", "milk", "cream", "dark chocolate", "lemon juice", "lime", "lime juice", "water", "chicken stock",
+                                  "red wine", "wine", "shallot", "onion", "oil", "flour", "sunflower oil", "ground turkey", "pork", "garlic powder",
+                                  "soy sauce", "fish", "thyme", "basil", "cooking spray", "chicken", "vegetable", "coconut milk", "lemon", "corn tortilla", "turkey", "ground beef", "stock")}
+
+    def go(self, text, main, note=""):
+        catalog = Catalog(list(self.FOODS.values()), [CUP, TBSP])
+        d = decide_line(Pick(0, text), text_line(text), result(1, CUP, self.FOODS[main], note=note), catalog, Rules())
+        return d, [catalog.foods[x["substituteFoodId"]]["name"] for x in (d.line or {}).get("substitutions") or []]
+
+    def test_clear(self):
+        for text, main, note, want, kept in (
+                ("1 cup olive oil or melted butter", "olive oil", "or melted butter", "butter", "or melted butter"),
+                ("1 cup butter or olive oil", "butter", "or olive oil", "olive oil", "or olive oil"), ("1 cup onion or shallots", "onion", "or shallots", "shallot", "or shallots"),
+                ("1 cup chicken stock or water", "chicken stock", "or water", "water", "or water"), ("1 cup lemon juice or lime juice", "lemon juice", "or lime juice", "lime juice", "or lime juice"),
+                ("1 cup olive or sunflower oil", "olive oil", "or sunflower oil", "sunflower oil", "or sunflower oil")):
+            with self.subTest(text, note=note):
+                d, got = self.go(text, main, note)
+                self.assertEqual((d.status, d.line and d.line["food"]["name"], got, d.line and d.line["note"], d.line and d.line["quantity"]), (ACCEPTED, main, [want], kept, 1), d.reason)
+
+    def test_words_that_the_parser_lost(self):
+        for note, status in (("", REJECTED), ("melted", REJECTED), ("or butter", ACCEPTED)):  # "melted" is only a detail
+            d, got = self.go("1 cup olive oil or melted butter", "olive oil", note)
+            self.assertEqual((d.status, got), (status, []), note)
+
+    def test_not_clear(self):
+        for text, main in (("1 cup almond or peanut butter", "almond"), ("1 cup milk or dark chocolate", "milk"), ("1 cup lemon juice or lime", "lemon juice"), ("1 cup olive oil or other oil", "olive oil"),
+                           ("1 cup olive oil or more butter", "olive oil"), ("1 cup olive oil or 2 tbsp butter", "olive oil"), ("1 cup flour with olive oil or butter", "olive oil"),
+                           ("1 cup flour and olive oil or butter", "olive oil"), ("1 cup olive oil or butter for the pan", "olive oil"), ("1 cup olive oil or butter, or water", "olive oil"),
+                           ("1 cup olive oil or ghee", "olive oil"), ("1 cup olive oil or oil", "oil"),
+                           ("1 cup ground turkey or pork", "ground turkey"), ("1 cup ground beef or turkey", "ground beef"), ("1 cup garlic powder or onion", "garlic powder"), ("1 cup soy sauce or fish", "soy sauce"),
+                           ("1 cup peanut butter or almond", "peanut butter"), ("1 cup peanut butter or chopped almond", "peanut butter"), ("1 cup dried thyme or basil", "thyme"), ("1 cup corn tortilla or flour", "corn tortilla"),
+                           ("1 cup olive oil or cooking spray", "olive oil"), ("1 cup chicken or vegetable", "chicken"), ("1 cup coconut milk or cream", "coconut milk"), ("1 cup red wine or stock", "red wine")):
+            for note in ("", text[text.index(" or ") + 1:]):
+                with self.subTest(text, note=note):
+                    self.assertEqual(self.go(text, main, note)[1], [])
+
+
 class PackageTests(unittest.TestCase):
     """"package", "pkg" and "pack" are one unit, and the size is never lost. Issue #183."""
     OREO, CHEESE = food("Oreo cookies"), food("cream cheese")
