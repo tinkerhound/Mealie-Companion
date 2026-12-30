@@ -135,7 +135,7 @@ def _key(word: str) -> str:
 
 def _as_in(word: str, pattern: str) -> str:
     """``word`` with the capitals of ``pattern``; what it has more ("Oreos") is small."""
-    big, out, n = [_is_big(c) for c in pattern if _letters(c)], [], 0
+    big, out, n = [_is_big(c) for c in pattern for _ in _letters(c)], [], 0  # "ß" counts as two, as below
     for c in word:
         out.append(_up(c) if any(big[n:n + 1]) and _letters(c) else _down(c))
         n += len(_letters(c))
@@ -236,12 +236,14 @@ def styled(name: str, style: str, own: str = "") -> str:
     out = list(words)
     for n in plain:
         if style == TITLE:
-            out[n] = _small(words[n]) if n and _key(words[n]) in _SMALL else _titled(words[n]) if n else _capital(words[n])
+            out[n] = _small(words[n]) if n and _key(words[n]) in _SMALL else _titled(words[n])
         elif not n or not keep or _is_common(words[n]):
             out[n] = _small(words[n])
     for n, pattern in known.items():
         title = style == TITLE and n not in mine and not any(map(_is_big, pattern)) and not (n and _key(pattern) in _SMALL)
         out[n] = _capital(words[n]) if title else _as_in(words[n], pattern)
+    if style == TITLE and 0 in plain:  # "D'Olive Oil"
+        out[0] = _up(out[0][0]) + out[0][1:]
     if style == SENTENCE and (0 in plain or 0 in known and 0 not in mine and not any(map(_is_big, known[0]))):
         out[0] = _capital(out[0])
     return _joined(name, found, out)

@@ -57,9 +57,8 @@ class BadBackup(Exception):
 
 def make(data_dir: Path, config: Config, *, mealie_group: str = "", now: datetime | None = None) -> dict[str, Any]:
     """Raises TagSettingsError, PeopleDamaged, OSError or ValueError when a part can't be read: a backup
-    that lacks something nobody noticed is worse than none."""
-    from .web import food_names_page  # here: the web part imports modules that import this one
-    names = food_names_page.for_backup(data_dir)
+    that lacks something nobody noticed is worse than none. Only the original names are left out then, and the
+    file, the page and the command say so: the settings must not depend on them."""
     return {
         "kind": KIND, "format": FORMAT, "version": __version__, "madeAt": (now or utc_now()).isoformat(),
         "mealieGroup": mealie_group,  # its id: people are known by their Mealie id
@@ -68,8 +67,23 @@ def make(data_dir: Path, config: Config, *, mealie_group: str = "", now: datetim
         "people": People(data_dir).load(),
         "messages": {uid: {k: v for k, v in mine.items() if k != "url"}
                      for uid, mine in MySettings(data_dir).load().items()},
-        **({ORIGINALS: {"mealie": _our_mealie(data_dir) or server.identity({"groupId": mealie_group}), "names": names}} if names else {}),
+        **originals_part(data_dir, mealie_group),
     }
+
+
+def originals_part(data_dir: Path, mealie_group: str) -> dict[str, dict]:
+    from .web import food_names_page  # here: the web part imports modules that import this one
+    try:
+        names = food_names_page.for_backup(data_dir)
+        return {ORIGINALS: {"mealie": _our_mealie(data_dir) or server.identity({"groupId": mealie_group}), "names": names}} if names else {}
+    except (food_names_page.FileBad, ValueError) as exc:
+        return {ORIGINALS: {"leftOut": str(exc)}}
+
+
+def left_out(data: Mapping[str, Any]) -> str:
+    """Why the original names of foods are not in this backup, though there are some. "" = nothing is wrong."""
+    part = data.get(ORIGINALS)
+    return str(part.get("leftOut") or "") if isinstance(part, dict) else ""
 
 
 def _our_mealie(data_dir: Path) -> str:
@@ -237,6 +251,9 @@ def _plan_messages(p: Plan, data_dir: Path, saved: Mapping[str, Any]) -> None:
 
 def _plan_originals(p: Plan, data_dir: Path, saved: Mapping[str, Any]) -> None:
     from .web import food_names_page as page
+    if left_out({ORIGINALS: saved}):
+        p.problems[ORIGINALS] = ["They are not in this backup: Companion could not read them when it was made."]
+        return
     try:
         ours = "" if server.question(data_dir) else _our_mealie(data_dir)
         if not ours or saved.get("mealie") != ours:

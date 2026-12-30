@@ -601,6 +601,16 @@ class ByItselfTests(FoodNamesTest):
             background.go_on(self.data)
             save_changes(self.data, {"RENAME_FOODS": "true", "DRY_RUN": "false"})
 
+    def test_stopped_with_a_few_left_says_that_they_follow(self):
+        for after, says in ((1, True), (25, True), (2, False)):
+            b, puts = self.waiting(after + (20 if says else 21)), self.puts()
+            picks = self.ask(b, do="ask-bare")
+            self.fake.put_does = lambda item: b.post(PAGE, {"do": "stop"}, page=PAGE) and None if self.puts() - puts >= after else None
+            self.send(b, do="rename-bare", picks=picks)
+            self.fake.put_does = None
+            self.assertEqual(self.puts() - puts, after)
+            (self.assertIn if says else self.assertNotIn)("20 foods or fewer need no backup, so Companion renames the rest by itself later.", self.text(b))
+
     def test_twenty_need_none(self):
         self.many(20)
         self.cycle()
@@ -1052,9 +1062,21 @@ class BackupTests(FoodNamesTest):
         (self.data / page_.ORIGINALS).write_text("{")
         self.assertIn("The saved original names (food-originals.json in Companion's data folder) can't be read", self.look(b))
         r = b.get("/backup/file")
-        self.assertEqual(r.status_code, 500)
-        self.assertIn("The saved original names", html.unescape(r.text))
+        self.assertEqual(r.status_code, 200)  # the rest is there, and the page and the file say what is not
+        self.b_cancel(b)
+        self.assertIn("The original names of foods will not be in it. The saved original names", html.unescape(b.get("/backup").text))
+        without = json.loads(r.text)
+        self.assertIn("can't be read", backup.left_out(without))
+        self.assertEqual(backup.left_out(self.raw), "")
+        self.assertEqual(backup.plan(self.data, load_saved(self.data), without).problems, {"originals": ["They are not in this backup: Companion could not read them when it was made."]})
+        old["settings"]["DONE_TAG"] = "Other"
+        self.look(b, old)
+        self.restore(b, "settings")  # settings can still be put back
+        self.assertEqual(load_saved(self.data).done_tag, "Other")
         self.assertEqual((self.data / page_.ORIGINALS).read_text(), "{")
+
+    def b_cancel(self, b):
+        b.post("/backup", {"do": "cancel"}, page="/backup")
 
     def test_while_companion_renames_by_itself_the_page_counts_first(self):
         b = self.start([("SMOKED FAGE", None), ("smoked Zorba", None)], FOOD_NAMES="upper")
@@ -1063,7 +1085,7 @@ class BackupTests(FoodNamesTest):
         save_changes(self.data, {"RENAME_FOODS": "true", "FOOD_NAMES": "lower"})
         self.foods[1]["name"] = "smoked zorba"  # its original is "smoked Zorba"
         self.raw["settings"] = {}
-        self.assertIn("With everything below Companion renames foods by itself. 1 of the 2 foods", self.look(b))
+        self.assertIn("With everything below switched on Companion renames foods by itself. 1 of the 2 foods", self.look(b))
 
     def test_thousands_of_foods_fit_and_only_for_an_admin(self):
         b = self.start()

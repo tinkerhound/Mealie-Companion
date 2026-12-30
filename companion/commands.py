@@ -1783,6 +1783,8 @@ def backup_cmd(config: Config, out: TextIO) -> int:
         return ERROR
     print(f"Saved: {path}\nNot in it: the Mealie token, NOTIFY_URL, the AI key and people's own message addresses. "
           "It does have the names of people.", file=out)
+    if why := backup.left_out(data):
+        print(f"Also not in it: the original names of foods. {why}", file=out)
     return OK
 
 

@@ -54,7 +54,7 @@ class StyleTests(unittest.TestCase):
     def test_a_word_behind_an_apostrophe(self):
         self.check(LOWER, ("Olio d'Oliva", "olio d'oliva"), ("olio d'Oliva", "olio d'oliva"), ("Huile D’Olive", "huile d’olive"), ("OLIO D'OLIVA", "olio d'oliva"), ("L'Huile d'Olive", "l'huile d'olive"), ("Spaghetti all'Uovo", "spaghetti all'uovo"), ("huile d'olive Zorba", "huile d'olive Zorba"),
                    ("Piment d'Espelette", "piment d'Espelette"), ("Piment d’Espelette", "piment d’Espelette"), ("Land O'Lakes", "Land O'Lakes"), ("land o'lakes butter", "Land O'Lakes butter"), ("Jambon d'Auvergne", "jambon d'Auvergne"), ("D'Artagnan duck", "D'Artagnan duck"))
-        self.check(TITLE, ("huile d'olive", "Huile d'Olive"), ("HUILE D’OLIVE", "Huile d’Olive"), ("l'aglio", "L'aglio"))
+        self.check(TITLE, ("huile d'olive", "Huile d'Olive"), ("HUILE D’OLIVE", "Huile d’Olive"), ("l'aglio", "L'Aglio"), ("L'Ail Noir", "L'Ail Noir"), ("d'Olive oil", "D'Olive Oil"))
         self.check(SENTENCE, ("Huile d'Olive Vierge", "Huile d'olive vierge"), ("huile d'olive Zorba", "Huile d'olive Zorba"))
 
     def test_my_own_names(self):
@@ -71,6 +71,10 @@ class StyleTests(unittest.TestCase):
                     self.assertEqual(styled(name, style, own), new)
         self.assertEqual(styled("FAGE yogurt", AS_WRITTEN, own), "FAGE yogurt")
         self.assertEqual(styled("fage yogurt", LOWER), "fage yogurt")
+
+    def test_my_own_name_with_a_sharp_s(self):
+        for own, name, want in (("GroßHans Brot", "großhans brot", "GroßHans Brot"), ("MaßKrug", "MASSKRUG", "MassKrug")):
+            self.assertEqual(styled(name, LOWER, own), want)
 
     def test_what_may_be_typed_as_own_names(self):
         o = BY_KEY["MY_FOOD_NAMES"]

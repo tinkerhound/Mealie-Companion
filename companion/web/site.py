@@ -999,6 +999,10 @@ class Site:
         log.info("Backup downloaded on the web page%s", self._by())
         return backup.file_name(self.now()), backup.as_file(data)
 
+    def left_out_of_backup(self) -> str:
+        """Why a backup made now would not have the original names of foods. "" = it has them, or there are none."""
+        return backup.left_out(backup.originals_part(self.data_dir, ""))
+
     def plan_restore(self, config: Config, data: Mapping[str, Any], address_ok: Callable[[str], bool]) -> tuple[backup.Plan, str]:
         """(what restoring would do now, what stands for that)."""
         plan = self._whole(config, lambda group: backup.plan(self.data_dir, config, data, mealie_group=group, address_ok=address_ok))

@@ -199,7 +199,7 @@ the way you chose with `FOOD_NAMES`, each with the old and the new name. You tic
 - **The original names.** Before the first rename, Companion saves how all your foods are called (`food-originals.json` in its data folder). Each style is made from those names, so changing to `upper` and back
   loses nothing. **Put the original names back** gives every food that Companion renamed its first name again, except those that someone called otherwise, merged or deleted since. You can also download the list. If the file is lost, Companion makes it again
   and says so on this page: it keeps the original names of the foods it renamed in a second place (`food-names.json`).
-  If that file is damaged, nothing is renamed. Companion's own backup (Settings, Backup) has the original names too, so keep one after the first rename.
+  If that file is damaged, nothing is renamed. Companion's own backup (Settings, Backup) has the original names too, so keep one after the first rename. A backup made while the file is damaged has everything else, and says that the names are missing.
 - **By itself** (`RENAME_FOODS`, Settings, Ingredients, Advanced options, off): Companion then renames all foods that are not written that way, and looks every 10 minutes for new ones. Settings
   says how many that are before you save it. The same rules count, and History has one entry for each time. Before more than 20 foods at once there must be a backup of Mealie from the last 24
   hours that opens; Companion makes one itself, and without one it renames nothing and says why on this page. When Companion may not make one, or it failed, the page then has **Go on without a backup**: a question with a warning and what Undo covers

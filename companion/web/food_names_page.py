@@ -551,6 +551,8 @@ def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now
             raise
         _after(config, lambda data: _sure(data, row["id"], number))
     done, left, end = _each(config, client, job, rows, blocked, one)
+    if bare and job.about.get("stop") and 0 < len(rows) - len(done) <= BIG:
+        end += f" {BIG} foods or fewer need no backup, so Companion renames the rest by itself later. To prevent that, press Stop on Home or switch off “Rename foods by itself” in Settings."
     return _told(config, job, "Renamed", f"{'Without a backup of Mealie, as chosen on the page. ' if bare else ''}Only capitals changed. {style_name(style)}. Undo is on the page Names of foods.", done, left, end)
 
 
