@@ -253,17 +253,17 @@ def _row(food: dict, name: str, plural: str | None) -> dict:
     return {"id": food["id"], "name": food["name"], "plural": _plural(food), "to": name, "toPlural": plural}
 
 
-def _target(food: dict, style: str, saved: dict[str, dict]) -> dict:
+def _target(food: dict, style: str, saved: dict[str, dict], own: str = "") -> dict:
     name, plural = _first_name(food, saved)
-    return _row(food, styled(name, style), styled(plural, style) if plural else plural)
+    return _row(food, styled(name, style, own), styled(plural, style, own) if plural else plural)
 
 
 def _differs(row: dict) -> bool:
     return (row["name"], row["plural"]) != (row["to"], row["toPlural"])
 
 
-def plan(foods: list[dict], style: str, saved: dict[str, dict]) -> tuple[list[dict], list[dict]]:
-    """(what to rename, what has a twin: another food with the new name, plural or alias, whatever its capitals)."""
+def plan(foods: list[dict], style: str, saved: dict[str, dict], own: str = "") -> tuple[list[dict], list[dict]]:
+    """(what to rename, what has a twin: another food with the new name, plural or alias, whatever its capitals). ``own``: MY_FOOD_NAMES."""
     if style == AS_WRITTEN:
         return [], []
     named: dict[str, dict[str, str]] = {}
@@ -272,14 +272,14 @@ def plan(foods: list[dict], style: str, saved: dict[str, dict]) -> tuple[list[di
             named.setdefault(tidy(name).casefold(), {})[f["id"]] = f.get("name") or "?"
     rows, twins = [], []
     for f in _sound(foods):
-        row = _target(f, style, saved)
+        row = _target(f, style, saved, own)
         if _differs(row):
             others = {i: n for name in (row["to"], row["toPlural"]) if name for i, n in named.get(tidy(name).casefold(), {}).items() if i != f["id"]}
             twins.append({**row, "others": sorted(others.values(), key=str.casefold)}) if others else rows.append(row)
     return sorted(rows, key=lambda r: r["name"].casefold()), sorted(twins, key=lambda r: r["name"].casefold())
 
 
-def _to_do(foods: list[dict], style: str, data: dict, saved: dict[str, dict], now: str = "") -> list[dict]:
+def _to_do(foods: list[dict], style: str, data: dict, saved: dict[str, dict], now: str = "", own: str = "") -> list[dict]:
     """What the service renames by itself: not what a person keeps, or gave its old name again in Mealie, nor what Mealie did not take. ``now``: also
     not what it tries again later. ``data`` is settled."""
     given = {i["id"]: i for x in data["renamed"] for i in x["items"]}
@@ -287,7 +287,7 @@ def _to_do(foods: list[dict], style: str, data: dict, saved: dict[str, dict], no
     def waits(row: dict) -> bool:
         no = data["refused"].get(row["id"])
         return bool(no) and no["to"] == row["to"] and (not no["next"] or bool(now) and now < no["next"])
-    return [r for r in plan(foods, style, saved)[0] if r["id"] not in data["keep"] and not waits(r)
+    return [r for r in plan(foods, style, saved, own)[0] if r["id"] not in data["keep"] and not waits(r)
             and not (r["id"] in given and (given[r["id"]]["to"], given[r["id"]]["name"]) == (r["to"], r["name"]))]
 
 
@@ -311,7 +311,7 @@ def build(config: Config, client: MealieClient, *, shown: int, at: Callable[[str
     data, saved, foods = load(config.data_dir), originals(config.data_dir), client.list_foods()
     _settle(data, foods)
     file = _originals(config.data_dir)
-    rows, twins = plan(foods, config.food_names, saved or {})
+    rows, twins = plan(foods, config.food_names, saved or {}, config.my_food_names)
     rows, there = [r for r in rows if r["id"] not in data["keep"]], {f["id"] for f in foods}
     given_up = [tidy(r["name"]) for r in rows if (no := data["refused"].get(r["id"])) and no["to"] == r["to"] and (not no["next"] or no["tries"] >= len(TRY_AGAIN))]
     return {"given_up": ", ".join(given_up[:MOST]) + (f" and {len(given_up) - MOST} more" if len(given_up) > MOST else ""), "again": at(file["again"]) if file and "again" in file else "", "lost": bool(file and file.get("lost")), "gone": not file and bool(saved), "first": len(data["first"]),
@@ -329,11 +329,11 @@ def style_name(style: str) -> str:
     return CHOICES["FOOD_NAMES"][style][0]
 
 
-def how_many(config: Config, client: MealieClient, style: str) -> tuple[int, int, int]:
+def how_many(config: Config, client: MealieClient, style: str, own: str) -> tuple[int, int, int]:
     """(so many foods RENAME_FOODS would rename with this style, of so many, so many have a twin). Raises HttpError, OSError."""
     foods, saved, data = client.list_foods(), originals(config.data_dir) or {}, load(config.data_dir)
     _settle(data, foods)
-    return len(_to_do(foods, style, data, saved)), len(foods), len(plan(foods, style, saved)[1])
+    return len(_to_do(foods, style, data, saved, own=own)), len(foods), len(plan(foods, style, saved, own)[1])
 
 
 # --- the question, and doing it ------------------------------------------------------------------------------------
@@ -341,7 +341,7 @@ def how_many(config: Config, client: MealieClient, style: str) -> tuple[int, int
 
 def question(client: MealieClient, config: Config, ids: list[str]) -> dict[str, Any]:
     """What was ticked, as Mealie has it now. Raises CantDo."""
-    there = {r["id"]: r for r in plan(client.list_foods(), config.food_names, originals(config.data_dir) or {})[0]}
+    there = {r["id"]: r for r in plan(client.list_foods(), config.food_names, originals(config.data_dir) or {}, config.my_food_names)[0]}
     rows = [there[i] for i in dict.fromkeys(ids) if i in there]
     if not rows:
         raise CantDo("Nothing to rename. " + ("These foods are different now." if ids else "Tick at least one first."))
@@ -404,14 +404,14 @@ def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now
     """The job, after a yes to ``question`` or by the service itself. ``blocked``: why nothing may be changed now, asked again before each one."""
     settle(config, client)
     data_dir, number, foods, style = config.data_dir, _last_number(load(config.data_dir)) + 1, client.list_foods(), config.food_names
-    twins, who = {r["id"] for r in plan(foods, style, originals(data_dir) or {})[1]}, actor.current().name
+    twins, who = {r["id"] for r in plan(foods, style, originals(data_dir) or {}, config.my_food_names)[1]}, actor.current().name
 
     def one(row: dict) -> None:
         was = _read(client, FOOD, row["id"])
         if (was["name"], _plural(was)) != (row["name"], row["plural"]):
             raise _Left(f"it is called “{tidy(was['name'])}” now." if was["name"] != row["name"] else "its plural is different now.")
         try:
-            if _target(was, style, originals(data_dir) or {}) != row or not _differs(row):
+            if _target(was, style, originals(data_dir) or {}, config.my_food_names) != row or not _differs(row):
                 raise _Left("it would get another name now.")
             if row["id"] in twins:
                 raise _Left("another food has that name already.")
@@ -537,7 +537,7 @@ def by_itself(config: Config, client: MealieClient, job: Job, now: Callable[[], 
     shows too. Raises HttpError or OSError."""
     settle(config, client)
     data = load(config.data_dir)
-    rows, text = _to_do(client.list_foods(), config.food_names, data, originals(config.data_dir) or {}, iso(now())), ""
+    rows, text = _to_do(client.list_foods(), config.food_names, data, originals(config.data_dir) or {}, iso(now()), config.my_food_names), ""
     if rows:
         some = ", ".join(f"{tidy(r['name'])} → {tidy(r['to'])}" for r in rows[:SHOWN]) + (f" and {len(rows) - SHOWN} more" if len(rows) > SHOWN else "")
         if why := blocked():

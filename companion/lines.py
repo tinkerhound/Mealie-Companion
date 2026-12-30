@@ -110,6 +110,7 @@ class Rules:
     foods_per_day: int = 0
     split_two: bool = False  # "Salt and pepper to taste" becomes two lines
     food_names: str = food_case.AS_WRITTEN  # how the name of a new food is written
+    my_food_names: str = ""
 
 
 # Short forms Mealie's parser does not know, written out before the line is sent to it. Only
@@ -625,7 +626,7 @@ def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: R
                     d.reason = f"no new food {plain or name!r}: it is not certain which side of the dash names the food"
                     return d
                 else:
-                    pending_name = food_case.styled(plain or name, rules.food_names)
+                    pending_name = food_case.styled(plain or name, rules.food_names, rules.my_food_names)
                     pending_note = _join_note(taken, note)
                 note_food = name
 

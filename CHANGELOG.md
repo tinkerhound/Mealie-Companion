@@ -14,6 +14,7 @@ Nothing is lost: take the lines it names out of those files, or go forward again
   recipe is written, and a food with a twin is left alone. The names from before are saved first: there is Undo, and one button puts all original names back. Tested with a made-up Mealie only.
 - **Rename foods by itself** (`RENAME_FOODS`, Settings, Ingredients, Advanced options, off): all foods in Mealie follow `FOOD_NAMES`, also those that come in later. Settings says how many
   that are first, and so does the question before you restore a backup of the settings. Before more than 20 at once Companion makes a backup of Mealie. Tested with a made-up Mealie only.
+- **My own names** (`MY_FOOD_NAMES`, Settings, Ingredients, Advanced options): brands and names in foods that Companion does not know, such as Fage or Club House. They are written just as you type them.
 - **A smooth pause of the AI:** when your own program says `paused`, Companion asks the AI nothing any more, not even between two questions about one recipe. What was cut off is
   not a failure: it waits, and goes on by itself after `back` or when the pause ends. That now also counts for buttons on the pages and jobs of access keys, which used to fail. They say
   that they wait and why, can be stopped, and wait at most 12 hours. For programs: `busy` and `can` in the answer of `POST /api/v1/ai` (`ai_busy` and `ai_can` in the status), `"wait": true` for a

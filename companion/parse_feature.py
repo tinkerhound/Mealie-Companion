@@ -32,7 +32,7 @@ DONE = "done"
 
 
 def rules_of(config: Config) -> Rules:
-    return Rules(config.min_confidence, config.create_foods, config.ranges, config.new_foods_per_recipe, config.new_foods_per_day, config.split_two_foods, config.food_names)
+    return Rules(config.min_confidence, config.create_foods, config.ranges, config.new_foods_per_recipe, config.new_foods_per_day, config.split_two_foods, config.food_names, config.my_food_names)
 
 
 @dataclass

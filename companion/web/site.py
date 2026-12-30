@@ -678,7 +678,7 @@ class Site:
     def _food_names_job(self, config: Config, what: str, work: Callable[[Job, MealieClient, Callable[[], str]], Any]) -> None:
         def blocked() -> str:  # asked again before each one
             now = self.config()
-            return food_names_page.why_not(now) or (food_names_page.OTHER_STYLE if what == food_names_page.RENAME and now.food_names != config.food_names else "")
+            return food_names_page.why_not(now) or (food_names_page.OTHER_STYLE if what == food_names_page.RENAME and (now.food_names, now.my_food_names) != (config.food_names, config.my_food_names) else "")
 
         if why := blocked():
             raise Refused(f"Nothing was changed. {why}", 409)
@@ -714,10 +714,14 @@ class Site:
     def rename_question(self, config: Config, changes: Mapping[str, str]) -> str:
         """What saving these settings does to the foods in Mealie, by itself. "" = nothing new."""
         on, style = changes.get("RENAME_FOODS", str(config.rename_foods).lower()) == "true", changes.get("FOOD_NAMES", config.food_names)
-        if not on or not {"RENAME_FOODS", "FOOD_NAMES"} & set(changes) or style not in FOOD_STYLES or style == "as_written":
+        if not on or not {"RENAME_FOODS", "FOOD_NAMES", "MY_FOOD_NAMES"} & set(changes) or style not in FOOD_STYLES or style == "as_written":
             return ""
         try:
-            count, of, twins = food_names_page.how_many(config, MealieClient(config.mealie_url, config.token, timeout=10, retries=0), style)
+            own = check(BY_KEY["MY_FOOD_NAMES"], changes.get("MY_FOOD_NAMES", config.my_food_names))
+        except ValueError:
+            return ""  # saving says what is wrong with it
+        try:
+            count, of, twins = food_names_page.how_many(config, MealieClient(config.mealie_url, config.token, timeout=10, retries=0), style, own)
         except (HttpError, OSError) as exc:
             log.warning("Could not count the foods to rename: %s", exc)
             return "Companion can't say now how many foods in Mealie get another name: Mealie or the saved names can't be read. It can be many."

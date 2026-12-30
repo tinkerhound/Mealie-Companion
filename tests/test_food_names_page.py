@@ -777,12 +777,51 @@ class ByItselfTests(FoodNamesTest):
                 self.assertIn(words, page)
         with mock.patch("companion.mealie.MealieClient.list_foods", side_effect=page_.HttpError("network", "gone")):
             self.assertIn("say now how many foods", self.text(b, "/backup"))
-        for quiet in ({"FOOD_NAMES": "title"}, {"RENAME_FOODS": "true", "FOOD_NAMES": "as_written"}, {"DONE_TAG": "Done"}):
+        self.assertIn("5 of the 9 foods in Mealie get another name", look(RENAME_FOODS="true", MY_FOOD_NAMES="buTTer"))
+        for quiet in ({"MY_FOOD_NAMES": "buTTer"}, {"FOOD_NAMES": "title"}, {"RENAME_FOODS": "true", "FOOD_NAMES": "as_written"}, {"DONE_TAG": "Done"}):
             self.assertNotIn("renames foods by itself.", look(**quiet))
         self.assertFalse(load_saved(self.data).rename_foods)
         self.assertEqual(self.puts(), 0)
         self.set(RENAME_FOODS="true")
         self.assertIn("get another name", look(RENAME_FOODS="true", FOOD_NAMES="upper"))  # another style, while it is on
+        self.assertIn("1 of the 9 foods in Mealie gets another name", look(RENAME_FOODS="true", MY_FOOD_NAMES="buTTer"))
+        self.assertIn("This part can't be restored", look(RENAME_FOODS="true", MY_FOOD_NAMES="Fage, FAGE"))
+
+    def test_my_own_names(self):
+        b = self.start()
+        self.cycle()
+        self.assertEqual(self.names()[1], ("fage yogurt", "fage yogurts"))
+        r = self.save(b, "parsing", MY_FOOD_NAMES="Fage, FAGE")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("has both 'Fage' and 'FAGE'", html.unescape(r.text))
+        r = html.unescape(self.save(b, "parsing", MY_FOOD_NAMES="Fage, Club House").text)
+        self.assertIn("Rename foods by itself?", r)
+        self.assertIn("1 of the 7 foods in Mealie gets another name", r)
+        self.assertEqual(load_saved(self.data).my_food_names, "")
+        self.assertEqual(self.save(b, "parsing", MY_FOOD_NAMES="Fage, Club House", confirm="yes").status_code, 303)
+        raw = json.loads(b.get("/backup/file").data)
+        self.assertEqual(raw["settings"]["MY_FOOD_NAMES"], "Fage, Club House")
+        self.set()
+        self.cycle()
+        self.assertEqual(self.names()[1], ("Fage yogurt", "Fage yogurts"))
+        puts = self.puts()
+        self.cycle()
+        self.assertEqual(self.puts(), puts)
+        self.put_back(b)
+        self.assertEqual(self.names(), NAMES)
+
+    def test_own_names_changed_between_the_question_and_the_yes(self):
+        b = self.start(RENAME_FOODS="false")
+        picks = self.ask(b, self.foods[0])
+        save_changes(self.data, {"MY_FOOD_NAMES": "OLIVE"})
+        self.send(b, do="rename", picks=picks)
+        self.assertEqual(self.names()[0], ("Olive Oil", None))  # not what the page showed any more
+        self.assertIn("it would get another name now", self.text(b))
+        self.fake.put_does = lambda item: save_changes(self.data, {"MY_FOOD_NAMES": "OIL"})
+        puts = self.puts()
+        self.rename(b)
+        self.assertEqual(self.puts() - puts, 1)
+        self.assertIn("was changed in Settings in the meantime", self.text(b))
 
 
 if __name__ == "__main__":

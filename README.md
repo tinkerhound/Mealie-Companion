@@ -337,6 +337,7 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 | `DONE_TAG` | *(empty)* | A tag for each recipe whose ingredients Companion has done from now on, for example `Parsed by Companion`, to find them in Mealie. A tag of its own, not one of the others here. Empty = no tag |
 | `CREATE_FOODS` | `false` | Add foods Mealie does not know yet. Needs "User can manage group data"; without it the name stays in the note, and Home says so |
 | `FOOD_NAMES` | `lower` | How Companion writes the name of a food it adds: `lower`, `all_lower`, `title`, `sentence`, `upper` or `as_written`. See below |
+| `MY_FOOD_NAMES` | none | Brands and other names in foods that Companion does not know, with commas: `Fage, Club House`. Always written just as you type them, with each choice of `FOOD_NAMES` except `as_written` |
 | `RENAME_FOODS` | `false` | Rename the foods in Mealie that are not written like `FOOD_NAMES`, by itself: those there now and later ones. See [Names of foods](#names-of-foods-one-way-of-writing-them) |
 | `NEW_FOODS_PER_RECIPE` | `20` | With `CREATE_FOODS`: so many new foods at most from one recipe. Lines above it stay as text and get the review tag. 0 = no limit |
 | `NEW_FOODS_PER_DAY` | `100` | The same for all recipes together in 24 hours. 0 = no limit |
@@ -361,6 +362,10 @@ are fine. Such a line keeps its amount and unit, and the name stays in the note,
 
 Companion has a list of names that keep their capital: countries, places and well-known brands. Another word with a capital keeps it in `lower` when the words before it have none
 ("smoked Fage"), because it can be a brand; common food words never do ("smoked paprika"). `lower` is meant for English: in German every noun has a capital, so choose `sentence` or `as_written` there. A food that is in Mealie already is found whatever its capitals are, and keeps its name.
+
+**My own names** (`MY_FOOD_NAMES`, under Advanced options): brands or other names that the list does not have, with commas, such as `Fage, Club House`. They are written just as you type them, wherever
+they are whole words in a name, before Companion's own list, and also with `all_lower` and `upper`. At most 200, each at most 60 characters. A name can't be there twice with other capitals.
+They help in other languages too. While `RENAME_FOODS` is on, Settings first says how many foods a change renames.
 
 **Two foods in one line** (`SPLIT_TWO_FOODS`, on by default, under Advanced options): "Salt and freshly ground black pepper, to taste" becomes two lines, salt and pepper, both linked,
 each with "to taste" in the note. Only when it is certain: two foods with "and" or "&" between them, each exactly one food in Mealie, no amount, and either salt is one of them or

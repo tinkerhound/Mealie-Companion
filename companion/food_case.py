@@ -2,13 +2,14 @@
 
 The styles are those of ``options.FOOD_STYLES``. As cookbooks and Mealie's own list of foods do it, ``lower`` keeps the capital of a name:
 "Greek yogurt", "Dijon mustard". Which words are names is the list below. A word with a capital that is not in it can be a brand ("smoked Fage") or
-just the way someone writes ("Olive Oil"), see ``styled``.
+just the way someone writes ("Olive Oil"), see ``styled``. MY_FOOD_NAMES are names of the owner's own: they go before both lists, in every style.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 LOWER, ALL_LOWER, TITLE, SENTENCE, UPPER, AS_WRITTEN = "lower", "all_lower", "title", "sentence", "upper", "as_written"
 
@@ -145,14 +146,39 @@ _KNOWN = {tuple(_key(w) for w in _WORD.findall(name)): _WORD.findall(name) for n
 _LONGEST = max(map(len, _KNOWN))
 
 
-def _known(words: list[re.Match], name: str) -> dict[int, str]:
-    """The number of a word -> how the list writes it."""
+@lru_cache(maxsize=8)
+def _own(text: str) -> dict[tuple, list[str]]:
+    """MY_FOOD_NAMES as ``check_own`` made it, in the shape of ``_KNOWN``."""
+    return {tuple(map(_key, words)): words for part in text.split(", ") if (words := _WORD.findall(part))}
+
+
+def check_own(names: list[str], setting: str) -> list[str]:
+    """Raises ValueError for a name that could never be found in the name of a food, or that is there in two ways of writing."""
+    seen: dict[tuple, str] = {}
+    for name in names:
+        if any(unicodedata.category(c).startswith("C") for c in name):
+            raise ValueError(f"{setting} has a character in it that can't be read")
+        found = list(_WORD.finditer(name))
+        if not found or not any(c.isalpha() for c in name):
+            raise ValueError(f"{setting}: {name!r} has no letters")
+        if not all(_BETWEEN.fullmatch(name[a.end():b.start()]) for a, b in zip(found, found[1:])):
+            raise ValueError(f"{setting}: {name!r} can't be used. Between two words there can be a space, a hyphen, a dot or &")
+        if (other := seen.setdefault(tuple(_key(m[0]) for m in found), name)) != name:
+            raise ValueError(f"{setting} has both {other!r} and {name!r}. Keep the one that is right")
+    return names
+
+
+def _known(words: list[re.Match], name: str, names: dict[tuple, list[str]], taken: dict[int, str] | None = None) -> dict[int, str]:
+    """The number of a word -> how the list writes it. ``taken``: words that another list has already."""
+    if not names:
+        return {}
+    taken, longest = taken or {}, _LONGEST if names is _KNOWN else max(map(len, names))
     keys, out, at = [_key(w[0]) for w in words], {}, 0
     together = [bool(_BETWEEN.fullmatch(name[a.end():b.start()])) for a, b in zip(words, words[1:])]
     while at < len(words):
-        for size in range(min(_LONGEST, len(words) - at), 0, -1):
+        for size in range(min(longest, len(words) - at), 0, -1):
             some = tuple(keys[at:at + size])
-            found = all(together[at:at + size - 1]) and (_KNOWN.get(some) or _KNOWN.get((*some[:-1], some[-1].removesuffix("s"))))
+            found = all(together[at:at + size - 1]) and not any(n in taken for n in range(at, at + size)) and (names.get(some) or names.get((*some[:-1], some[-1].removesuffix("s"))))
             if found:
                 out.update({at + n: w for n, w in enumerate(found)})
                 at += size - 1
@@ -183,16 +209,18 @@ def _initial(m: re.Match, name: str, shouted: bool) -> bool:
                                                or not shouted and name[m.end():m.end() + 1] in tuple("-‐‑"))
 
 
-def styled(name: str, style: str) -> str:
-    """The name in this style. The same letters, and the same again when it is done twice."""
+def styled(name: str, style: str, own: str = "") -> str:
+    """The name in this style. The same letters, and the same again when it is done twice. ``own``: MY_FOOD_NAMES, just as they are typed there."""
+    if style not in (UPPER, ALL_LOWER, LOWER, TITLE, SENTENCE):
+        return name
+    found = list(_WORD.finditer(name))
+    words, mine = [m[0] for m in found], _known(found, name, _own(own))
     if style in (UPPER, ALL_LOWER):
         one, plain_one = (_up, str.upper) if style == UPPER else (_down, str.lower)
         # "Weißwurst" would get other letters: it stays as it is.
-        return name if any(one(c) != plain_one(c) for c in name) else "".join(map(one, name))
-    if style not in (LOWER, TITLE, SENTENCE):
-        return name
-    found = list(_WORD.finditer(name))
-    words, known = [m[0] for m in found], _known(found, name)
+        name = name if any(one(c) != plain_one(c) for c in name) else "".join(map(one, name))
+        return _joined(name, found, [_as_in(m[0], mine[n]) if n in mine else name[m.start():m.end()] for n, m in enumerate(found)])
+    known = {**_known(found, name, _KNOWN, mine), **mine}
     rest = [n for n in range(len(words)) if n not in known]
     cased = [n for n in rest if any(_is_big(c) or _is_small(c) for c in words[n])]
     longer = [w for w in (words[n] for n in cased) if sum(_is_big(c) or c.islower() for c in w) > 1]
@@ -212,10 +240,14 @@ def styled(name: str, style: str) -> str:
         elif not n or not keep or _is_common(words[n]):
             out[n] = _small(words[n])
     for n, pattern in known.items():
-        title = style == TITLE and not any(map(_is_big, pattern)) and not (n and _key(pattern) in _SMALL)
+        title = style == TITLE and n not in mine and not any(map(_is_big, pattern)) and not (n and _key(pattern) in _SMALL)
         out[n] = _capital(words[n]) if title else _as_in(words[n], pattern)
-    if style == SENTENCE and (0 in plain or 0 in known and not any(map(_is_big, known[0]))):
+    if style == SENTENCE and (0 in plain or 0 in known and 0 not in mine and not any(map(_is_big, known[0]))):
         out[0] = _capital(out[0])
+    return _joined(name, found, out)
+
+
+def _joined(name: str, found: list[re.Match], out: list[str]) -> str:
     text, at = [], 0
     for m, word in zip(found, out):
         text += [name[at:m.start()], word]

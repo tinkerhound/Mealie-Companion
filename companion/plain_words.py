@@ -141,6 +141,8 @@ HELP = {
                     "the right “manage group data”.",
     "FOOD_NAMES": "For the foods that Companion adds to Mealie. A food that is in Mealie already keeps its name: rename those on the page Names of foods (link on Home). Small letters are for English: "
                   "for German, where every noun has a capital, choose “First word with a capital” or “As the recipe has it”.",
+    "MY_FOOD_NAMES": "Brands and other names in foods that Companion does not know, with commas, for example: Fage, Club House. They are always written just as you type them, "
+                     "in each of the ways above except “As the recipe has it”. Also useful in another language. Only whole words count.",
     "RENAME_FOODS": "Every food in Mealie then follows the choice above, also one that you add in Mealie yourself. Only capitals change. The names from "
                     "before are saved first, and the page Names of foods puts them back. Before more than 20 at once, Companion makes a backup of Mealie. "
                     "Off = only on that page, where you say yes first.",

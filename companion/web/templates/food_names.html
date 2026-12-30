@@ -21,7 +21,7 @@
 <div class="row end"><a class="b" href="{{ here }}">Cancel</a>{% if not block %}<button class="b p" name="do" value="{{ ask.do }}">{{ 'Yes, put them back' if ask.do == 'restore' else 'Yes, rename' }}</button>{% endif %}</div>
 </form>
 {% else %}
-<p class="soft">Foods in Mealie whose name is not written the way you chose. Now: <span class="strong">{{ style }}</span> ({{ example }}) <a href="{{ url_for('settings_group', slug='parsing') }}">Change it in Settings</a>, under Advanced options.</p>
+<p class="soft">Foods in Mealie whose name is not written the way you chose. Now: <span class="strong">{{ style }}</span> ({{ example }}) <a href="{{ url_for('settings_group', slug='parsing') }}">Change it in Settings</a>, under Advanced options. A brand or name that Companion does not know goes under “My own names” there.</p>
 {% if job and job.running %}
 {{ parts.progress(job, 'Stopping' if job.about.stop else {'rename': 'Renaming', 'undo': 'Taking it back', 'restore': 'Putting back the original names'}[job.about.what], 'foods') }}
 {{ parts.stop(job) }}

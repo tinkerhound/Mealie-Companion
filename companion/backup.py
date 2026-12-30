@@ -164,7 +164,7 @@ def _plan_settings(p: Plan, data_dir: Path, config: Config, saved: Mapping[str, 
         return
     p.lines[SETTINGS] = [in_words(o, config.value(o.key), new.value(o.key)) for o in OPTIONS
                          if config.value(o.key) != new.value(o.key)]
-    p.food_names = {k: as_text(new.value(k)) for k in ("RENAME_FOODS", "FOOD_NAMES") if config.value(k) != new.value(k)}
+    p.food_names = {k: as_text(new.value(k)) for k in ("RENAME_FOODS", "FOOD_NAMES", "MY_FOOD_NAMES") if config.value(k) != new.value(k)}
     p.settings, p.dry_run_off = changes, not set(config.dry_parts) <= set(new.dry_parts)
 
 

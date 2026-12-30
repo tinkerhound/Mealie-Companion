@@ -755,7 +755,7 @@ class Companion:
                 new = c if settings_files.version(self.data_dir) == self._settings_seen else load_saved(self.data_dir)
             except (ConfigError, Busy, OSError):
                 return "The settings can't be read now."
-            if (new.rename_foods, new.food_names) != (c.rename_foods, c.food_names):
+            if (new.rename_foods, new.food_names, new.my_food_names) != (c.rename_foods, c.food_names, c.my_food_names):
                 return "The settings were changed in the meantime."
             if job.total:
                 self.progress.at("", job.done, job.total)

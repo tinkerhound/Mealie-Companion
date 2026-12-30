@@ -7,7 +7,7 @@ from companion.catalog import Catalog
 from companion.food_case import _COMMON, _KNOWN, _key, ALL_LOWER, AS_WRITTEN, LOWER, SENTENCE, TITLE, UPPER, styled
 from companion.config import save_changes
 from companion.lines import ACCEPTED, Pick, Rules, decide_line, limit_new_foods
-from companion.options import FOOD_STYLES
+from companion.options import BY_KEY, FOOD_STYLES, MY_FOOD_NAMES_MAX, check
 from tests import test_preview
 from tests.test_lines import CUP, food, result, text_line
 from tests.test_web import WebTest
@@ -57,6 +57,30 @@ class StyleTests(unittest.TestCase):
         self.check(TITLE, ("huile d'olive", "Huile d'Olive"), ("HUILE D’OLIVE", "Huile d’Olive"), ("l'aglio", "L'aglio"))
         self.check(SENTENCE, ("Huile d'Olive Vierge", "Huile d'olive vierge"), ("huile d'olive Zorba", "Huile d'olive Zorba"))
 
+    def test_my_own_names(self):
+        own = "Fage, Club House, iSi, van Zorb, JACK, Olive, KIRMIZI, Mac & Zorba"
+        for name, *want in (("fage yogurt", "Fage yogurt", "Fage yogurt", "Fage Yogurt", "Fage yogurt", "Fage YOGURT"), ("SMOKED FAGE", "smoked Fage", "smoked Fage", "Smoked Fage", "Smoked Fage", "SMOKED Fage"),
+                            ("club house spice", "Club House spice", "Club House spice", "Club House Spice", "Club House spice", "Club House SPICE"), ("House club", "house club", "house club", "House Club", "House club", "HOUSE CLUB"),
+                            ("ISI cream", "iSi cream", "iSi cream", "iSi Cream", "iSi cream", "iSi CREAM"), ("Van Zorb jam", "van Zorb jam", "van Zorb jam", "van Zorb Jam", "van Zorb jam", "van Zorb JAM"),
+                            ("monterey jack", "Monterey JACK", "monterey JACK", "Monterey JACK", "Monterey JACK", "MONTEREY JACK"),  # before the list
+                            ("OLIVE oil", "Olive oil", "Olive oil", "Olive Oil", "Olive oil", "Olive OIL"),  # and before the common words
+                            ("fagel", "fagel", "fagel", "Fagel", "Fagel", "FAGEL"), ("fages", "Fages", "Fages", "Fages", "Fages", "Fages"), ("mac & zorba", "Mac & Zorba", "Mac & Zorba", "Mac & Zorba", "Mac & Zorba", "Mac & Zorba"),
+                            ("Weißwurst fage", "weißwurst Fage", "weißwurst Fage", "Weißwurst Fage", "Weißwurst Fage", "Weißwurst Fage")):
+            for style, new in zip((LOWER, ALL_LOWER, TITLE, SENTENCE, UPPER), want):
+                with self.subTest(style=style, name=name):
+                    self.assertEqual(styled(name, style, own), new)
+        self.assertEqual(styled("FAGE yogurt", AS_WRITTEN, own), "FAGE yogurt")
+        self.assertEqual(styled("fage yogurt", LOWER), "fage yogurt")
+
+    def test_what_may_be_typed_as_own_names(self):
+        o = BY_KEY["MY_FOOD_NAMES"]
+        for raw, want in (("", ""), (" , ,", ""), ("Fage", "Fage"), (" Fage ,, Club   House,Fage", "Fage, Club House"), ("Land O’Lakes, 7Up, M&M's, Côte d'Or", "Land O’Lakes, 7Up, M&M's, Côte d'Or"), ("ÜLKER, 日本", "ÜLKER, 日本")):
+            self.assertEqual((check(o, raw), check(o, want)), (want, want))
+        for raw, why in (("x" * 61, "longer than 60"), ("Fage\nClub", "one line"), ("Fa\x07ge", "can't be read"), ("Fa\u202ege", "can't be read"), ("Fage, FAGE", "both 'Fage' and 'FAGE'"), ("Fagé, Fage", "both"),
+                         ("&", "no letters"), ("12", "no letters"), ("Mac/Zorba", "can't be used"), ("Mac (Zorba)", "can't be used"), (", ".join(f"Name{n}x" for n in range(MY_FOOD_NAMES_MAX + 1)), "at most 200")):
+            with self.subTest(raw=raw[:20]), self.assertRaisesRegex(ValueError, why):
+                check(o, raw)
+
     def test_names_that_were_missing(self):
         self.check(LOWER, *((x.lower(), x) for x in ("Snickers bars", "Skittles", "Twix", "Rolos", "Ferrero Rocher", "Milky Way bars", "Mars bars", "Saskatoon berries", "Nanaimo bars", "Quebec maple syrup",
                                                      "Quaker oats", "Chobani yogurt", "Robin Hood flour")), ("Snickers Bar", "Snickers bar"), ("Québec", "Québec"), ("Bar", "bar"))
@@ -86,6 +110,7 @@ class StyleTests(unittest.TestCase):
         rnd = random.Random(188)
         words = ["olive", "Oil", "OIL", "MSG", "a", "A", "C", "of", "And", "McX", "dE", "ß", "ẞx", "İstanbul", "ı", "ǅ", "ﬁg", "ΣΑΣ", "ς", "e\u0301", "ÉCLAIR", "'s", "½", "7", ".", "T-", "X.", "Paprika", "7Up", "K", "ſ", "ŉ", "_", "日本", "\u0301", "’", "d'Olive", "D’OLIVA", "l'Zorba", "d'", "", "Ꭰ", "ꭰ",
                  *(rnd.choice((str.lower, str.upper, str.title, str))(" ".join(p)) for p in _KNOWN.values())]
+        own = check(BY_KEY["MY_FOOD_NAMES"], "OLIVE, oil, mCx, Paprika a, D'olive, İstanbul, ẞx, ΣΑΣ, ǅ, a A C, T-of, éclair, B, 7uP, Jack")
         letters = "aAbBzZéÉßİıǅǆſKς ΣΩώ'’-.&_ \t½7\u0301\u0345ﬁŉ日"
         for _ in range(15000):
             name = "".join(rnd.choice(words) + rnd.choice((" ", " ", "-", " & ", ", ", "")) for _ in range(rnd.randint(1, 5))) if rnd.random() < 0.7 else "".join(rnd.choices(letters, k=rnd.randint(0, 12)))
@@ -93,6 +118,9 @@ class StyleTests(unittest.TestCase):
                 new = styled(name, style)
                 self.assertEqual((new.casefold(), len(new)), (name.casefold(), len(name)), (name, style))
                 self.assertEqual(styled(new, style), new, (name, style))
+                new = styled(name, style, own)
+                self.assertEqual((new.casefold(), len(new)), (name.casefold(), len(name)), (name, style))
+                self.assertEqual(styled(new, style, own), new, (name, style))
 
 
 class LineTests(unittest.TestCase):
@@ -105,6 +133,11 @@ class LineTests(unittest.TestCase):
             d = self.decide("Olive Oil", style)
             self.assertEqual((d.status, d.create_food, d.reason), (ACCEPTED, want, f"new food {want!r} will be created"))
         self.assertEqual(self.decide("Olive Oil").fallback_line["note"], "Olive Oil")  # what stays text is as the recipe has it
+
+    def test_a_new_food_gets_my_own_name(self):
+        text = "1 cup smoked fage"
+        d = decide_line(Pick(0, text), text_line(text), result(1, CUP, {"id": None, "name": "smoked fage"}), Catalog((), [CUP]), Rules(create_foods=True, food_names=LOWER, my_food_names="Fage"))
+        self.assertEqual(d.create_food, "smoked Fage")
 
     def test_a_food_that_is_there_stays_as_it_is(self):
         there = food("OLIVE Oil")
