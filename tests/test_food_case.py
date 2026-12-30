@@ -51,6 +51,12 @@ class StyleTests(unittest.TestCase):
         for cheese in "asiago brie camembert cheddar colby cotija edam feta fontina gorgonzola gouda havarti manchego mozzarella provolone".split():
             self.check(LOWER, (cheese.title(), cheese), (f"smoked {cheese.title()}", f"smoked {cheese}"))
 
+    def test_names_that_were_missing(self):
+        self.check(LOWER, *((x.lower(), x) for x in ("Russian dressing", "Snickers bars", "Skittles", "Twix", "Rolos", "Ferrero Rocher", "Milky Way bars", "Mars bars", "Saskatoon berries", "Nanaimo bars", "Quebec maple syrup",
+                                                     "Quaker oats", "Chobani yogurt", "Robin Hood flour")), ("RUSSIAN DRESSING", "Russian dressing"), ("Snickers Bar", "Snickers bar"), ("Québec", "Québec"), ("Bar", "bar"))
+        self.check(TITLE, ("russian dressing", "Russian Dressing"))
+        self.check(SENTENCE, ("chopped snickers", "Chopped Snickers"))
+
     def test_common_words_are_never_a_brand(self):
         self.check(LOWER, ("chicken Breast", "chicken breast"), ("smoked Paprika", "smoked paprika"), ("cherry Tomatoes", "cherry tomatoes"), ("dried Berries", "dried berries"), ("bay Leaves", "bay leaves"), ("crème Fraîche", "crème fraîche"), ("smoked Fage Yogurt", "smoked Fage yogurt"))
         self.check(SENTENCE, ("Smoked fage Chicken Zorble", "Smoked fage chicken Zorble"))

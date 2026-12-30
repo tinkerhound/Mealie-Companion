@@ -1296,7 +1296,7 @@ def create_app(site: Site) -> Flask:
         if job and job.error:
             mealie["problem"] = ""  # the message above says it already; after a reload this line does
         return render_template(
-            "backup.html", title="Backup", note=note, mealie=mealie, plan=todo, seen=seen, made=day_and_time(todo.made_at) if todo else "",
+            "backup.html", title="Backup", note=note, mealie=mealie, plan=todo, seen=seen, renames=site.rename_question(config, todo.food_names) if todo else "", made=day_and_time(todo.made_at) if todo else "",
             rows=[{"id": p, "name": backup.NAMES[p], "lines": todo.lines.get(p), "problems": todo.problems.get(p),
                    "on": not (todo.other_mealie and p in (backup.PEOPLE, backup.MESSAGES))}
                    for p in backup.PARTS if p in todo.lines or p in todo.problems] if todo else [])

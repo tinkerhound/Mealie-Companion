@@ -108,6 +108,7 @@ class Plan:
     dry_run_off: bool = False
     # ready to save
     settings: dict[str, str] = field(default_factory=dict)
+    food_names: dict[str, str] = field(default_factory=dict)  # those of them that decide which foods Companion renames by itself
     tags: TagSettings | None = None
     people: dict[str, Any] | None = None
     messages: dict[str, dict] = field(default_factory=dict)
@@ -163,6 +164,7 @@ def _plan_settings(p: Plan, data_dir: Path, config: Config, saved: Mapping[str, 
         return
     p.lines[SETTINGS] = [in_words(o, config.value(o.key), new.value(o.key)) for o in OPTIONS
                          if config.value(o.key) != new.value(o.key)]
+    p.food_names = {k: as_text(new.value(k)) for k in ("RENAME_FOODS", "FOOD_NAMES") if config.value(k) != new.value(k)}
     p.settings, p.dry_run_off = changes, not set(config.dry_parts) <= set(new.dry_parts)
 
 

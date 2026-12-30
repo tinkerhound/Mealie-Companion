@@ -2,6 +2,7 @@
 
 import copy
 import html
+import io
 import json
 import re
 import time
@@ -762,6 +763,26 @@ class ByItselfTests(FoodNamesTest):
         self.assertEqual(self.save(b, "parsing", FOOD_NAMES="as_written").status_code, 303)
         with mock.patch("companion.mealie.MealieClient.list_foods", side_effect=page_.HttpError("network", "gone")):
             self.assertIn("say now how many foods", html.unescape(self.save(b, "parsing", FOOD_NAMES="title").text))
+
+    def test_restoring_settings_says_how_many_first(self):
+        b = self.start(names=[*NAMES, ("Sugar", None), ("sugar", None)], RENAME_FOODS="false")
+
+        def look(**settings):
+            raw = json.dumps({**json.loads(b.get("/backup/file").data), "settings": settings}).encode()
+            b.post("/backup", {"do": "look", "file": (io.BytesIO(raw), "backup.json")}, content_type="multipart/form-data")
+            return self.text(b, "/backup")
+        for on in ("true", "yes"):
+            page = look(RENAME_FOODS=on)
+            for words in ("Restore this backup?", "With these settings Companion renames foods by itself. 4 of the 9 foods in Mealie get another name", "1 more has a twin"):
+                self.assertIn(words, page)
+        with mock.patch("companion.mealie.MealieClient.list_foods", side_effect=page_.HttpError("network", "gone")):
+            self.assertIn("say now how many foods", self.text(b, "/backup"))
+        for quiet in ({"FOOD_NAMES": "title"}, {"RENAME_FOODS": "true", "FOOD_NAMES": "as_written"}, {"DONE_TAG": "Done"}):
+            self.assertNotIn("renames foods by itself.", look(**quiet))
+        self.assertFalse(load_saved(self.data).rename_foods)
+        self.assertEqual(self.puts(), 0)
+        self.set(RENAME_FOODS="true")
+        self.assertIn("get another name", look(RENAME_FOODS="true", FOOD_NAMES="upper"))  # another style, while it is on
 
 
 if __name__ == "__main__":

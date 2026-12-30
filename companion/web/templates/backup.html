@@ -8,6 +8,7 @@
 <p class="soft">Made {{ made }} with Companion {{ plan.version }}. Nothing is changed yet. This is what would change:</p>
 {% if plan.other_mealie %}<p role="alert"><span class="pill bad">Check</span> This backup comes from another Mealie. People are known by their number in Mealie, so its people are probably not yours.</p>{% endif %}
 {% if plan.dry_run_off %}<p role="alert"><span class="pill bad">Check</span> The dry run goes off with these settings: Companion then really changes recipes in Mealie.</p>{% endif %}
+{% if renames %}<p role="alert"><span class="pill bad">Check</span> With these settings Companion renames foods by itself. {{ renames }}</p>{% endif %}
 {% for text in plan.notes %}<p class="sm">{{ text }}</p>{% endfor %}
 {% for p in rows %}
 {% if p.problems %}<div class="f"><div class="t"><span class="strong">{{ p.name }}</span><p class="error">This part can't be restored.{% for text in p.problems %}<br>{{ text }}{% endfor %}</p></div></div>
