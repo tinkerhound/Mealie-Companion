@@ -699,17 +699,17 @@ class Site:
     def undo_food_names(self, config: Config, number: int, only: str) -> None:
         self._food_names_job(config, food_names_page.UNDO, lambda job, client, blocked: food_names_page.undo(config, client, job, number, only, blocked))
 
-    def restore_food_names(self, config: Config) -> None:
-        """All of them, and RENAME_FOODS goes off first: else the service would rename them again."""
+    def restore_food_names(self, config: Config, mark: str) -> None:
+        """All that the question showed, and RENAME_FOODS goes off first: else the service would rename them again."""
         if why := food_names_page.why_not(self.config()):
             raise Refused(f"Nothing was changed. {why}", 409)
-        food_names_page.originals(config.data_dir)
         if self.jobs.busy():
             raise Refused(STILL_BUSY, 409)
+        rows, left = food_names_page.rows_back(MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), config, mark)
         if self.config().rename_foods:
             with self._save_lock:
                 self._saved(lambda: save_changes(self.data_dir, {"RENAME_FOODS": "false"}))
-        self._food_names_job(config, food_names_page.RESTORE, lambda job, client, blocked: food_names_page.restore(config, client, job, blocked))
+        self._food_names_job(config, food_names_page.RESTORE, lambda job, client, blocked: food_names_page.restore(config, client, job, rows, left, blocked))
 
     def rename_question(self, config: Config, changes: Mapping[str, str]) -> str:
         """What saving these settings does to the foods in Mealie, by itself. "" = nothing new."""

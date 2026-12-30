@@ -7,21 +7,26 @@ reading again, saving and comparing go as on the page Fill in the blanks. Two fo
 Two files in the data folder:
 
 ``food-originals.json``, how each food was called before Companion, saved before Mealie is changed and never cleaned up:
-    {"foods": {food id: {"name", "plural", "at", "done": whether it has a name from Companion now}}}
+    {"foods": {food id: {"name", "plural", "at", "done": whether it has a name from Companion now}}, "again": when it was gone and made again}
 Each style is made from that name and not from the present one, so that "OLIVE OIL" can become "Fage yogurt" again. A food that a person gave other
-letters since starts anew. A damaged file stays where it is, and nothing is renamed then.
+letters since starts anew. A damaged file stays where it is, and nothing is renamed then. A file that is gone is made again: "first" below has the
+names of all foods that Companion renamed, and the others are called as they were.
 
 ``food-names.json``:
-    {"renamed": [{"n", "at", "by", "items": [{"id", "name", "plural", "to", "toPlural"}]}], the newest last: what Undo can take back
-     "keep": {food id: name}, "Not this one"; "refused": {food id: {"name", "to"}}, what Mealie did not take; "auto": {"at", "text"}, why the service waits}
+    {"renamed": [{"n", "at", "by", "items": [{"id", "name", "plural", "to", "toPlural", "done"}]}], the newest last: what Undo can take back. "done"
+        is false from before Mealie is asked until the new name was seen there: such a row says nothing, see ``_settle``
+     "first": {food id: {"name", "plural", "at"}}, the original names of the foods that have one from Companion, once more
+     "keep": {food id: name}, "Not this one"; "auto": {"at", "text"}, why the service waits
+     "refused": {food id: {"name", "to", "tries", "next"}}, what Mealie did not take, and from when the service tries again ("" = never)}
 """
 
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
@@ -36,7 +41,7 @@ from ..mealie import MealieClient
 from ..people import SEE
 from ..plain_words import CHOICES
 from ..same_names import FOOD, tidy
-from ..state import iso
+from ..state import iso, write_lock
 from ..store import Busy, check_rows, file_lock, read_checked, read_json, whole, write_json
 from . import blanks_page
 from .blanks_page import DIFFERENT, NO_FILE, TOLD, _each, _End, _has, _Left, _NotSaved, _read, _save, _sound
@@ -50,8 +55,9 @@ RENAME, UNDO, RESTORE = "rename", "undo", "restore"  # what the job is doing
 FIRST, MOST = 100, 300  # foods on the page; more would make the form of the question too big
 BIG = 20  # by itself, more than this in one go only with a backup of Mealie
 SHOWN = 5  # names in a message
+TRY_AGAIN = (timedelta(minutes=30), timedelta(hours=3))  # after an error of Mealie on one food; after the last of these it is left alone
 OTHER_STYLE = "The way food names are written was changed in Settings in the meantime."
-BAD_ORIGINALS = f"The saved original names ({ORIGINALS} in Companion's data folder) can't be read, so no food is renamed. The file stays as it is. Put back a good copy of it, or move it away: then Companion saves the names as they are at that moment."
+BAD_ORIGINALS = f"The saved original names ({ORIGINALS} in Companion's data folder) can't be read, so no food is renamed. The file stays as it is. Put back a good copy of it, or move it away: then Companion makes a new one, with the original names of the foods that it renamed."
 
 
 class OriginalsBad(OSError):
@@ -67,12 +73,14 @@ class OriginalsBad(OSError):
 def _check(data: dict) -> None:
     if not isinstance(data.get("last", 0), int) or not all(isinstance(x, str) for x in data["keep"].values()):
         raise ValueError("keep")
-    if not all(isinstance(x[k], str) for x in data["refused"].values() for k in ("name", "to")) or not all(isinstance(x, str) for x in data["auto"].values()):
+    if not all(isinstance(x["tries"], int) and all(isinstance(x[k], str) for k in ("name", "to", "next")) for x in data["refused"].values()) or not all(isinstance(x, str) for x in data["auto"].values()):
         raise ValueError("refused")
+    if not all(isinstance(x[k], str) or k == "plural" and x[k] is None for x in data["first"].values() for k in ("name", "plural", "at")):
+        raise ValueError("first")
     check_rows(data["renamed"])
     for x in data["renamed"]:
         check_rows(x["items"])
-        if not isinstance(x["n"], int) or not isinstance(x["at"], str) or not all(map(_is_row, x["items"])):
+        if not isinstance(x["n"], int) or not isinstance(x["at"], str) or not all(isinstance(i["done"], bool) and _is_row({k: v for k, v in i.items() if k != "done"}) for i in x["items"]):
             raise ValueError("renamed")
 
 
@@ -83,7 +91,7 @@ def _is_row(row: dict) -> bool:
 
 def load(data_dir: Path) -> dict:
     """Raises OSError when it is there and can't be read."""
-    return read_checked(Path(data_dir) / FILE, _check, strict=True) or {"renamed": [], "keep": {}, "refused": {}, "auto": {}}
+    return read_checked(Path(data_dir) / FILE, _check, strict=True) or {"renamed": [], "first": {}, "keep": {}, "refused": {}, "auto": {}}
 
 
 def _change(data_dir: Path, change: Callable[[dict], None]) -> None:
@@ -104,14 +112,63 @@ def _drop(data: dict, food_id: str) -> None:
         x["items"] = [i for i in x["items"] if i["id"] != food_id]
 
 
+def _sure(data: dict, food_id: str, number: int) -> None:
+    """The new name is in Mealie: this row counts now, and an older one of the same food does not any more."""
+    for x in data["renamed"]:
+        x["items"] = [{**i, "done": True} if i["id"] == food_id else i for i in x["items"] if i["id"] != food_id or x["n"] == number]
+    data["refused"].pop(food_id, None)
+
+
+def _settle(data: dict, foods: list[dict]) -> list[dict]:
+    """What became of the rows that were only asked: Companion or the connection stopped before the answer. With the new name in Mealie it is done,
+    else it was no rename: the row goes. Returns those."""
+    there, gone = {f["id"]: f for f in _sound(foods)}, []
+    for number, row in [(x["n"], i) for x in data["renamed"] for i in x["items"] if not i["done"]]:
+        food = there.get(row["id"])
+        if food and (food["name"], _plural(food)) == (row["to"], row["toPlural"]):
+            _sure(data, row["id"], number)
+        else:
+            _drop_asked(data, row["id"])
+            gone.append(row)
+    return gone
+
+
+def _drop_asked(data: dict, food_id: str) -> None:
+    for x in data["renamed"]:
+        x["items"] = [i for i in x["items"] if i["id"] != food_id or i["done"]]
+
+
+def settle(config: Config, client: MealieClient) -> None:
+    """The same, in the file. Raises HttpError or OSError."""
+    if all(i["done"] for x in load(config.data_dir)["renamed"] for i in x["items"]) or server.confirm(config.data_dir, client):
+        return
+    with write_lock(config.data_dir, timeout=blanks_page.LOCK_WAIT):  # not while one is being saved
+        foods, gone = client.list_foods(), []
+        _change(config.data_dir, lambda data: gone.extend(_settle(data, foods)))
+        there = {f["id"]: f for f in _sound(foods)}
+        for row in gone:
+            if row["id"] in there:
+                _original_again(config.data_dir, there[row["id"]])
+
+
 def originals(data_dir: Path) -> dict[str, dict] | None:
-    """None: nothing was saved yet. Raises OriginalsBad."""
+    """None: nothing was saved yet. When the file is gone: those that the other file knows. Raises OriginalsBad."""
+    saved = _originals(data_dir)
+    if saved is None and (first := load(data_dir)["first"]):
+        return {k: {**x, "done": True} for k, x in first.items()}
+    return saved and saved["foods"]
+
+
+def _originals(data_dir: Path) -> dict | None:
     try:
-        foods = read_json(Path(data_dir) / ORIGINALS)["foods"]
+        saved = read_json(Path(data_dir) / ORIGINALS)
+        foods = saved["foods"]
         if not all(isinstance(k, str) and isinstance(x["name"], str) and isinstance(x["at"], str) and isinstance(x["done"], bool)
                    and (x["plural"] is None or isinstance(x["plural"], str)) for k, x in foods.items()):
             raise ValueError("foods")
-        return foods
+        if not isinstance(saved.get("again", ""), str):
+            raise ValueError("again")
+        return saved
     except FileNotFoundError:
         return None
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
@@ -123,23 +180,28 @@ def _remember(data_dir: Path, foods: list[dict], food: dict, at: str) -> None:
     """How ``food`` is called now is safely on disk after this. The first time, that of all ``foods`` too."""
     path = Path(data_dir) / ORIGINALS
     with file_lock(path, timeout=10):
-        saved = originals(data_dir)
-        if saved is None:
-            saved = {f["id"]: {"name": f["name"], "plural": _plural(f), "at": at, "done": False} for f in _sound(foods)}
-        was = saved.get(food["id"])
-        if was is None or not was["done"] or not _same(was["name"], food["name"]):  # the last: a person gave it another name, and it starts anew
-            saved[food["id"]] = {"name": food["name"], "plural": _plural(food), "at": at, "done": True}
-            write_json(path, {"foods": saved})
+        saved = _originals(data_dir)
+        if new := saved is None:
+            known = originals(data_dir) or {}
+            saved = {"foods": {**{f["id"]: {"name": f["name"], "plural": _plural(f), "at": at, "done": False} for f in _sound(foods)}, **known}, **({"again": at} if known else {})}
+        was = saved["foods"].get(food["id"])
+        if anew := was is None or not was["done"] or not _same(was["name"], food["name"]):  # the last: a person gave it another name, and it starts anew
+            saved["foods"][food["id"]] = {"name": food["name"], "plural": _plural(food), "at": at, "done": True}
+        if new or anew:
+            write_json(path, saved)
 
 
-def _not_done(data_dir: Path, food_id: str) -> None:
-    """It has its original name again."""
+def _original_again(data_dir: Path, food: dict, sure: bool = False) -> None:
+    """If ``food`` has its original name (``sure``: it has), Companion's name for it is over."""
+    was = (originals(data_dir) or {}).get(food["id"])
+    if not was or not was["done"] or not sure and (was["name"], was["plural"]) != (food["name"], _plural(food)):
+        return
     path = Path(data_dir) / ORIGINALS
     with file_lock(path, timeout=10):
-        saved = originals(data_dir) or {}
-        if food_id in saved:
-            saved[food_id]["done"] = False
-            write_json(path, {"foods": saved})
+        if saved := _originals(data_dir):
+            saved["foods"][food["id"]]["done"] = False
+            write_json(path, saved)
+    _change(data_dir, lambda data: data["first"].pop(food["id"], None))
 
 
 def as_csv(data_dir: Path) -> str:
@@ -201,10 +263,15 @@ def plan(foods: list[dict], style: str, saved: dict[str, dict]) -> tuple[list[di
     return sorted(rows, key=lambda r: r["name"].casefold()), sorted(twins, key=lambda r: r["name"].casefold())
 
 
-def _to_do(foods: list[dict], style: str, data: dict, saved: dict[str, dict]) -> list[dict]:
-    """What the service renames by itself: not what a person keeps, or gave its old name again in Mealie, nor what Mealie did not take."""
+def _to_do(foods: list[dict], style: str, data: dict, saved: dict[str, dict], now: str = "") -> list[dict]:
+    """What the service renames by itself: not what a person keeps, or gave its old name again in Mealie, nor what Mealie did not take. ``now``: also
+    not what it tries again later. ``data`` is settled."""
     given = {i["id"]: i for x in data["renamed"] for i in x["items"]}
-    return [r for r in plan(foods, style, saved)[0] if r["id"] not in data["keep"] and (data["refused"].get(r["id"]) or {}).get("to") != r["to"]
+
+    def waits(row: dict) -> bool:
+        no = data["refused"].get(row["id"])
+        return bool(no) and no["to"] == row["to"] and (not no["next"] or bool(now) and now < no["next"])
+    return [r for r in plan(foods, style, saved)[0] if r["id"] not in data["keep"] and not waits(r)
             and not (r["id"] in given and (given[r["id"]]["to"], given[r["id"]]["name"]) == (r["to"], r["name"]))]
 
 
@@ -226,12 +293,16 @@ def _back(foods: list[dict], saved: dict[str, dict]) -> tuple[list[dict], list[s
 def build(config: Config, client: MealieClient, *, shown: int, at: Callable[[str], str]) -> dict[str, Any]:
     """For the template. Mealie is only read. Raises HttpError, or OSError for the own files."""
     data, saved, foods = load(config.data_dir), originals(config.data_dir), client.list_foods()
+    _settle(data, foods)
+    file = _originals(config.data_dir)
     rows, twins = plan(foods, config.food_names, saved or {})
     rows, there = [r for r in rows if r["id"] not in data["keep"]], {f["id"] for f in foods}
-    return {"rows": [_shown(r) for r in rows[:shown]], "count": len(rows), "left": max(0, len(rows) - shown), "more": shown < MOST, "twins": [{**_shown(r), "others": ", ".join(map(tidy, r["others"]))} for r in twins],
+    given_up = [tidy(r["name"]) for r in rows if (no := data["refused"].get(r["id"])) and no["to"] == r["to"] and not no["next"]]
+    return {"given_up": ", ".join(given_up[:MOST]) + (f" and {len(given_up) - MOST} more" if len(given_up) > MOST else ""), "again": at(file["again"]) if file and "again" in file else "", "gone": not file and bool(saved), "first": len(data["first"]),
+            "rows": [_shown(r) for r in rows[:shown]], "count": len(rows), "left": max(0, len(rows) - shown), "more": shown < MOST, "twins": [{**_shown(r), "others": ", ".join(map(tidy, r["others"]))} for r in twins],
             "keep": sorted(({"id": k, "name": tidy(n)} for k, n in data["keep"].items() if k in there), key=lambda x: x["name"].casefold()), "refused": {r["id"] for r in rows if (data["refused"].get(r["id"]) or {}).get("to") == r["to"]},
             "auto": data["auto"].get("text", "") if config.rename_foods else "", "saved": len(saved or {}), "back": len(_back(foods, saved or {})[0]),
-            "renamed": [{**x, "at": at(x["at"]), "items": [_shown(i) for i in x["items"]]} for x in reversed(data["renamed"])]}
+            "renamed": [{**x, "at": at(x["at"]), "items": [_shown(i) for i in x["items"]]} for x in reversed(data["renamed"]) if x["items"]]}
 
 
 def _shown(row: dict) -> dict:
@@ -244,8 +315,9 @@ def style_name(style: str) -> str:
 
 def how_many(config: Config, client: MealieClient, style: str) -> tuple[int, int, int]:
     """(so many foods RENAME_FOODS would rename with this style, of so many, so many have a twin). Raises HttpError, OSError."""
-    foods, saved = client.list_foods(), originals(config.data_dir) or {}
-    return len(_to_do(foods, style, load(config.data_dir), saved)), len(foods), len(plan(foods, style, saved)[1])
+    foods, saved, data = client.list_foods(), originals(config.data_dir) or {}, load(config.data_dir)
+    _settle(data, foods)
+    return len(_to_do(foods, style, data, saved)), len(foods), len(plan(foods, style, saved)[1])
 
 
 # --- the question, and doing it ------------------------------------------------------------------------------------
@@ -266,7 +338,20 @@ def question_back(client: MealieClient, config: Config) -> dict[str, Any]:
     rows, left = _back(client.list_foods(), originals(config.data_dir) or {})
     if not rows:
         raise CantDo("Nothing to put back: every food that Companion renamed has its original name, or was changed since.")
-    return {"do": RESTORE, "count": len(rows), "rows": [_shown(r) for r in rows], "left": left[:TOLD] + ([f"And {len(left) - TOLD} more."] if len(left) > TOLD else []), "picks": ""}
+    return {"do": RESTORE, "count": len(rows), "rows": [_shown(r) for r in rows], "left": left[:TOLD] + ([f"And {len(left) - TOLD} more."] if len(left) > TOLD else []), "picks": _mark(rows)}
+
+
+def _mark(rows: list[dict]) -> str:
+    """All rows of the question, short: with thousands of foods they would make the form too big."""
+    return hashlib.sha256(json.dumps(sorted(rows, key=lambda r: r["id"]), sort_keys=True).encode()).hexdigest()
+
+
+def rows_back(client: MealieClient, config: Config, mark: str) -> tuple[list[dict], list[str]]:
+    """What ``question_back`` showed, after the yes. Raises CantDo when it is not the same any more."""
+    rows, left = _back(client.list_foods(), originals(config.data_dir) or {})
+    if not rows or _mark(rows) != mark:
+        raise CantDo(DIFFERENT)
+    return rows, left
 
 
 def picks(text: str) -> list[dict]:
@@ -301,6 +386,7 @@ def _told(config: Config, job: Job, title: str, first: str, done: list[dict], le
 
 def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now: Callable[[], datetime], blocked: Callable[[], str]) -> dict:
     """The job, after a yes to ``question`` or by the service itself. ``blocked``: why nothing may be changed now, asked again before each one."""
+    settle(config, client)
     data_dir, number, foods, style = config.data_dir, _last_number(load(config.data_dir)) + 1, client.list_foods(), config.food_names
     twins, who = {r["id"] for r in plan(foods, style, originals(data_dir) or {})[1]}, actor.current().name
 
@@ -316,28 +402,40 @@ def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now
             if row["id"] in load(data_dir)["keep"]:
                 raise _Left("someone chose to keep it as it is.")
             _remember(data_dir, foods, was, iso(now()))  # before anything else is changed
+            first = originals(data_dir)[row["id"]]
         except OriginalsBad as exc:
             raise _End(str(exc)) from None
 
         def note(data: dict) -> None:  # before it is saved, so that Undo knows it whatever happens
-            _drop(data, row["id"])
-            data["refused"].pop(row["id"], None)
+            data["first"][row["id"]] = {k: first[k] for k in ("name", "plural", "at")}
             if not data["renamed"] or data["renamed"][-1]["n"] != number:
                 data["renamed"].append({"n": number, "at": iso(now()), "by": who, "items": []})
-            data["renamed"][-1]["items"].append(row)
+            data["renamed"][-1]["items"].append({**row, "done": False})
 
-        def refused(data: dict) -> None:
-            _drop(data, row["id"])
-            data["refused"][row["id"]] = {"name": row["name"], "to": row["to"]}
+        def refused(again: bool) -> str:
+            """Mealie did not take it. Returns when the service tries again, for the page."""
+            before = load(data_dir)["refused"].get(row["id"]) or {}
+            tries = before["tries"] + 1 if before.get("to") == row["to"] else 1
+            wait = TRY_AGAIN[tries - 1] if again and tries <= len(TRY_AGAIN) else None
+
+            def change(data: dict) -> None:
+                _drop_asked(data, row["id"])
+                data["refused"][row["id"]] = {"name": row["name"], "to": row["to"], "tries": tries, "next": iso(now() + wait) if wait else ""}
+            _change(data_dir, change)
+            _original_again(data_dir, _read(client, FOOD, row["id"]))  # Mealie can have a third name now
+            return "Companion tries it again later, if it renames foods by itself." if wait else "Companion does not try this one again by itself."
         _change(data_dir, note)
         try:
             _save(client, FOOD, was, _values(row["to"], row["toPlural"]))
-        except _Left:
-            _change(data_dir, refused)
+        except _Left as exc:
+            raise _Left(f"{exc} {refused(False)}") from None
+        except _NotSaved as exc:  # Mealie said yes and has another name, or has an error on this one: not again and again
+            raise _Left(f"{exc} {refused(exc.failed)}") from None
+        except _End as exc:
+            if exc.saved:
+                _after(config, lambda data: _sure(data, row["id"], number))
             raise
-        except _NotSaved as exc:  # Mealie said yes and has another name, or fails on this one: not again and again
-            _change(data_dir, refused)
-            raise _Left(f"{exc} Companion does not try this one again by itself.") from None
+        _after(config, lambda data: _sure(data, row["id"], number))
     done, left, end = _each(config, client, job, rows, blocked, one)
     return _told(config, job, "Renamed", f"Only capitals changed. {style_name(style)}. Undo is on the page Names of foods.", done, left, end)
 
@@ -345,6 +443,7 @@ def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now
 def undo(config: Config, client: MealieClient, job: Job, number: int, only: str, blocked: Callable[[], str]) -> dict:
     """The job: the name of before that time again, for all or only one. Only where it still has what Companion gave it. It counts as "Not this
     one": else the service would rename it again at its next check."""
+    settle(config, client)
     rows = [{**i, "name": i["to"], "plural": i["toPlural"], "to": i["name"], "toPlural": i["plural"]}
             for x in load(config.data_dir)["renamed"] if x["n"] == number for i in x["items"] if not only or i["id"] == only]
     if not rows:
@@ -368,13 +467,14 @@ def undo(config: Config, client: MealieClient, job: Job, number: int, only: str,
                 _change(config.data_dir, lambda data: data["keep"].pop(row["id"], None))
             raise
         _after(config, forget)
+        _original_again(config.data_dir, {**was, "name": row["to"], "pluralName": row["toPlural"]})
     done, left, end = _each(config, client, job, rows, blocked, one)
     return _told(config, job, "Took back the names of", "They have the name of before, and Companion does not rename them again by itself.", done, left, end)
 
 
-def restore(config: Config, client: MealieClient, job: Job, blocked: Callable[[], str]) -> dict:
-    """The job: every food that Companion ever renamed gets the name again that it had before Companion."""
-    rows, left_before = _back(client.list_foods(), originals(config.data_dir) or {})
+def restore(config: Config, client: MealieClient, job: Job, rows: list[dict], left_before: list[str], blocked: Callable[[], str]) -> dict:
+    """The job, after a yes to ``question_back``: the foods that Companion renamed get the name again that they had before."""
+    settle(config, client)
 
     def one(row: dict) -> None:
         was = _read(client, FOOD, row["id"])
@@ -385,7 +485,7 @@ def restore(config: Config, client: MealieClient, job: Job, blocked: Callable[[]
             raise _End(str(exc)) from None
         _save(client, FOOD, was, _values(row["to"], row["toPlural"]))
         _after(config, lambda data: _drop(data, row["id"]))
-        _not_done(config.data_dir, row["id"])
+        _original_again(config.data_dir, was, sure=True)
     done, left, end = _each(config, client, job, rows, blocked, one)
     return _told(config, job, "Put back the original names of", "They have the name again that they had before Companion.", done, left + left_before, end)
 
@@ -419,8 +519,9 @@ def keep(config: Config, client: MealieClient, food_id: str, stays: bool) -> dic
 def by_itself(config: Config, client: MealieClient, job: Job, now: Callable[[], datetime], blocked: Callable[[], str], backup: Callable[[], str]) -> str:
     """RENAME_FOODS, for the service. ``backup``: why there is no backup of Mealie that opens. Returns why it could not do (all of) it, which the page
     shows too. Raises HttpError or OSError."""
+    settle(config, client)
     data = load(config.data_dir)
-    rows, text = _to_do(client.list_foods(), config.food_names, data, originals(config.data_dir) or {}), ""
+    rows, text = _to_do(client.list_foods(), config.food_names, data, originals(config.data_dir) or {}, iso(now())), ""
     if rows:
         some = ", ".join(f"{tidy(r['name'])} → {tidy(r['to'])}" for r in rows[:SHOWN]) + (f" and {len(rows) - SHOWN} more" if len(rows) > SHOWN else "")
         if why := blocked():

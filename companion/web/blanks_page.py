@@ -71,7 +71,9 @@ class _End(Exception):
 
 
 class _NotSaved(_End):
-    """Mealie answered, and it is about this one only: it said yes and has something else, or it has an error of its own there."""
+    """Mealie answered, and it is about this one only: it said yes and has something else, or it has an error of its own there
+    (``failed``: that can pass)."""
+    failed = False
 
 
 # --- the file ----------------------------------------------------------------------------------------------------
@@ -266,8 +268,9 @@ def _save(client: MealieClient, kind: str, was: dict, values: dict) -> None:
     if not _has(now, values):
         if failed and failed.status and 400 <= failed.status < 500 and failed.status not in (401, 403, 408, 429):
             raise _Left(f"Mealie refused it ({failed.status}).")
-        ended = _NotSaved if failed is None or (failed.status or 0) >= 500 else _End
-        raise ended(f"Mealie did not save “{name}”" + (f" ({failed.status or failed.kind.replace('_', ' ')})" if failed else "") + ".")
+        ended = (_NotSaved if failed is None or (failed.status or 0) >= 500 else _End)(f"Mealie did not save “{name}”" + (f" ({failed.status or failed.kind.replace('_', ' ')})" if failed else "") + ".")
+        ended.failed = failed is not None
+        raise ended
 
 
 def _each(config: Config, client: MealieClient, job: Job, rows: list[dict], blocked: Callable[[], str], one: Callable[[dict], None]) -> tuple[list[dict], list[str], str]:

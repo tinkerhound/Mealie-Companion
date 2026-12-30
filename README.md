@@ -197,12 +197,14 @@ the way you chose with `FOOD_NAMES`, each with the old and the new name. You tic
 - **Twins are not renamed.** With both "Olive Oil" and "olive oil" in Mealie, merge them first under Foods that may be the same.
 - **"Not this one"** keeps a food as it is, until you press "Offer again". Undo does the same: a food you take back is not offered again.
 - **The original names.** Before the first rename, Companion saves how all your foods are called (`food-originals.json` in its data folder). Each style is made from those names, so changing to `upper` and back
-  loses nothing. **Put the original names back** gives every food that Companion renamed its first name again, except those that someone called otherwise, merged or deleted since. You can also download the list.
+  loses nothing. **Put the original names back** gives every food that Companion renamed its first name again, except those that someone called otherwise, merged or deleted since. You can also download the list. If the file is lost, Companion makes it again
+  and says so on this page: it keeps the original names of the foods it renamed in a second place (`food-names.json`).
   If that file is damaged, nothing is renamed.
 - **By itself** (`RENAME_FOODS`, Settings, Ingredients, Advanced options, off): Companion then renames all foods that are not written that way, and looks every 10 minutes for new ones. Settings
   says how many that are before you save it. The same rules count, and History has one entry for each time. Before more than 20 foods at once there must be a backup of Mealie from the last 24
-  hours that opens; Companion makes one itself, and without one it renames nothing and says why on this page. A food that you gave its old name again in Mealie, or that Mealie did not take, is
-  not tried again. Putting the original names back switches this off.
+  hours that opens; Companion makes one itself, and without one it renames nothing and says why on this page. A food that you gave its old name again in Mealie, or that Mealie refused, is
+  not tried again. After an error of Mealie on one food it tries that food twice more, half an hour and three hours later, and then names it on this page. Putting the original names back
+  switches this off.
 - A name that was all capitals (or all small) before Companion: only the brands and places that Companion knows get their capital.
 - What another program keeps as text, such as a shopping list that is there already, does not follow.
 - In a dry run you can look, but nothing is renamed or undone.
@@ -358,7 +360,7 @@ are fine. Such a line keeps its amount and unit, and the name stays in the note,
 | `as_written` | Olive Oil | greek yogurt |
 
 Companion has a list of names that keep their capital: countries, places and well-known brands. Another word with a capital keeps it in `lower` when the words before it have none
-("smoked Fage"). `lower` is meant for English: in German every noun has a capital, so choose `sentence` or `as_written` there. A food that is in Mealie already is found whatever its capitals are, and keeps its name.
+("smoked Fage"), because it can be a brand; common food words never do ("smoked paprika"). `lower` is meant for English: in German every noun has a capital, so choose `sentence` or `as_written` there. A food that is in Mealie already is found whatever its capitals are, and keeps its name.
 
 **Two foods in one line** (`SPLIT_TWO_FOODS`, on by default, under Advanced options): "Salt and freshly ground black pepper, to taste" becomes two lines, salt and pepper, both linked,
 each with "to taste" in the note. Only when it is certain: two foods with "and" or "&" between them, each exactly one food in Mealie, no amount, and either salt is one of them or

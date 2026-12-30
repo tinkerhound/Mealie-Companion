@@ -624,7 +624,7 @@ def create_app(site: Site) -> Flask:
                     site.undo_food_names(config, request.form.get("n", 0, type=int), request.form.get("id", ""))
                 elif do == "restore":
                     need(UNDO in g.can)
-                    site.restore_food_names(config)
+                    site.restore_food_names(config, request.form.get("picks", ""))
                 elif do == "stop":
                     site.stop_job(food_names_page.JOB)
             except (Refused, waiting_page.CantDo, HttpError) as exc:

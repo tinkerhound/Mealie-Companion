@@ -22,7 +22,7 @@ from tests.test_loop import Recorder
 from tests.test_web import NOW, WebTest, load_saved
 
 PAGE = "/food-names"
-NAMES = [("Olive Oil", None), ("Fage Yogurt", "Fage Yogurts"), ("SunButter", None), ("GREEK YOGURT", None), ("crème Fraîche", None), ("Weißwurst", "Weißwürste"), ("butter", None)]
+NAMES = [("Olive Oil", None), ("Fage Yogurt", "Fage Yogurts"), ("SunButter", None), ("GREEK YOGURT", None), ("crème Zorba", None), ("Weißwurst", "Weißwürste"), ("butter", None)]
 
 
 class FoodNamesTest(WebTest):
@@ -59,6 +59,9 @@ class FoodNamesTest(WebTest):
     def rename(self, b, *foods):
         return self.send(b, do="rename", picks=self.ask(b, *(foods or self.foods)))
 
+    def put_back(self, b):
+        return self.send(b, do="restore", picks=self.ask(b, do="ask-restore"))
+
     def names(self):
         return [(f["name"], f["pluralName"]) for f in self.fake.foods]
 
@@ -86,7 +89,7 @@ class PageTests(FoodNamesTest):
         self.assertEqual((self.puts(), (self.data / page_.ORIGINALS).exists()), (0, False))
         self.send(b, do="rename", picks=picks)
         self.assertIn("Renamed 4 foods.", self.text(b))
-        self.assertEqual(self.names(), [("olive oil", None), ("fage yogurt", "fage yogurts"), ("SunButter", None), ("Greek yogurt", None), ("crème Fraîche", None), ("weißwurst", "weißwürste"), ("butter", None)])
+        self.assertEqual(self.names(), [("olive oil", None), ("fage yogurt", "fage yogurts"), ("SunButter", None), ("Greek yogurt", None), ("crème Zorba", None), ("weißwurst", "weißwürste"), ("butter", None)])
         for now, was in zip(self.fake.foods, before):
             self.assertEqual({k: v for k, v in now.items() if k not in ("name", "pluralName")}, {k: v for k, v in was.items() if k not in ("name", "pluralName")})
         history = self.text(b, "/history")
@@ -119,7 +122,7 @@ class PageTests(FoodNamesTest):
                 self.assertEqual(self.names(), want)
         self.ask(b, do="ask-restore")
         self.assertRegex(self.asked, r"Put back the original names of \d foods\?")
-        self.send(b, do="restore")
+        self.put_back(b)
         self.assertIn("Put back the original names of", self.text(b))
         self.assertEqual(self.fake.foods, first)  # every field
         self.assertIn("None has another name from Companion now", self.text(b))
@@ -264,14 +267,14 @@ class TroubleTests(FoodNamesTest):
         self.fake.foods.remove(self.foods[1])
         self.ask(b, do="ask-restore")
         self.assertIn("Fage Yogurt: deleted or merged in Mealie.", self.asked)
-        self.send(b, do="restore")
+        self.put_back(b)
         self.assertEqual([f["name"] for f in self.fake.foods], ["Best Oil", *(n for n, _ in NAMES[2:])])
 
     def test_capitals_that_a_person_gave_a_food_that_companion_never_renamed(self):
         b = self.start()
         self.rename(b, self.foods[0])
         self.foods[6]["name"] = "BUTTER"  # its saved name is "butter"
-        self.send(b, do="restore")
+        self.put_back(b)
         self.assertEqual((self.foods[0]["name"], self.foods[6]["name"]), ("Olive Oil", "BUTTER"))
 
     def test_cut_off_half_way_and_on_again(self):
@@ -290,7 +293,7 @@ class TroubleTests(FoodNamesTest):
         self.assertEqual(len(self.saved()["renamed"][0]["items"]), 2)  # known for Undo
         self.rename(b)
         self.assertEqual(self.names()[0][0], "olive oil")
-        self.send(b, do="restore")
+        self.put_back(b)
         self.assertEqual(self.names(), NAMES)
 
     def test_mealie_goes_away_or_refuses(self):
@@ -325,7 +328,7 @@ class TroubleTests(FoodNamesTest):
         self.assertIn("Mealie did not save “Olive Oil”", page)
         self.assertIn("Mealie did not take it before", page)
         self.fake.put_does = None
-        self.send(b, do="restore")
+        self.put_back(b)
         self.assertEqual(self.names(), NAMES)
 
     def test_something_else_changes_too(self):
@@ -543,7 +546,7 @@ class ByItselfTests(FoodNamesTest):
         self.cycle()
         self.ask(b, do="ask-restore")
         self.assertIn("is switched off too", self.asked)
-        self.send(b, do="restore")
+        self.put_back(b)
         self.assertEqual((self.names(), load_saved(self.data).rename_foods), (NAMES, False))
         with mock.patch("companion.settings.age", return_value=9):
             self.cycle()
@@ -559,6 +562,121 @@ class ByItselfTests(FoodNamesTest):
             self.cycle()
             first = [f if a[0].casefold() == f[0].casefold() else a for a, f in zip(before, NAMES)]
             self.assertEqual(self.names(), [(styled(n, style), p and styled(p, style)) for n, p in first], style)
+
+    # --- a row that was only asked, an error of Mealie, a file that is gone --------------------------------------
+
+    def test_a_put_that_did_not_happen_is_no_rename(self):
+        real = blanks_page._save
+
+        def killed(client, kind, was, values):
+            raise KeyboardInterrupt
+
+        def answers(error):
+            def save(client, kind, was, values):
+                with mock.patch.object(type(client), "update_item", side_effect=error):
+                    return real(client, kind, was, values)
+            return save
+        for save in (killed, answers(page_.HttpError("forbidden", "no", status=403)), answers(page_.HttpError("rate_limited", "slow", status=429)), answers(page_.HttpError("network", "gone"))):
+            for name in (page_.FILE, page_.ORIGINALS):  # each round anew
+                (self.data / name).unlink(missing_ok=True)
+            b = self.start()
+            with mock.patch.object(page_, "_save", save):
+                try:
+                    self.cycle()
+                except KeyboardInterrupt:
+                    pass
+            self.assertEqual([[i["done"] for i in x["items"]] for x in self.saved()["renamed"]], [[False]])
+            self.assertNotIn("Renamed by Companion", self.text(b))
+            self.assertEqual(self.names(), NAMES)
+            self.cycle()
+            self.assertEqual([n for n, _ in self.names()], [styled(n, "lower") for n, _ in NAMES])
+            self.assertTrue(all(i["done"] for x in self.saved()["renamed"] for i in x["items"]))
+            self.assertEqual(self.text(b).count('aria-label="Undo for'), sum(styled(n, "lower") != n for n, _ in NAMES))
+
+    def test_a_put_that_did_happen_unseen_is_done(self):
+        b, real = self.start([("Olive Oil", None)]), blanks_page._save
+
+        def killed(*args):
+            real(*args)
+            raise KeyboardInterrupt
+        with mock.patch.object(page_, "_save", killed), self.assertRaises(KeyboardInterrupt):
+            self.cycle()
+        self.assertIn("Renamed by Companion", self.text(b))
+        self.cycle()
+        self.assertEqual(([i["done"] for x in self.saved()["renamed"] for i in x["items"]], self.puts()), ([True], 1))
+        self.send(b, do="undo", n="1")
+        self.assertEqual(self.names(), [("Olive Oil", None)])
+
+    def test_an_asked_row_does_not_cost_the_undo_of_the_one_before(self):
+        b = self.start([("Olive Oil", None)])
+        self.cycle()
+        with mock.patch("companion.mealie.MealieClient.update_item", side_effect=page_.HttpError("network", "gone")):
+            self.set(FOOD_NAMES="upper")
+            self.cycle()
+        self.send(b, do="undo", n="1")
+        self.assertEqual(self.names(), [("Olive Oil", None)])
+
+    def test_after_an_error_on_one_food_it_tries_three_times(self):
+        b = self.start([("Leek", None), ("Olive Oil", None)])
+        client, tried = type(self.loop.client), []
+        real = client.update_item
+
+        def update(me, kind, item):
+            if item["name"] == "leek":
+                tried.append(self.moment)
+                raise page_.HttpError("server", "oops", status=500)
+            return real(me, kind, item)
+        with mock.patch.object(client, "update_item", update):
+            for _ in range(60):
+                self.cycle()
+                if len(tried) < 3:
+                    self.assertNotIn("does not try them again", self.text(b))
+        self.assertEqual(self.names(), [("Leek", None), ("olive oil", None)])
+        gaps = [b - a for a, b in zip(tried, tried[1:])]
+        self.assertEqual(len(tried), 3)
+        self.assertTrue(timedelta(minutes=30) <= gaps[0] < gaps[1] and gaps[1] >= timedelta(hours=3))
+        self.assertIn('does not try them again by itself: <span class="strong">Leek</span>', self.text(b))
+        self.rename(b, self.foods[0])
+        self.assertEqual(self.names()[0][0], "leek")
+        self.assertNotIn("does not try them again", self.text(b))
+
+    def test_one_error_is_got_over(self):
+        self.start([("Leek", None)])
+        with mock.patch("companion.mealie.MealieClient.update_item", side_effect=page_.HttpError("server", "oops", status=500)):
+            self.cycle()
+        self.cycle(31)
+        self.assertEqual(self.names()[0][0], "leek")
+
+    def test_only_what_the_question_showed_is_put_back(self):
+        b = self.start([("Olive Oil", None), ("Leek", None)], RENAME_FOODS="false")
+        self.rename(b, self.foods[0])
+        mark = self.ask(b, do="ask-restore")
+        self.assertIn("name of 1 food?", self.asked)
+        self.rename(b, self.foods[1])
+        save_changes(self.data, {"RENAME_FOODS": "true"})
+        for bad in (mark, "", "x"):
+            self.send(b, do="restore", picks=bad)
+            self.assertIn("the list is different now from what you saw. Please look again", self.text(b))
+            self.assertEqual((self.names(), load_saved(self.data).rename_foods), ([("olive oil", None), ("leek", None)], True))
+        self.put_back(b)
+        self.assertEqual(self.names(), [("Olive Oil", None), ("Leek", None)])
+
+    def test_the_original_names_are_gone(self):
+        b = self.start()
+        self.cycle()
+        self.set(FOOD_NAMES="upper")
+        self.cycle()  # the row in the history says "olive oil" is the name of before: that one is from Companion
+        self.assertEqual(self.names()[0][0], "OLIVE OIL")
+        (self.data / page_.ORIGINALS).unlink()
+        self.assertIn("is gone from Companion's data folder", self.text(b))
+        self.assertIn("Olive Oil", b.get("/food-names/original.csv").text)
+        late = self.fake.add_food("Late Import")
+        self.cycle()
+        saved = page_.originals(self.data)
+        self.assertEqual({f["id"]: (saved[f["id"]]["name"], saved[f["id"]]["plural"]) for f in self.foods}, {f["id"]: x for f, x in zip(self.foods, NAMES)})
+        self.assertIn("Companion made it again", self.text(b))
+        self.put_back(b)
+        self.assertEqual((self.names()[:-1], late["name"]), (NAMES, "Late Import"))
 
     def test_an_update_and_an_old_backup_rename_nothing(self):
         b = self.start(RENAME_FOODS="false", CREATE_FOODS="true")
@@ -579,7 +697,7 @@ class ByItselfTests(FoodNamesTest):
         backup.restore(self.data, plan, set(plan.lines))
         load_saved(self.data)
         self.assertEqual(json.loads(saved)["foods"].keys(), json.loads((self.data / page_.ORIGINALS).read_bytes())["foods"].keys())
-        self.send(b, do="restore")
+        self.put_back(b)
         self.assertEqual(self.names(), NAMES)
 
     def test_saving_the_setting_asks_first(self):
