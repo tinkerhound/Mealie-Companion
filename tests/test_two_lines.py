@@ -102,6 +102,28 @@ class DecideTests(unittest.TestCase):
         new = build_ingredients([old], [d], catalog)
         self.assertEqual([(x["food"]["name"], x["note"], x["originalText"]) for x in new], [("salt", "to taste", LINE), ("black pepper", "to taste", LINE)])
 
+    def test_pepper_alone_is_black_pepper_too(self):
+        black, new = food("black pepper"), {"id": None, "name": "pepper"}
+        catalog, rules = Catalog([SALT, black, food("white pepper")], [CUP, TSP]), Rules(create_foods=True)
+
+        def one(text, name="pepper", qty=0, unit=None, note="", catalog=catalog, rules=rules):
+            return decide_line(Pick(0, text), text_line(text), result(qty, unit, {**new, "name": name}, note=note), catalog, rules)
+        for args, note in ((("Pepper to taste", "Pepper", 0, None, "to taste"), "to taste"), (("pepper",), ""), (("1/2 teaspoon pepper", "pepper", 0.5, TSP), ""),
+                           (("freshly ground pepper, to taste", "freshly ground pepper", 0, None, "to taste"), "freshly ground, to taste"),
+                           (("freshly ground pepper", "pepper", 0, None, "freshly ground"), "freshly ground")):
+            with self.subTest(args[0]):
+                d = one(*args)
+                self.assertEqual((d.status, d.create_food), (ACCEPTED, None), d.reason)
+                self.assertEqual((d.line["food"]["id"], d.line["note"]), (black["id"], note))
+        self.assertEqual(one("Pepper to taste", note="to taste", rules=Rules()).line["food"]["id"], black["id"])  # also when it may make no foods
+        for args in (("1 pepper", "pepper", 1), ("1 cup pepper", "pepper", 1, CUP), ("fresh pepper", "fresh pepper"), ("red pepper to taste", "red pepper", 0, None, "to taste"), ("peppers", "peppers"),
+                     ("pepper, chopped", "pepper", 0, None, "chopped")):
+            with self.subTest(args[0]):
+                d = one(*args)
+                self.assertFalse(d.status == ACCEPTED and (d.line["food"] or {}).get("id") == black["id"], d.reason)
+        self.assertEqual(one("Pepper to taste", note="to taste", catalog=Catalog([SALT, food("white pepper")], [])).create_food, "pepper")
+        self.assertEqual(one("Pepper to taste", note="to taste", catalog=Catalog([PEPPER, black], [])).line["food"]["id"], PEPPER["id"])
+
     def test_off_unsure_an_amount_from_the_parser_or_a_substitute_by_hand(self):
         mine = [{"substituteFoodId": PARSLEY["id"], "note": "mine"}]
         for d in (decide(LINE, rules=Rules()), decide(LINE, res=answer(avg=0.6)), decide(LINE, res=result(1, None, SALT)), decide(LINE, substitutions=mine)):
@@ -250,6 +272,67 @@ class CopyTests(SyncTest):
             base = EasyStore(self.data).pairs()[self.id]["sync"]
             self.assertEqual([x["ref"] for x in base["original"]["lines"]], [x["referenceId"] for x in b["recipeIngredient"]])
         self.quiet(comp)
+
+    def undone_after_the_copy(self):
+        """The copy was made while the original had two lines; then the split was undone: one line there, two in the copy."""
+        comp = self.pair_up()
+        for recipe, refs in ((self.original(), ("o-s", "o-p")), (self.copied(), ("c-s", "c-p"))):
+            before, lines = copy.deepcopy(recipe), recipe["recipeIngredient"]
+            for name, ref in zip(("salt", "pepper"), refs):
+                item = next((f for f in self.fake.foods if f["name"] == name), None) or self.fake.add_food(name)
+                lines.append({**copy.deepcopy(lines[-1]), "quantity": 0, "unit": None, "display": "", "food": copy.deepcopy(item), "note": "to taste", "originalText": LINE, "referenceId": ref})
+            self.saved(recipe)
+            easy_sync.own_write(self.data, before, copy.deepcopy(recipe), "parse")
+        store = EasyStore(self.data)
+        pair = store.pairs()[self.id]
+        pair["sync"]["refs"].update({"o-s": "c-s", "o-p": "c-p"})
+        store.set_pair(self.id, pair)
+        before, lines = copy.deepcopy(self.original()), self.original()["recipeIngredient"]
+        lines[-2:] = [{**lines[-2], "food": None, "note": LINE, "originalText": None}]
+        self.saved(self.original())
+        easy_sync.own_write(self.data, before, copy.deepcopy(self.original()), "parse")
+        self.quiet(comp)
+        return comp
+
+    def ends(self, recipe, n):
+        return [((x.get("food") or {}).get("name"), x["note"]) for x in recipe["recipeIngredient"][-n:]]
+
+    def test_an_edit_after_that_undo_does_not_name_pepper_twice(self):
+        for text in ("Kosher salt and pepper to taste", "1 tsp salt and pepper", "Salt to taste"):
+            with self.subTest(text):
+                self.setUp()
+                comp = self.undone_after_the_copy()
+                count = len(self.copied()["recipeIngredient"])
+                self.original()["recipeIngredient"][-1]["note"] = text
+                self.saved(self.original())
+                self.yes(comp, self.look(comp))
+                self.assertEqual(self.ends(self.copied(), 1), [(None, text)])
+                self.assertEqual(len(self.copied()["recipeIngredient"]), count - 1)
+                self.quiet(comp)
+
+    def test_a_half_that_a_person_changed_stays_in_the_copy(self):
+        comp = self.undone_after_the_copy()
+        self.copied()["recipeIngredient"][-1]["note"] = "white, to taste"
+        self.original()["recipeIngredient"][-1]["note"] = "Kosher salt and pepper to taste"
+        self.saved(self.copied()), self.saved(self.original())
+        self.look(comp)
+        for item in self.queue.of(self.id):
+            try:
+                self.yes(comp, item)
+            except Exception:
+                pass
+        self.assertEqual(self.ends(self.copied(), 1), [("pepper", "white, to taste")])
+
+    def test_an_edit_of_one_half_in_the_copy_never_takes_the_other_from_the_original(self):
+        for change in (lambda lines: lines[-2].update(quantity=2), lambda lines: lines[-1].update(quantity=2), lambda lines: lines.pop(-2), lambda lines: lines.pop()):
+            self.setUp()
+            comp = self.undone_after_the_copy()
+            change(self.copied()["recipeIngredient"])
+            self.saved(self.copied())
+            self.look(comp)
+            for item in self.queue.of(self.id):
+                self.assertNotIn("to-original", easy_sync.ready_ways(item))
+            self.assertEqual(self.ends(self.original(), 1), [(None, LINE)])
 
 
 class PageTests(DryRunPageTests):

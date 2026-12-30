@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import cleanup_checks as checks
-from . import easy, easy_notes, easy_prep, easy_words, nots, step_times
+from . import easy, easy_notes, easy_prep, easy_words, nots, same_recipes, step_times
 from .ai import AiBadReply, AiClient, AiUnavailable
 from .cleanup_feature import CleanupRefused, Outdated, SuggestionRejected, ingredient_line
 from .easy_values import (UNIT_WORDS, UNITS, Value, amounts_said, astray, beside, clause, differ, in_order, is_size, left, mismatch, of_another, other_thing, placed, same_thing, same, shuffled, subject, things,
@@ -1011,6 +1011,14 @@ def _behind(lines: list[dict], ref: str | None) -> int:
     return next((n + 1 for n, i in enumerate(lines) if ref and i.get("referenceId") == ref), len(lines))
 
 
+def _second_half(lines: list[dict], at: int, linked: set) -> list[dict] | None:
+    """The line at ``at`` and the one behind it, when Companion made them of one ("salt and pepper to taste") and the original has one line again."""
+    two = lines[at:at + 2]
+    if len(two) < 2 or two[1].get("referenceId") in linked or not two[0].get("originalText") or two[0]["originalText"] != two[1].get("originalText"):
+        return None
+    return two
+
+
 def _lines_for_copy(base: dict, now: dict, original: dict, target: dict) -> tuple[list, dict, list, list, str]:
     """(the copy's new ingredient lines, what belongs to which now: the original's line -> the copy's or None, the
     original's lines that are new or changed, those that went, a doubt)."""
@@ -1043,6 +1051,11 @@ def _lines_for_copy(base: dict, now: dict, original: dict, target: dict) -> tupl
             link[was["ref"]] = None
         made = {**copy.deepcopy(full), "referenceId": there or str(uuid.uuid4())}
         link[line["ref"]] = made["referenceId"]
+        if was and at is not None and (second := _second_half(out, at, {refs.get(x["ref"]) for x in new})):
+            if same_recipes.is_split(*second):
+                del out[at + 1]
+            else:
+                unsure = f"The copy has a line of its own for {ingredient_line(second[1])}."
         if at is not None and _same_line(line_facts(out[at]), line):
             continue  # it says so already
         if at is None:
@@ -2022,6 +2035,13 @@ def _lines_for_original(base: dict, copy_snap: dict, original: dict, copy_recipe
     lines = copy.deepcopy(original.get("recipeIngredient") or [])
     where = {i.get("referenceId"): n for n, i in enumerate(lines)}
     drop, add = set(), []
+    linked = {b for a, b in refs.items() if a in where}
+    # What the copy still has of a line that Companion made two of ("salt and pepper to taste") and that is one line again in the original.
+    halves = {i.get("originalText") for i in copy_recipe.get("recipeIngredient") or [] if i.get("originalText") and i.get("referenceId") not in linked}
+
+    def both_in_one(ref: str | None) -> bool:
+        """Only a person can say what an edit of the one half means for this line: else the other half is lost."""
+        return ref in where and (lines[where[ref]].get("originalText") or lines[where[ref]].get("note")) in halves
     for n, facts in enumerate(new):
         line = _full(copy_recipe, facts)
         if n not in found:
@@ -2043,7 +2063,7 @@ def _lines_for_original(base: dict, copy_snap: dict, original: dict, copy_recipe
             link[back[was["ref"]]] = facts["ref"]
         if not _same_line(was, facts):
             ref = back.get(was["ref"])
-            if ref not in where:
+            if ref not in where or both_in_one(ref):
                 return None, link, ""
             ours = lines[where[ref]]
             if _same_line(line_facts(ours), facts):
@@ -2058,7 +2078,7 @@ def _lines_for_original(base: dict, copy_snap: dict, original: dict, copy_recipe
     for k, line in enumerate(old):
         if k not in found.values():
             ref = back.get(line["ref"])
-            if ref is None:
+            if ref is None or both_in_one(ref):
                 return None, link, ""
             drop.add(ref)  # (it may be gone there too)
             link[ref] = None

@@ -370,6 +370,23 @@ def _find_known_food(name: str, text: str, catalog: Catalog) -> tuple[dict | Non
     return None, ""
 
 
+# "Pepper to taste", "1/2 tsp freshly ground pepper": the spice. Not "1 pepper", "fresh pepper" or "peppers", which can be the vegetable.
+_THE_SPICE = re.compile(r"(?:(?:[\d\s/.,¼½¾⅛⅓⅔]+|an?\s+)?(?:teaspoons?|tsps?|tablespoons?|tbsps?|pinch(?:es)?|dash(?:es)?)\b\.?\s+(?:of\s+)?)?"
+                        r"((?:(?:fresh\s+(?=ground|cracked)|freshly|ground|cracked|coarse|coarsely|fine|finely)\s*)*)pepper", re.I)
+
+
+def _black_pepper(name: str, text: str, catalog: Catalog) -> tuple[dict | None, str]:
+    """(the food black pepper, "freshly ground") when the whole line is only about pepper, the spice, and Mealie has black pepper but no pepper."""
+    text = " ".join(text.split()).rstrip(" .*")
+    end = _FOR_TWO.search(text)
+    said = _THE_SPICE.fullmatch((text[:end.start()] if end else text).strip(" ,"))
+    words = normalize(name).split()
+    if not said or not words or words[-1] != "pepper" or not set(words[:-1]) <= set(normalize(said[1]).split()) or catalog.find_food_by_name("pepper"):
+        return None, ""
+    food = catalog.find_food_by_name("black pepper")
+    return (food, " ".join(words[:-1])) if food else (None, "")
+
+
 def _in_line_order(note: str, text: str) -> str:
     """The parts of a note in the order they have in the line. As it was when one of them is not in the line exactly once."""
     line = normalize(text).split()
@@ -606,6 +623,8 @@ def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: R
         else:
             name = (parsed_food.get("name") or "").strip()
             food, taken = _find_known_food(name, text, catalog)
+            if food is None:
+                food, taken = _black_pepper(name, text, catalog)
             if food is not None:
                 note = _join_note(taken, note)
             elif name:
