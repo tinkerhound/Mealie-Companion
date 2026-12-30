@@ -621,6 +621,49 @@ class ByItselfTests(FoodNamesTest):
                 self.assertNotIn('value="ask-bare"', self.text(b))
                 self.assertEqual(page_.load(self.data)["wait"], [])
 
+    def later(self):
+        self.cycle(61), self.cycle(61), self.cycle(1)
+
+    def test_noted_before_the_first_one_so_a_kill_or_a_full_disk_changes_nothing(self):
+        b, real, full = self.waiting(25), page_.write_json, []
+        picks = self.ask(b, do="ask-bare")
+
+        def put(item):
+            if self.puts() == 1:
+                self.assertEqual(len(page_.load(self.data)["wait"]), 25)
+            full.extend([1] * (self.puts() >= 10))
+
+        def write(*args, **more):
+            if full:
+                raise OSError("No space left")
+            return real(*args, **more)
+        self.fake.put_does = put
+        with mock.patch.object(page_, "write_json", write):
+            self.send(b, do="rename-bare", picks=picks)
+        self.fake.put_does, puts = None, self.puts()
+        self.assertLess(puts, 25)
+        self.later()
+        self.assertEqual(self.puts(), puts)
+
+    def test_those_that_mealie_refused_and_other_foods_in_between(self):
+        b = self.waiting(25)
+        picks = self.ask(b, do="ask-bare")
+        self.fake.fail_next("PUT", "/api/foods/", 500, 15)
+        self.send(b, do="rename-bare", picks=picks)
+        self.fake.faults.clear()
+        rest = [f for f in self.foods if f["name"].startswith("Food")]
+        self.assertEqual(len(rest), 15)
+        self.later()
+        self.assertEqual(len([f for f in self.foods if f["name"].startswith("Food")]), 15)
+        for f in rest:
+            self.send(b, keep=f["id"])
+        self.fake.add_food("Late Import")
+        self.later()  # one new food needs no backup, and says nothing about the others
+        self.assertIn("late import", [f["name"] for f in self.fake.foods])
+        self.send(b, offer="all")
+        self.later()
+        self.assertEqual(len([f for f in self.foods if f["name"].startswith("Food")]), 15)
+
     def test_the_rest_goes_on_with_a_backup_or_by_hand(self):
         b = self.waiting()
         picks = self.ask(b, do="ask-bare")

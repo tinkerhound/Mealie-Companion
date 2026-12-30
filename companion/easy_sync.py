@@ -1076,7 +1076,8 @@ def _lines_for_copy(base: dict, now: dict, original: dict, target: dict) -> tupl
         link[was["ref"]] = None
         at = place(refs.get(was["ref"]))
         if at is not None:
-            del out[at]
+            second = _second_half(out, at, {refs.get(x["ref"]) for x in new})
+            del out[at:at + 2 if second and same_recipes.is_split(*second) else at + 1]
     return out, link, changed, gone + replaced, unsure
 
 
@@ -2041,7 +2042,10 @@ def _lines_for_original(base: dict, copy_snap: dict, original: dict, copy_recipe
 
     def both_in_one(ref: str | None) -> bool:
         """Only a person can say what an edit of the one half means for this line: else the other half is lost."""
-        return ref in where and (lines[where[ref]].get("originalText") or lines[where[ref]].get("note")) in halves
+        ours = lines[where[ref]] if ref in where else {}
+        said = {ours.get("originalText"), ours.get("note"), *(x["raw"] for x in base["original"]["lines"] if x["ref"] == ref),
+                *(i.get("originalText") for i in copy_recipe.get("recipeIngredient") or [] if i.get("referenceId") == refs.get(ref))}
+        return bool(ours and said & halves)
     for n, facts in enumerate(new):
         line = _full(copy_recipe, facts)
         if n not in found:

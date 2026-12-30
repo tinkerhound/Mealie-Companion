@@ -375,9 +375,12 @@ _THE_SPICE = re.compile(r"(?:(?:[\d\s/.,¼½¾⅛⅓⅔]+|an?\s+)?(?:teaspoons?|
                         r"((?:(?:fresh\s+(?=ground|cracked)|freshly|ground|cracked|coarse|coarsely|fine|finely)\s*)*)pepper", re.I)
 
 
+_OR_MORE = re.compile(r"[\s,(]*\b(?:(?:plus|and) (?:more|extra)|or (?:more|(?=to taste)))\b(?:\s*(?:to taste|(?:if|as) needed|for (?:serving|garnish|garnishing|seasoning|sprinkling|finishing)))?\s*\)?$", re.I)
+
+
 def _black_pepper(name: str, text: str, catalog: Catalog) -> tuple[dict | None, str]:
     """(the food black pepper, "freshly ground") when the whole line is only about pepper, the spice, and Mealie has black pepper but no pepper."""
-    text = " ".join(text.split()).rstrip(" .*")
+    text = _OR_MORE.sub("", " ".join(text.split()).rstrip(" .*"))
     end = _FOR_TWO.search(text)
     said = _THE_SPICE.fullmatch((text[:end.start()] if end else text).strip(" ,"))
     words = normalize(name).split()

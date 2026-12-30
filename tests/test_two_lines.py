@@ -109,6 +109,7 @@ class DecideTests(unittest.TestCase):
         def one(text, name="pepper", qty=0, unit=None, note="", catalog=catalog, rules=rules):
             return decide_line(Pick(0, text), text_line(text), result(qty, unit, {**new, "name": name}, note=note), catalog, rules)
         for args, note in ((("Pepper to taste", "Pepper", 0, None, "to taste"), "to taste"), (("pepper",), ""), (("1/2 teaspoon pepper", "pepper", 0.5, TSP), ""),
+                           (("pepper, plus more", "pepper", 0, None, "plus more"), "plus more"), (("pepper, or to taste", "pepper", 0, None, "or to taste"), "or to taste"),
                            (("freshly ground pepper, to taste", "freshly ground pepper", 0, None, "to taste"), "freshly ground, to taste"),
                            (("freshly ground pepper", "pepper", 0, None, "freshly ground"), "freshly ground")):
             with self.subTest(args[0]):
@@ -309,6 +310,25 @@ class CopyTests(SyncTest):
                 self.assertEqual(self.ends(self.copied(), 1), [(None, text)])
                 self.assertEqual(len(self.copied()["recipeIngredient"]), count - 1)
                 self.quiet(comp)
+
+    def test_edited_on_both_sides_the_original_keeps_its_pepper(self):
+        comp = self.undone_after_the_copy()
+        self.original()["recipeIngredient"][-1]["note"] = "Kosher salt and pepper to taste"
+        self.copied()["recipeIngredient"][-2]["quantity"] = 2
+        self.saved(self.original()), self.saved(self.copied())
+        self.look(comp)
+        items = self.queue.of(self.id)
+        self.assertTrue(items)
+        for item in items:
+            self.assertNotIn("to-original", easy_sync.ready_ways(item))
+
+    def test_the_line_goes_from_the_original_and_both_halves_from_the_copy(self):
+        comp = self.undone_after_the_copy()
+        self.original()["recipeIngredient"].pop()
+        self.saved(self.original())
+        self.yes(comp, self.look(comp))
+        self.assertFalse({"salt", "pepper"} & {name for name, _ in self.ends(self.copied(), 2)})
+        self.quiet(comp)
 
     def test_a_half_that_a_person_changed_stays_in_the_copy(self):
         comp = self.undone_after_the_copy()

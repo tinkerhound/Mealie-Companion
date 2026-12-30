@@ -562,16 +562,17 @@ def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now
                 _after(config, lambda data: _sure(data, row["id"], number))
             raise
         _after(config, lambda data: _sure(data, row["id"], number))
+    if bare:  # first: also when this stops in the middle, what is left waits for a backup again
+        _change(data_dir, lambda data: data.update(wait=[r["id"] for r in rows]))
     done, left, end = _each(config, client, job, rows, blocked, one)
     if bare:
         got = {r["id"] for r in done}
-        rest = [r["id"] for r in rows if r["id"] not in got] if end else []
+        rest = [r["id"] for r in rows if r["id"] not in got]
         try:
             _change(data_dir, lambda data: data.update(wait=rest, auto={**data["auto"], "text": re.sub(r"^\d+ foods? waits?", _wait(len(rest)), data["auto"].get("text", ""))}))
         except (Busy, OSError) as exc:
-            log.error("Names of foods: %s", exc)
-            rest = []
-        if rest:
+            log.error("Names of foods: %s", exc)  # then all of them are still noted
+        if rest and end:
             end += " The rest waits for a backup of Mealie again."
     return _told(config, job, "Renamed", f"{'Without a backup of Mealie, as chosen on the page. ' if bare else ''}Only capitals changed. {style_name(style)}. Undo is on the page Names of foods.", done, left, end)
 
@@ -663,12 +664,12 @@ def by_itself(config: Config, client: MealieClient, job: Job, now: Callable[[], 
         some = ", ".join(f"{tidy(r['name'])} → {tidy(r['to'])}" for r in rows[:SHOWN]) + (f" and {len(rows) - SHOWN} more" if len(rows) > SHOWN else "")
         if why := blocked():
             text = f"{why} Companion would rename {len(rows)} food{'s' if len(rows) != 1 else ''}: {some}."
-        elif _needs_backup(data, rows) and (why := backup()):
+        elif (needed := _needs_backup(data, rows)) and (why := backup()):
             text = f"{_wait(len(rows))} for a new name. Companion first needs a backup of Mealie that opens. {why}"
             none = "" if why == MAKING else why
         else:
             result = rename(config, client, job, rows, now, blocked)
-            if data.get("wait"):  # there is a backup now
+            if needed and data.get("wait"):  # there is a backup now
                 _change(config.data_dir, lambda data: data.update(wait=[]))
             text = " ".join([result["text"], *result["lines"]]) if result["bad"] or result["lines"] else ""
             log.info("Names of foods: %s", " ".join([result["text"], *result["lines"]]))
