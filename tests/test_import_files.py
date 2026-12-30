@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from companion import ai_pause, httpclient, merge, server
+from companion import ai_pause, backup, httpclient, merge, server
 from companion.config import save_changes
 from companion.httpclient import HttpError, JsonClient, multipart
 from companion.people import APPROVE, IMPORT, NO_ACCESS, PERMISSIONS, SEE, SETTINGS, UNDO, person_mark
@@ -146,7 +146,8 @@ class PageTests(ImportTest):
 
         def big():
             return {"form_token": token, "file": (io.BytesIO(JPG + b"x" * 400_000), "a.jpg")}
-        self.assertEqual(b.raw_post("/backup", big()).status_code, 413)
+        self.assertEqual(b.raw_post("/blanks", big()).status_code, 413)
+        self.assertEqual(self.browser().raw_post("/backup", big()).status_code, 413)  # room for a backup, but only for an admin
         self.assertEqual(b.raw_post("/photo", big()).status_code, 413)
         self.assertEqual(self.browser().raw_post(PAGE, big()).status_code, 413)  # not signed in
         with mock.patch.object(import_page, "MAX_BODY", 1000):
@@ -522,9 +523,11 @@ class ServerTests(ImportTest):
             return answer.status, answer.read().decode()
         self.assertEqual(post("/import", length=import_page.MAX_BODY + 1)[0], 413)
         self.assertIn("At most 30 files", post("/import", length=import_page.MAX_BODY + 1)[1])
-        for path in ("/blanks", "/import/", "/backup", "/sign-in", "/api/v1/jobs"):
+        for path in ("/blanks", "/import/", "/backup/", "/sign-in", "/api/v1/jobs"):
             self.assertEqual(post(path, length=size)[0], 413, path)
         self.assertEqual(post("/import", signed_in=False, length=size)[0], 413)
+        self.assertEqual(post("/backup", signed_in=False, length=size)[0], 413)
+        self.assertEqual(post("/backup", length=backup.MAX_BODY + 1)[0], 413)
         self.assertEqual(self.kept(), [])
         self.assertEqual(post("/import")[0], 303)
         self.assertEqual(len(self.kept()), 1)

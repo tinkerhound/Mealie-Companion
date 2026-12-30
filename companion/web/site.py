@@ -711,20 +711,23 @@ class Site:
                 self._saved(lambda: save_changes(self.data_dir, {"RENAME_FOODS": "false"}))
         self._food_names_job(config, food_names_page.RESTORE, lambda job, client, blocked: food_names_page.restore(config, client, job, rows, left, blocked))
 
-    def rename_question(self, config: Config, changes: Mapping[str, str]) -> str:
-        """What saving these settings does to the foods in Mealie, by itself. "" = nothing new."""
+    def rename_question(self, config: Config, changes: Mapping[str, str], saved: dict[str, dict] | None = None) -> str:
+        """What saving these settings does to the foods in Mealie, by itself. ``saved``: with these original names, from a backup. "" = nothing new."""
         on, style = changes.get("RENAME_FOODS", str(config.rename_foods).lower()) == "true", changes.get("FOOD_NAMES", config.food_names)
-        if not on or not {"RENAME_FOODS", "FOOD_NAMES", "MY_FOOD_NAMES"} & set(changes) or style not in FOOD_STYLES or style == "as_written":
+        asked = {"RENAME_FOODS", "FOOD_NAMES", "MY_FOOD_NAMES"} & set(changes)
+        if not on or not asked and saved is None or style not in FOOD_STYLES or style == "as_written":
             return ""
         try:
             own = check(BY_KEY["MY_FOOD_NAMES"], changes.get("MY_FOOD_NAMES", config.my_food_names))
         except ValueError:
             return ""  # saving says what is wrong with it
         try:
-            count, of, twins = food_names_page.how_many(config, MealieClient(config.mealie_url, config.token, timeout=10, retries=0), style, own)
+            count, of, twins = food_names_page.how_many(config, MealieClient(config.mealie_url, config.token, timeout=10, retries=0), style, own, saved)
         except (HttpError, OSError) as exc:
             log.warning("Could not count the foods to rename: %s", exc)
             return "Companion can't say now how many foods in Mealie get another name: Mealie or the saved names can't be read. It can be many."
+        if not (asked or count):
+            return ""
         return (f"{count} of the {of} foods in Mealie {'gets' if count == 1 else 'get'} another name at the next check, and later ones too." if count else "All foods in Mealie are written like that already. Later ones are renamed too.") + (
             f" {twins} more {'has' if twins == 1 else 'have'} a twin and {'stays as it is' if twins == 1 else 'stay as they are'}." if twins else "")
 
@@ -737,6 +740,15 @@ class Site:
             return bool(config and person and person.mealie_url == config.mealie_url and import_page.NEED in self.access(person))
         except Exception as exc:  # a damaged file: then the page says so, and there is no room for files
             log.warning("Can't tell whether someone may send files (%s)", type(exc).__name__)
+            return False
+
+    def may_send_backup(self, sid: str) -> bool:
+        """The same, for a file on the page Backup."""
+        try:
+            config, person = self.config(), self.sessions.get(sid)
+            return bool(config and person and person.mealie_url == config.mealie_url and person.admin)
+        except Exception as exc:
+            log.warning("Can't tell whether someone may send a backup (%s)", type(exc).__name__)
             return False
 
     def import_files(self, config: Config, person: Session, seen: str) -> None:
@@ -947,6 +959,8 @@ class Site:
         """Something that reads or writes every file at once: what can go wrong, in words."""
         try:
             return work(self.connection(config).get("groupId") or "")
+        except food_names_page.FileBad as exc:
+            raise Refused(str(exc), 500) from None
         except (TagSettingsError, PeopleDamaged, ValueError) as exc:
             log.error("Backup: a file can't be read: %s", exc if isinstance(exc, (TagSettingsError, PeopleDamaged)) else type(exc).__name__)
             raise Refused("One of Companion's own files is damaged, so this can't be done. The log says which.", 500) from None

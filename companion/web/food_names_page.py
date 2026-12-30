@@ -27,6 +27,7 @@ import csv
 import hashlib
 import io
 import json
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
@@ -35,6 +36,7 @@ from .. import actor, server
 from ..catalog import Catalog
 from ..config import Config
 from ..food_case import AS_WRITTEN, styled
+from ..health import parse_time
 from ..history import FOODS_RENAMED, ActivityLog, note_change
 from ..httpclient import HttpError
 from ..log import get_logger
@@ -170,15 +172,18 @@ def originals(data_dir: Path) -> dict[str, dict] | None:
     return saved and saved["foods"]
 
 
+def _check_originals(saved: dict) -> None:
+    if not all(isinstance(k, str) and isinstance(x["name"], str) and isinstance(x["at"], str) and isinstance(x["done"], bool)
+               and (x["plural"] is None or isinstance(x["plural"], str)) for k, x in saved["foods"].items()):
+        raise ValueError("foods")
+    if not isinstance(saved.get("again", ""), str) or not isinstance(saved.get("lost", False), bool):
+        raise ValueError("again")
+
+
 def _originals(data_dir: Path) -> dict | None:
     try:
         saved = read_json(Path(data_dir) / ORIGINALS)
-        foods = saved["foods"]
-        if not all(isinstance(k, str) and isinstance(x["name"], str) and isinstance(x["at"], str) and isinstance(x["done"], bool)
-                   and (x["plural"] is None or isinstance(x["plural"], str)) for k, x in foods.items()):
-            raise ValueError("foods")
-        if not isinstance(saved.get("again", ""), str) or not isinstance(saved.get("lost", False), bool):
-            raise ValueError("again")
+        _check_originals(saved)
         return saved
     except FileNotFoundError:
         return None
@@ -228,6 +233,73 @@ def as_csv(data_dir: Path) -> str:
     for food_id, x in sorted((originals(data_dir) or {}).items(), key=lambda x: x[1]["name"].casefold()):
         rows.writerow([f"'{v}" if v[:1] in tuple("=+-@\t\r") else v for v in (x["name"], x["plural"] or "", x["at"], food_id)])
     return "\ufeff" + out.getvalue()
+
+
+# --- in Companion's own backup file --------------------------------------------------------------------------------------
+
+
+@dataclass
+class FromBackup:
+    """What the original names in a backup would do here. Nothing is changed yet."""
+    new: dict[str, dict]  # those that are not here
+    other: dict[str, tuple[dict, dict]]  # food id -> (what is here, what would come instead)
+    here: dict[str, dict]
+    more: dict  # "again" and "lost" of the backup
+    every: bool  # the backup knows all foods that are here
+
+    def after(self) -> dict[str, dict]:
+        """With all of it."""
+        return {**self.here, **self.new, **{k: x for k, (_, x) in self.other.items()}}
+
+
+def for_backup(data_dir: Path) -> dict | None:
+    """The original names, also when only the second file has them. Raises FileBad."""
+    foods = originals(data_dir)
+    return {**{k: v for k, v in (_originals(data_dir) or {}).items() if k in ("again", "lost")}, "foods": foods} if foods else None
+
+
+def change_words(was: dict, x: dict) -> str:
+    name = f"{tidy(was['name'])} → {tidy(x['name'])}"
+    return name if was["name"] != x["name"] else f"{tidy(was['name'])} (more than one: {tidy(was['plural'] or 'none')} → {tidy(x['plural'] or 'none')})"
+
+
+def from_backup(data_dir: Path, saved: dict) -> FromBackup:
+    """Raises ValueError when ``saved`` is damaged, FileBad for the files here."""
+    try:
+        _check_originals(saved)
+        if not all(k and x["name"].strip() and parse_time(x["at"]) for k, x in saved["foods"].items()):
+            raise ValueError("foods")
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("foods") from exc
+    load(data_dir)
+    here, new, other = originals(data_dir) or {}, {}, {}
+    for food_id, x in saved["foods"].items():
+        x, was = {k: x[k] for k in ("name", "plural", "at", "done")}, here.get(food_id)
+        if was is None:
+            new[food_id] = x
+            continue
+        x["plural"] = x["plural"] or was["plural"]
+        # Another name, with other letters, that a person gave since: the one from the backup would be of no use.
+        if (x["name"], x["plural"]) != (was["name"], was["plural"]) and (_same(x["name"], was["name"]) or parse_time(x["at"]) > parse_time(was["at"])):
+            other[food_id] = was, {**x, "done": True}  # the food can have a name from Companion now, and only this says what it was
+    return FromBackup(new, other, here, {k: saved[k] for k in ("again", "lost") if k in saved}, set(here) <= set(saved["foods"]))
+
+
+def put_in(data_dir: Path, found: FromBackup, new: bool, other: bool) -> None:
+    """Only what the page showed: a name that was saved here since stays. Mealie is not changed. Raises OSError or Busy, before anything is written."""
+    path = Path(data_dir) / ORIGINALS
+    with file_lock(path, timeout=10):
+        saved, here = _originals(data_dir), originals(data_dir) or {}
+        load(data_dir)
+        put = {**({k: x for k, x in found.new.items() if k not in here} if new else {}),
+               **({k: x for k, (was, x) in found.other.items() if here.get(k) == was} if other else {})}
+        if not put:
+            return
+        rest = {k: v for k, v in (saved or {}).items() if k != "foods"} if here else found.more
+        if other and found.every:
+            rest = found.more  # the names from after the loss are replaced
+        write_json(path, {**rest, "foods": {**here, **put}})
+    _change(data_dir, lambda data: data["first"].update({k: {n: x[n] for n in ("name", "plural", "at")} for k, x in put.items() if x["done"]}))
 
 
 # --- which foods ---------------------------------------------------------------------------------------------------
@@ -329,9 +401,9 @@ def style_name(style: str) -> str:
     return CHOICES["FOOD_NAMES"][style][0]
 
 
-def how_many(config: Config, client: MealieClient, style: str, own: str) -> tuple[int, int, int]:
-    """(so many foods RENAME_FOODS would rename with this style, of so many, so many have a twin). Raises HttpError, OSError."""
-    foods, saved, data = client.list_foods(), originals(config.data_dir) or {}, load(config.data_dir)
+def how_many(config: Config, client: MealieClient, style: str, own: str, saved: dict[str, dict] | None = None) -> tuple[int, int, int]:
+    """(so many foods RENAME_FOODS would rename with this style, of so many, so many have a twin). ``saved``: with these original names. Raises HttpError, OSError."""
+    foods, saved, data = client.list_foods(), originals(config.data_dir) or {} if saved is None else saved, load(config.data_dir)
     _settle(data, foods)
     return len(_to_do(foods, style, data, saved, own=own)), len(foods), len(plan(foods, style, saved, own)[1])
 

@@ -199,7 +199,7 @@ the way you chose with `FOOD_NAMES`, each with the old and the new name. You tic
 - **The original names.** Before the first rename, Companion saves how all your foods are called (`food-originals.json` in its data folder). Each style is made from those names, so changing to `upper` and back
   loses nothing. **Put the original names back** gives every food that Companion renamed its first name again, except those that someone called otherwise, merged or deleted since. You can also download the list. If the file is lost, Companion makes it again
   and says so on this page: it keeps the original names of the foods it renamed in a second place (`food-names.json`).
-  If that file is damaged, nothing is renamed.
+  If that file is damaged, nothing is renamed. Companion's own backup (Settings, Backup) has the original names too, so keep one after the first rename.
 - **By itself** (`RENAME_FOODS`, Settings, Ingredients, Advanced options, off): Companion then renames all foods that are not written that way, and looks every 10 minutes for new ones. Settings
   says how many that are before you save it. The same rules count, and History has one entry for each time. Before more than 20 foods at once there must be a backup of Mealie from the last 24
   hours that opens; Companion makes one itself, and without one it renames nothing and says why on this page. A food that you gave its old name again in Mealie, or that Mealie refused, is
@@ -458,7 +458,7 @@ Mealie), at `MEALIE_BACKUP_TIME` (03:30, in the container's time zone). Off by d
 
 ### Backup
 **Settings, Backup** (Mealie admins only) downloads one file with the settings, the tag list, people and groups, and
-everyone's choices for their own messages. Restoring first shows what would change; you choose which parts you want
+everyone's choices for their own messages. After a first rename it also has the original names of foods (see [Names of foods](#names-of-foods-one-way-of-writing-them)). Restoring first shows what would change; you choose which parts you want
 back. How it was before is saved in `backups/` in the data folder.
 
 - **Not in it**, so nobody can use the file to get in: the Mealie token, `NOTIFY_URL`, the AI key, access keys and
@@ -466,10 +466,13 @@ back. How it was before is saved in `backups/` in the data folder.
 - Recipes, the history and the undo data are not in it either. To keep those, copy the whole data folder.
 - On a new server: connect to Mealie first, then restore. The Mealie address is never restored. If the backup has
   another AI server, the AI key is removed: a key is only sent to the server it was entered for.
+- **Original names of foods** are parts of their own, and only for the same Mealie. One adds the names that are not here. The other also goes over different names that are here: it is
+  off until you choose it, and says how many of those are newer. Choose it when Companion lost its files and saved the names again later. Mealie itself is not changed by either: that is
+  the button "Put the original names back" on the page Names of foods.
 ```bash
 docker exec mealie-companion companion backup                        # saves the file in /data/backups
 docker exec mealie-companion companion restore <file>                # shows what would change
-docker exec mealie-companion companion restore <file> --apply        # does it (--only settings: just that part)
+docker exec mealie-companion companion restore <file> --apply        # does it (--only settings: just that part; --only originals-here: see above)
 ```
 
 ## Web page (beta)

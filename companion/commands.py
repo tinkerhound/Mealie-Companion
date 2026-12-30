@@ -1811,7 +1811,9 @@ def restore_cmd(config: Config, file: Path, only: list[str] | None, apply: bool,
             print(f"{backup.NAMES[part]}:", file=out)
             for line in plan.lines[part]:
                 print(f"  {line}", file=out)
-    todo = {p for p in parts if p in plan.lines}
+    todo = {p for p in parts if p in plan.lines and (only or p != backup.ORIGINALS_HERE)}
+    if not only and backup.ORIGINALS_HERE in plan.lines:
+        print(f"The part “{backup.NAMES[backup.ORIGINALS_HERE]}” is left out. To put it back too: --only {backup.ORIGINALS_HERE}", file=out)
     if not todo:
         print("Nothing to restore.", file=out)
         return OK

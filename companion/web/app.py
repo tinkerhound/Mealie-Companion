@@ -112,6 +112,8 @@ def create_app(site: Site) -> Flask:
             return None
         if request.endpoint == "import_files" and request.method == "POST" and site.may_send_files(request.cookies.get(SESSION_COOKIE, "")):
             request.max_content_length, request.max_form_parts = import_page.MAX_BODY, import_page.MAX_PARTS  # before the form is read
+        if request.endpoint == "backup_page" and request.method == "POST" and site.may_send_backup(request.cookies.get(SESSION_COOKIE, "")):
+            request.max_content_length = backup.MAX_BODY
         if request.method == "POST":
             if (not same_origin(head.get("Origin", ""), request.host, public)
                     or not site.forms.ok(g.browser, request.form.get("form_token", ""))):
@@ -1243,7 +1245,7 @@ def create_app(site: Site) -> Flask:
 
     # --- backup (admins only: not in NEEDS) -----------------------------------------------------------
 
-    @app.route("/backup", methods=["GET", "POST"])
+    @app.route(backup.PATH, methods=["GET", "POST"])
     def backup_page():
         me, config = g.person, g.config
 
@@ -1296,9 +1298,9 @@ def create_app(site: Site) -> Flask:
         if job and job.error:
             mealie["problem"] = ""  # the message above says it already; after a reload this line does
         return render_template(
-            "backup.html", title="Backup", note=note, mealie=mealie, plan=todo, seen=seen, renames=site.rename_question(config, todo.food_names) if todo else "", made=day_and_time(todo.made_at) if todo else "",
+            "backup.html", title="Backup", note=note, mealie=mealie, plan=todo, seen=seen, renames=site.rename_question(config, todo.food_names, todo.originals.after() if todo.originals else None) if todo else "", made=day_and_time(todo.made_at) if todo else "",
             rows=[{"id": p, "name": backup.NAMES[p], "lines": todo.lines.get(p), "problems": todo.problems.get(p),
-                   "on": not (todo.other_mealie and p in (backup.PEOPLE, backup.MESSAGES))}
+                   "on": not (todo.other_mealie and p in (backup.PEOPLE, backup.MESSAGES) or p == backup.ORIGINALS_HERE)}
                    for p in backup.PARTS if p in todo.lines or p in todo.problems] if todo else [])
 
     @app.get("/backup/file")

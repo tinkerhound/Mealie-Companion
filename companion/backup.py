@@ -1,8 +1,10 @@
 """One file with how Companion is set up: settings, the tag list, people and groups, and everyone's choices
-for their own messages. To keep somewhere safe, or to bring over to a new server.
+for their own messages. And how the foods were called before Companion renamed any: nothing else knows that when its
+data folder is gone. To keep somewhere safe, or to bring over to a new server.
 
     {"kind": "mealie-companion-backup", "format": 1, "version", "madeAt", "mealieGroup",
-     "settings": {NAME: text}, "tags": {tags.yml}, "people": {users.json}, "messages": {user id: choices}}
+     "settings": {NAME: text}, "tags": {tags.yml}, "people": {users.json}, "messages": {user id: choices},
+     "originals": {"mealie": which one (``server.identity``), "names": {food-originals.json}}}, only when there are any
 
 **No secrets in it**: not the Mealie token, NOTIFY_URL, the AI key or anyone's own message address. A backup
 ends up in downloads, mails and clouds; what is in it must not let anyone in. Recipes are not in it either
@@ -22,8 +24,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import __version__, tagsettings
+from . import __version__, server, tagsettings
 from .config import Config, ConfigError, in_words, load_saved, save_changes
+from .health import parse_time
 from .history import ADMIN, PEOPLE_CHANGED, RESTORED, TAG_LIST_CHANGED, note_change
 from .my_notify import MySettings
 from .options import BY_KEY, OPTIONS, as_text
@@ -33,11 +36,15 @@ from .tagsettings import TagSettings, TagSettingsError
 
 KIND, FORMAT = "mealie-companion-backup", 1
 FOLDER, KEEP = "backups", 10  # how many of our own "before-restore" files stay
-MAX_BYTES = 200_000  # the web page takes forms up to 256 kB
+PATH = "/backup"  # on the web page
+MAX_BYTES = 8_000_000  # one food is about 230 bytes, and there can be thousands
+MAX_BODY = MAX_BYTES + 100_000  # with the rest of the form
 MAX_PEOPLE = 500
 
-SETTINGS, TAG_LIST, PEOPLE, MESSAGES = PARTS = ("settings", "tags", "people", "messages")
-NAMES = {SETTINGS: "Settings", TAG_LIST: "Tag list", PEOPLE: "People and groups", MESSAGES: "Everyone's own messages"}
+# ORIGINALS only adds what is not here. ORIGINALS_HERE, from the same part of the file, goes over other names that are here: only when someone asks for it.
+SETTINGS, TAG_LIST, PEOPLE, MESSAGES, ORIGINALS, ORIGINALS_HERE = PARTS = ("settings", "tags", "people", "messages", "originals", "originals-here")
+NAMES = {SETTINGS: "Settings", TAG_LIST: "Tag list", PEOPLE: "People and groups", MESSAGES: "Everyone's own messages",
+         ORIGINALS: "Original names of foods", ORIGINALS_HERE: "Original names of foods, over those that are here"}
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -51,6 +58,8 @@ class BadBackup(Exception):
 def make(data_dir: Path, config: Config, *, mealie_group: str = "", now: datetime | None = None) -> dict[str, Any]:
     """Raises TagSettingsError, PeopleDamaged, OSError or ValueError when a part can't be read: a backup
     that lacks something nobody noticed is worse than none."""
+    from .web import food_names_page  # here: the web part imports modules that import this one
+    names = food_names_page.for_backup(data_dir)
     return {
         "kind": KIND, "format": FORMAT, "version": __version__, "madeAt": (now or utc_now()).isoformat(),
         "mealieGroup": mealie_group,  # its id: people are known by their Mealie id
@@ -59,7 +68,16 @@ def make(data_dir: Path, config: Config, *, mealie_group: str = "", now: datetim
         "people": People(data_dir).load(),
         "messages": {uid: {k: v for k, v in mine.items() if k != "url"}
                      for uid, mine in MySettings(data_dir).load().items()},
+        **({ORIGINALS: {"mealie": _our_mealie(data_dir) or server.identity({"groupId": mealie_group}), "names": names}} if names else {}),
     }
+
+
+def _our_mealie(data_dir: Path) -> str:
+    """Which Mealie the data folder belongs to; "" when that is not known."""
+    try:
+        return (server.read(data_dir) or {}).get("id") or ""
+    except server.Damaged:
+        raise ValueError(server.DAMAGED) from None
 
 
 def as_file(data: Mapping[str, Any]) -> str:
@@ -112,6 +130,7 @@ class Plan:
     tags: TagSettings | None = None
     people: dict[str, Any] | None = None
     messages: dict[str, dict] = field(default_factory=dict)
+    originals: Any = None  # food_names_page.FromBackup
 
 
 def plan(data_dir: Path, config: Config, data: Mapping[str, Any], *, mealie_group: str = "",
@@ -124,7 +143,8 @@ def plan(data_dir: Path, config: Config, data: Mapping[str, Any], *, mealie_grou
     for part, check in ((SETTINGS, lambda v: _plan_settings(p, data_dir, config, v, address_ok)),
                         (TAG_LIST, lambda v: _plan_tags(p, data_dir, v)),
                         (PEOPLE, lambda v: _plan_people(p, data_dir, v)),
-                        (MESSAGES, lambda v: _plan_messages(p, data_dir, v))):
+                        (MESSAGES, lambda v: _plan_messages(p, data_dir, v)),
+                        (ORIGINALS, lambda v: _plan_originals(p, data_dir, v))):
         if part not in data:
             continue
         if not isinstance(data[part], dict):
@@ -215,6 +235,36 @@ def _plan_messages(p: Plan, data_dir: Path, saved: Mapping[str, Any]) -> None:
                              + ". Addresses are not in a backup: whoever has none now has to set one up."]
 
 
+def _plan_originals(p: Plan, data_dir: Path, saved: Mapping[str, Any]) -> None:
+    from .web import food_names_page as page
+    try:
+        ours = "" if server.question(data_dir) else _our_mealie(data_dir)
+        if not ours or saved.get("mealie") != ours:
+            p.problems[ORIGINALS] = ["They belong to another Mealie: a food is known by its number there." if ours and saved.get("mealie") else
+                                     "Companion can't tell whether they belong to this Mealie." + ("" if ours else " Connect it first, then look at the backup again.")]
+            return
+        found = page.from_backup(data_dir, saved["names"])
+    except page.FileBad as exc:
+        p.problems[ORIGINALS] = [str(exc)]
+        return
+    except (ValueError, KeyError, TypeError, AttributeError):
+        p.problems[ORIGINALS] = ["This part of the file is damaged."]
+        return
+
+    def some(rows: list[str]) -> str:
+        rows = sorted(rows, key=str.casefold)
+        return ", ".join(rows[:page.SHOWN]) + (f" and {len(rows) - page.SHOWN} more" if len(rows) > page.SHOWN else "")
+    if found.new:
+        p.lines[ORIGINALS] = [f"{len(found.new)} that Companion does not have here: {some([page.tidy(x['name']) for x in found.new.values()])}",
+                              "Nothing in Mealie is changed by this. The page Names of foods can then put them back." + (" Other names that are here stay." if found.other else "")]
+    if found.other:
+        later = sum(parse_time(was["at"]) > parse_time(x["at"]) for was, x in found.other.values())
+        p.lines[ORIGINALS_HERE] = [f"{len(found.other)} with another original name here: {some([page.change_words(was, x) for was, x in found.other.values()])}",
+                                   (f"{later} of those here {'is' if later == 1 else 'are'} newer than the backup. " if later else "") + "Choose this when Companion lost its files and saved the names again later."]
+    if found.new or found.other:
+        p.originals = found
+
+
 # --- putting it back ----------------------------------------------------------------------------------
 
 
@@ -227,6 +277,9 @@ def restore(data_dir: Path, p: Plan, parts: set[str], *, mealie_group: str = "",
     for old in sorted(before.parent.glob("before-restore-*.json"))[:-KEEP]:
         old.unlink(missing_ok=True)
     done = [part for part in PARTS if part in parts and part in p.lines]
+    if {ORIGINALS, ORIGINALS_HERE} & set(done):  # first: with the settings the service may start renaming
+        from .web import food_names_page
+        food_names_page.put_in(data_dir, p.originals, ORIGINALS in done, ORIGINALS_HERE in done)
     if SETTINGS in done:
         save_changes(data_dir, p.settings)
     if TAG_LIST in done and p.tags is not None:

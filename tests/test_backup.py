@@ -22,6 +22,7 @@ from companion.people import NO_ACCESS, SEE, SETTINGS, People, PeopleDamaged, pe
 from companion.state import STATUS_FILE
 from tests.test_web_people import PeopleWeb
 
+ALWAYS = backup.PARTS[:4]  # the original names of foods are only there after a rename: tests/test_food_names_page.py
 SECRETS = ("tok-123-secret", "topic-secret", "key-secret", "my-own-topic")
 
 
@@ -69,7 +70,7 @@ class BackupTest(unittest.TestCase):
 
     def test_everything_comes_back_in_an_empty_folder(self):
         p = self.plan(self.made())
-        self.assertEqual((list(p.lines), p.problems), (list(backup.PARTS), {}))
+        self.assertEqual((list(p.lines), p.problems), (list(ALWAYS), {}))
         self.assertIn("Include older recipes: off → on", p.lines["settings"])
         self.assertEqual(load_saved(self.other).backfill, False)  # looking changes nothing
         self.assertIn('Extra AI settings: empty → {"top_k": 5}', p.lines["settings"])
@@ -154,7 +155,7 @@ class BackupTest(unittest.TestCase):
                     p = self.plan(self.made(**{part: value}))
                     self.assertTrue(p.problems.get(part), p)
                     self.assertNotIn(part, p.lines)
-                    self.assertEqual(set(p.lines), set(backup.PARTS) - {part} - ({"messages"} if part == "people" else set()))
+                    self.assertEqual(set(p.lines), set(ALWAYS) - {part} - ({"messages"} if part == "people" else set()))
 
     def test_what_this_version_does_not_know(self):
         data = self.made(something={"new": 1})

@@ -2,6 +2,7 @@
 
 import copy
 import html
+import http.client
 import io
 import json
 import re
@@ -9,7 +10,7 @@ import time
 from datetime import timedelta
 from unittest import mock
 
-from companion import backup, mealie_backup, merge, server, settings
+from companion import backup, commands, mealie_backup, merge, server, settings
 from companion.config import save_changes
 from companion.food_case import styled
 from companion.loop import Companion
@@ -18,6 +19,7 @@ from companion.people import APPROVE, NO_ACCESS, PERMISSIONS, SEE, SETTINGS, UND
 from companion.state import stop_writes, write_lock
 from companion.store import read_json, write_json
 from companion.web import blanks_page, food_names_page as page_
+from companion.web.server import WebServer
 from tests import test_web
 from tests.test_loop import Recorder
 from tests.test_web import NOW, WebTest, load_saved
@@ -822,6 +824,187 @@ class ByItselfTests(FoodNamesTest):
         self.rename(b)
         self.assertEqual(self.puts() - puts, 1)
         self.assertIn("was changed in Settings in the meantime", self.text(b))
+
+
+class BackupTests(FoodNamesTest):
+    """food-originals.json in Companion's own backup."""
+
+    def start(self, names=NAMES, **env):
+        b = super().start(names, **env)
+        self.rename(b)
+        self.raw = json.loads(b.get("/backup/file").data)
+        return b
+
+    def look(self, b, raw=None):
+        b.post("/backup", {"do": "look", "file": (io.BytesIO(json.dumps(raw or self.raw).encode()), "backup.json")}, content_type="multipart/form-data")
+        self.page_text = self.text(b, "/backup")
+        return self.page_text
+
+    def restore(self, b, *parts):
+        seen = re.search(r'name="seen" value="(\w+)"', self.page_text)[1]
+        b.post("/backup", {"do": "restore", "seen": seen, "part": list(parts)})
+        return self.text(b, "/backup")
+
+    def lose(self):
+        for name in (page_.ORIGINALS, page_.FILE):
+            (self.data / name).unlink()
+
+    def file(self):
+        return read_json(self.data / page_.ORIGINALS)
+
+    def test_in_the_file_and_back_after_both_files_are_gone(self):
+        b = self.start()
+        kept = self.file()
+        self.assertEqual(self.raw["originals"]["names"], kept)
+        self.assertNotIn("Original names of foods", self.look(b))  # nothing differs
+        self.lose()
+        page = self.look(b)
+        self.assertIn("7 that Companion does not have here: butter, crème Zorba, Fage Yogurt, GREEK YOGURT, Olive Oil and 2 more", page)
+        self.assertNotIn('value="originals-here"', page)
+        self.assertRegex(page, r'value="originals"[^>]* checked')
+        puts = self.puts()
+        self.assertIn("Restored: Original names of foods.", self.restore(b, "originals"))
+        self.assertEqual((self.file(), self.puts()), (kept, puts))
+        self.assertEqual(len(self.saved()["first"]), 4)  # the second place knows them again too
+        self.put_back(b)
+        self.assertEqual(self.names(), NAMES)
+
+    def test_only_when_ticked(self):
+        b = self.start()
+        self.lose()
+        self.raw["settings"]["DONE_TAG"] = "Done"
+        self.look(b)
+        self.restore(b, "settings")
+        self.assertEqual(load_saved(self.data).done_tag, "Done")
+        self.assertFalse((self.data / page_.ORIGINALS).exists())
+
+    def test_never_over_names_that_are_here_without_asking(self):
+        b = self.start()
+        self.lose()
+        save_changes(self.data, {"FOOD_NAMES": "upper"})
+        self.rename(b, self.foods[0], self.foods[6])  # now "olive oil" and the like count as the original names
+        here, new = self.file(), self.fake.add_food("Later Food")
+        for x in here["foods"].values():
+            x["at"] = "2099-01-01T00:00:00Z"
+        write_json(self.data / page_.ORIGINALS, here)
+        del here["foods"][self.foods[3]["id"]]
+        write_json(self.data / page_.ORIGINALS, here)
+        page = self.look(b)
+        for words in ("1 that Companion does not have here: GREEK YOGURT", "Other names that are here stay.", "3 with another original name here: fage yogurt → Fage Yogurt, olive oil → Olive Oil, weißwurst → Weißwurst", "3 of those here are newer than the backup"):
+            self.assertIn(words, page)
+        self.assertNotRegex(page, r'value="originals-here"[^>]* checked')
+        self.restore(b, "originals")
+        self.assertEqual({k: x for k, x in self.file()["foods"].items() if k != self.foods[3]["id"]}, here["foods"])
+        self.assertIn("some can be names that Companion gave", self.text(b))
+        self.look(b)
+        self.restore(b, "originals-here")
+        self.assertEqual({k: x["name"] for k, x in self.file()["foods"].items()}, {f["id"]: n for f, (n, _) in zip(self.foods, NAMES)})
+        self.assertNotIn("some can be names that Companion gave", self.text(b))
+        self.send(b, do="undo", n="1", id=self.foods[6]["id"])  # Undo still knows its own
+        self.assertEqual(self.names()[6], ("butter", None))
+        self.put_back(b)
+        self.assertEqual(self.names(), [*NAMES, (new["name"], None)])
+
+    def test_a_name_that_a_person_gave_since_stays(self):
+        b = self.start()
+        food = self.foods[0]
+        food["name"] = "Good Oil"
+        self.rename(b, food)
+        self.assertEqual(self.file()["foods"][food["id"]]["name"], "Good Oil")
+        self.assertNotIn("Original names of foods", self.look(b))  # the letters are other ones: of no use
+
+    def test_what_was_saved_since_the_question_stays(self):
+        b = self.start()
+        self.lose()
+        plan = backup.plan(self.data, load_saved(self.data), self.raw)
+        self.assertEqual(plan.problems, {})
+        save_changes(self.data, {"FOOD_NAMES": "upper"})
+        self.rename(b, self.foods[0])
+        here = self.file()
+        backup.restore(self.data, plan, {"originals"})
+        self.assertEqual(self.file(), here)
+
+    def test_refused_for_another_mealie_and_when_damaged(self):
+        b = self.start()
+        self.lose()
+        names, mealie = self.raw["originals"]["names"], self.raw["originals"]["mealie"]
+        one = next(iter(names["foods"]))
+        row = names["foods"][one]
+        for part, why in (({"mealie": "another", "names": names}, "belong to another Mealie"), ({"names": names}, "can't tell whether"), ([], "damaged"), ({"mealie": mealie}, "damaged"), ({"mealie": mealie, "names": []}, "damaged"),
+                          *(({"mealie": mealie, "names": {**names, "foods": {**names["foods"], one: x}}}, "damaged") for x in (5, {}, {**row, "name": 5}, {**row, "name": " "}, {**row, "at": "long ago"}, {**row, "done": "yes"}, {**row, "plural": 1}))):
+            with self.subTest(part=str(part)[:90]):
+                page = self.look(b, {**self.raw, "originals": part, "settings": {**self.raw["settings"], "DONE_TAG": "Done"}})
+                self.assertIn("This part can't be restored", page)
+                self.assertIn(why, page)
+                self.assertNotIn('value="originals"', page)
+                self.assertIn('value="settings"', page)  # the rest still can
+                self.restore(b, "originals")
+                self.assertFalse((self.data / page_.ORIGINALS).exists())
+        known = read_json(self.data / server.SERVER_FILE)
+        write_json(self.data / server.SERVER_FILE, {**known, "other": {"id": "x", "at": ""}})
+        self.assertEqual(list(backup.plan(self.data, load_saved(self.data), self.raw).problems), ["originals"])
+
+    def test_an_old_backup_and_a_damaged_file_here(self):
+        b = self.start()
+        old = {k: v for k, v in self.raw.items() if k != "originals"}
+        old["settings"]["DONE_TAG"] = "Done"
+        page = self.look(b, old)
+        self.assertNotIn("Original names of foods", page)
+        self.restore(b, "settings")
+        self.assertEqual(load_saved(self.data).done_tag, "Done")
+        (self.data / page_.ORIGINALS).write_text("{")
+        self.assertIn("The saved original names (food-originals.json in Companion's data folder) can't be read", self.look(b))
+        r = b.get("/backup/file")
+        self.assertEqual(r.status_code, 500)
+        self.assertIn("The saved original names", html.unescape(r.text))
+        self.assertEqual((self.data / page_.ORIGINALS).read_text(), "{")
+
+    def test_while_companion_renames_by_itself_the_page_counts_first(self):
+        b = self.start([("SMOKED FAGE", None), ("smoked Zorba", None)], FOOD_NAMES="upper")
+        self.foods[0]["name"] = "smoked Fage"
+        self.lose()
+        save_changes(self.data, {"RENAME_FOODS": "true", "FOOD_NAMES": "lower"})
+        self.foods[1]["name"] = "smoked zorba"  # its original is "smoked Zorba"
+        self.raw["settings"] = {}
+        self.assertIn("With everything below Companion renames foods by itself. 1 of the 2 foods", self.look(b))
+
+    def test_thousands_of_foods_fit_and_only_for_an_admin(self):
+        b = self.start()
+        names = self.raw["originals"]["names"]
+        names["foods"].update({f"{n:08d}-0000-4000-8000-000000000000": {"name": f"Food Number {n}", "plural": None, "at": "2026-01-01T00:00:00Z", "done": True} for n in range(5000)})
+        web = WebServer(self.page, 0, "127.0.0.1")
+        self.addCleanup(web.stop)
+        self.assertGreater(len(backup.as_file(self.raw)), 500_000)
+
+        def send(who):
+            head = {"Cookie": "; ".join(f"{c.key}={c.value}" for c in who.client._cookies.values()), "Content-Type": "multipart/form-data; boundary=x", "Host": "10.0.0.2:9926"}
+            token = re.search(r'name="form_token" value="(\w+)"', who.get("/").text)[1]
+            body = "".join(f'--x\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in (("form_token", token), ("do", "look")))
+            body += f'--x\r\nContent-Disposition: form-data; name="file"; filename="b.json"\r\n\r\n{backup.as_file(self.raw)}\r\n--x--\r\n'
+            c = http.client.HTTPConnection("127.0.0.1", web.port, timeout=20)
+            self.addCleanup(c.close)
+            try:
+                c.request("POST", "/backup", body.encode(), head)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return c.getresponse().status
+        self.assertEqual(send(b), 303)
+        self.assertIn("5000 that Companion does not have here", self.text(b, "/backup"))
+        self.page.people.start_in("look")
+        self.assertEqual(send(self.signed_in("robin")), 413)
+
+    def test_the_command(self):
+        b = self.start()
+        self.lose()
+        save_changes(self.data, {"FOOD_NAMES": "upper"})
+        self.rename(b, self.foods[6])
+        here, path, out = self.file(), self.data / "b.json", io.StringIO()
+        write_json(path, self.raw)
+        commands.restore_cmd(load_saved(self.data), path, None, True, out)
+        self.assertIn("is left out. To put it back too: --only originals-here", out.getvalue())
+        self.assertEqual(self.file(), here)
+        commands.restore_cmd(load_saved(self.data), path, ["originals-here"], True, out)
+        self.assertEqual(self.file()["foods"][self.foods[0]["id"]]["name"], "Olive Oil")
 
 
 if __name__ == "__main__":
