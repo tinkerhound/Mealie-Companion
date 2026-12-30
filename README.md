@@ -203,7 +203,7 @@ the way you chose with `FOOD_NAMES`, each with the old and the new name. You tic
 - **By itself** (`RENAME_FOODS`, Settings, Ingredients, Advanced options, off): Companion then renames all foods that are not written that way, and looks every 10 minutes for new ones. Settings
   says how many that are before you save it. The same rules count, and History has one entry for each time. Before more than 20 foods at once there must be a backup of Mealie from the last 24
   hours that opens; Companion makes one itself, and without one it renames nothing and says why on this page. When Companion may not make one, or it failed, the page then has **Go on without a backup**: a question with a warning and what Undo covers
-  (only the names), and a yes counts for those foods and that one time. A dry run and Stop on Home stop it too. A food that you gave its old name again in Mealie, or that Mealie refused, is
+  (only the names), and a yes counts for those foods and that one time. When that ends early, the rest waits for a backup again, however few they are. A dry run and Stop on Home stop it too. A food that you gave its old name again in Mealie, or that Mealie refused, is
   not tried again. After an error of Mealie on one food it tries that food again after half an hour, after three hours, and then once a day, and names it on this page. Putting the original names back
   switches this off.
 - A name that was all capitals (or all small) before Companion: only the brands and places that Companion knows get their capital.
@@ -371,7 +371,7 @@ They help in other languages too. While `RENAME_FOODS` is on, Settings first say
 **Two foods in one line** (`SPLIT_TWO_FOODS`, on by default, under Advanced options): "Salt and freshly ground black pepper, to taste" becomes two lines, salt and pepper, both linked,
 each with "to taste" in the note. Only when it is certain: two foods with "and" or "&" between them, each exactly one food in Mealie, no amount, and either salt is one of them or
 the line ends with words such as "to taste" or "for serving". "1 tsp salt and pepper" and "macaroni and cheese" stay as they are, and so does the line when Mealie has one food called
-"salt and pepper", or when the recipe has an Easy to follow copy already. A step that links to the old line links to both. Undo makes it one line again.
+"salt and pepper", or when the recipe has an Easy to follow copy already. A step that links to the old line links to both. Undo makes it one line again. Pepper alone, such as "Pepper to taste", is black pepper too when Mealie has only that one.
 
 **Foods chosen by the AI** (`AI_FOODS`): with "lavender" in Mealie, "1 tbsp dry lavender buds" becomes 1 tablespoon lavender, with "dry, buds" in the note.
 - Companion makes a short list of foods whose whole name is in the line, and the AI only says which one, or none. It never writes text and never makes a food.

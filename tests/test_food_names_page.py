@@ -601,15 +601,42 @@ class ByItselfTests(FoodNamesTest):
             background.go_on(self.data)
             save_changes(self.data, {"RENAME_FOODS": "true", "DRY_RUN": "false"})
 
-    def test_stopped_with_a_few_left_says_that_they_follow(self):
-        for after, says in ((1, True), (25, True), (2, False)):
-            b, puts = self.waiting(after + (20 if says else 21)), self.puts()
-            picks = self.ask(b, do="ask-bare")
-            self.fake.put_does = lambda item: b.post(PAGE, {"do": "stop"}, page=PAGE) and None if self.puts() - puts >= after else None
-            self.send(b, do="rename-bare", picks=picks)
-            self.fake.put_does = None
-            self.assertEqual(self.puts() - puts, after)
-            (self.assertIn if says else self.assertNotIn)("20 foods or fewer need no backup, so Companion renames the rest by itself later.", self.text(b))
+    def test_stopped_halfway_the_rest_waits_again(self):
+        for total, after in ((21, 1), (45, 25), (23, 2)):
+            with self.subTest(total=total, after=after):
+                b, puts = self.waiting(total), self.puts()
+                picks = self.ask(b, do="ask-bare")
+                self.fake.put_does = lambda item: b.post(PAGE, {"do": "stop"}, page=PAGE) and None if self.puts() - puts >= after else None
+                self.send(b, do="rename-bare", picks=picks)
+                self.fake.put_does = None
+                self.assertIn("The rest waits for a backup of Mealie again.", self.text(b))
+                self.loop = Companion(load_saved(self.data), self.loop.client, notifier=Recorder(), now=lambda: self.moment, backup_run=lambda work: work())
+                self.cycle(), self.cycle(61), self.cycle(1)
+                self.assertEqual(self.puts() - puts, after)  # 20 or fewer, and still not by itself
+                left = total - after
+                self.assertIn(f"{left} foods wait for a new name.", self.text(b))
+                self.send(b, do="rename-bare", picks=self.ask(b, do="ask-bare"))  # a new yes is for all of them
+                self.assertEqual(self.puts() - puts, total)
+                self.assertNotIn('value="ask-bare"', self.text(b))
+                self.assertEqual(page_.load(self.data)["wait"], [])
+
+    def test_the_rest_goes_on_with_a_backup_or_by_hand(self):
+        b = self.waiting()
+        picks = self.ask(b, do="ask-bare")
+        self.fake.put_does = lambda item: b.post(PAGE, {"do": "stop"}, page=PAGE) and None if self.puts() >= 18 else None
+        self.send(b, do="rename-bare", picks=picks)
+        self.fake.put_does = None
+        self.send(b, do="rename", picks=self.ask(b, self.foods[20]))
+        self.assertEqual(self.puts(), 19)
+        self.cycle(61)
+        self.assertEqual(self.puts(), 19)
+        with mock.patch.object(mealie_backup, "opened_backup_there", return_value=True):
+            self.cycle(61)
+        self.assertEqual(self.puts(), 21)
+        self.assertEqual(page_.load(self.data)["wait"], [])
+        self.foods[0]["name"] = "Another Food"  # after that, a few need no backup, as always
+        self.cycle(61)
+        self.assertEqual(self.puts(), 22)
 
     def test_twenty_need_none(self):
         self.many(20)
