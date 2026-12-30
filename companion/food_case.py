@@ -40,7 +40,7 @@ Cadbury Campbell's Lindt Nilla Ritz Swanson
 Angostura Aperol Babybel Baileys Biscoff Bisquick Boursin Bovril Butterfinger Campari Cheerios Chex Cholula Cointreau Crisco Doritos Drambuie Frangelico Fritos
 Ghirardelli Goya Guinness Heinz Hellmann's Hershey's Kahlúa Karo Kewpie Kikkoman Knorr Kraft Lawry's Lipton Maggi Marmite McCormick Nescafé Nesquik Nestlé
 Nutella Oreo Ovaltine Pepsi Philadelphia Pillsbury Quorn Reese's Rotel Skippy Splenda Tabasco Tajín Toblerone Tostitos Triscuit Truvia Vegemite Velveeta
-Belarusian Kazakh Manitoba Moldovan Nanaimo Ontario Quebec Russian Saskatchewan Siberian
+Belarusian Kazakh Manitoba Moldovan Nanaimo Ontario Quebec Saskatchewan
 Bacardi Chobani Maltesers Nando's Pernod Quaker Rolo Skittles Skor Smarties Smirnoff Snickers Tanqueray Tofurky Twix
 BBQ IPA MSG TVP 7UP V8
 """
@@ -80,6 +80,7 @@ soup spaghetti spread starch sugar syrup tahini tea tofu tortilla vinegar wafer 
 beer brandy burgundy cabernet chardonnay champagne merlot prosecco rum sherry vodka whiskey whisky
 baby black blue bottled brown chopped cooked cooking crushed cubed diced dried dry extra fresh frozen golden grated green hot instant kosher large light medium minced
 mixed organic peeled plain purple raw red roasted salted shredded sliced small smoked soft sour sweet toasted unsalted virgin white whole wild yellow
+russia russian
 """.split())
 # In the middle of a title these stay small.
 _SMALL = frozenset("a al and at by de del di for from in la of on or the to with".split())

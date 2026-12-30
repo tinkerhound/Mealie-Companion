@@ -52,9 +52,9 @@ class StyleTests(unittest.TestCase):
             self.check(LOWER, (cheese.title(), cheese), (f"smoked {cheese.title()}", f"smoked {cheese}"))
 
     def test_names_that_were_missing(self):
-        self.check(LOWER, *((x.lower(), x) for x in ("Russian dressing", "Snickers bars", "Skittles", "Twix", "Rolos", "Ferrero Rocher", "Milky Way bars", "Mars bars", "Saskatoon berries", "Nanaimo bars", "Quebec maple syrup",
-                                                     "Quaker oats", "Chobani yogurt", "Robin Hood flour")), ("RUSSIAN DRESSING", "Russian dressing"), ("Snickers Bar", "Snickers bar"), ("Québec", "Québec"), ("Bar", "bar"))
-        self.check(TITLE, ("russian dressing", "Russian Dressing"))
+        self.check(LOWER, *((x.lower(), x) for x in ("Snickers bars", "Skittles", "Twix", "Rolos", "Ferrero Rocher", "Milky Way bars", "Mars bars", "Saskatoon berries", "Nanaimo bars", "Quebec maple syrup",
+                                                     "Quaker oats", "Chobani yogurt", "Robin Hood flour")), ("Snickers Bar", "Snickers bar"), ("Québec", "Québec"), ("Bar", "bar"))
+        self.check(LOWER, *((x, x.lower()) for x in ("Russian dressing", "Russian Dressing", "RUSSIAN DRESSING", "russian dressing", "creamy Russian dressing", "rye from Russia")))  # small on purpose
         self.check(SENTENCE, ("chopped snickers", "Chopped Snickers"))
 
     def test_common_words_are_never_a_brand(self):
