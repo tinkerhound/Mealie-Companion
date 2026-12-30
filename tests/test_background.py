@@ -338,10 +338,24 @@ class Home(test_web.WebTest):
         p.waits = [{"step": "measures", "count": 12, "names": [f"Cake {i}" for i in range(10)]}]
         return p
 
-    def test_an_idle_home_has_no_card(self):
-        text = self.home(self.start())
-        self.assertIn('data-state=""', text)
-        for word in ("<progress", "What waits", ">Stop<", ">Continue<", 'http-equiv="refresh"'):
+    def test_an_idle_home_has_only_stop(self):
+        for dry in ("true", "false"):
+            b = self.start(DRY_RUN=dry)
+            for text in (self.home(b), b.get("/working").get_data(as_text=True)):
+                self.assertIn('data-state=""', text)
+                self.assertIn('value="stop"', text)
+                self.assertIn("Companion is not busy now.", text)
+                for word in ("<progress", "What waits", ">Continue<", 'http-equiv="refresh"'):
+                    self.assertNotIn(word, text)
+        b.post("/background", {"do": "stop"}, page="/")
+        text = self.home(b)
+        self.assertIn(">Continue<", text)
+        for word in ('value="stop"', "Companion is not busy now."):
+            self.assertNotIn(word, text)
+        b.post("/background", {"do": "continue"}, page="/")
+        self.assertIn('value="stop"', self.home(b))
+        text = self.home(self.signed_in("robin"))  # may not change settings: no button, and no empty card
+        for word in ('value="stop"', "Companion is not busy now."):
             self.assertNotIn(word, text)
 
     def test_the_card(self):

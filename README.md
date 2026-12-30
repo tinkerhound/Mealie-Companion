@@ -494,7 +494,7 @@ pages. On a phone, most of them are behind the **More** button.
 - While Companion works on recipes by itself, Home shows the step, the recipe and how far it is, and under **What waits** what
   comes next, for each step. It keeps itself up to date. What needs your OK is not in there: that is under Waiting.
 - **Stop** finishes the recipe it is busy with (with the AI that can take a few minutes) and then starts no other. Companion
-  stays stopped, also after a restart, until someone presses **Continue**. Home says who stopped it and since when.
+  stays stopped, also after a restart, until someone presses **Continue**. Home says who stopped it and since when. The button is always there, also when nothing waits and in a dry run.
 - While it is stopped, Companion changes no recipe, deletes no tag and asks the AI nothing by itself. It still checks the
   connection, makes backups of Mealie and keeps the list of what waits. Your own buttons, commands and access keys still work.
 - Everyone who sees Home sees this; the buttons are for people who may change the settings.
