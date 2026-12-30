@@ -55,7 +55,7 @@ RENAME, UNDO, RESTORE = "rename", "undo", "restore"  # what the job is doing
 FIRST, MOST = 100, 300  # foods on the page; more would make the form of the question too big
 BIG = 20  # by itself, more than this in one go only with a backup of Mealie
 SHOWN = 5  # names in a message
-TRY_AGAIN = (timedelta(minutes=30), timedelta(hours=3))  # after an error of Mealie on one food; after the last of these it is left alone
+TRY_AGAIN = (timedelta(minutes=30), timedelta(hours=3), timedelta(days=1))  # after an error of Mealie on one food; from the third time on once a day
 OTHER_STYLE = "The way food names are written was changed in Settings in the meantime."
 BAD_ORIGINALS = f"The saved original names ({ORIGINALS} in Companion's data folder) can't be read, so no food is renamed. The file stays as it is. Put back a good copy of it, or move it away: then Companion makes a new one, with the original names of the foods that it renamed."
 
@@ -297,7 +297,7 @@ def build(config: Config, client: MealieClient, *, shown: int, at: Callable[[str
     file = _originals(config.data_dir)
     rows, twins = plan(foods, config.food_names, saved or {})
     rows, there = [r for r in rows if r["id"] not in data["keep"]], {f["id"] for f in foods}
-    given_up = [tidy(r["name"]) for r in rows if (no := data["refused"].get(r["id"])) and no["to"] == r["to"] and not no["next"]]
+    given_up = [tidy(r["name"]) for r in rows if (no := data["refused"].get(r["id"])) and no["to"] == r["to"] and (not no["next"] or no["tries"] >= len(TRY_AGAIN))]
     return {"given_up": ", ".join(given_up[:MOST]) + (f" and {len(given_up) - MOST} more" if len(given_up) > MOST else ""), "again": at(file["again"]) if file and "again" in file else "", "gone": not file and bool(saved), "first": len(data["first"]),
             "rows": [_shown(r) for r in rows[:shown]], "count": len(rows), "left": max(0, len(rows) - shown), "more": shown < MOST, "twins": [{**_shown(r), "others": ", ".join(map(tidy, r["others"]))} for r in twins],
             "keep": sorted(({"id": k, "name": tidy(n)} for k, n in data["keep"].items() if k in there), key=lambda x: x["name"].casefold()), "refused": {r["id"] for r in rows if (data["refused"].get(r["id"]) or {}).get("to") == r["to"]},
@@ -416,7 +416,7 @@ def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now
             """Mealie did not take it. Returns when the service tries again, for the page."""
             before = load(data_dir)["refused"].get(row["id"]) or {}
             tries = before["tries"] + 1 if before.get("to") == row["to"] else 1
-            wait = TRY_AGAIN[tries - 1] if again and tries <= len(TRY_AGAIN) else None
+            wait = TRY_AGAIN[min(tries, len(TRY_AGAIN)) - 1] if again else None
 
             def change(data: dict) -> None:
                 _drop_asked(data, row["id"])

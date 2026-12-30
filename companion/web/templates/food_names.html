@@ -30,7 +30,7 @@
 {% if block %}<p><span class="pill">{{ 'Dry run' if dry_run else 'Note' }}</span> {{ block }} You can look.</p>{% endif %}
 {% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can go on here when that is done.</p>{% endif %}
 {% if view and by_itself and not as_written %}<div class="card"><p><span class="strong">Companion renames foods by itself</span>, those below too. It looks every 10 minutes.</p>{% if view.auto %}<p>{{ view.auto }}</p>{% endif %}</div>{% endif %}
-{% if view and view.given_up and by_itself %}<div class="card">Mealie did not save these, so Companion does not try them again by itself: <span class="strong">{{ view.given_up }}</span>. You can rename them below.</div>{% endif %}
+{% if view and view.given_up and by_itself %}<div class="card">Mealie did not save these: <span class="strong">{{ view.given_up }}</span>. After an error Companion tries again once a day, but not when Mealie refused the name. You can rename them below.</div>{% endif %}
 {% if view %}
 <h2>Foods written another way</h2>
 {% if as_written %}<div class="card soft">Food names stay as recipes have them, so there is nothing to rename.</div>

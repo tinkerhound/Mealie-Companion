@@ -616,7 +616,7 @@ class ByItselfTests(FoodNamesTest):
         self.send(b, do="undo", n="1")
         self.assertEqual(self.names(), [("Olive Oil", None)])
 
-    def test_after_an_error_on_one_food_it_tries_three_times(self):
+    def test_after_errors_on_one_food_it_tries_once_a_day(self):
         b = self.start([("Leek", None), ("Olive Oil", None)])
         client, tried = type(self.loop.client), []
         real = client.update_item
@@ -630,15 +630,15 @@ class ByItselfTests(FoodNamesTest):
             for _ in range(60):
                 self.cycle()
                 if len(tried) < 3:
-                    self.assertNotIn("does not try them again", self.text(b))
+                    self.assertNotIn("Mealie did not save these", self.text(b))
         self.assertEqual(self.names(), [("Leek", None), ("olive oil", None)])
         gaps = [b - a for a, b in zip(tried, tried[1:])]
         self.assertEqual(len(tried), 3)
         self.assertTrue(timedelta(minutes=30) <= gaps[0] < gaps[1] and gaps[1] >= timedelta(hours=3))
-        self.assertIn('does not try them again by itself: <span class="strong">Leek</span>', self.text(b))
-        self.rename(b, self.foods[0])
+        self.assertIn('Mealie did not save these: <span class="strong">Leek</span>', self.text(b))
+        self.cycle(24 * 60)  # Mealie is well again, and nobody did anything
         self.assertEqual(self.names()[0][0], "leek")
-        self.assertNotIn("does not try them again", self.text(b))
+        self.assertNotIn("Mealie did not save these", self.text(b))
 
     def test_one_error_is_got_over(self):
         self.start([("Leek", None)])
