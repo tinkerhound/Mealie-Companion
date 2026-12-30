@@ -13,7 +13,7 @@ import unicodedata
 LOWER, ALL_LOWER, TITLE, SENTENCE, UPPER, AS_WRITTEN = "lower", "all_lower", "title", "sentence", "upper", "as_written"
 
 # Always written like this, also as a part of a longer name. Not here: words that are mostly something else (turkey, china, japan, jack, chile, napa,
-# java, bologna, polish), and cheeses and wines that cookbooks write small (cheddar, brie, champagne).
+# java, bologna, polish), and cheeses and wines that cookbooks write small (cheddar, gouda, champagne): those are in _COMMON.
 _NAMES = """
 Brussels Swiss Chinese Italian Dutch Greek Gruyère Parmesan Romano English Brazil Dijon Worcestershire Worcester Arborio Kalamata Marsala
 African Alaskan American Amish Arabic Argentine Argentinian Asian Australian Austrian Bavarian Belgian Brazilian British Californian Canadian Caribbean
@@ -24,8 +24,19 @@ Cajun Creole Celtic Christmas
 Aleppo Anaheim Angus Antarctic Arctic Assam Atlantic Baja Bordeaux Boston California Carnaroli Carolina Castelvetrano Cerignola Ceylon Darjeeling Dungeness
 Florida Fresno Genoa Hokkaido Idaho Jerusalem Kentucky Kobe Kona Louisiana Madagascar Madeira Madras Maine Maldon Marcona Maui Medjool Modena Montreal
 Nashville Oaxaca Pacific Parma Peking Seville Shanghai Sichuan Szechuan Szechwan Tahitian Tennessee Texas Valencia Vermont Vidalia Vienna Virginia
-Asiago Colby Cotija Emmental Emmentaler Gorgonzola Gouda Havarti Limburger Manchego Monterey Roquefort
-Alfredo Anjou Bartlett Bibb Bing Bosc Caesar Fuji Hass Honeycrisp Roma
+Afghan Albanian Algerian Andalusian Armenian Balinese Bangladeshi Basque Bengali Bolivian Breton Bulgarian Burmese Calabrian Cambodian Cantonese Catalan Colombian
+Corsican Cretan Croatian Cypriot Czech Dominican Ecuadorian Emirati Eritrean Estonian Flemish Galician Georgian Ghanaian Goan Guatemalan Haitian Honduran Iberian
+Ibérico Iraqi Jewish Jordanian Kenyan Kurdish Laotian Latvian Ligurian Lithuanian Maltese Mongolian Nepalese Nepali Nicaraguan Nigerian Okinawan Pakistani Palestinian
+Panamanian Piedmontese Provençal Punjabi Romanian Salvadoran Sardinian Saudi Senegalese Serbian Singaporean Slovak Slovenian Somali Southwestern Sudanese Sumatran
+Tibetan Umbrian Uruguayan Uzbek Venetian Venezuelan Yemeni Yucatán
+Alabama Alaska Alsace Arizona Arkansas Beijing Brittany Calabria Canada Catalonia Chicago Colombia Cornwall Cumberland Denver Detroit Devon Devonshire Ecuador England
+Espelette Ethiopia France Georgia Germany Greece Hawaii Hunan India Indonesia Ireland Italy Jamaica Kenya Korea Kyoto Lancashire London Maryland Memphis Mexico
+Michigan Mississippi Missouri Mumbai Naples Normandy Norway Okinawa Oregon Osaka Peru Piedmont Portugal Provence Sardinia Scotland Shaoxing Shaohsing Sicily Singapore
+Spain Sumatra Taiwan Thailand Tokyo Tuscany Umbria Urfa Vietnam Washington Wisconsin Yorkshire Yunnan
+Monterey Roquefort Barolo Beaujolais Chablis Chianti Riesling Rioja Sancerre Sauternes
+Alfredo Anjou Bartlett Bibb Bing Bosc Braeburn Bramley Brandywine Caesar Clapp's Comice Cortland Desiree Elstar Fuji Gravenstein Hass Honeycrisp Jonagold Kennebec Macoun
+McIntosh Montmorency Rainier Roma Winesap
+Cadbury Campbell's Lindt Nilla Ritz Swanson
 Angostura Aperol Babybel Baileys Biscoff Bisquick Boursin Bovril Butterfinger Campari Cheerios Chex Cholula Cointreau Crisco Doritos Drambuie Frangelico Fritos
 Ghirardelli Goya Guinness Heinz Hellmann's Hershey's Kahlúa Karo Kewpie Kikkoman Knorr Kraft Lawry's Lipton Maggi Marmite McCormick Nescafé Nesquik Nestlé
 Nutella Oreo Ovaltine Pepsi Philadelphia Pillsbury Quorn Reese's Rotel Skippy Splenda Tabasco Tajín Toblerone Tostitos Triscuit Truvia Vegemite Velveeta
@@ -40,8 +51,33 @@ New England|New Mexico|New Orleans|New York|New Zealand|Tex-Mex|St. Louis|Kansas
 Bob's Red Mill|Trader Joe's|Betty Crocker|Duncan Hines|King Arthur|Eagle Brand|Hidden Valley|Miracle Whip|Cool Whip|Cheez Whiz|Cheez-It|Old Bay|Mrs. Dash|Huy Fong
 Frank's RedHot|Frank's Red Hot|Lyle's Golden Syrup|Tony Chachere's|Ro-Tel|Kit Kat|Rice Krispies|Grape-Nuts|Pop-Tarts|Tootsie Roll|M&M's|M&M|Jell-O|Kool-Aid
 Coca-Cola|Dr. Pepper|Red Bull|Mountain Dew|Grand Marnier|Jack Daniel's|Jim Beam|Laughing Cow|Beyond Meat|Sure-Jell|Heath bar
-Bird's Eye|french fries|french fry
+Bird's Eye|bird's eye chili|bird's eye chilies|bird's eye chile|bird's eye chilli|bird's eye chillies|bird's eye pepper|bird's eye red chili|bird's eye red chilli
+french fries|french fry|pepper jack|T-bone|T-bones|X.O. sauce|A.1. sauce|A.1. steak sauce|Lotus Biscoff|herbes de Provence|piment d'Espelette
+Maris Piper|Jersey Royal|King Edward|Red Bliss|Charlotte potato|Charlotte potatoes|Russet Burbank|Cosmic Crisp|Northern Spy|Pippin apple|Cox's Orange Pippin|Cox apple
+Empire apple|Envy apple|Jazz apple|Jonathan apple|Rome apple|Conference pear|Williams pear|Walla Walla|Carolina Reaper|Thompson seedless|Scotch bonnet|Gros Michel
+Red Leicester|Double Gloucester|Cape Cod|Costa Rican|Dead Sea|Hong Kong|Key West|Middle Eastern|Puerto Rican|Puerto Rico|San Francisco|San Diego|South African|Sri Lanka|Sri Lankan
+Latin American|Côtes du Rhône|Ben & Jerry's|Land O'Lakes|Lea & Perrins|Old El Paso
 """
+# Never a name: these get small beside a small word too, "smoked Paprika". A word that is not here and not above keeps its capital there: it can be a brand.
+_COMMON = frozenset("""
+asiago brie burrata camembert cheddar cheese colby cotija edam emmental emmentaler feta fontina gorgonzola gouda halloumi havarti limburger manchego mascarpone mozzarella
+muenster munster paneer pecorino provolone ricotta stilton
+bacon beef bone breast brisket broth cheek chicken chop crab cutlet drumstick duck egg fat filet fillet fish flank ground ham jerky lamb leg liver loin meat meatball mince
+neck pork prawn rib roast salami salmon sausage shank shoulder shrimp sirloin skin steak stock tenderloin thigh trout tuna turkey veal wing yolk
+apple apricot arugula asparagus avocado banana basil bean beet berry blackberry blueberry broccoli cabbage carrot cauliflower celery chard cherry chickpea chile chili chilli
+chive cilantro clove coconut coriander corn cranberry cucumber date dill eggplant fennel fig floret garlic ginger grape grapefruit herb jalapeno kale leaf leaves leek lemon
+lentil lettuce lime mango mint mushroom nectarine olive onion orange oregano parsley parsnip pea peach pear peel pepper peppercorn pineapple plum pomegranate potato pumpkin
+radish raspberry rhubarb root rosemary sage scallion seed shallot spinach sprig sprout squash stalk stem strawberry sweetcorn thyme tomato turnip vegetable watermelon zest
+zucchini courgette aubergine
+allspice cardamom cayenne cinnamon cumin curry nutmeg paprika powder saffron salt seasoning spice turmeric vanilla
+almond barley biscuit bran bread breadcrumb bun butter buttermilk cake cashew cereal chip chocolate cider cocoa coffee cookie couscous cracker cream crumb crust custard
+dough extract flake flour fraiche fruit gelatin glaze gravy grain granola hazelnut honey hummus jam jelly juice ketchup kernel macaroni margarine marmalade marshmallow mayonnaise
+milk molasses mustard noodle nut oat oatmeal oil pasta paste peanut pecan pesto pickle pie pistachio quinoa raisin relish rice salsa sauce semolina shortening shell soda
+soup spaghetti spread starch sugar syrup tahini tea tofu tortilla vinegar wafer walnut water wheat wine yeast yogurt yoghurt
+beer brandy burgundy cabernet chardonnay champagne merlot prosecco rum sherry vodka whiskey whisky
+baby black blue bottled brown chopped cooked cooking crushed cubed diced dried dry extra fresh frozen golden grated green hot instant kosher large light medium minced
+mixed organic peeled plain purple raw red roasted salted shredded sliced small smoked soft sour sweet toasted unsalted virgin white whole wild yellow
+""".split())
 # In the middle of a title these stay small.
 _SMALL = frozenset("a al and at by de del di for from in la of on or the to with".split())
 _WORD = re.compile(r"[^\W_\u0300-\u036f]+(?:[\u0300-\u036f'’]+[^\W_\u0300-\u036f]+)*[\u0300-\u036f]*")
@@ -115,6 +151,17 @@ def _known(words: list[re.Match], name: str) -> dict[int, str]:
     return out
 
 
+def _is_common(word: str) -> bool:
+    key = _key(word)
+    return key in _COMMON or key.removesuffix("s") in _COMMON or key.removesuffix("es") in _COMMON or key.endswith("ies") and key[:-3] + "y" in _COMMON
+
+
+def _initial(m: re.Match, name: str, shouted: bool) -> bool:
+    """One capital with a dot beside it ("X.O."), or before a hyphen ("T-bone"; not in a name that is all capitals)."""
+    return len(m[0]) == 1 and _is_big(m[0]) and (name[m.end():m.end() + 1] == "." or m.start() > 1 and name[m.start() - 1] == "." and name[m.start() - 2].isalnum()
+                                               or not shouted and name[m.end():m.end() + 1] in tuple("-‐‑"))
+
+
 def styled(name: str, style: str) -> str:
     """The name in this style. The same letters, and the same again when it is done twice."""
     if style in (UPPER, ALL_LOWER):
@@ -130,7 +177,7 @@ def styled(name: str, style: str) -> str:
     longer = [w for w in (words[n] for n in cased) if sum(_is_big(c) or c.islower() for c in w) > 1]
     shouted = bool(longer) and not any(c.islower() for w in longer for c in w)  # "OLIVE OIL"
     # Not "SunButter", or the C of "vitamin C": those stay, unless the whole name is in capitals.
-    plain = [n for n in rest if shouted or not (any(map(_is_big, words[n][1:])) or n and len(words[n]) == 1 and _is_big(words[n]))]
+    plain = [n for n in rest if not _initial(found[n], name, shouted) and (shouted or not (any(map(_is_big, words[n][1:])) or n and len(words[n]) == 1 and _is_big(words[n])))]
     # A capital on a later word means something only beside a word that has none: "smoked Fage", but "Olive Oil".
     telling = [n for n in plain if n in cased and _key(words[n]) not in _SMALL]
     if style == SENTENCE:  # the first word has a capital anyway
@@ -141,10 +188,11 @@ def styled(name: str, style: str) -> str:
     for n in plain:
         if style == TITLE:
             out[n] = _small(words[n]) if n and _key(words[n]) in _SMALL else _capital(words[n])
-        elif not n or not keep:
+        elif not n or not keep or _is_common(words[n]):
             out[n] = _small(words[n])
     for n, pattern in known.items():
-        out[n] = _capital(words[n]) if style == TITLE and not any(map(_is_big, pattern)) else _as_in(words[n], pattern)
+        title = style == TITLE and not any(map(_is_big, pattern)) and not (n and _key(pattern) in _SMALL)
+        out[n] = _capital(words[n]) if title else _as_in(words[n], pattern)
     if style == SENTENCE and (0 in plain or 0 in known and not any(map(_is_big, known[0]))):
         out[0] = _capital(out[0])
     text, at = [], 0

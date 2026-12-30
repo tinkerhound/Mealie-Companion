@@ -4,7 +4,7 @@ import random
 import unittest
 
 from companion.catalog import Catalog
-from companion.food_case import _KNOWN, ALL_LOWER, AS_WRITTEN, LOWER, SENTENCE, TITLE, UPPER, styled
+from companion.food_case import _COMMON, _KNOWN, _key, ALL_LOWER, AS_WRITTEN, LOWER, SENTENCE, TITLE, UPPER, styled
 from companion.config import save_changes
 from companion.lines import ACCEPTED, Pick, Rules, decide_line, limit_new_foods
 from companion.options import FOOD_STYLES
@@ -30,7 +30,31 @@ class StyleTests(unittest.TestCase):
     def test_a_capital_that_is_not_in_the_list(self):
         self.check(LOWER, ("smoked Fage", "smoked Fage"), ("Smoked Fage", "smoked fage"), ("Fage yogurt", "fage yogurt"), ("mccormick chili", "McCormick chili"), ("SunButter", "SunButter"),
                    ("Creamy SunButter", "creamy SunButter"), ("bbq sauce", "BBQ sauce"), ("BBQ SAUCE", "BBQ sauce"), ("7up", "7UP"), ("msg", "MSG"), ("Vitamin C powder", "vitamin C powder"), ("XYZ gum", "XYZ gum"),
-                   ("Salt and Pepper", "salt and pepper"), ("smoked Gouda", "smoked Gouda"))
+                   ("Salt and Pepper", "salt and pepper"), ("smoked Gouda", "smoked gouda"))
+
+    def test_single_letters_with_a_dot_or_hyphen(self):
+        self.check(LOWER, ("X.O. sauce", "X.O. sauce"), ("X.O. Sauce", "X.O. sauce"), ("xo sauce", "XO sauce"), ("A.1.", "A.1."), ("A.1. Steak Sauce", "A.1. steak sauce"), ("T-bone", "T-bone"), ("T-Bone Steak", "T-bone steak"), ("t-bone steaks", "T-bone steaks"),
+                   ("T-BONE STEAK", "T-bone steak"), ("B.B.Q. SAUCE", "B.B.Q. sauce"), ("U-bone", "U-bone"), ("A Good Oil", "a good oil"))
+
+    def test_the_pepper_and_the_brand(self):
+        for word in ("chili", "chile", "chilli", "pepper", "chilies", "chillies", "chiles", "peppers"):
+            self.check(LOWER, (f"Bird's Eye {word.title()}", f"bird's eye {word}"), (f"Thai Bird’s Eye {word}", f"Thai bird’s eye {word}"))
+            self.check(SENTENCE, (f"bird's eye {word}", f"Bird's eye {word}"))
+        self.check(LOWER, ("birds eye peas", "Birds Eye peas"))
+        self.check(SENTENCE, ("birds eye peas", "Birds Eye peas"))
+
+    def test_more_names(self):
+        self.check(LOWER, *((x.lower(), x) for x in ("Ritz crackers", "Bramley apple", "Calabrian chili", "Maris Piper potatoes", "Jersey Royal potatoes", "Cumberland sausage", "Yorkshire pudding", "Lotus Biscoff spread", "herbes de Provence",
+                                                     "piment d'Espelette", "Shaoxing wine", "McIntosh apple", "Monterey Jack", "Swiss cheese", "Parmesan", "Roquefort", "Gruyère", "Georgian wine")), ("Lotus Root", "lotus root"))
+        self.check(TITLE, ("herbes de provence", "Herbes de Provence"), ("piment d’espelette", "Piment d’Espelette"))
+        self.check(SENTENCE, ("herbes de provence", "Herbes de Provence"))
+        for cheese in "asiago brie camembert cheddar colby cotija edam feta fontina gorgonzola gouda havarti manchego mozzarella provolone".split():
+            self.check(LOWER, (cheese.title(), cheese), (f"smoked {cheese.title()}", f"smoked {cheese}"))
+
+    def test_common_words_are_never_a_brand(self):
+        self.check(LOWER, ("chicken Breast", "chicken breast"), ("smoked Paprika", "smoked paprika"), ("cherry Tomatoes", "cherry tomatoes"), ("dried Berries", "dried berries"), ("bay Leaves", "bay leaves"), ("crème Fraîche", "crème fraîche"), ("smoked Fage Yogurt", "smoked Fage yogurt"))
+        self.check(SENTENCE, ("Smoked fage Chicken Zorble", "Smoked fage chicken Zorble"))
+        self.assertFalse({_key(w) for p in _KNOWN.values() if len(p) == 1 for w in p} & _COMMON)
 
     def test_the_other_styles(self):
         self.check(TITLE, ("olive oil", "Olive Oil"), ("OLIVE OIL", "Olive Oil"), ("cream of tartar", "Cream of Tartar"), ("half-and-half", "Half-and-Half"), ("the works", "The Works"), ("key lime", "Key Lime"),
@@ -40,7 +64,7 @@ class StyleTests(unittest.TestCase):
         self.check(UPPER, ("Greek yogurt", "GREEK YOGURT"), ("jalapeño", "JALAPEÑO"), ("Weißwurst", "Weißwurst"))
         for name, *want in (("za'atar", "za'atar", "Za'atar", "Za'atar", "ZA'ATAR"), ("Dutch-Process Cocoa", "Dutch-process cocoa", "Dutch-Process Cocoa", "Dutch-process cocoa", "DUTCH-PROCESS COCOA"),
                             ("Half-and-Half", "half-and-half", "Half-and-Half", "Half-and-half", "HALF-AND-HALF"), ("confectioners' sugar", "confectioners' sugar", "Confectioners' Sugar", "Confectioners' sugar", "CONFECTIONERS' SUGAR"),
-                            ("bird's eye chili", "Bird's Eye chili", "Bird's Eye Chili", "Bird's Eye chili", "BIRD'S EYE CHILI"), ("Œufs", "œufs", "Œufs", "Œufs", "ŒUFS"), ("Éclair", "éclair", "Éclair", "Éclair", "ÉCLAIR"),
+                            ("bird's eye chili", "bird's eye chili", "Bird's Eye Chili", "Bird's eye chili", "BIRD'S EYE CHILI"), ("Œufs", "œufs", "Œufs", "Œufs", "ŒUFS"), ("Éclair", "éclair", "Éclair", "Éclair", "ÉCLAIR"),
                             ("süße Sahne", "süße Sahne", "Süße Sahne", "Süße sahne", "süße Sahne"), ("İzmir Köfte", "İzmir köfte", "İzmir Köfte", "İzmir köfte", "İZMIR KÖFTE"), ("Olivenöl", "olivenöl", "Olivenöl", "Olivenöl", "OLIVENÖL")):
             for style, new in zip((LOWER, TITLE, SENTENCE, UPPER), want):
                 self.check(style, (name, new))
@@ -48,7 +72,7 @@ class StyleTests(unittest.TestCase):
 
     def test_nothing_but_capitals_changes_and_twice_is_once(self):
         rnd = random.Random(188)
-        words = ["olive", "Oil", "OIL", "MSG", "a", "A", "C", "of", "And", "McX", "dE", "ß", "ẞx", "İstanbul", "ı", "ǅ", "ﬁg", "ΣΑΣ", "ς", "e\u0301", "ÉCLAIR", "'s", "½", "7", "7Up", "K", "ſ", "ŉ", "_", "日本", "\u0301", "’", "", "Ꭰ", "ꭰ",
+        words = ["olive", "Oil", "OIL", "MSG", "a", "A", "C", "of", "And", "McX", "dE", "ß", "ẞx", "İstanbul", "ı", "ǅ", "ﬁg", "ΣΑΣ", "ς", "e\u0301", "ÉCLAIR", "'s", "½", "7", ".", "T-", "X.", "Paprika", "7Up", "K", "ſ", "ŉ", "_", "日本", "\u0301", "’", "", "Ꭰ", "ꭰ",
                  *(rnd.choice((str.lower, str.upper, str.title, str))(" ".join(p)) for p in _KNOWN.values())]
         letters = "aAbBzZéÉßİıǅǆſKς ΣΩώ'’-.&_ \t½7\u0301\u0345ﬁŉ日"
         for _ in range(15000):
