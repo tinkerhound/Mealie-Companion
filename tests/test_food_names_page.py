@@ -610,6 +610,7 @@ class ByItselfTests(FoodNamesTest):
                 self.send(b, do="rename-bare", picks=picks)
                 self.fake.put_does = None
                 self.assertIn("The rest waits for a backup of Mealie again.", self.text(b))
+                self.assertIn(f"{total - after} foods wait for a new name.", self.text(b))  # at once, not only after the next check
                 self.loop = Companion(load_saved(self.data), self.loop.client, notifier=Recorder(), now=lambda: self.moment, backup_run=lambda work: work())
                 self.cycle(), self.cycle(61), self.cycle(1)
                 self.assertEqual(self.puts() - puts, after)  # 20 or fewer, and still not by itself

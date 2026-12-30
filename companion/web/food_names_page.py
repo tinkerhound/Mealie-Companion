@@ -27,6 +27,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -367,6 +368,10 @@ def _to_do(foods: list[dict], style: str, data: dict, saved: dict[str, dict], no
             and not (r["id"] in given and (given[r["id"]]["to"], given[r["id"]]["name"]) == (r["to"], r["name"]))]
 
 
+def _wait(count: int) -> str:
+    return f"{count} food{'s wait' if count != 1 else ' waits'}"
+
+
 def _needs_backup(data: dict, rows: list[dict]) -> bool:
     """Many at once, or some left from many: renaming those without a backup ended early, and the yes was for that one time."""
     return len(rows) > BIG or any(r["id"] in data.get("wait", ()) for r in rows)
@@ -562,7 +567,7 @@ def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now
         got = {r["id"] for r in done}
         rest = [r["id"] for r in rows if r["id"] not in got] if end else []
         try:
-            _change(data_dir, lambda data: data.update(wait=rest))
+            _change(data_dir, lambda data: data.update(wait=rest, auto={**data["auto"], "text": re.sub(r"^\d+ foods? waits?", _wait(len(rest)), data["auto"].get("text", ""))}))
         except (Busy, OSError) as exc:
             log.error("Names of foods: %s", exc)
             rest = []
@@ -659,7 +664,7 @@ def by_itself(config: Config, client: MealieClient, job: Job, now: Callable[[], 
         if why := blocked():
             text = f"{why} Companion would rename {len(rows)} food{'s' if len(rows) != 1 else ''}: {some}."
         elif _needs_backup(data, rows) and (why := backup()):
-            text = f"{len(rows)} food{'s wait' if len(rows) != 1 else ' waits'} for a new name. Companion first needs a backup of Mealie that opens. {why}"
+            text = f"{_wait(len(rows))} for a new name. Companion first needs a backup of Mealie that opens. {why}"
             none = "" if why == MAKING else why
         else:
             result = rename(config, client, job, rows, now, blocked)
