@@ -188,6 +188,21 @@ Mealie, with a suggestion for each. Nothing is changed until you say yes to a qu
 - **Undo** is on the same page, for one or for all of a time (it needs the right to undo). It only empties what still has the value that Companion gave it.
 - In a dry run you can look and ask the AI, but nothing is filled in or undone.
 
+### Names of foods (one way of writing them)
+The page **Names of foods** (linked on Home, Fill in the blanks and Foods that may be the same; it needs the right to change settings) lists the foods in Mealie that are not written
+the way you chose with `FOOD_NAMES`, each with the old and the new name. You tick what you want and say yes to a question.
+
+- **Only capitals change**, in the name and the plural. The recipes themselves are not written: Mealie shows the new name in each of them. Everything else about the food stays, and Companion compares
+  all of it after each save and stops if something else changed.
+- **Twins are not renamed.** With both "Olive Oil" and "olive oil" in Mealie, merge them first under Foods that may be the same.
+- **"Not this one"** keeps a food as it is, until you press "Offer again". Undo does the same: a food you take back is not offered again.
+- **The original names.** Before the first rename, Companion saves how all your foods are called (`food-originals.json` in its data folder). Each style is made from those names, so changing to `upper` and back
+  loses nothing. **Put the original names back** gives every food that Companion renamed its first name again, except those that someone called otherwise, merged or deleted since. You can also download the list.
+  If that file is damaged, nothing is renamed.
+- A name that was all capitals (or all small) before Companion: only the brands and places that Companion knows get their capital.
+- What another program keeps as text, such as a shopping list that is there already, does not follow.
+- In a dry run you can look, but nothing is renamed or undone.
+
 ### Import files (recipes from PDFs and photos)
 The page **Import files** (linked on Home; it needs its own permission, which only admins have at first) makes recipes from JPG, PNG, WebP and HEIC photos and PDFs: at most 30 files,
 20 MB each and 100 MB together. Mealie does the work with **the AI provider that is set up in Mealie itself**, not with Companion's AI. Mealie v3.33.0 can do it;

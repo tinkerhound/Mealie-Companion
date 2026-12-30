@@ -1547,7 +1547,7 @@ class Companion:
             done += 1
             try:
                 recipe = self.client.get_recipe(rid)
-                if easy.basis(recipe) != saved["basis"]:  # a person changed it since: it is outdated, as usual
+                if not easy.same_basis(easy.basis(recipe), saved["basis"]):  # a person changed it since: it is outdated, as usual
                     self.easy.save({k: v for k, v in saved.items() if k != "remake"})
                     continue
                 easy.suggest(self._easy_ai(), self.easy, recipe, style=saved.get("style") or self.config.easy_style, notes=self.config.easy_notes,

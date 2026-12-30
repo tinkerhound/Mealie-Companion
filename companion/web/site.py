@@ -31,7 +31,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import author_page, blanks_page, easy_page, history_page, import_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
+from . import author_page, blanks_page, easy_page, food_names_page, history_page, import_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -672,6 +672,35 @@ class Site:
 
     def ask_about_blanks(self, config: Config) -> None:
         self._ask_ai(blanks_page.JOB, config, people.SETTINGS, lambda job, config, ai, client: blanks_page.ask(config, ai, client, job), what=blanks_page.ASK, stop=False)
+
+    # --- names of foods -----------------------------------------------------------------------------
+
+    def _food_names_job(self, config: Config, what: str, work: Callable[[Job, MealieClient, Callable[[], str]], Any]) -> None:
+        def blocked() -> str:  # asked again before each one
+            now = self.config()
+            return food_names_page.why_not(now) or (food_names_page.OTHER_STYLE if what == food_names_page.RENAME and now.food_names != config.food_names else "")
+
+        if why := blocked():
+            raise Refused(f"Nothing was changed. {why}", 409)
+        food_names_page.originals(config.data_dir)  # damaged: say so now
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+
+        def run(job: Job) -> Any:
+            with self.in_words():
+                return work(job, client, blocked)
+
+        if not self.jobs.start(food_names_page.JOB, run, what=what, stop=False):
+            raise Refused(STILL_BUSY, 409)
+        log.info("On the web page%s: names of foods, %s", self._by(), what)
+
+    def rename_foods(self, config: Config, rows: list[dict]) -> None:
+        self._food_names_job(config, food_names_page.RENAME, lambda job, client, blocked: food_names_page.rename(config, client, job, rows, self.now, blocked))
+
+    def undo_food_names(self, config: Config, number: int, only: str) -> None:
+        self._food_names_job(config, food_names_page.UNDO, lambda job, client, blocked: food_names_page.undo(config, client, job, number, only, blocked))
+
+    def restore_food_names(self, config: Config) -> None:
+        self._food_names_job(config, food_names_page.RESTORE, lambda job, client, blocked: food_names_page.restore(config, client, job, blocked))
 
     # --- recipes from files -------------------------------------------------------------------------
 

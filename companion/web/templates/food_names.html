@@ -1,0 +1,66 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro n(count, thing) %}{{ count }} {{ thing }}{{ 's' if count != 1 }}{% endmacro %}
+{% macro change(r) %}{{ r.name }} → <span class="strong">{{ r.to }}</span>{% if r.both %} <span class="soft sm">(more than one: {{ r.plural }} → {{ r.toPlural }})</span>{% endif %}{% endmacro %}
+{% block head %}{% if job and job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ here if ask else url_for('home_page') }}">{{ 'Names of foods' if ask else 'Home' }}</a></p>{% endblock %}
+{% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% elif ask %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+<h2>{% if ask.do == 'restore' %}Put back the original {{ 'names' if ask.count != 1 else 'name' }} of {{ n(ask.count, 'food') }}?{% else %}Rename {{ n(ask.count, 'food') }}?{% endif %}</h2>
+<ul>{% for r in ask.rows %}<li>{{ change(r) }}</li>{% endfor %}</ul>
+{% if ask.left %}<p><span class="pill">Left out</span></p><ul>{% for x in ask.left %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+<p class="soft sm">Only capitals change. No recipe is written: Mealie shows the new name in each recipe by itself. Companion reads each food again first, and one that was changed since is left as it is. A shopping list, a cookbook or another program that keeps the old name as text does not follow.</p>
+{% if ask.do == 'rename' %}<p class="soft sm">Companion first saves how all foods are called now, so that you can put the original names back later, also after another style. A name that is all capitals or all small letters now: only brands and places that Companion knows get their capital.</p>
+{% else %}<p class="soft sm">These are the names from before Companion renamed them.</p>{% endif %}
+{% if block %}<p class="error" role="alert">{{ block }}</p>{% endif %}
+<input type="hidden" name="picks" value="{{ ask.picks }}">
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a>{% if not block %}<button class="b p" name="do" value="{{ ask.do }}">{{ 'Yes, put them back' if ask.do == 'restore' else 'Yes, rename' }}</button>{% endif %}</div>
+</form>
+{% else %}
+<p class="soft">Foods in Mealie whose name is not written the way you chose. Now: <span class="strong">{{ style }}</span> ({{ example }}) <a href="{{ url_for('settings_group', slug='parsing') }}">Change it in Settings</a>, under Advanced options.</p>
+{% if job and job.running %}
+{{ parts.progress(job, 'Stopping' if job.about.stop else {'rename': 'Renaming', 'undo': 'Taking it back', 'restore': 'Putting back the original names'}[job.about.what], 'foods') }}
+{{ parts.stop(job) }}
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result.text %}{{ parts.outcome(job.result) }}{% endif %}
+{% if block %}<p><span class="pill">{{ 'Dry run' if dry_run else 'Note' }}</span> {{ block }} You can look.</p>{% endif %}
+{% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can go on here when that is done.</p>{% endif %}
+{% if view %}
+<h2>Foods written another way</h2>
+{% if as_written %}<div class="card soft">Food names stay as recipes have them, so there is nothing to rename.</div>
+{% elif not view.count %}<div class="card soft">{{ 'All other foods are' if view.twins or view.keep else 'Every food is' }} written that way.</div>
+{% else %}
+<form class="card" method="post" action="{{ here }}">{{ parts.token() }}
+<p class="soft sm">{{ n(view.count, 'food') }}. Untick what you want to leave for now. “Not this one” keeps the name for good.</p>
+{% for r in view.rows %}<div class="row"><label class="check grow"><input type="checkbox" name="food" value="{{ r.id }}"{% if r.id not in view.refused %} checked{% endif %}><span>{{ change(r) }}{% if r.id in view.refused %} <span class="pill">Mealie did not take it before</span>{% endif %}</span></label><button class="b" name="keep" value="{{ r.id }}" aria-label="Not this one: {{ r.name }}">Not this one</button></div>
+{% endfor %}
+<div class="row end"><button class="b p" name="do" value="ask"{% if busy %} disabled{% endif %}>Rename the ticked foods…</button></div></form>
+{% if view.left %}{% if view.more %}<p class="mid"><a class="b" href="{{ url_for('food_names', show=more) }}">Show more ({{ view.left }} left)</a></p>{% else %}<p class="soft sm">{{ view.left }} more come up when some of these are done.</p>{% endif %}{% endif %}
+{% endif %}
+{% if view.twins %}<h2>Another food has that name already</h2>
+<p class="soft sm">These are not renamed. You can merge the two under <a href="{{ url_for('same_foods') }}">Foods that may be the same</a>.</p>
+<details><summary>{{ n(view.twins | length, 'food') }}</summary><div class="card list">
+{% for r in view.twins %}<div>{{ change(r) }} <div class="sm">Mealie has: {{ r.others }}</div></div>
+{% endfor %}</div></details>{% endif %}
+{% if view.keep %}<h2>Kept as they are</h2>
+<details><summary>{{ n(view.keep | length, 'food') }}</summary><form class="card list" method="post" action="{{ here }}">{{ parts.token() }}
+{% for x in view.keep %}<div class="row"><div class="grow">{{ x.name }}</div><button class="b" name="offer" value="{{ x.id }}" aria-label="Offer again: {{ x.name }}">Offer again</button></div>
+{% endfor %}{% if view.keep | length > 1 %}<div class="row end"><button class="b" name="offer" value="all">Offer all again</button></div>{% endif %}</form></details>{% endif %}
+{% if view.renamed %}<h2>Renamed by Companion</h2>
+{% for x in view.renamed %}<details><summary>{{ x.at }}: {{ n(x['items'] | length, 'food') }}{% if x.by %}, by {{ x.by }}{% endif %}</summary><div class="card list">
+{% for i in x['items'] %}<div class="row"><div class="grow">{{ change(i) }}</div>{% if 'undo' in can %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="n" value="{{ x.n }}"><input type="hidden" name="id" value="{{ i.id }}"><button class="b" name="do" value="undo" aria-label="Undo for {{ i.to }}"{% if busy or block %} disabled{% endif %}>Undo</button></form>{% endif %}</div>
+{% endfor %}
+{% if 'undo' in can and x['items'] | length > 1 %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="n" value="{{ x.n }}"><div class="row end"><button class="b" name="do" value="undo"{% if busy or block %} disabled{% endif %}>Undo all {{ x['items'] | length }}</button></div></form>{% endif %}
+</div></details>{% endfor %}
+<p class="soft sm">Undo gives a food the name of before that time, only where it still has the one from Companion, and keeps it like that, as “Not this one” does.</p>{% endif %}
+{% if view.saved %}<h2>The original names</h2>
+<div class="card"><p>Companion has saved how {{ n(view.saved, 'food') }} {{ 'was' if view.saved == 1 else 'were' }} called before it renamed anything. {% if view.back %}{{ view.back }} {{ 'has' if view.back == 1 else 'have' }} another name now.{% else %}None has another name from Companion now.{% endif %}</p>
+<div class="row"><a class="b" href="{{ url_for('food_originals') }}">Download the list</a>{% if view.back and 'undo' in can %}<form method="post" action="{{ here }}">{{ parts.token() }}<button class="b" name="do" value="ask-restore"{% if busy %} disabled{% endif %}>Put the original names back…</button></form>{% endif %}</div></div>{% endif %}
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

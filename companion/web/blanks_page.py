@@ -70,6 +70,10 @@ class _End(Exception):
         self.saved = saved
 
 
+class _NotSaved(_End):
+    """Mealie answered, and it is about this one only: it said yes and has something else, or it has an error of its own there."""
+
+
 # --- the file ----------------------------------------------------------------------------------------------------
 
 
@@ -229,9 +233,9 @@ def _has(item: dict, values: dict) -> bool:
     return all(_value(item, k) == _value(values, k) for k in values)
 
 
-def _others(item: dict, kind: str) -> dict:
+def _others(item: dict, values: dict) -> dict:
     """All that may not change. Mealie makes the aliases new with each save, so of those only the names."""
-    out = {k: v or None for k, v in item.items() if k not in (*FIELDS[kind], "label", "aliases", "createdAt", "updatedAt", "householdsWithIngredientFood")}
+    out = {k: v or None for k, v in item.items() if k not in (*values, "label", "aliases", "createdAt", "updatedAt", "householdsWithIngredientFood")}
     return {**out, "aliases": sorted(aliases(item)), "householdsWithIngredientFood": sorted(map(str, item.get("householdsWithIngredientFood") or []))}
 
 
@@ -256,13 +260,14 @@ def _save(client: MealieClient, kind: str, was: dict, values: dict) -> None:
         now = client.get_item(kind, was["id"])
     except HttpError as exc:
         raise _End(f"Mealie could not be read after “{name}” was saved ({exc.kind.replace('_', ' ')}), so look at that one in Mealie.", saved=failed is None) from None
-    before, after = _others(was, kind), _others(now, kind)
+    before, after = _others(was, values), _others(now, values)
     if other := [k for k in {**before, **after} if (before.get(k) or None) != (after.get(k) or None)]:
         raise _End(f"Something else about “{name}” is different after it was saved: {', '.join(sorted(other))}. Look at that one in Mealie.", saved=_has(now, values))
     if not _has(now, values):
         if failed and failed.status and 400 <= failed.status < 500 and failed.status not in (401, 403, 408, 429):
             raise _Left(f"Mealie refused it ({failed.status}).")
-        raise _End(f"Mealie did not save “{name}”" + (f" ({failed.status or failed.kind.replace('_', ' ')})" if failed else "") + ".")
+        ended = _NotSaved if failed is None or (failed.status or 0) >= 500 else _End
+        raise ended(f"Mealie did not save “{name}”" + (f" ({failed.status or failed.kind.replace('_', ' ')})" if failed else "") + ".")
 
 
 def _each(config: Config, client: MealieClient, job: Job, rows: list[dict], blocked: Callable[[], str], one: Callable[[dict], None]) -> tuple[list[dict], list[str], str]:

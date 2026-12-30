@@ -36,7 +36,7 @@
 {% if ready %}<form method="post" action="{{ here }}">{{ pair(ask.kind, ask.from, ask.to) }}<input type="hidden" name="seen" value="{{ ask.seen }}"><button class="b p" name="do" value="merge">Yes, merge for good</button></form>{% endif %}</div>
 </div>
 {% else %}
-<p class="soft">Foods and units that Mealie has twice under almost the same name. You can merge two of them, one pair at a time. Companion never does that by itself. What is new in Mealie is under <a href="{{ url_for('new_foods') }}">New foods</a>, and empty details under <a href="{{ url_for('blanks') }}">Fill in the blanks</a>.</p>
+<p class="soft">Foods and units that Mealie has twice under almost the same name. You can merge two of them, one pair at a time. Companion never does that by itself. What is new in Mealie is under <a href="{{ url_for('new_foods') }}">New foods</a>, and empty details under <a href="{{ url_for('blanks') }}">Fill in the blanks</a>. One way of writing all names is under <a href="{{ url_for('food_names') }}">Names of foods</a>.</p>
 {% if job and job.running %}
 {{ parts.progress(job, 'Merging, and comparing every recipe before and after' if job.about.what == 'merge' else 'Stopping after this recipe' if job.about.stop else 'Looking which recipes use them') }}
 {% if job.about.what == 'look' %}{{ parts.stop(job) }}{% endif %}

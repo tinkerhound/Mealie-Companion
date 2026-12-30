@@ -139,7 +139,7 @@ HELP = {
                 "Empty = no tag.",
     "CREATE_FOODS": "Add a food to Mealie when a recipe has one that Mealie does not know. Companion's Mealie user needs "
                     "the right “manage group data”.",
-    "FOOD_NAMES": "For the foods that Companion adds to Mealie. A food that is in Mealie already keeps its name. Small letters are for English: "
+    "FOOD_NAMES": "For the foods that Companion adds to Mealie. A food that is in Mealie already keeps its name: rename those on the page Names of foods (link on Home). Small letters are for English: "
                   "for German, where every noun has a capital, choose “First word with a capital” or “As the recipe has it”.",
     "NEW_FOODS_PER_RECIPE": "Only while Companion creates missing foods. Lines above the limit stay as text, and the recipe gets the review tag. "
                             "0 = no limit.",

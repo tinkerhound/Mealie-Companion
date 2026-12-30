@@ -2524,7 +2524,7 @@ def look(store: easy.EasyStore, queue: SyncStore, original: dict, copy_recipe: d
     base = _upgraded(pair["sync"])
     basis = {side: easy.basis(r) for side, r in recipes.items()}
     data = queue.load(rid)
-    if data and data["basis"] == basis and not again and not data.get("open") and is_current(pair["sync"]):
+    if data and all(easy.same_basis(data["basis"].get(side), b) for side, b in basis.items()) and not again and not data.get("open") and is_current(pair["sync"]):
         with _lock(store.data_dir):  # nothing that counts was saved since: only what could not be written last time
             if store.pair(rid) != pair or queue.load(rid) != data:
                 return Seen()

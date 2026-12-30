@@ -22,7 +22,7 @@
 <div class="row end"><a class="b" href="{{ here }}">Cancel</a>{% if not block %}<button class="b p" name="do" value="fill">Yes, fill in</button>{% endif %}</div>
 </form>
 {% else %}
-<p class="soft">Details of foods and units that are empty in Mealie. Companion suggests what fits. Nothing is changed until you say yes, and what is filled in already always stays.</p>
+<p class="soft">Details of foods and units that are empty in Mealie. Companion suggests what fits. Nothing is changed until you say yes, and what is filled in already always stays. Capitals in the names of foods are under <a href="{{ url_for('food_names') }}">Names of foods</a>.</p>
 {% if job and job.running %}
 {{ parts.progress(job, 'Stopping' if job.about.stop else {'fill': 'Filling in', 'undo': 'Taking it back', 'ask': 'Asking the AI'}[job.about.what], 'foods' if job.about.what == 'ask' else 'foods and units') }}
 {{ parts.stop(job) }}
