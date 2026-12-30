@@ -7,6 +7,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of those files, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **One way of writing food names** (`FOOD_NAMES`, Settings, Ingredients, Advanced options): a food that Companion adds to Mealie is now written with small letters, and names keep their
+  capital: "Olive Oil" becomes olive oil, "greek yogurt" becomes Greek yogurt. You can also choose everything small, Every Word, First word, ALL CAPITALS, or `as_written`: as before, just
+  as the recipe has it. Foods that are in Mealie already keep their name.
 - **A smooth pause of the AI:** when your own program says `paused`, Companion asks the AI nothing any more, not even between two questions about one recipe. What was cut off is
   not a failure: it waits, and goes on by itself after `back` or when the pause ends. That now also counts for buttons on the pages and jobs of access keys, which used to fail. They say
   that they wait and why, can be stopped, and wait at most 12 hours. For programs: `busy` and `can` in the answer of `POST /api/v1/ai` (`ai_busy` and `ai_can` in the status), `"wait": true` for a

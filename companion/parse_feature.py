@@ -32,7 +32,7 @@ DONE = "done"
 
 
 def rules_of(config: Config) -> Rules:
-    return Rules(config.min_confidence, config.create_foods, config.ranges, config.new_foods_per_recipe, config.new_foods_per_day, config.split_two_foods)
+    return Rules(config.min_confidence, config.create_foods, config.ranges, config.new_foods_per_recipe, config.new_foods_per_day, config.split_two_foods, config.food_names)
 
 
 @dataclass
@@ -121,6 +121,7 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
     created: dict[str, dict | None] = {}
     failed: list[str] = []
     food_error: HttpError | None = None
+    planned = Catalog([], [])
     made: list[str] = []  # foods this call actually created in Mealie
     for d in decisions:
         if d.status != ACCEPTED or not d.create_food or d.create_food in created:
@@ -130,7 +131,9 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
             created[d.create_food] = existing
         elif settings.dry_run:
             created[d.create_food] = None
-            made.append(d.create_food)
+            if not planned.find_food_by_name(d.create_food):  # "shallot" and "shallots" are one food for real too
+                planned.add_food({"id": d.create_food, "name": d.create_food})
+                made.append(d.create_food)
         else:
             try:
                 food = client.create_food(d.create_food)

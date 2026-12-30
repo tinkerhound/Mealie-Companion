@@ -59,6 +59,7 @@ class Config:
     parser: str = default("PARSER")
     min_confidence: float = default("MIN_CONFIDENCE")
     create_foods: bool = default("CREATE_FOODS")
+    food_names: str = default("FOOD_NAMES")
     new_foods_per_recipe: int = default("NEW_FOODS_PER_RECIPE")
     new_foods_per_day: int = default("NEW_FOODS_PER_DAY")
     ai_foods: bool = default("AI_FOODS")
@@ -242,6 +243,7 @@ class Config:
             "PARSER": self.parser,
             "MIN_CONFIDENCE": str(self.min_confidence),
             "CREATE_FOODS": str(self.create_foods).lower(),
+            "FOOD_NAMES": self.food_names,
             "NEW_FOODS_PER_RECIPE": str(self.new_foods_per_recipe),
             "NEW_FOODS_PER_DAY": str(self.new_foods_per_day),
             "AI_FOODS": str(self.ai_foods).lower(),

@@ -315,6 +315,7 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 | `REVIEW_TAG` | `Needs review` | The tag for recipes that need a look. Empty = no tag |
 | `DONE_TAG` | *(empty)* | A tag for each recipe whose ingredients Companion has done from now on, for example `Parsed by Companion`, to find them in Mealie. A tag of its own, not one of the others here. Empty = no tag |
 | `CREATE_FOODS` | `false` | Add foods Mealie does not know yet. Needs "User can manage group data"; without it the name stays in the note, and Home says so |
+| `FOOD_NAMES` | `lower` | How Companion writes the name of a food it adds: `lower`, `all_lower`, `title`, `sentence`, `upper` or `as_written`. See below |
 | `NEW_FOODS_PER_RECIPE` | `20` | With `CREATE_FOODS`: so many new foods at most from one recipe. Lines above it stay as text and get the review tag. 0 = no limit |
 | `NEW_FOODS_PER_DAY` | `100` | The same for all recipes together in 24 hours. 0 = no limit |
 | `AI_FOODS` | `false` | Let the AI pick a food that is already in Mealie when Companion finds none. See below. Needs the AI |
@@ -324,6 +325,20 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 With `CREATE_FOODS` on, Companion does not add a food whose name looks like a piece of a line: with an amount or brackets in it, only a unit, a
 part of a sentence, very long, or with a word about preparing it ("crushed cookies"). Names of products such as "crushed tomatoes" and "hot sauce"
 are fine. Such a line keeps its amount and unit, and the name stays in the note, as with `CREATE_FOODS` off. The dry run says why. The page [New foods](#new-foods) shows what was added.
+
+**How food names are written** (`FOOD_NAMES`, under Advanced options), for each food that Companion adds. Only capitals change, never a letter:
+
+| Choice | "Olive Oil" | "greek yogurt" |
+|---|---|---|
+| `lower` (default) | olive oil | Greek yogurt |
+| `all_lower` | olive oil | greek yogurt |
+| `title` | Olive Oil | Greek Yogurt |
+| `sentence` | Olive oil | Greek yogurt |
+| `upper` | OLIVE OIL | GREEK YOGURT |
+| `as_written` | Olive Oil | greek yogurt |
+
+Companion has a list of names that keep their capital: countries, places and well-known brands. Another word with a capital keeps it in `lower` when the words before it have none
+("smoked Fage"). `lower` is meant for English: in German every noun has a capital, so choose `sentence` or `as_written` there. A food that is in Mealie already is found whatever its capitals are, and keeps its name.
 
 **Two foods in one line** (`SPLIT_TWO_FOODS`, on by default, under Advanced options): "Salt and freshly ground black pepper, to taste" becomes two lines, salt and pepper, both linked,
 each with "to taste" in the note. Only when it is certain: two foods with "and" or "&" between them, each exactly one food in Mealie, no amount, and either salt is one of them or

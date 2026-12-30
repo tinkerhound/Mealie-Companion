@@ -44,6 +44,8 @@ NOTIFY_SWITCHES = ("auto", "on", "off")
 TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
 # CLEANUP_LEVEL: how much a suggestion for clearer steps may change. The same checks for all three.
 CLEANUP_LEVELS = ("light", "normal", "thorough")
+# FOOD_NAMES: how the names of foods are written (``food_case.py``)
+FOOD_STYLES = ("lower", "all_lower", "title", "sentence", "upper", "as_written")
 STEP_NAMES_MODES = ("off", "missing", "all")
 # EASY_FOR and EASY_STYLE: which recipes get an Easy to follow version, and how short its steps are
 EASY_FOR_MODES = ("chosen", "new")
@@ -172,6 +174,10 @@ OPTIONS: tuple[Option, ...] = (
            "to find them in Mealie. Empty = no tag.", empty_is_off=True),
     Option("CREATE_FOODS", PARSING, "bool", False, "Create missing foods",
            "Add foods Mealie does not know yet. The Mealie user needs the right to manage group data."),
+    Option("FOOD_NAMES", PARSING, "choice", "lower", "How food names are written",
+           "For the foods that Companion makes. lower = olive oil, and names keep their capital (Greek yogurt); all_lower = everything small (greek yogurt); "
+           "title = Olive Oil; sentence = Olive oil; upper = OLIVE OIL; as_written = as the recipe has it. "
+           "Lower is for English. For German, where every noun has a capital, choose sentence or as_written.", choices=FOOD_STYLES),
     Option("NEW_FOODS_PER_RECIPE", PARSING, "int", 20, "New foods in one recipe, at most",
            "With Create missing foods. The lines above this limit stay as text and the recipe gets the review tag. 0 = no limit.",
            minimum=0, maximum=1000, unit="foods"),

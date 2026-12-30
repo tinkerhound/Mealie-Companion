@@ -39,6 +39,13 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "middle": ("Middle, rounded", "The middle, rounded to an amount you can measure."),
         "middle-exact": ("Exact middle", "“4-5 cups” becomes 4 1/2 cups."),
         "high": ("Highest", "“4-5 cups” becomes 5 cups.")},
+    "FOOD_NAMES": {
+        "lower": ("Small letters, names with a capital", "olive oil, Greek yogurt, Dijon mustard. As most cookbooks do it."),
+        "all_lower": ("Everything small", "olive oil, greek yogurt."),
+        "title": ("Every word with a capital", "Olive Oil, Greek Yogurt, Cream of Tartar."),
+        "sentence": ("First word with a capital", "Olive oil, Greek yogurt."),
+        "upper": ("All capitals", "OLIVE OIL, GREEK YOGURT."),
+        "as_written": ("As the recipe has it", "Olive Oil in one recipe, olive oil in the next: the first one counts.")},
     "MEASURE_LINES": {
         "off": ("Nothing", "The lines stay as they are."),
         "amount": ("The amount", "(905 g) under 2 pounds beef. Mealie does not recalculate it: with other servings it is wrong. It "
@@ -132,6 +139,8 @@ HELP = {
                 "Empty = no tag.",
     "CREATE_FOODS": "Add a food to Mealie when a recipe has one that Mealie does not know. Companion's Mealie user needs "
                     "the right “manage group data”.",
+    "FOOD_NAMES": "For the foods that Companion adds to Mealie. A food that is in Mealie already keeps its name. Small letters are for English: "
+                  "for German, where every noun has a capital, choose “First word with a capital” or “As the recipe has it”.",
     "NEW_FOODS_PER_RECIPE": "Only while Companion creates missing foods. Lines above the limit stay as text, and the recipe gets the review tag. "
                             "0 = no limit.",
     "NEW_FOODS_PER_DAY": "The same for all recipes together. With a Mealie that has no foods yet and many recipes to do, you may want "
