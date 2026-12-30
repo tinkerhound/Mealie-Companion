@@ -682,7 +682,7 @@ class Site:
 
         if why := blocked():
             raise Refused(f"Nothing was changed. {why}", 409)
-        food_names_page.originals(config.data_dir)  # damaged: say so now
+        food_names_page.originals(config.data_dir), food_names_page.load(config.data_dir)  # damaged: say so now
         client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
 
         def run(job: Job) -> Any:

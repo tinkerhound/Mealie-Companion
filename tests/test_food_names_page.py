@@ -630,15 +630,15 @@ class ByItselfTests(FoodNamesTest):
             for _ in range(60):
                 self.cycle()
                 if len(tried) < 3:
-                    self.assertNotIn("Mealie did not save these", self.text(b))
+                    self.assertNotIn("Mealie did not take the new name of these", self.text(b))
         self.assertEqual(self.names(), [("Leek", None), ("olive oil", None)])
         gaps = [b - a for a, b in zip(tried, tried[1:])]
         self.assertEqual(len(tried), 3)
         self.assertTrue(timedelta(minutes=30) <= gaps[0] < gaps[1] and gaps[1] >= timedelta(hours=3))
-        self.assertIn('Mealie did not save these: <span class="strong">Leek</span>', self.text(b))
+        self.assertIn('Mealie did not take the new name of these: <span class="strong">Leek</span>', self.text(b))
         self.cycle(24 * 60)  # Mealie is well again, and nobody did anything
         self.assertEqual(self.names()[0][0], "leek")
-        self.assertNotIn("Mealie did not save these", self.text(b))
+        self.assertNotIn("Mealie did not take the new name of these", self.text(b))
 
     def test_one_error_is_got_over(self):
         self.start([("Leek", None)])
@@ -677,6 +677,54 @@ class ByItselfTests(FoodNamesTest):
         self.assertIn("Companion made it again", self.text(b))
         self.put_back(b)
         self.assertEqual((self.names()[:-1], late["name"]), (NAMES, "Late Import"))
+
+    def test_a_damaged_list_of_kept_foods_stops_it(self):
+        b = self.start()
+        b.post(PAGE, {"keep": self.foods[0]["id"]})
+        path = self.data / page_.FILE
+        good = path.read_text()
+        for bad in ("{", "[]", '{"renamed": 1}'):
+            path.write_text(bad)
+            self.cycle()
+            self.rename(b)
+            self.assertEqual((self.names(), path.read_text()), (NAMES, bad))
+            self.assertIn("so no food is renamed: it could be one that you chose to keep", self.text(b))
+        path.write_text(good)
+        self.cycle()
+        self.assertEqual(self.names()[0], NAMES[0])
+        self.assertNotEqual(self.names(), NAMES)
+
+    def test_both_files_gone_is_said(self):
+        b = self.start([("Olive Oil", None)])
+        self.cycle()
+        for name in (page_.ORIGINALS, page_.FILE):
+            (self.data / name).unlink()
+        self.set(FOOD_NAMES="upper")
+        self.cycle()
+        self.assertEqual(self.names(), [("OLIVE OIL", None)])
+        self.assertIn("some can be names that Companion gave", self.text(b))
+
+    def test_a_first_rename_says_nothing_about_lost_files(self):
+        b = self.start()
+        self.cycle()
+        self.assertNotIn("some can be names that Companion gave", self.text(b))
+        self.assertNotIn("made it again", self.text(b))
+
+    def test_a_plural_added_by_hand_later_comes_back_too(self):
+        b = self.start([("Olive Oil", None)], FOOD_NAMES="upper")
+        self.cycle()
+        self.foods[0]["pluralName"] = "Olive Oils"
+        self.cycle()
+        self.assertEqual(self.names(), [("OLIVE OIL", "OLIVE OILS")])
+        self.put_back(b)
+        self.assertEqual(self.names(), [("Olive Oil", "Olive Oils")])
+
+    def test_enter_in_the_list_does_not_keep_a_food(self):
+        form = re.search(r'<form class="card".*?</form>', b_text := self.text(self.start(RENAME_FOODS="false")), re.S)[0]
+        self.assertIn('name="food"', form)
+        own = [x for x in re.findall(r"<button[^>]*>", form) if "form=" not in x]
+        self.assertEqual([re.search(r'value="(.*?)"', x)[1] for x in own], ["ask"])
+        self.assertIn('<form id="not-this-one"', b_text)
 
     def test_an_update_and_an_old_backup_rename_nothing(self):
         b = self.start(RENAME_FOODS="false", CREATE_FOODS="true")

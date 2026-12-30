@@ -7,7 +7,8 @@ reading again, saving and comparing go as on the page Fill in the blanks. Two fo
 Two files in the data folder:
 
 ``food-originals.json``, how each food was called before Companion, saved before Mealie is changed and never cleaned up:
-    {"foods": {food id: {"name", "plural", "at", "done": whether it has a name from Companion now}}, "again": when it was gone and made again}
+    {"foods": {food id: {"name", "plural", "at", "done": whether it has a name from Companion now}}, "again": when it was gone and made again, "lost": and nothing
+        knew the original names any more}
 Each style is made from that name and not from the present one, so that "OLIVE OIL" can become "Fage yogurt" again. A food that a person gave other
 letters since starts anew. A damaged file stays where it is, and nothing is renamed then. A file that is gone is made again: "first" below has the
 names of all foods that Companion renamed, and the others are called as they were.
@@ -34,7 +35,7 @@ from .. import actor, server
 from ..catalog import Catalog
 from ..config import Config
 from ..food_case import AS_WRITTEN, styled
-from ..history import FOODS_RENAMED, note_change
+from ..history import FOODS_RENAMED, ActivityLog, note_change
 from ..httpclient import HttpError
 from ..log import get_logger
 from ..mealie import MealieClient
@@ -60,9 +61,14 @@ OTHER_STYLE = "The way food names are written was changed in Settings in the mea
 BAD_ORIGINALS = f"The saved original names ({ORIGINALS} in Companion's data folder) can't be read, so no food is renamed. The file stays as it is. Put back a good copy of it, or move it away: then Companion makes a new one, with the original names of the foods that it renamed."
 
 
-class OriginalsBad(OSError):
-    """The file is there and can't be used."""
+BAD_NAMES = f"What Companion remembers about the names of foods ({FILE} in its data folder) can't be read, so no food is renamed: it could be one that you chose to keep as it is. The file stays as it is. Put back a good copy of it, or move it away: then “Not this one” and Undo start empty."
 
+
+class FileBad(OSError):
+    """One of the two files is there and can't be used. The text is for the page."""
+
+
+class OriginalsBad(FileBad):
     def __init__(self):
         super().__init__(BAD_ORIGINALS)
 
@@ -91,7 +97,12 @@ def _is_row(row: dict) -> bool:
 
 def load(data_dir: Path) -> dict:
     """Raises OSError when it is there and can't be read."""
-    return read_checked(Path(data_dir) / FILE, _check, strict=True) or {"renamed": [], "first": {}, "keep": {}, "refused": {}, "auto": {}}
+    path = Path(data_dir) / FILE
+    there = path.exists()
+    data = read_checked(path, _check, strict=True, aside=False)
+    if data is None and there and path.exists():  # damaged: what a person chose to keep is in it
+        raise FileBad(BAD_NAMES)
+    return data or {"renamed": [], "first": {}, "keep": {}, "refused": {}, "auto": {}}
 
 
 def _change(data_dir: Path, change: Callable[[dict], None]) -> None:
@@ -166,7 +177,7 @@ def _originals(data_dir: Path) -> dict | None:
         if not all(isinstance(k, str) and isinstance(x["name"], str) and isinstance(x["at"], str) and isinstance(x["done"], bool)
                    and (x["plural"] is None or isinstance(x["plural"], str)) for k, x in foods.items()):
             raise ValueError("foods")
-        if not isinstance(saved.get("again", ""), str):
+        if not isinstance(saved.get("again", ""), str) or not isinstance(saved.get("lost", False), bool):
             raise ValueError("again")
         return saved
     except FileNotFoundError:
@@ -183,10 +194,15 @@ def _remember(data_dir: Path, foods: list[dict], food: dict, at: str) -> None:
         saved = _originals(data_dir)
         if new := saved is None:
             known = originals(data_dir) or {}
-            saved = {"foods": {**{f["id"]: {"name": f["name"], "plural": _plural(f), "at": at, "done": False} for f in _sound(foods)}, **known}, **({"again": at} if known else {})}
+            before = known or ActivityLog(data_dir).recent(1, FOODS_RENAMED)  # only the history knows it when both files are gone
+            saved = {"foods": {**{f["id"]: {"name": f["name"], "plural": _plural(f), "at": at, "done": False} for f in _sound(foods)}, **known},
+                     **({"again": at, "lost": not known} if before else {})}
         was = saved["foods"].get(food["id"])
         if anew := was is None or not was["done"] or not _same(was["name"], food["name"]):  # the last: a person gave it another name, and it starts anew
             saved["foods"][food["id"]] = {"name": food["name"], "plural": _plural(food), "at": at, "done": True}
+        elif _plural(food) and not (was["plural"] and _same(was["plural"], food["pluralName"])):  # a person gave it this plural since
+            anew = True
+            was["plural"] = _plural(food)
         if new or anew:
             write_json(path, saved)
 
@@ -298,7 +314,7 @@ def build(config: Config, client: MealieClient, *, shown: int, at: Callable[[str
     rows, twins = plan(foods, config.food_names, saved or {})
     rows, there = [r for r in rows if r["id"] not in data["keep"]], {f["id"] for f in foods}
     given_up = [tidy(r["name"]) for r in rows if (no := data["refused"].get(r["id"])) and no["to"] == r["to"] and (not no["next"] or no["tries"] >= len(TRY_AGAIN))]
-    return {"given_up": ", ".join(given_up[:MOST]) + (f" and {len(given_up) - MOST} more" if len(given_up) > MOST else ""), "again": at(file["again"]) if file and "again" in file else "", "gone": not file and bool(saved), "first": len(data["first"]),
+    return {"given_up": ", ".join(given_up[:MOST]) + (f" and {len(given_up) - MOST} more" if len(given_up) > MOST else ""), "again": at(file["again"]) if file and "again" in file else "", "lost": bool(file and file.get("lost")), "gone": not file and bool(saved), "first": len(data["first"]),
             "rows": [_shown(r) for r in rows[:shown]], "count": len(rows), "left": max(0, len(rows) - shown), "more": shown < MOST, "twins": [{**_shown(r), "others": ", ".join(map(tidy, r["others"]))} for r in twins],
             "keep": sorted(({"id": k, "name": tidy(n)} for k, n in data["keep"].items() if k in there), key=lambda x: x["name"].casefold()), "refused": {r["id"] for r in rows if (data["refused"].get(r["id"]) or {}).get("to") == r["to"]},
             "auto": data["auto"].get("text", "") if config.rename_foods else "", "saved": len(saved or {}), "back": len(_back(foods, saved or {})[0]),
@@ -403,7 +419,7 @@ def rename(config: Config, client: MealieClient, job: Job, rows: list[dict], now
                 raise _Left("someone chose to keep it as it is.")
             _remember(data_dir, foods, was, iso(now()))  # before anything else is changed
             first = originals(data_dir)[row["id"]]
-        except OriginalsBad as exc:
+        except FileBad as exc:
             raise _End(str(exc)) from None
 
         def note(data: dict) -> None:  # before it is saved, so that Undo knows it whatever happens
@@ -481,7 +497,7 @@ def restore(config: Config, client: MealieClient, job: Job, rows: list[dict], le
         try:
             if _row(was, *_first_name(was, originals(config.data_dir) or {})) != row:
                 raise _Left(f"it was changed in Mealie: “{tidy(was['name'])}”.")
-        except OriginalsBad as exc:
+        except FileBad as exc:
             raise _End(str(exc)) from None
         _save(client, FOOD, was, _values(row["to"], row["toPlural"]))
         _after(config, lambda data: _drop(data, row["id"]))

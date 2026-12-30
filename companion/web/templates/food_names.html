@@ -30,7 +30,7 @@
 {% if block %}<p><span class="pill">{{ 'Dry run' if dry_run else 'Note' }}</span> {{ block }} You can look.</p>{% endif %}
 {% if busy %}<p class="soft sm">Companion is busy with something else that was started on these pages. You can go on here when that is done.</p>{% endif %}
 {% if view and by_itself and not as_written %}<div class="card"><p><span class="strong">Companion renames foods by itself</span>, those below too. It looks every 10 minutes.</p>{% if view.auto %}<p>{{ view.auto }}</p>{% endif %}</div>{% endif %}
-{% if view and view.given_up and by_itself %}<div class="card">Mealie did not save these: <span class="strong">{{ view.given_up }}</span>. After an error Companion tries again once a day, but not when Mealie refused the name. You can rename them below.</div>{% endif %}
+{% if view and view.given_up and by_itself %}<div class="card">Mealie did not take the new name of these: <span class="strong">{{ view.given_up }}</span>. After an error Companion tries again once a day. If Mealie refused the name or kept the old one, it does not try again. You can rename them below.</div>{% endif %}
 {% if view %}
 <h2>Foods written another way</h2>
 {% if as_written %}<div class="card soft">Food names stay as recipes have them, so there is nothing to rename.</div>
@@ -38,9 +38,10 @@
 {% else %}
 <form class="card" method="post" action="{{ here }}">{{ parts.token() }}
 <p class="soft sm">{{ n(view.count, 'food') }}. Untick what you want to leave for now. “Not this one” keeps the name for good.</p>
-{% for r in view.rows %}<div class="row"><label class="check grow"><input type="checkbox" name="food" value="{{ r.id }}"{% if r.id not in view.refused %} checked{% endif %}><span>{{ change(r) }}{% if r.id in view.refused %} <span class="pill">Mealie did not take it before</span>{% endif %}</span></label><button class="b" name="keep" value="{{ r.id }}" aria-label="Not this one: {{ r.name }}">Not this one</button></div>
+{% for r in view.rows %}<div class="row"><label class="check grow"><input type="checkbox" name="food" value="{{ r.id }}"{% if r.id not in view.refused %} checked{% endif %}><span>{{ change(r) }}{% if r.id in view.refused %} <span class="pill">Mealie did not take it before</span>{% endif %}</span></label><button class="b" form="not-this-one" name="keep" value="{{ r.id }}" aria-label="Not this one: {{ r.name }}">Not this one</button></div>
 {% endfor %}
 <div class="row end"><button class="b p" name="do" value="ask"{% if busy %} disabled{% endif %}>Rename the ticked foods…</button></div></form>
+<form id="not-this-one" method="post" action="{{ here }}">{{ parts.token() }}</form>{# of its own: Enter on a tick must not press one of those buttons #}
 {% if view.left %}{% if view.more %}<p class="mid"><a class="b" href="{{ url_for('food_names', show=more) }}">Show more ({{ view.left }} left)</a></p>{% else %}<p class="soft sm">{{ view.left }} more come up when some of these are done.</p>{% endif %}{% endif %}
 {% endif %}
 {% if view.twins %}<h2>Another food has that name already</h2>
@@ -60,7 +61,7 @@
 </div></details>{% endfor %}
 <p class="soft sm">Undo gives a food the name of before that time, only where it still has the one from Companion, and keeps it like that, as “Not this one” does.</p>{% endif %}
 {% if view.saved %}<h2>The original names</h2>
-<div class="card">{% if view.gone %}<p><span class="pill">Note</span> The file with the original names (food-originals.json) is gone from Companion's data folder. Companion still knows them for the {{ n(view.first, 'food') }} it renamed. All others count as they are called now: if someone changed one by hand since, its older name is lost.</p>{% elif view.again %}<p class="soft sm">The file with the original names was gone. Companion made it again {{ view.again }}: the foods it had renamed have their original name in it, all others the name they had then. If someone had changed one of those by hand, its older name is lost.</p>{% endif %}
+<div class="card">{% if view.gone %}<p><span class="pill">Note</span> The file with the original names (food-originals.json) is gone from Companion's data folder. Companion still knows them for the {{ n(view.first, 'food') }} it renamed. All others count as they are called now: if someone changed one by hand since, its older name is lost.</p>{% elif view.lost %}<p><span class="pill">Note</span> Companion renamed foods before, but both files with their original names were gone from its data folder {{ view.again }}. This list has the names of that moment, so some can be names that Companion gave. The older ones are only in a backup.</p>{% elif view.again %}<p class="soft sm">The file with the original names was gone. Companion made it again {{ view.again }}: the foods it had renamed have their original name in it, all others the name they had then. If someone had changed one of those by hand, its older name is lost.</p>{% endif %}
 <p>Companion has saved how {{ n(view.saved, 'food') }} {{ 'was' if view.saved == 1 else 'were' }} called before it renamed anything. {% if view.back %}{{ view.back }} {{ 'has' if view.back == 1 else 'have' }} another name now.{% else %}None has another name from Companion now.{% endif %}</p>
 <div class="row"><a class="b" href="{{ url_for('food_originals') }}">Download the list</a>{% if view.back and 'undo' in can %}<form method="post" action="{{ here }}">{{ parts.token() }}<button class="b" name="do" value="ask-restore"{% if busy %} disabled{% endif %}>Put the original names back…</button></form>{% endif %}</div></div>{% endif %}
 {% endif %}

@@ -631,7 +631,7 @@ def create_app(site: Site) -> Flask:
                 g.person.note = refusal(exc)
             except OSError as exc:
                 log.error("Names of foods: %s", exc)
-                said(str(exc) if isinstance(exc, food_names_page.OriginalsBad) else food_names_page.NO_FILE, bad=True)
+                said(str(exc) if isinstance(exc, food_names_page.FileBad) else food_names_page.NO_FILE, bad=True)
             if ask is None:
                 return redirect(url_for("food_names"), 303)
         else:
@@ -645,7 +645,7 @@ def create_app(site: Site) -> Flask:
                 note = note or refusal(exc)
             except OSError as exc:
                 log.error("Names of foods: %s", exc)
-                why = str(exc) if isinstance(exc, food_names_page.OriginalsBad) else food_names_page.NO_FILE
+                why = str(exc) if isinstance(exc, food_names_page.FileBad) else food_names_page.NO_FILE
         name, example = CHOICES["FOOD_NAMES"][config.food_names]
         return render_template("food_names.html", title="Names of foods", note=note, why=why, job=job, busy=site.jobs.busy(), ask=ask, view=view, block=food_names_page.why_not(config), style=name, example=example,
                                by_itself=config.rename_foods, as_written=config.food_names == food_names_page.AS_WRITTEN, dry_run=config.part("ingredients").dry_run, more=shown + food_names_page.FIRST)
