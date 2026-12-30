@@ -1,0 +1,608 @@
+# Common foods, as they may be added to Mealie. English, one food per line, small letters unless it is a name.
+# "name = other name, other name": the other names mean exactly the same food. Not a kind of it, and not something that can be used instead.
+# Leave out: brands, amounts, units, and how it is prepared (chopped, melted). Add a food under the heading where a shop would have it.
+
+[Vegetables]
+acorn squash
+artichoke
+arugula = rocket
+asparagus
+avocado
+bean sprout
+beet = beetroot
+bok choy = pak choi
+broccoli
+broccolini
+Brussels sprout
+butternut squash
+cabbage
+carrot
+cauliflower
+celery
+celery root = celeriac
+cherry tomato
+collard greens
+corn on the cob
+cucumber
+eggplant = aubergine
+fennel bulb
+garlic
+ginger root = fresh ginger
+green bean
+green bell pepper
+green cabbage
+green onion = scallion, spring onion
+iceberg lettuce
+jalapeño
+kale
+leek
+lettuce
+mushroom
+napa cabbage
+okra
+onion
+orange bell pepper
+parsnip
+portobello mushroom
+potato
+pumpkin
+radish
+red bell pepper
+red cabbage
+red onion
+romaine lettuce
+rutabaga = swede
+serrano pepper
+shallot
+shiitake mushroom
+snow pea
+spaghetti squash
+spinach
+sugar snap pea
+sweet potato
+Swiss chard
+tomatillo
+tomato
+turnip
+watercress
+white onion
+yellow bell pepper
+yellow onion
+yellow squash
+zucchini = courgette
+
+[Fruit]
+apple
+apricot
+banana
+blackberry
+blueberry
+cantaloupe
+cherry
+clementine
+coconut
+cranberry
+fig
+grape
+grapefruit
+honeydew melon
+kiwi
+lemon
+lime
+mandarin orange
+mango
+nectarine
+orange
+papaya
+passion fruit
+peach
+pear
+pineapple
+plantain
+plum
+pomegranate
+raspberry
+rhubarb
+strawberry
+watermelon
+
+[Dried fruit]
+candied ginger = crystallized ginger
+candied peel = mixed peel
+currant
+date
+dried apricot
+dried cherry
+dried cranberry
+dried fig
+golden raisin = sultana
+prune
+raisin
+
+[Fresh herbs]
+fresh basil
+fresh chives
+fresh cilantro = fresh coriander
+fresh dill
+fresh mint
+fresh oregano
+fresh parsley
+fresh rosemary
+fresh sage
+fresh tarragon
+fresh thyme
+lemongrass
+
+[Dried herbs and spices]
+allspice
+bay leaf
+black pepper
+black peppercorn
+caraway seed
+cardamom
+cayenne pepper
+celery seed
+chili powder
+Chinese five spice = five spice powder
+cinnamon stick
+coriander seed
+cream of tartar
+cumin seed
+curry powder
+dried basil
+dried dill
+dried oregano
+dried parsley
+dried rosemary
+dried sage
+dried thyme
+fennel seed
+garam masala
+garlic powder
+ground allspice
+ground cardamom
+ground cinnamon
+ground cloves
+ground coriander
+ground cumin
+ground ginger
+ground mustard = dry mustard, mustard powder
+ground nutmeg
+ground turmeric
+Italian seasoning
+juniper berry
+marjoram
+mustard seed
+nutmeg
+onion powder
+paprika
+poppy seed
+poultry seasoning
+pumpkin pie spice
+red pepper flakes = crushed red pepper
+saffron
+smoked paprika
+star anise
+sumac
+taco seasoning
+turmeric
+vanilla bean
+white pepper
+whole cloves
+
+[Salt]
+flaky sea salt
+kosher salt
+salt
+sea salt
+
+[Baking]
+active dry yeast
+agar-agar
+all-purpose flour = plain flour
+almond extract
+almond flour
+baking powder
+baking soda = bicarbonate of soda
+bittersweet chocolate
+bread flour = strong flour
+brown sugar
+buckwheat flour
+butterscotch chips
+cake flour
+chocolate chips
+cocoa powder
+coconut flour
+coconut sugar
+cornmeal
+cornstarch = cornflour
+dark brown sugar
+dark chocolate
+Dutch-process cocoa powder
+food coloring
+fresh yeast
+gelatin
+graham cracker crumbs
+granulated sugar
+instant yeast
+light brown sugar
+marshmallow
+masa harina
+milk chocolate
+mini chocolate chips
+oat flour
+peppermint extract
+powdered sugar = icing sugar, confectioners' sugar
+rice flour
+rye flour
+self-raising flour = self-rising flour
+semisweet chocolate
+semolina
+shredded coconut
+spelt flour
+sprinkles
+superfine sugar = caster sugar
+tapioca flour = tapioca starch
+turbinado sugar
+unsweetened chocolate
+vanilla extract
+wheat germ
+white chocolate
+white chocolate chips
+whole wheat flour = wholemeal flour
+xanthan gum
+
+[Sweeteners]
+agave syrup = agave nectar
+corn syrup
+golden syrup
+honey
+maple syrup
+molasses
+stevia
+
+[Dairy and eggs]
+blue cheese
+brie
+butter
+buttermilk
+cheddar cheese
+colby jack cheese
+cottage cheese
+cream cheese
+crème fraîche
+egg
+egg white
+egg yolk
+evaporated milk
+feta cheese
+ghee
+goat cheese
+gouda cheese
+Greek yogurt
+Gruyère cheese
+half-and-half
+halloumi
+heavy cream = heavy whipping cream
+mascarpone
+milk
+Monterey Jack cheese
+mozzarella cheese
+Parmesan cheese
+pecorino Romano cheese
+provolone cheese
+ricotta cheese
+salted butter
+skim milk
+sour cream
+sweetened condensed milk
+Swiss cheese
+unsalted butter
+whipped cream
+whole milk
+yogurt
+
+[Milk without dairy]
+almond milk
+cashew milk
+coconut cream
+coconut milk
+oat milk
+rice milk
+soy milk
+vegan butter
+
+[Meat]
+bacon
+beef brisket
+beef chuck roast
+beef short ribs
+beef suet
+chorizo
+flank steak
+ground beef = beef mince
+ground lamb = lamb mince
+ground pork = pork mince
+ham
+Italian sausage
+lamb chop
+lamb shoulder
+leg of lamb
+pancetta
+pepperoni
+pork belly
+pork chop
+pork loin
+pork ribs
+pork shoulder
+pork tenderloin
+prosciutto
+salami
+sirloin steak
+skirt steak
+stewing beef
+
+[Poultry]
+chicken breast
+chicken drumstick
+chicken leg
+chicken thigh
+chicken wing
+duck breast
+ground chicken = chicken mince
+ground turkey = turkey mince
+turkey breast
+whole chicken
+whole turkey
+
+[Fish and seafood]
+anchovy
+clam
+cod
+crab meat
+haddock
+halibut
+lobster
+mussel
+salmon
+scallop
+shrimp
+smoked salmon
+squid
+tilapia
+trout
+tuna steak
+
+[Beans and lentils]
+black bean
+brown lentil
+cannellini bean
+chickpea = garbanzo bean
+edamame
+green lentil
+kidney bean
+lima bean
+navy bean = haricot bean
+pinto bean
+red lentil
+split pea
+
+[Tofu and such]
+firm tofu
+seitan
+silken tofu
+tempeh
+
+[Grains, rice and pasta]
+Arborio rice
+barley
+basmati rice
+breadcrumbs
+brown rice
+bulgur
+couscous
+egg noodles
+elbow macaroni
+farfalle
+farro
+fettuccine
+jasmine rice
+lasagna noodles
+linguine
+long-grain white rice
+millet
+orzo
+panko breadcrumbs
+penne
+polenta
+quick oats
+quinoa
+ramen noodles
+rice noodles
+rigatoni
+rolled oats = old-fashioned oats
+rotini
+soba noodles
+spaghetti
+steel-cut oats
+udon noodles
+wild rice
+
+[Bread and wraps]
+bagel
+baguette
+brioche
+corn tortilla
+English muffin
+flour tortilla
+hamburger bun
+hot dog bun
+naan
+phyllo dough = filo pastry
+pie crust
+pita bread
+pizza dough
+puff pastry
+rice paper
+sourdough bread
+white bread
+whole wheat bread
+
+[Nuts and seeds]
+almond
+almond butter
+Brazil nut
+cashew
+chestnut
+chia seed
+flaxseed = linseed
+ground flaxseed
+hazelnut
+hemp seed
+macadamia nut
+peanut
+peanut butter
+pecan
+pine nut
+pistachio
+pumpkin seed
+sesame seed
+sliced almonds = flaked almonds
+sunflower seed
+tahini
+walnut
+
+[Oil and fat]
+avocado oil
+canola oil
+coconut oil
+cooking spray
+extra virgin olive oil
+lard
+margarine
+olive oil
+peanut oil
+sesame oil
+sunflower oil
+toasted sesame oil
+vegetable oil
+vegetable shortening
+
+[Vinegar]
+apple cider vinegar
+balsamic vinegar
+malt vinegar
+red wine vinegar
+rice vinegar
+sherry vinegar
+white vinegar
+white wine vinegar
+
+[Sauces and condiments]
+barbecue sauce
+capers
+chili garlic sauce
+Dijon mustard
+dill pickle
+fish sauce
+gochujang
+harissa
+hoisin sauce
+horseradish
+hot sauce
+ketchup
+mayonnaise
+mirin
+miso paste
+oyster sauce
+pesto
+pickle relish
+ranch dressing
+red curry paste
+salsa
+soy sauce
+sriracha
+sweet chili sauce
+tamari
+tamarind paste
+teriyaki sauce
+whole grain mustard
+Worcestershire sauce
+yellow mustard
+
+[Cans and jars]
+applesauce
+artichoke hearts
+black olive
+canned black beans
+canned chickpeas
+canned corn
+canned crushed tomatoes
+canned diced tomatoes
+canned pineapple
+canned pumpkin = pumpkin purée
+canned tuna
+canned whole tomatoes
+chipotle peppers in adobo sauce
+green chilies
+green olive
+jam
+Kalamata olive
+marinara sauce
+roasted red peppers
+sauerkraut
+sun-dried tomato
+tomato paste
+tomato sauce
+water chestnut
+
+[Stock]
+beef stock
+bouillon cube = stock cube
+chicken stock
+fish stock
+vegetable stock
+
+[Frozen]
+frozen corn
+frozen mixed vegetables
+frozen peas
+frozen spinach
+ice
+vanilla ice cream
+
+[Juice and drinks]
+apple cider
+apple juice
+coffee
+cranberry juice
+espresso powder
+lemon juice
+lime juice
+orange juice
+pineapple juice
+sparkling water
+tea
+tomato juice
+water
+
+[Citrus zest]
+lemon zest
+lime zest
+orange zest
+
+[Wine, beer and spirits]
+beer
+brandy
+dry red wine
+dry sherry
+dry white wine
+gin
+Marsala wine
+orange liqueur
+rum
+sake
+tequila
+vermouth
+vodka
+whiskey
