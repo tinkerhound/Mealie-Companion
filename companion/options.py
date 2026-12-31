@@ -215,7 +215,7 @@ OPTIONS: tuple[Option, ...] = (
            "Off = the AI may reword every step. For recipes in English."),
     Option("CLEANUP_AUTO", CLEANUP, "bool", False, "Apply clearer steps by itself",
            "Put new steps on the recipe without asking, but only when there is nothing to check: no warning, and the "
-           "AI added nothing. The rest still waits for you. Each one can be undone."),
+           "AI added nothing, also not without saying so. The rest still waits for you. Each one can be undone."),
     Option("STEP_NAMES", CLEANUP, "choice", "off", "Suggest step names",
            "The AI suggests a short name for steps, like Bake, which Mealie shows instead of Step: 8. The step text stays. "
            "off = never; missing = only steps without a real name; all = every step. You approve each one. Needs the AI.",

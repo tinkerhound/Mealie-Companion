@@ -117,6 +117,8 @@ Nothing is lost: take the lines it names out of those files, or go forward again
 - **"Pepper to taste" on its own is black pepper** when Mealie has that and no "pepper": Companion no longer makes a second food for it. Also "1/2 teaspoon freshly ground pepper". Not "1 pepper" or "red pepper".
 - **Easy to follow copies after an undo of "salt and pepper" as two lines:** a later edit of that line could offer an update with pepper twice in the copy, and an edit of the salt in the copy one that
   took the pepper out of the original. Both waited for a yes. Now the copy gets the one line, and the other way is by hand.
+- **Clearer steps: small additions of the AI need your OK.** With `CLEANUP_AUTO` on, new steps with something that the AI added without saying so ("discard the solids", "cover with foil", "wearing gloves") now wait
+  for you. The Waiting page says what was added, also without that setting. It goes by a list, in English, so it does not notice everything.
 - **Clearer steps and Easy to follow copies: more lost details noticed.** "In advance" and "ahead of time", "a little at a time" and "gradually", "one at a time" and "in batches" may not just go. In clearer steps that
   step keeps the recipe's words; an easy copy says it as a warning. The same in other words is fine: "slowly" for "a little at a time", "the day before" for "in advance". For English.
 - **Import files: doubled step titles.** Mealie's AI can put the whole text of a step in its title too. Companion now takes such a title out of a recipe it just imported, with Undo. The step

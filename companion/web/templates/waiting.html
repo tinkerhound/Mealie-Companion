@@ -67,6 +67,7 @@
 {{ choices(w, 'Changes to make in ' ~ w.name) }}{% endif %}
 {% for text in w.warnings %}<p><span class="pill bad">Check</span> {{ text }}</p>{% endfor %}
 <p class="soft sm">{% if w.additions %}The AI says it added: {{ w.additions | join('; ') }}.{% else %}The AI says it added nothing.{% endif %}</p>
+{% if w.unsaid %}<p><span class="pill bad">Check</span> The AI added this without saying so: “{{ w.unsaid | join('”, “') }}”. It is not in the recipe.</p>{% endif %}
 {% if w.words %}<details><summary>Show {{ w.words | length }} word{{ 's' if w.words | length != 1 }} that {{ 'were' if w.words | length != 1 else 'was' }} not in the recipe</summary><p class="sm">{{ w.words | join(', ') }}</p></details>{% endif %}
 {% elif w.kind == 'easy' %}
 {% if w.note %}<p><span class="pill">Language</span> {{ w.note }}</p>{% endif %}
