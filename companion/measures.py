@@ -552,8 +552,32 @@ def _belongs(text: str, first: _Found, this: _Found) -> bool:
     return 0.05 <= weight / volume <= 2
 
 
-def _side_by_side(text: str, found: list[_Found | None], out: dict[int, tuple[int, str]], ends: dict[int, int]) -> None:
-    """Never a bracket of ours next to one of the writer. When that holds a size of the same amount, only this one gets the
+# A bracket of the writer that only describes the food: no size, and nothing that makes it another amount. "Scant" and "generous" do.
+_HOW = r"(?:very|well|lightly|firmly|loosely|tightly|gently|slightly|finely|coarsely|roughly|thinly|thickly|freshly|heavily)"
+_DESCRIBED = r"""(?:packed|heap(?:ed|ing)|level(?:l?ed)?|sifted|unsifted|soft(?:ened)?|melted|chopped|diced|minced|sliced|cubed|grated|shredded|crushed|crumbled|mashed|ground|whole|halved
+|toasted|drained|rinsed|peeled|pitted|cooked|uncooked|raw|dry|dried|fresh|frozen|thawed|cold|chilled|warm|lukewarm|hot|cooled|(?:at\s+)?room[\s-]+temperature|beaten|divided|optional)""".replace("\n", "")
+_DESCRIBES = re.compile(rf"\s*[(\[]\s*(?:{_HOW}[\s-]+)*{_DESCRIBED}(?:(?:\s*[,/&]\s*|\s+)(?:(?:and|or|then)\s+)?(?:{_HOW}[\s-]+)*{_DESCRIBED})*\s*[)\]]", re.I)
+# "(375°F for glass)", "(fan 160°C)", "(or 325°F in a convection oven)": with # for the temperature.
+_CASE = (r"(?:(?:an?|the|your)\s+)?(?:(?:dark|black|glass|pyrex|metal|ceramic|stoneware|silicone|alumini?um|non-?stick|convection|fan|electric)(?:[\s-]+(?:or|and|coated|colou?red|forced|assisted))*[\s-]*)+"
+         r"(?:(?:baking|loaf|cake|pie|muffin)\s+)?(?:pans?|ovens?|dish(?:es)?|tins?|plates?|bakeware|setting|mode)?")
+_FOR = r"(?:(?:for|in|with|on|(?:if|when)\s+(?:you\s+use|using)|using)\s+)"
+_ANOTHER_CASE = re.compile(rf"\s*[(\[]\s*(?:(?:or|use)\s+)?(?:#\s*,?\s*{_FOR}?{_CASE}|{_FOR}?{_CASE}\s*[:,]?\s*#)\s*[)\]]", re.I)
+
+
+def _apart(text: str, found: list[_Found | None], i: int, own: tuple[int, int], inside: list[int]) -> bool:
+    """The bracket of the writer is surely not another size of the amount in front of it: "1 cup (packed)", "350°F (375°F for glass)"."""
+    if not inside:
+        return bool(_DESCRIBES.fullmatch(text, *own))
+    this, other = found[i], found[inside[0]]
+    if len(inside) > 1 or not this.kind == other.kind == "temperature" or this.system != other.system or this.other == other.other:
+        return False
+    if re.search(rf"\d\s*{_DEGREES}?\s*(?:{'[Cc](?:elsius)?' if this.system == US else '[Ff](?:ahrenheit)?'})\b", text[own[1]:own[1] + 60]):
+        return False  # "180°C (160°C fan), gas 4 or 350°F": the writer has it, further on
+    return bool(_ANOTHER_CASE.fullmatch(text[own[0]:other.match.start()] + "#" + text[other.match.end():own[1]]))
+
+
+def _side_by_side(text: str, found: list[_Found | None], out: dict[int, tuple[int, str]], ends: dict[int, int], what: What) -> None:
+    """No bracket of ours next to one of the writer, unless that is surely about something else (``_apart``). When it holds a size of the same amount, only this one gets the
     other system, "1 cup (8 oz / 225 g)"; else nothing is added there. ``ends``: where a bracket would go, also of those that have
     their other system already, so that a second time says the same."""
     for i, end in ends.items():
@@ -562,6 +586,9 @@ def _side_by_side(text: str, found: list[_Found | None], out: dict[int, tuple[in
         inside = [n for n, x in enumerate(found) if x and own[0] <= x.match.start() < own[1]]
         if any(found[n].size and found[n].size == found[i].size and re.match(r"\s*per\b", text[found[n].match.end():], re.I) for n in inside):
             continue  # "4 cups (1 cup per person)": a share of it, both keep their own
+        # Read without that bracket the amount still gets its size: not "1 cup (packed) (240 ml)", "180°C (160°C fan) / 350°F".
+        if _apart(text, found, i, own, inside) and all(n in out for n in inside) and end in dict(_additions(text[:own[0]] + text[own[1]:], what)):
+            continue
         out.pop(i, None)
         for n in inside:
             if not _belongs(text, found[i], found[n]):
@@ -603,7 +630,7 @@ def _additions(text: str, what: What, beside: bool = False) -> list[tuple[int, s
         if i not in twice:
             out[i] = (end, f" / {new}" if inside else f" ({new})")
     if not beside:
-        _side_by_side(text, found, out, ends)
+        _side_by_side(text, found, out, ends, what)
     return list(out.values())
 
 
@@ -871,6 +898,8 @@ def in_own_bracket(quantity: Any, unit: Mapping[str, Any] | None, note: str, wha
         return note
     if any(x and x.group == "amount" and x.other and x.system != found[1] for x in _all(last[0])):
         return None  # "(400 g can)", "(50 g extra for the top)": ``says_other`` found that this is another amount
+    if _DESCRIBES.fullmatch(last[0]) and not any(_all(note)):
+        return None  # "(packed)"
     # As it would be in a step.
     front = f"{quantity:.4f} {next(word for word, unit in _OF.items() if unit == found)} "
     new = add_other(front + last[0], what)

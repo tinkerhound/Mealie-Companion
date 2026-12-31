@@ -117,6 +117,8 @@ Nothing is lost: take the lines it names out of those files, or go forward again
 - **"Pepper to taste" on its own is black pepper** when Mealie has that and no "pepper": Companion no longer makes a second food for it. Also "1/2 teaspoon freshly ground pepper". Not "1 pepper" or "red pepper".
 - **Easy to follow copies after an undo of "salt and pepper" as two lines:** a later edit of that line could offer an update with pepper twice in the copy, and an edit of the salt in the copy one that
   took the pepper out of the original. Both waited for a yes. Now the copy gets the one line, and the other way is by hand.
+- **Other measurements next to words in brackets:** `1 cup (packed) sugar` now gets its other size too, `1 cup (240 ml) (packed) sugar`, also in an ingredient line. A temperature for another pan
+  or oven gets its own: `350°F (375°F for glass)` becomes `350°F (175°C) (375°F / 190°C for glass)`. Any other bracket of the recipe's writer is treated as before.
 - **Names of foods with an apostrophe:** "Olio d'Oliva" and "Huile d'Olive" now become olio d'oliva and huile d'olive. A place keeps its capital: piment d'Espelette, jambon d'Auvergne.
 - **Waiting: no Approve where it would be refused.** A suggestion for a recipe with your `LEAVE_ALONE_TAG` says so now, like an archived one, instead of a button that was refused.
   That also counts for an easy copy with such a tag. When a change can go two ways, only the way to the recipe with the tag is off.

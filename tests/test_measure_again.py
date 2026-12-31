@@ -48,6 +48,9 @@ class TextTests(unittest.TestCase):
                 ("Add 1 can (14 oz, drained) beans.", "14 oz", "400 g", "Add 1 can (400 g / 14 oz, drained) beans."),
                 ("Add 1 cup milk, 1 cup cream.", "1 cup", "2 cups", "Add 2 cups (480 ml) milk, 1 cup (240 ml) cream."),
                 ("Add 1 cup milk.", "1 cup", "3 tablespoons", "Add 3 tablespoons milk."),
+                ("Add 1 cup (packed) sugar.", "1 cup", "2 cups", "Add 2 cups (480 ml) (packed) sugar."),
+                ("Bake at 350°F (375°F for glass).", "350°F", "325°F", "Bake at 325°F (165°C) (375°F / 190°C for glass)."),
+                ("Bake at 350°F (375°F for glass).", "375°F", "400°F", "Bake at 350°F (175°C) (400°F / 205°C for glass)."),
                 ("Add 1 cup milk.", "1 cup", "16 tablespoons", "Add 16 tablespoons (240 ml) milk.")):
             with self.subTest(text, new=new):
                 self.assertEqual(self.follow(text, old, new), want)
@@ -422,7 +425,7 @@ class AloneTest(ServiceTest):
     def test_two_brackets_from_before(self):
         """"(8 oz) (240 ml)" is no longer made, and is still put right."""
         settings = MeasureSettings(lines="amount")
-        for note, quantity, want in (("(8 oz) (240 ml)", 2, "(8 oz / 225 g)"), ("(packed) (240 ml)", 2, "(packed)"), ("(8 oz) (240 ml)", 1, "(8 oz) (240 ml)")):
+        for note, quantity, want in (("(8 oz) (240 ml)", 2, "(8 oz / 225 g)"), ("(packed) (240 ml)", 2, "(packed) (480 ml)"), ("(8 oz) (240 ml)", 1, "(8 oz) (240 ml)")):
             was = line(1, "cup", "butter", note)
             self.assertEqual(_line_again(was, {**was, "quantity": quantity}, {"(240 ml)"}, settings)[0]["note"], want)
 

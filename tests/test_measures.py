@@ -270,13 +270,43 @@ class WhatTests(unittest.TestCase):
                    ("1-2 cups (8-16 oz) milk", "1-2 cups (8-16 oz / 225-455 g) milk"),
                    ("1 cup (8 oz) butter and 2 cups flour", "1 cup (8 oz / 225 g) butter and 2 cups (480 ml) flour")]
         nothing = [(t, t) for t in (
-            "1 cup (8 oz each) tubs", "1 cup (from an 8 oz block) cheese", "1 cup (2 lb) feathers", "350°F (375°F for glass)", "1 cup (2 sticks) butter",
-            "1 cup (packed) sugar", "1 cup (4 oz / 113 g) flour", "1 cup (240 g / 8 oz) milk", "1 cup [packed] sugar")]
+            "1 cup (8 oz each) tubs", "1 cup (from an 8 oz block) cheese", "1 cup (2 lb) feathers", "350°F (375°F)", "1 cup (2 sticks) butter",
+            "1 cup (packed by hand) sugar", "1 cup (4 oz / 113 g) flour", "1 cup (240 g / 8 oz) milk", "1 cup [scant] sugar")]
         apart = [("1 cup butter (8 oz)", "1 cup (240 ml) butter (8 oz / 225 g)"), ("1 can (14 oz, drained) beans", "1 can (14 oz / 395 g, drained) beans"),
                  ("1 cup/8 oz butter", "1 cup (240 ml)/8 oz (225 g) butter")]
         self.check(What(), belongs + nothing + apart)
         self.check(ALL, [("2 cups (16 oz) milk", "2 cups (16 oz / 1 lb / 455 g) milk"), ("1 lb (2 cups) butter", "1 lb (2 cups / 480 ml) butter")] + nothing[3:])
         self.check(What(kinds=("volume",)), [("1 cup (8 oz) butter", "1 cup (8 oz) butter")])
+
+    def test_next_to_a_bracket_that_only_describes(self):
+        for what, rows in ((What(), (
+                ("Add 1 cup (packed) sugar.", "Add 1 cup (240 ml) (packed) sugar."), ("1 cup [packed] sugar", "1 cup (240 ml) [packed] sugar"),
+                ("2 cups (lightly packed, chopped) basil", "2 cups (480 ml) (lightly packed, chopped) basil"),
+                ("8 oz. (softened) cream cheese", "8 oz. (225 g) (softened) cream cheese"), ("1 cup (240 ml) (packed) sugar", "1 cup (240 ml) (packed) sugar"),
+                # the size is there, further on, or it is another amount
+                ("1 cup (packed) brown sugar (7 oz / 200 g)", "1 cup (packed) brown sugar (7 oz / 200 g)"), ("1 cup (packed) and a half", "1 cup (packed) and a half"),
+                ("1 cup (not packed) sugar", "1 cup (not packed) sugar"), ("1 cup (packed, plus more) sugar", "1 cup (packed, plus more) sugar"))),
+                (What(METRIC), (("1 cup (packed) sugar", "1 cup (240 ml) (packed) sugar"), ("1 kg (peeled) potatoes", "1 kg (peeled) potatoes"))),
+                (What(US), (("1 cup (packed) sugar", "1 cup (packed) sugar"), ("1 kg (peeled) potatoes", "1 kg (2.2 lb) (peeled) potatoes"))),
+                (What(kinds=("weight",)), (("1 cup (packed) sugar", "1 cup (packed) sugar"),)),
+                (ALL, (("1 kg (peeled and diced) potatoes", "1 kg (1000 g / 2.2 lb) (peeled and diced) potatoes"),))):
+            self.check(what, rows)
+            self.check(what, [(want, want) for _, want in rows])
+
+    def test_a_temperature_for_another_case(self):
+        rows = [("Bake at 350°F (375°F for glass).", "Bake at 350°F (175°C) (375°F / 190°C for glass)."),
+                ("350°F (375°F for a dark pan)", "350°F (175°C) (375°F / 190°C for a dark pan)"), ("180°C (160°C fan)", "180°C (350°F) (160°C / 325°F fan)"),
+                ("180°C (fan 160°C)", "180°C (350°F) (fan 160°C / 325°F)"),
+                ("350°F (or 325°F in a convection oven)", "350°F (175°C) (or 325°F / 165°C in a convection oven)"),
+                ("350-375°F (400°F for glass pans)", "350-375°F (175-190°C) (400°F / 205°C for glass pans)")]
+        stay = ["350°F (160°C fan)", "350°F (375°F for 10 minutes)", "350°F (not 375°F for glass)", "350°F (175°C) (375°F for glass)", "350°F/180°C (160°C fan)",
+                "180°C (160°C fan), Gas Mark 4 or 350°F", "350°F (350°F for glass)", "350°F (375°F for glass, 400°F for metal)"]
+        for what in (What(), ALL, What(METRIC), What(US)):
+            for text, want in rows:
+                want = text if what.add == METRIC and "°C" in text or what.add == US and "°F" in text else want
+                self.check(what, [(text, want), (want, want)])
+        self.check(What(), [(t, t) for t in stay])
+        self.assertEqual([(p.first, p.second) for p in pairs(rows[0][1])], [("350°F", "175°C"), ("375°F", "190°C")])
 
     def test_never_nothing_as_a_size(self):
         for what in (What(), ALL):
