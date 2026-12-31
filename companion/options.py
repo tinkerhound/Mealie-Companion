@@ -13,7 +13,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -112,6 +112,8 @@ class Option:
     unit: str = "seconds"  # for int
     secret: bool = False  # kept in secrets.yml, never shown
     empty_is_off: bool = False  # set to nothing = off (otherwise nothing = the default)
+    ai: str = ""  # what the pages say about the AI: only, better, none (needed), or "" = no label (filled in below)
+    adds: str = ""  # with better: what the AI adds, and whose AI
 
     @property
     def field(self) -> str:
@@ -463,6 +465,25 @@ OPTIONS: tuple[Option, ...] = (
            "you or your recipes is sent, and Companion never updates itself. false = never ask."),
     Option("LOG_LEVEL", ADVANCED, "choice", "INFO", "Log detail", "How much the log shows.", choices=LOG_LEVELS),
 )
+
+# Which settings need an AI. Every option is in exactly one of these four (tests/test_options_ai.py).
+AI_ONLY = ("AI_FOODS", "CLEANUP", "CLEANUP_LEVEL", "CLEANUP_LINKS", "CLEANUP_KEEP_CLEAR", "CLEANUP_AUTO", "STEP_NAMES", "STEP_SECTIONS",
+           "EASY", "EASY_FOR", "EASY_STYLE", "EASY_NAME", "EASY_TAG", "EASY_COOKBOOK", "EASY_TIMES", "EASY_BREAKS", "EASY_WORDS", "EASY_CHECK", "AI_TAGS")
+AI_BETTER = {"PARSER": "Mealie's AI can read the lines (openai).",
+             "EASY_SYNC": "Companion's AI writes new words for a step that was reworded."}
+NO_AI = ("MEALIE_BACKUP", "MEALIE_BACKUP_TIME", "MEALIE_BACKUP_KEEP", "MEALIE_BACKUP_CHECK",
+         "RANGES", "MIN_CONFIDENCE", "REVIEW_TAG", "DONE_TAG", "CREATE_FOODS", "FOOD_NAMES", "MY_FOOD_NAMES", "RENAME_FOODS", "SPLIT_TWO_FOODS", "BACKFILL",
+         "STEP_TIMES", "LINK_STEPS", "TITLE_REMOVE_WORDS", "TITLE_REMOVE_WHERE", "TITLE_TIDY", "TITLE_APPLY", "EASY_SYNC_WHERE",
+         "MEASURE_STEPS", "MEASURE_LINES", "MEASURE_LINES_ALWAYS", "MEASURE_NOTE", "MEASURE_OTHER", "MEASURE_ADD", "MEASURE_SMALLER", "MEASURE_BIGGER",
+         "MEASURE_GRAMS", "BAKERS_PERCENT", "MEASURE_WEIGHTS", "MEASURE_VOLUMES", "MEASURE_TEMPERATURES", "MEASURE_LENGTHS",
+         "TAG_CLEANUP", "TIDY_WITHOUT_AI_TAGS",
+         "DRY_RUN", "DRY_RUN_PARTS", "LEAVE_ALONE_TAG", "ARCHIVE_TAG", "ONLY_TAG", "ONLY_USERS", "UNDO_DAYS", "KEEP_AUTHOR", "APPROVE_ALL", "UPDATE_CHECK")
+# Where a label makes no sense: addresses and sign-in, notifications, limits, the AI settings themselves.
+NO_LABEL = (*(o.key for o in OPTIONS if o.group in (AI, NOTIFICATIONS, WEB)),
+            "MEALIE_URL", "MEALIE_TOKEN", "MEALIE_LINK", "MEALIE_LINK_USE", "MEALIE_LINK_HOME", "NEW_FOODS_PER_RECIPE", "NEW_FOODS_PER_DAY",
+            "POLL_SECONDS", "SETTLE_SECONDS", "RECIPES_PER_CHECK", "ATTEMPTS_PER_RECIPE", "SELF_TEST_MINUTES", "STALE_SECONDS", "LOG_LEVEL")
+OPTIONS = tuple(replace(o, ai="only" if o.key in AI_ONLY else "better" if o.key in AI_BETTER else "none" if o.key in NO_AI else "",
+                        adds=AI_BETTER.get(o.key, "")) for o in OPTIONS)
 BY_KEY = {o.key: o for o in OPTIONS}
 SECRET_KEYS = tuple(o.key for o in OPTIONS if o.secret)
 PLAIN_KEYS = tuple(o.key for o in OPTIONS if not o.secret)

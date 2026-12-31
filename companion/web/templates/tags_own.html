@@ -21,12 +21,13 @@
 {% if ai_on %}<p class="soft sm">“Try it on my recipes” is only a test: it shows which of your newest recipes would get the tag. It saves nothing and puts the tag on no recipe.</p>{% endif %}
 <div class="row end">
 {% if not new %}<button class="b" name="do" value="remove">Remove</button>{% endif %}
-{% if ai_on %}<button class="b" name="do" value="try">Try it on my recipes</button>{% endif %}
+{% if ai_on %}<button class="b" name="do" value="try">Try it on my recipes</button>{% else %}<span class="soft sm">“Try it on my recipes” needs an AI.</span>{% endif %}
 <button class="b p" name="do" value="save">{{ 'Add tag' if new else 'Save' }}</button></div>
 </form>
 {% endmacro %}
 {% block content %}
 <p class="soft">{{ about }}</p>
+{% if not ai_on %}{{ parts.no_ai('No AI is set up, so no recipe gets your tags until one is.') }}{% endif %}
 {% if saved %}<p class="good" role="status">Saved. Companion uses it for the next recipe.</p>{% endif %}
 {% if removed %}<p class="good" role="status">Removed from your list. Recipes that have the tag keep it.</p>{% endif %}
 {{ parts.problem(problem) }}

@@ -792,10 +792,31 @@ spelt flour together is 100%. It works without the other measurements, and does 
 - Change an amount later and the note follows. Undo works as for the other measurements.
 
 ## AI on or AI off
-Companion works fully **without AI**: leave `AI_BASE_URL` and `AI_MODEL` empty.
-Parsing, the review tag, undo, health and alerts don't need it.
+Companion runs **without an AI**: leave `AI_BASE_URL` and `AI_MODEL` empty. Parsing, the review tag, undo, health and alerts don't need it, but the features
+marked "AI only" below do nothing. The settings pages carry the same labels, and say where something does nothing until an AI is set up.
 
-AI-only extras (step clean-up and AI tags now; food matching planned) need an
+"AI" here means **Companion's own AI**, unless the table says Mealie's: the AI provider set up in Mealie itself, which Mealie uses for the `openai` parser and for Import files.
+
+| Feature | AI | What the AI adds |
+|---|---|---|
+| Parse new and older recipes, review tag, dry run | Better with AI | Mealie's AI reads the lines, with the parser `openai` |
+| Let the AI find the food (`AI_FOODS`) | AI only | |
+| Food list, creating and naming foods, New foods, Names of foods | No AI needed | |
+| Guess for a food that is not found | Better with AI (`AI_FOODS`) | a word the spelling can't explain |
+| Clearer steps, step names, section titles, links with new steps | AI only | |
+| Links to the steps as they are, step times, titles | No AI needed | |
+| Easy to follow copies | AI only | |
+| Keep copy and original the same | Better with AI | new words for a reworded step |
+| Other measurements, baker's percentages | No AI needed | |
+| AI tags and categories, your own tags, "Try it on my recipes" | AI only | |
+| Tidy tags (with `TIDY_WITHOUT_AI_TAGS` while AI tags is off) | No AI needed | |
+| Sort existing tags and categories | Better with AI | names that are not the same word |
+| Fill in the blanks | Better with AI | shop labels for unclear foods |
+| Import files | AI only, **Mealie's** AI | reads the file |
+| Waiting, History, undo, Older recipes, What's missing, Same foods, Same recipes, Source links, From the recipe's page, archive, backups | No AI needed | |
+| A button in Mealie | AI only (without one the page only archives) | |
+
+The AI-only features need an
 OpenAI-compatible server, such as a local [Ollama](https://ollama.com). Set `AI_BASE_URL`
 (for example `http://192.168.1.20:11434/v1`) and `AI_MODEL`.
 `companion status` shows whether the AI can be reached.

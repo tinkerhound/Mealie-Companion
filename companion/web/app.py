@@ -184,7 +184,7 @@ def create_app(site: Site) -> Flask:
                 "waiting_count": waiting_count(), "can": g.get("can") or frozenset(),
                 "new_people": new_people(), "people_menu": people_page.MENU,
                 "settings_menu": settings_page.menu_for(bool(g.get("person")) and g.person.admin),
-                "tags_menu": tags_page.MENU, "form_token": site.forms.make(browser), "person": g.get("person"),
+                "tags_menu": tags_page.MENU, "ai_on": bool(config and config.ai_on), "form_token": site.forms.make(browser), "person": g.get("person"),
                 "dry_run_on": bool(config and "ingredients" in config.dry_parts), "easy_on": bool(config and config.easy), "page": request.endpoint,
                 "elsewhere": site.remembered.others(g.person.user_id, g.sid) if g.get("person") else 0, "my_messages": bool(config and config.notify_people),
                 "mealie_link": site.mealie_link(config, g.near) if config and g.get("person") else "",
@@ -1261,7 +1261,7 @@ def create_app(site: Site) -> Flask:
                 except Refused as exc:
                     problems, status = [str(exc)], exc.status
         return render_template(
-            "settings.html", title=settings_page.NAMES.get(group, group), slug=slug, about=settings_page.ABOUT[group],
+            "settings.html", title=settings_page.NAMES.get(group, group), slug=slug, about=settings_page.ABOUT[group], no_ai_needed=settings_page.needs_no_ai(group),
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else ai_page.notes(config, site.ai_helper if g.person.admin else None, day_and_time) if slug == "ai" else None,
                 people=site.people_to_choose(config) if slug == "running" else None), models=models, tested=tested, problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",

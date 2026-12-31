@@ -87,14 +87,21 @@ same question again, so the person goes on by themselves. #}
 </footer>
 {% endmacro %}
 
+{# Where something does nothing without an AI. The link is for people who may set one up. #}
+{% macro no_ai(text) %}<p class="soft sm">{{ text }}{% if "settings" in can %} <a href="{{ url_for('settings_group', slug='ai') }}">Set up the AI</a>{% endif %}</p>{% endmacro %}
+
 {# One setting: the name and its help, beside the control. #}
 {% macro field(f) %}
 <div class="f{{ ' wide' if f.why or f.kind == 'many' }}" id="{{ f.key }}">
 <div class="t">
 {% if f.kind in ('choice', 'many') %}<span class="strong" id="l-{{ f.key }}">{{ f.label }}</span>
 {% else %}<label for="i-{{ f.key }}">{{ f.label }}</label>{% endif %}
+{% if f.ai %} <span class="pill">{{ {'only': 'AI only', 'better': 'Better with AI', 'none': 'No AI needed'}[f.ai] }}</span>{% endif %}
+{% if f.adds %}<p class="soft sm">{{ f.adds }}</p>{% endif %}
 <p class="soft sm" id="h-{{ f.key }}"{% if not f.help %} hidden{% endif %}>{{ f.help }}</p>
 {% if f.key == 'CREATE_FOODS' %}<p class="sm"><a href="{{ url_for('food_list') }}">Food list</a></p>{% endif %}
+{% if not ai_on and f.key in ('AI_FOODS', 'CLEANUP_AUTO', 'STEP_SECTIONS') and f.value == 'true' %}{{ no_ai('This does nothing until an AI is set up.') }}{% endif %}
+{% if not ai_on and f.key == 'TAG_CLEANUP' %}{{ no_ai('Without an AI, this only works with “Tidy tags also when AI tags is off” switched on.') }}{% endif %}
 {% if f.note %}<p class="sm{{ '' if f.note[1] else ' soft' }}">{% if f.note[1] %}<span class="pill bad">Check</span> {% endif %}{{ f.note[0] }}</p>{% endif %}
 {% if f.error %}<p class="error sm" id="e-{{ f.key }}" role="alert">{{ f.error }}</p>{% endif %}
 </div>

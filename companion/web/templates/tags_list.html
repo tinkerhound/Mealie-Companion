@@ -4,6 +4,7 @@
 {% block above %}<p class="above"><a href="{{ url_for('tags') }}">Tags</a></p>{% endblock %}
 {% block content %}
 <p class="soft">{{ about }} Switch off what you never want. Recipes that already have a tag keep it.</p>
+{% if not ai_on %}{{ parts.no_ai('No AI is set up, so no new recipe gets a tag from this list until one is.') }}{% endif %}
 {% if saved %}<p class="good" role="status">Saved. Companion uses it for the next recipe.</p>{% endif %}
 {% for text in problems %}{{ parts.problem(text) }}{% endfor %}
 <form method="post" data-settings action="{{ here }}">{{ parts.token() }}

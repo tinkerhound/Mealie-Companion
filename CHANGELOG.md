@@ -7,6 +7,8 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of those files, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **Which features need the AI:** the settings pages mark what is "AI only", "Better with AI" or "No AI needed", and with no AI set up they say where something does nothing until
+  one is: settings, the Tags pages, Waiting, Fill in the blanks and the "button in Mealie" box. The README has a table of all features.
 - **Ingredients under the steps, without AI** (`LINK_STEPS`, Settings, Steps and titles, off): in new recipes, an ingredient gets a link to the step where it goes in. The words of the steps stay.
   Only where it is certain, and never in a recipe that has a link already. Shown in the dry run first, with Undo. Only for recipes in English. Tested with a made-up Mealie only.
 - **Tidy tags without the AI's tags** (`TIDY_WITHOUT_AI_TAGS`, Tags, Options, off): tidying by the list you checked also works while AI tags is off. On the page, changing it needs the
