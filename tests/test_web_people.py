@@ -7,6 +7,7 @@ from companion import tagsettings as ts
 from companion.history import ActivityLog
 from companion.as_is import AsIsStore
 from companion.people import APPROVE, DELETE_TAGS, NO_ACCESS, PERMISSIONS, SEE, SETTINGS, TAGS, UNDO, person_mark
+from companion.config import save_changes
 from companion.tag_cleanup import look_for_unused
 from companion.tagging import Picks, TagSuggestionStore, save_suggestion
 from companion.waiting import TagQueue, list_waiting
@@ -239,6 +240,13 @@ class PermissionTests(PeopleWeb):
         self.assertEqual(self.robin.raw_post("/tags/options", {**form, "TAG_CLEANUP": "auto"}).status_code, 403)
         self.assertEqual(self.robin.raw_post("/tags/options", {**form, "max_tags": "4"}).status_code, 303)
         self.assertEqual((load_saved(self.data).tag_cleanup, ts.load(self.data).max_tags), ("approve", 4))
+        self.assertNotIn('id="TIDY_WITHOUT_AI_TAGS"', page)
+        form = self.form(self.robin.get("/tags/options").text, "max_tags")
+        self.assertEqual(self.robin.raw_post("/tags/options", {**form, "TIDY_WITHOUT_AI_TAGS": "true"}).status_code, 403)
+        save_changes(self.data, {"TIDY_WITHOUT_AI_TAGS": "true"})  # someone else switched it on: a save here leaves it on
+        form = self.form(self.robin.get("/tags/options").text, "max_tags")
+        self.assertEqual(self.robin.raw_post("/tags/options", {**form, "max_tags": "5"}).status_code, 303)
+        self.assertEqual((load_saved(self.data).tidy_without_ai_tags, ts.load(self.data).max_tags), (True, 5))
         self.allow(TAGS, DELETE_TAGS)
         form = self.form(self.robin.get("/tags/options").text, "max_tags")
         self.assertEqual(self.robin.raw_post("/tags/options", {**form, "TAG_CLEANUP": "auto"}).status_code, 303)

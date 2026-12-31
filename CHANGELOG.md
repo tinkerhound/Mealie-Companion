@@ -9,6 +9,8 @@ Nothing is lost: take the lines it names out of those files, or go forward again
 ### Added
 - **Ingredients under the steps, without AI** (`LINK_STEPS`, Settings, Steps and titles, off): in new recipes, an ingredient gets a link to the step where it goes in. The words of the steps stay.
   Only where it is certain, and never in a recipe that has a link already. Shown in the dry run first, with Undo. Only for recipes in English. Tested with a made-up Mealie only.
+- **Tidy tags without the AI's tags** (`TIDY_WITHOUT_AI_TAGS`, Tags, Options, off): tidying by the list you checked also works while AI tags is off. On the page, changing it needs the
+  right to delete tags, as "Tidy tags" does.
 - **The food list** (`CREATE_FOODS`, Settings, Ingredients): Companion can now add missing foods only when they are on a list of about 1500 common foods that comes with it, or on your own.
   "beetroot" becomes beet, and a food that Mealie has under another name of the list is used. The setting has three choices: never, only from the list, every food. New installations start with
   the list. Yours keeps what it did: `true` is every food, `false` is never, and when you never set it, it stays off. Tested with a made-up Mealie only.

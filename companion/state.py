@@ -31,7 +31,7 @@ WRITE_LOCK_FILE = "write.lock"  # held while a recipe is being changed (service 
 CUTOFF_REQUEST_FILE = "set-cutoff.json"  # left by set-cutoff while the service runs
 STOP_FILE = "writes-stopped.json"  # present while writing is stopped; resume deletes it
 STATE_VERSION = 1
-_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure", "names", "titles", "easy", "older", "authors", "newest", "asked")
+_DICT_KEYS = ("seen", "skip", "alerted", "aiWaiting", "aiCatchUp", "aiDone", "aiAlert", "aiFailed", "summary", "measure", "names", "titles", "easy", "older", "authors", "newest", "asked", "tidy")
 SAID_FOR = timedelta(days=7)  # how long the pages say that a new idea was not used
 
 # Files that show the data folder has been used before.
@@ -445,6 +445,21 @@ class State:
 
     def measured(self, recipe_id: str) -> None:
         if self.data["measure"].pop(recipe_id, None) is not None:
+            self._dirty = True
+
+    # --- new recipes whose tags are still tidied while AI tags is off ({id: name}) ---------
+
+    @property
+    def to_tidy(self) -> dict[str, str]:
+        return dict(self.data["tidy"])
+
+    def tidy_later(self, recipe_id: str, name: str) -> None:
+        if recipe_id not in self.data["tidy"]:
+            self.data["tidy"][recipe_id] = name
+            self._dirty = True
+
+    def tidied(self, recipe_id: str) -> None:
+        if self.data["tidy"].pop(recipe_id, None) is not None:
             self._dirty = True
 
     # --- older recipes with the other measurements: the version that was looked at last ({id: updatedAt}) ---

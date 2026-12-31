@@ -29,7 +29,7 @@ SHOWN = [o for o in OPTIONS if o.key != "sorting"]  # that one is the button on 
 MORE = {"holidays_as_categories", "cuisine_as_categories", "quick_minutes", "quick_prep_minutes", "easy_minutes",
         "easy_ingredients", "weeknight_minutes", "new_names_per_day"}
 ORDER = ("write", "new_names", "max_tags", "max_categories", "existing_recipes")
-TIDYING = ("TAG_CLEANUP", "existing_recipes")  # the second part of the page; the rest is about new recipes
+TIDYING = ("TAG_CLEANUP", "TIDY_WITHOUT_AI_TAGS", "existing_recipes")  # the second part of the page; the rest is about new recipes
 _BY_KEY = {o.key: o for o in OPTIONS}
 _KEYS = re.compile(r"\b(" + "|".join(sorted((k for k in _BY_KEY if "_" in k), key=len, reverse=True)) + r")\b")
 

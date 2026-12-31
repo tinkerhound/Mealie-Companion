@@ -1305,7 +1305,8 @@ tidying goes:
 | `auto` | As `recipes`, and empty junk tags are deleted from Mealie by Companion (logged) |
 
 With `AI_TAGS=true` and `DRY_RUN=false`, the service tidies each new recipe once, just before
-the AI tags it. Old categories are sorted the same way, and a tag with the name of a course
+the AI tags it. Without the AI's tags it does so only with `TIDY_WITHOUT_AI_TAGS=true` (Tags, Options, "Tidy tags also when AI tags
+is off"; off by default): the same tidying by the same checked list, and `TAG_CLEANUP` counts the same. Old categories are sorted the same way, and a tag with the name of a course
 ("Drink") becomes that category. Only names on your reviewed lists, or another spelling of a
 name on them, are touched; anything else stays.
 

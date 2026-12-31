@@ -95,6 +95,7 @@ class Config:
     ai_helper_key: str = field(default="", repr=False)
     ai_helper_done_minutes: int = default("AI_HELPER_DONE_MINUTES")
     ai_tags: bool = default("AI_TAGS")
+    tidy_without_ai_tags: bool = default("TIDY_WITHOUT_AI_TAGS")
     tag_cleanup: str = default("TAG_CLEANUP")
     notify_level: str = default("NOTIFY_LEVEL")
     notify_switches: dict = field(default_factory=lambda: {e: "auto" for e in NOTIFY_EVENTS})
@@ -216,6 +217,11 @@ class Config:
         return self.create_foods != "off"
 
     @property
+    def tidies_tags(self) -> bool:
+        """The service tidies tags by itself. (By a list that someone checked, which is in tags.yml.)"""
+        return self.tag_cleanup != "off" and (self.ai_tags or self.tidy_without_ai_tags)
+
+    @property
     def uses_ai(self) -> bool:
         """True when something is switched on that asks the AI about new recipes."""
         return (self.cleanup or self.ai_tags or self.step_names != "off"
@@ -308,6 +314,7 @@ class Config:
             "AI_HELPER_DONE_MINUTES": str(self.ai_helper_done_minutes),
             "AI_TAGS": str(self.ai_tags).lower(),
             "TAG_CLEANUP": self.tag_cleanup,
+            "TIDY_WITHOUT_AI_TAGS": str(self.tidy_without_ai_tags).lower(),
             "NOTIFY_LEVEL": self.notify_level,
             **{f"NOTIFY_{e.upper()}": self.notify_switches.get(e, "auto") for e in NOTIFY_EVENTS},
             "NOTIFY_GROUPING": self.notify_grouping,

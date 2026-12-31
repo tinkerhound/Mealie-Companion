@@ -325,6 +325,9 @@ OPTIONS: tuple[Option, ...] = (
            "After you checked the list of existing tags: off; recipes = take junk and double tags off recipes; "
            "approve = also ask you before deleting unused ones; auto = also delete unused ones without asking.",
            choices=TAG_CLEANUP_MODES),
+    Option("TIDY_WITHOUT_AI_TAGS", TAGS, "bool", False, "Tidy tags also when AI tags is off",
+           "Tidying needs no AI. On = it also works while AI tags is off, by the list you checked and as Tidy tags says: new recipes, and older ones "
+           "if you chose that. Off = nothing is tidied by itself while AI tags is off."),
 
     Option("AI_BASE_URL", AI, "url", "", "AI address",
            "Any OpenAI-compatible server, for example a local Ollama: http://192.168.1.20:11434/v1. "

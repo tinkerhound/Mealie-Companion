@@ -1411,7 +1411,9 @@ def create_app(site: Site) -> Flask:
         tags, seen = site.tags()
         if request.method == "POST":
             typed, changes = settings_page.read_form(TAGS, request.form, config)
-            need("TAG_CLEANUP" not in changes or DELETE_TAGS in g.can)  # it can delete tags without asking
+            if DELETE_TAGS not in g.can and "TIDY_WITHOUT_AI_TAGS" not in request.form:  # their page does not have this switch, which looks like off
+                changes.pop("TIDY_WITHOUT_AI_TAGS", None)
+            need(not {"TAG_CLEANUP", "TIDY_WITHOUT_AI_TAGS"} & set(changes) or DELETE_TAGS in g.can)  # it can delete tags without asking
             tag_typed = tags_page.read_options(request.form)
             try:
                 after = tags_page.with_options(tags, tag_typed)
@@ -1433,7 +1435,7 @@ def create_app(site: Site) -> Flask:
             except Refused as exc:
                 problems, status = [str(exc)], exc.status
         fields = ([f for f in settings_page.fields(TAGS, config, typed=typed, errors=errors)
-                   if f["key"] != "TAG_CLEANUP" or DELETE_TAGS in g.can]
+                   if f["key"] not in ("TAG_CLEANUP", "TIDY_WITHOUT_AI_TAGS") or DELETE_TAGS in g.can]
                   + tags_page.option_fields(tags, typed=tag_typed, errors=tag_errors))
         for f in fields:
             f["part"] = "Tags already in Mealie" if f["key"] in tags_page.TIDYING else "New recipes"
@@ -1529,7 +1531,7 @@ def create_app(site: Site) -> Flask:
         return tags_view("tags_existing.html", "tags_existing", status, state=tags.sorting, sections=tags_page.sections(rows),
                          names=tags.vocabulary(), courses=tags.category_choices(), left=notes.get("leftAlone") or [],
                          job=site.jobs.of("sort"), seen_tags=seen, problem=problem, ai_on=config.ai_on,
-                         ai_tags=config.ai_tags, cleanup=config.tag_cleanup, dry_run="tags" in config.dry_parts, saved=just("saved"))
+                         tidies=config.ai_tags or config.tidy_without_ai_tags, cleanup=config.tag_cleanup, dry_run="tags" in config.dry_parts, saved=just("saved"))
 
     # --- people (admins only: not in NEEDS) ----------------------------------------------------------
 

@@ -399,6 +399,61 @@ class Service(Base):
         comp.cycle()
         self.assertEqual(self.on(slugs[0])[0], ["Coal"])  # an undo is not undone
 
+    def without(self, **changes):
+        return self.companion(**{"ai_tags": False, "ai_base_url": "", "ai_model": "", "tidy_without_ai_tags": True, **changes})
+
+    def test_without_ai_tags_a_new_recipe_is_tidied_once(self):
+        old = self.recipe("Old", ["Coal"])
+        comp = self.without()
+        comp.cycle()
+        slug = self.recipe("Fizz", ["Coal", "Drinks"], lines=["2 cups flour"])
+        for _ in range(3):
+            self.clock.advance(61)
+            comp.cycle()
+        self.assertEqual((self.on(slug), self.on(old)[0]), (([], ["Drink"]), ["Coal"]))  # (existing_recipes: command)
+        self.assertEqual((comp.state.to_tidy, self.chats()), ({}, 0))
+        undo(self.client, self.store, slug)
+        for _ in range(3):
+            self.clock.advance(3700)
+            comp.cycle()
+        self.assertEqual(self.on(slug)[0], ["Coal", "Drinks"])
+
+    def test_without_ai_tags_older_ones_only_with_auto(self):
+        slug = self.recipe("Old", ["Coal"])
+        ts.save(self.data, settings(existing_recipes="auto"))
+        self.without(tidy_without_ai_tags=False).cycle()  # as it was
+        self.assertEqual(self.on(slug)[0], ["Coal"])
+        comp = self.without()
+        comp.cycle(), comp.cycle()
+        self.assertEqual((self.on(slug)[0], self.mealie_tags()), ([], ["Coal"]))  # it asks before it deletes
+        self.assertEqual([d["name"] for d in self.queue.deletes().values()], ["Coal"])
+
+    def test_without_ai_tags_the_same_things_stop_it(self):
+        for n, changes in enumerate(({"tag_cleanup": "off"}, {"dry_run": True}, {"dry_run_parts": "tags"}, {"only_tag": "Companion"}, {"leave_alone_tag": "Mine"}, {"sorting": "proposed"})):
+            with self.subTest(changes):
+                ts.save(self.data, settings(sorting=changes.pop("sorting", "reviewed")))
+                comp = self.without(**changes)
+                comp.cycle()
+                slug = self.recipe(f"New {n}", ["Coal", "Mine"], lines=["2 cups flour"])
+                for _ in range(3):
+                    self.clock.advance(61)
+                    comp.cycle()
+                self.assertIn("Coal", self.on(slug)[0])
+                comp.state.data["tidy"].clear()
+                comp.state.save()
+        self.assertEqual(self.fake.count("DELETE"), 0)
+
+    def test_without_ai_tags_a_new_one_waits_for_the_end_of_its_dry_run(self):
+        comp = self.without(dry_run_parts="tags")
+        comp.cycle()
+        slug = self.recipe("Fizz", ["Coal"], lines=["2 cups flour"])
+        comp.cycle(), comp.cycle()
+        self.assertEqual((self.on(slug)[0], list(comp.state.to_tidy.values())), (["Coal"], ["Fizz"]))
+        self.clock.advance(61)
+        comp = self.without()
+        comp.cycle(), comp.cycle()
+        self.assertEqual(self.on(slug)[0], [])
+
     def test_auto_deletes_unused_junk_only(self):
         for name in ("Coal", "Simple", "Mine", "Easy", "AI enhanced"):
             self.tag(name)
