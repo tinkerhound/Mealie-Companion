@@ -74,23 +74,24 @@ _ACTIONS = {name: (re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?:{same})\b"
 # --- when, and in what parts ---
 
 _N = r"(?:\d+|two|three|four|five|six|several|a\s+few|few|a\s+couple(?:\s+of)?)"
-_MEASURE = r"(?:(?:heap\w+\s+|large\s+|small\s+)?(?:table|tea)?spoon(?:ful)?|tbsp|tsp|cup(?:ful)?|half[\s-]cup|handful|ladle(?:ful)?|splash|bit|little|drop|pinch|third|half|quarter)s?"
+_MEASURE = r"(?:(?:heap\w+\s+|large\s+|small\s+)?(?:table|tea)?spoon(?:ful)?|tbsp|tsp|cup(?:ful)?|half[\s-]cup|handful|ladle(?:ful)?|knob|splash|bit|little|drop|pinch|third|half|quarter)s?"
 _PIECE_BY_PIECE = "|".join(rf"{w}\s+by\s+{w}" for w in "one two three little bit piece spoon spoonful tablespoon drop cup ladle handful slice sheet layer".split())
 _PARTS = rf"in\s+(?:about\s+)?(?:(?:{_N}\s+(?:or|to)\s+)?{_N}|small|equal|separate)(?:\s+(?:equal|small|separate))?\s+(?:additions?|parts?|portions?|increments?|goes|stages|amounts?|batch(?:es)?|rounds?|lots|handfuls)"
-_AHEAD_WORK = r"(?:ma[dk]e|making|prepar(?:e|ed|ing)|prepped|prep|done|cook(?:ed)?|bak(?:e|ed)|assembled?|mix(?:ed)?|chop(?:ped)?|chill(?:ed)?|frozen?|freeze|soak(?:ed)?)"
+_AHEAD_WORK = r"(?:ma[dk]e|making|prepar(?:e|ed|ing)|prepped|prep|done|cook(?:ed)?|bak(?:e|ed)|assembled?|mix(?:ed)?|chop(?:ped)?|cut|shaped?|chill(?:ed)?|frozen?|freeze|soak(?:ed)?)"
 _ADDING = re.compile(r"\b(?:add|pour|stir|whisk|beat|mix|incorporat|drizzl|sprinkl|blend|fold|work|knead|ladl|alternat|stream|put|combin|sift|toss)\w*")
 # As _ACTIONS: (as the old step says it, what says the same). Rather too much in the second one: an alarm for nothing is worse.
 _HOW = {name: (re.compile(rf"\b(?:{said})\b"), re.compile(rf"\b(?:{same})\b")) for name, said, same in (
     ("ahead", rf"in\s+advance|ahead\s+of\s+time|beforehand|(?:days?|hours?|weeks?|months?)\s+ahead|{_AHEAD_WORK}(?:\s+[a-z-]+){{0,4}}\s+(?<!go )(?<!going )(?<!straight )ahead(?!\s+(?:and|of|with))|the\s+(?:day|night|evening)\s+before",
-     r"in\s+advance|ahead\s+of\s+time|(?<!go )(?<!going )(?<!straight )ahead(?!\s+(?:and|with))|beforehand|(?:days?|hours?|weeks?|months?|nights?|evenings?|minutes?|morning)\s+(?:before|early|earlier|prior)|early|earlier|previous(?:ly)?|overnight|prior|first|already"
-     r"|before\s+(?:you\s+)?(?:need|start|begin|cook|serv|bak|us)\w*|until\s+(?:you\s+)?(?:need|ready|serv|us)\w*|for\s+later|keeps?|stor(?:e|ed|es)|come\s+to\s+room|soft\w*"),
-    ("little by little", rf"(?:an?|one)\s+{_MEASURE}(?:\s+(?:of\s+)?(?:the\s+)?[a-z]+)?\s+at\s+a\s+time|little\s+by\s+little|bit\s+by\s+bit|(?:spoon(?:ful)?|drop)\s+by\s+(?:spoon(?:ful)?|drop)|gradual(?:ly)?|{_PARTS}",
+     r"in\s+advance|ahead\s+of\s+time|(?<!go )(?<!going )(?<!straight )ahead(?!\s+(?:and|with))|beforehand|(?:days?|hours?|weeks?|months?|nights?|evenings?|minutes?|morning)\s+(?:before|early|earlier|prior)|early|earlier|previous(?:ly)?|overnight|prior|already"
+     rf"|{_AHEAD_WORK}(?:\s+(?!and\b|then\b|it\b)[a-z-]+){{0,4}}\s+first\b|first,?\s+(?:you\s+)?{_AHEAD_WORK}"
+     r"|before\s+(?:you\s+)?(?:need|start|begin|cook|serv|bak|us)\w*|until\s+(?:you\s+)?(?:need|ready|serv|us)\w*|for\s+later|keeps|keep(?:\s+[a-z]+){0,3}\s+(?:in|chilled|refrigerated|covered|until|for)|stor(?:e|ed|es)|come\s+to\s+room|soft\w*"),
+    ("little by little", rf"(?:an?|one)\s+{_MEASURE}(?:\s+(?:of\s+)?(?:the\s+)?(?!one\b)[a-z]+)?\s+at\s+a\s+time|little\s+by\s+little|bit\s+by\s+bit|(?:spoon(?:ful)?|drop)\s+by\s+(?:spoon(?:ful)?|drop)|gradual(?:ly)?|{_PARTS}",
      rf"at\s+a\s+time|{_PIECE_BY_PIECE}|gradual(?:ly)?|slow(?:ly)?|drizzl\w*|trickl\w*|dribbl\w*|streams?|{_PARTS}|batch(?:es)?|additions?|increments?|portions?|stages|handfuls|spoonfuls"
-     r"|(?:after|between|before)\s+(?:adding|each|every|the\s+next)|each\s+time|little\s+(?:more|bits?)|(?:add|with)\s+more|small\s+(?:amounts?|bits)|alternat\w*|(?:the\s+)?(?:rest|remaining|remainder)|(?:a\s+)?(?:third|half|quarter)\s+of"),
+     r"|(?:after|between|before)\s+(?:adding|each|every|the\s+next)|each\s+time|the\s+next|by\s+the\s+[a-z]*(?:spoon|ladle|cup|hand)\w*|repeat\w*|little\s+(?:more|bits?)|(?:add|with)\s+more|small\s+(?:amounts?|bits)|alternat\w*|(?:the\s+)?(?:rest|remaining|remainder)|(?:a\s+)?(?:third|half|quarter)\s+of"),
     ("one at a time", rf"(?:one|1)(?:\s+(?!{_MEASURE}\b)[a-z]+){{0,2}}\s+at\s+a\s+time|one\s+by\s+one|one\s+after\s+(?:the\s+other|another)",
      rf"(?:one|1)(?:\s+[a-z]+){{0,2}}\s+at\s+a\s+time|{_PIECE_BY_PIECE}|one\s+after|each|every|individual(?:ly)?|singl[ey]|separate(?:ly)?|in\s+turn|others|(?:second|next|other|another|last)(?:\s+(?:eggs?|yolks?|ones?|pieces?|half|sheets?|slices?))|one[\s,]+then|the\s+first"),
     ("in batches", rf"(?:in|into)\s+(?:{_N}\s+|small\s+|smaller\s+|separate\s+)?batches|batch\s+by\s+batch|{_N}(?:\s+[a-z]+)?\s+at\s+a\s+time",
-     rf"batch(?:es)?|at\s+a\s+time|{_PARTS}|crowd\w*|overcrowd\w*|overlap\w*|portions?|rounds|repeat\w*|in\s+turns?|one\s+(?:by|after)|(?:the\s+)?(?:rest|remaining|remainder|others?)|half\s+of|gradual(?:ly)?|{_PIECE_BY_PIECE}|each\s+(?:time|half|lot)|handfuls"))}
+     rf"batch(?:es)?|at\s+a\s+time|{_PARTS}|crowd\w*|overcrowd\w*|overlap\w*|portions?|rounds|repeat\w*|in\s+turns?|one\s+(?:by|after)|(?:the\s+)?(?:rest|remaining|remainder|others?)|half\s+of|gradual(?:ly)?|{_PIECE_BY_PIECE}|each\s+(?:time|half|lot)|handfuls|the\s+next|by\s+the\s+[a-z]*(?:spoon|ladle|cup|hand)\w*"))}
 
 
 def _how_lost(k: int, old: list[str], new: list[str], mine: str, heads: frozenset[str]) -> list[str]:

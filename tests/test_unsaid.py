@@ -103,6 +103,28 @@ class UnsaidTests(unittest.TestCase):
                 self.assertTrue(said.startswith(want), said)
                 self.assertEqual(added(recipe(new), [new], []), [])
 
+    def test_foods_that_the_ai_added(self):
+        """Found by a tester: each could go on without asking."""
+        for old, new, want in (
+                ("Layer cake, berries and custard. Drizzle over the juice.", "Layer the cake, berries and custard. Drizzle with sherry, top with almonds.", ["sherry", "almonds"]),
+                ("Cook the rice and onion.", "Cook the rice and onion. Deglaze with white wine.", ["deglaze with white wine"]),
+                ("Mash the avocados with lime.", "Mash the avocados with lime. Add a chopped jalapeno.", ["jalapeno"]),
+                ("Simmer the curry.", "Simmer the curry. Squeeze over lime.", ["lime"]), ("Mix the lemon juice and water.", "Mix the lemon juice and water. Serve with mint.", ["mint"]),
+                ("Blend the bananas.", "Blend the bananas with a handful of ice.", ["handful of ice"]), ("Spoon into the muffin tin.", "Spoon into the muffin tin with paper cases.", ["paper cases"]),
+                ("Fry the rice.", "Fry the rice. Put it on kitchen paper.", ["kitchen paper"]), ("Spread it in the dish.", "Spread it in the greased dish.", ["greased dish"]),
+                ("Mash the potatoes.", "Mash the potatoes. Stir in butter and an egg.", ["butter", "egg"]), ("Fry the fish.", "Debone the fish. Fry the fish.", ["debone"])):
+            with self.subTest(new):
+                said = added(recipe(old), [new], [])
+                self.assertEqual(len(said), len(want), said)
+                self.assertTrue(all(got.startswith(w) for got, w in zip(said, want)), said)
+
+    def test_a_food_under_another_name(self):
+        for old, new in (("Fry the scallions.", "Fry the onions."), ("Add the prawns.", "Add the shrimp."), ("Stir in the coriander.", "Stir in the cilantro."), ("Add the Chianti.", "Add the wine."),
+                         ("Chop the walnuts.", "Chop the nuts."), ("Whisk the yolks.", "Whisk the egg yolks."), ("Grease the tin.", "Butter the tin."), ("Beat the sugar and margarine.", "Cream the sugar and butter."),
+                         ("Add the bouillon.", "Add the stock."), ("Stir in the passata.", "Stir in the tomatoes."), ("Add the jalapeño.", "Add the chili."), ("Put it in a baking dish.", "Put it in an ovenproof dish.")):
+            with self.subTest(old, new=new):
+                self.assertEqual(added(recipe(old), [new], []), [])
+
     def test_it_is_anywhere_in_the_recipe(self):
         old, new = "Chop the chili.", "Chop the chili, wearing gloves."
         for more in ({"lines": ["1 chili (use gloves)"]}, {"notes": ["Wear gloves for the chili."]}, {"name": "Gloves-on chili"}):

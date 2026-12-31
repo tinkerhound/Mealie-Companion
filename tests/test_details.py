@@ -124,6 +124,9 @@ WRONG = [
 # "In advance", "a little at a time", "one at a time", "in batches": good rewrites...
 HOW_SAME = [
     ("Make the sauce a day in advance.", "Make the sauce the day before."),
+    ("Add the stock a ladleful at a time.", "Add one ladle of stock. Wait until it is soaked up. Add the next ladle."),
+    ("Bake the cookies in batches.", "Bake one tray of cookies, then the next."),
+    ("Add the water, 1 tablespoon at a time.", "Add the water by the tablespoon."),
     ("Make the dough ahead of time.", "Prepare the dough in advance."),
     ("The dough can be made ahead.", "You can make the dough earlier."),
     ("Soak the beans the night before.", "Soak the beans overnight."),
@@ -171,6 +174,9 @@ HOW_SAME = [
 # ... and what is lost.
 HOW_WRONG = [
     ("Make the sauce a day in advance.", "Make the sauce."),
+    ("Prepare the filling ahead of time.", "Prepare the filling. Put it in the pie first."),
+    ("Make the dough in advance.", "Make the dough. Roll it out first."),
+    ("Stir in the butter a knob at a time.", "Stir in the butter."),
     ("Make the dough ahead of time.", "Make the dough."),
     ("The dough can be made ahead.", "Make the dough."),
     ("Soak the beans the night before.", "Soak the beans."),

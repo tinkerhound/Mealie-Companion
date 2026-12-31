@@ -923,8 +923,8 @@ the AI joins or splits, or that point at a step that moved ("the remaining sugar
 
 **Without asking** (`CLEANUP_AUTO`, off by default, only an admin can switch it on): new steps go on the recipe at once, but
 only if there is nothing to check: no warning, no change left out because of an amount, and the AI says it added nothing. The others still wait for you.
-So does one where the AI added something that matters without saying so, such as "discard the solids", "line the tin with paper liners" or "wearing gloves", when nothing like it is anywhere in the recipe. The
-Waiting page says what it added, and you can approve it as usual. It goes by a list of actions and things in English, so it does not notice everything.
+So does one where the AI added something that matters without saying so, such as "discard the solids", "line the tin with paper liners", "wearing gloves" or a food such as wine or almonds, when nothing like it is anywhere in the recipe. The
+Waiting page says what it added, and you can approve it as usual. It goes by a list of actions, things and foods in English, so it does not notice everything.
 The checks catch wrong amounts, times and temperatures, not every odd sentence, so try it with your AI first. Each one can
 be undone, and "Recipe done" messages tell you about them.
 ```bash
