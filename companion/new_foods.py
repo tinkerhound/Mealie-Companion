@@ -51,7 +51,7 @@ class NewFoods:
 
     def made_in_a_day(self, now: datetime) -> int:
         """How many in the last 24 hours. Also those from "later": the clock was turned back."""
-        times = (when(x["at"]) for x in self.load()["made"])
+        times = (when(x["at"]) for x in self.load()["made"] if x["recipeId"])  # not what a person put there from the food list
         return sum(t is not None and abs(now - t) < DAY for t in times)
 
     def set_fine(self, item_id: str, fine: bool) -> None:

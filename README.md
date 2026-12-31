@@ -351,8 +351,15 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 **The food list** (`CREATE_FOODS=list`): Companion comes with a list of about 1500 common foods, Canadian names first, then American, Mexican, South
 American and European ones ([`known_foods.txt`](companion/known_foods.txt)). A missing food is only made when a recipe needs it and it is on that list or
 on your own, and it gets the main name there: "beetroot" becomes beet. When Mealie has the food under another name of the list, that one is used and none is made.
-What is not on the list stays in the note, and Companion asks you about it (see below). Your own list is `food-list.json` in Companion's data folder. It goes before the one that comes with Companion, no update
-changes it, and a food in it can be blocked: that one is never made, also not with `any`.
+What is not on the list stays in the note, and Companion asks you about it (see below). Your own list goes before the one that comes with Companion, and no update
+changes it (`food-list.json` in Companion's data folder). The page **Food list** is linked on Home, and in Settings beside `CREATE_FOODS`. It needs the permission Change settings:
+- Find a food on both lists, add your own foods with other names for exactly the same food, and **block** a food: that one is never made, also not with `any`.
+- With the AI set up, a button at a food of your own asks it for other names. Nothing is ticked: you choose.
+- **Learned words:** what you said about words that were not found. Change or forget them. Recipes that were done keep what they have.
+- **Add all to Mealie**, for a whole group of the list. You see how many and which first. What Mealie has under any name is skipped, and so is what you blocked. It follows the dry run of
+  Ingredients, `NEW_FOODS_PER_DAY` does not count for it, and Stop works. There is no Undo: new foods stay in Mealie. You don't need this, as Companion makes a food when a recipe needs it.
+- Under Advanced options: your own list as a text file, to download or to add from. A line that can't be used is named with its number, and you see the rest before it is saved. Blocked foods
+  and learned words are not in that file.
 
 With `CREATE_FOODS` on `list` or `any`, Companion does not add a food whose name looks like a piece of a line: with an amount or brackets in it, only a unit, a
 part of a sentence, very long, or with a word about preparing it ("crushed cookies"). Names of products such as "crushed tomatoes" and "hot sauce"
