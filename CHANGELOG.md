@@ -7,7 +7,7 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of those files, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
-- **Ingredients under the steps, without AI** (`LINK_STEPS`, Settings, Steps and titles, off): in new recipes, an ingredient gets a link to the step where it goes in. The words of the steps stay.
+- **Ingredients under the steps, without AI** (`LINK_STEPS`, Settings, Steps and titles, off): in new recipes, and in one that was done before once you edit it, an ingredient gets a link to the step where it goes in. The words of the steps stay.
   Only where it is certain, and never in a recipe that has a link already. Shown in the dry run first, with Undo. Only for recipes in English. Tested with a made-up Mealie only.
 - **Tidy tags without the AI's tags** (`TIDY_WITHOUT_AI_TAGS`, Tags, Options, off): tidying by the list you checked also works while AI tags is off. On the page, changing it needs the
   right to delete tags, as "Tidy tags" does.
