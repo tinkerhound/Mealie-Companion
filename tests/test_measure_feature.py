@@ -675,7 +675,9 @@ class CommandTests(ServiceTest):
         for food, note, want, row in (("butter", "(8 oz)", "(8 oz / 225 g)", "1 cup (240 ml) butter (8 oz)"),
                                       ("butter", "softened (8 oz)", "softened (8 oz / 225 g)", "1 cup (240 ml) butter, softened (8 oz)"),
                                       ("butter", "(8 oz each)", "(8 oz each)", "1 cup (240 ml) butter (8 oz each)"),
-                                      ("sugar", "(packed)", "(packed)", "1 cup (240 ml) sugar (packed)"),
+                                      ("sugar", "(packed)", "(packed) (240 ml)", "1 cup (240 ml) sugar (packed)"),
+                                      ("sugar", "(packed by hand)", "(packed by hand)", "1 cup (240 ml) sugar (packed by hand)"),
+                                      ("sugar", "(2 sticks) (packed)", "(2 sticks) (packed) (240 ml)", "1 cup (240 ml) sugar (2 sticks) (packed)"),
                                       ("butter (8 oz)", "", "", "1 cup (240 ml) butter (8 oz)"),
                                       (None, "(8 oz) butter", "(8 oz) butter (240 ml)", "1 cup (8 oz / 225 g) butter")):
             with self.subTest(food=food, note=note):

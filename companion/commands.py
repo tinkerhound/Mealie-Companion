@@ -1783,6 +1783,8 @@ def backup_cmd(config: Config, out: TextIO) -> int:
         return ERROR
     print(f"Saved: {path}\nNot in it: the Mealie token, NOTIFY_URL, the AI key and people's own message addresses. "
           "It does have the names of people.", file=out)
+    if why := backup.left_out(data):
+        print(f"Also not in it: the original names of foods. {why}", file=out)
     return OK
 
 
@@ -1811,7 +1813,9 @@ def restore_cmd(config: Config, file: Path, only: list[str] | None, apply: bool,
             print(f"{backup.NAMES[part]}:", file=out)
             for line in plan.lines[part]:
                 print(f"  {line}", file=out)
-    todo = {p for p in parts if p in plan.lines}
+    todo = {p for p in parts if p in plan.lines and (only or p != backup.ORIGINALS_HERE)}
+    if not only and backup.ORIGINALS_HERE in plan.lines:
+        print(f"The part “{backup.NAMES[backup.ORIGINALS_HERE]}” is left out. To put it back too: --only {backup.ORIGINALS_HERE}", file=out)
     if not todo:
         print("Nothing to restore.", file=out)
         return OK

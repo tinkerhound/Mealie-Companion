@@ -116,7 +116,7 @@ class PlanTests(unittest.TestCase):
                          [False, False, False, True, True, False])
 
     def test_not_where_it_is_not_certain(self):
-        for note, want in (("120 g", "120 g"), ("(8 oz)", "(8 oz / 225 g)"), ("plus 2 tablespoons", "plus 2 tablespoons"), ("to 3", "to 3"), ("(sifted)", "(sifted)"),
+        for note, want in (("120 g", "120 g"), ("(8 oz)", "(8 oz / 225 g)"), ("plus 2 tablespoons", "plus 2 tablespoons"), ("to 3", "to 3"), ("(sifted)", "(sifted) (480 ml)"),
                            ("or almond flour", "or almond flour (480 ml)")):
             self.assertEqual(one(2, "cup", "flour", note), want)
 
@@ -126,9 +126,9 @@ class PlanTests(unittest.TestCase):
 
     def test_a_line_that_mealie_converts_gets_only_the_weight(self):
         r = recipe([feature.MealieConvertsTests.with_standard(line(2, "cup", x, n)) for x, n in (("flour", ""), ("almonds", ""), ("butter", "(cubed)"))], extras=TAGGED)
-        self.assertEqual(notes_of(r, lines="amount", grams=True), ["(about 250 g)", "", "(cubed)"])
+        self.assertEqual(notes_of(r, lines="amount", grams=True), ["(about 250 g)", "", "(cubed) (about 455 g)"])
         there = {**r, "recipeIngredient": plan(r, MeasureSettings(lines="amount", grams=True)).changes["recipeIngredient"]}
-        self.assertEqual(notes_of(there, lines="amount", grams=True), ["(about 250 g)", "", "(cubed)"])
+        self.assertEqual(notes_of(there, lines="amount", grams=True), ["(about 250 g)", "", "(cubed) (about 455 g)"])
         self.assertEqual(notes_of(there, lines="amount"), ["", "", "(cubed)"])  # off again
 
     def test_random_recipes(self):

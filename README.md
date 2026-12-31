@@ -188,6 +188,28 @@ Mealie, with a suggestion for each. Nothing is changed until you say yes to a qu
 - **Undo** is on the same page, for one or for all of a time (it needs the right to undo). It only empties what still has the value that Companion gave it.
 - In a dry run you can look and ask the AI, but nothing is filled in or undone.
 
+### Names of foods (one way of writing them)
+The page **Names of foods** (linked on Home, Fill in the blanks and Foods that may be the same; it needs the right to change settings) lists the foods in Mealie that are not written
+the way you chose with `FOOD_NAMES`, each with the old and the new name. You tick what you want and say yes to a question.
+
+- **Only capitals change**, in the name and the plural. The recipes themselves are not written: Mealie shows the new name in each of them. Everything else about the food stays, and Companion compares
+  all of it after each save and stops if something else changed.
+- **Twins are not renamed.** With both "Olive Oil" and "olive oil" in Mealie, merge them first under Foods that may be the same.
+- **"Not this one"** keeps a food as it is, until you press "Offer again". Undo does the same: a food you take back is not offered again.
+- **The original names.** Before the first rename, Companion saves how all your foods are called (`food-originals.json` in its data folder). Each style is made from those names, so changing to `upper` and back
+  loses nothing. **Put the original names back** gives every food that Companion renamed its first name again, except those that someone called otherwise, merged or deleted since. You can also download the list. If the file is lost, Companion makes it again
+  and says so on this page: it keeps the original names of the foods it renamed in a second place (`food-names.json`).
+  If that file is damaged, nothing is renamed. Companion's own backup (Settings, Backup) has the original names too, so keep one after the first rename. A backup made while the file is damaged has everything else, and says that the names are missing.
+- **By itself** (`RENAME_FOODS`, Settings, Ingredients, Advanced options, off): Companion then renames all foods that are not written that way, and looks every 10 minutes for new ones. Settings
+  says how many that are before you save it. The same rules count, and History has one entry for each time. Before more than 20 foods at once there must be a backup of Mealie from the last 24
+  hours that opens; Companion makes one itself, and without one it renames nothing and says why on this page. When Companion may not make one, or it failed, the page then has **Go on without a backup**: a question with a warning and what Undo covers
+  (only the names), and a yes counts for those foods and that one time. When that ends early, the rest waits for a backup again, however few they are. A dry run and Stop on Home stop it too. A food that you gave its old name again in Mealie, or that Mealie refused, is
+  not tried again. After an error of Mealie on one food it tries that food again after half an hour, after three hours, and then once a day, and names it on this page. Putting the original names back
+  switches this off.
+- A name that was all capitals (or all small) before Companion: only the brands and places that Companion knows get their capital.
+- What another program keeps as text, such as a shopping list that is there already, does not follow.
+- In a dry run you can look, but nothing is renamed or undone.
+
 ### Import files (recipes from PDFs and photos)
 The page **Import files** (linked on Home; it needs its own permission, which only admins have at first) makes recipes from JPG, PNG, WebP and HEIC photos and PDFs: at most 30 files,
 20 MB each and 100 MB together. Mealie does the work with **the AI provider that is set up in Mealie itself**, not with Companion's AI. Mealie v3.33.0 can do it;
@@ -196,6 +218,8 @@ for an older one that can't, the page says so. For photos and scanned PDFs that 
 - **Each file is a recipe**, or all files together are one, for photos of several pages. You can let Mealie make new tags and categories (off at first).
 - You see a list and say yes once. Mealie then makes one recipe at a time, and you can stop before the next. In a dry run nothing is sent.
 - For each file you see the new recipe or why there is none. Failed ones can be tried again without choosing the files again.
+- Mealie's AI can put the whole text of a step in its title too. Companion takes such a title out of the recipe it just made: only one that says the same as the step or its first
+  sentence, never the step itself, and a short name such as "Bake" stays. History has Undo. Not while steps are kept in a dry run, or for a recipe Companion leaves alone.
 - **Nothing is sent twice by itself.** Without a clear answer, or after a restart in the middle, it says "Not sure": look in Mealie first.
 - **No undo in Companion:** delete a recipe you don't want in Mealie. The recipes belong to Companion's own Mealie account, and History says who asked for them.
   If Companion only handles recipes with a tag or of some people (`ONLY_TAG`, `ONLY_USERS`), it leaves the new ones alone unless they fit that.
@@ -315,6 +339,9 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 | `REVIEW_TAG` | `Needs review` | The tag for recipes that need a look. Empty = no tag |
 | `DONE_TAG` | *(empty)* | A tag for each recipe whose ingredients Companion has done from now on, for example `Parsed by Companion`, to find them in Mealie. A tag of its own, not one of the others here. Empty = no tag |
 | `CREATE_FOODS` | `false` | Add foods Mealie does not know yet. Needs "User can manage group data"; without it the name stays in the note, and Home says so |
+| `FOOD_NAMES` | `lower` | How Companion writes the name of a food it adds: `lower`, `all_lower`, `title`, `sentence`, `upper` or `as_written`. See below |
+| `MY_FOOD_NAMES` | none | Brands and other names in foods that Companion does not know, with commas: `Fage, Club House`. Always written just as you type them, with each choice of `FOOD_NAMES` except `as_written` |
+| `RENAME_FOODS` | `false` | Rename the foods in Mealie that are not written like `FOOD_NAMES`, by itself: those there now and later ones. See [Names of foods](#names-of-foods-one-way-of-writing-them) |
 | `NEW_FOODS_PER_RECIPE` | `20` | With `CREATE_FOODS`: so many new foods at most from one recipe. Lines above it stay as text and get the review tag. 0 = no limit |
 | `NEW_FOODS_PER_DAY` | `100` | The same for all recipes together in 24 hours. 0 = no limit |
 | `AI_FOODS` | `false` | Let the AI pick a food that is already in Mealie when Companion finds none. See below. Needs the AI |
@@ -325,10 +352,28 @@ With `CREATE_FOODS` on, Companion does not add a food whose name looks like a pi
 part of a sentence, very long, or with a word about preparing it ("crushed cookies"). Names of products such as "crushed tomatoes" and "hot sauce"
 are fine. Such a line keeps its amount and unit, and the name stays in the note, as with `CREATE_FOODS` off. The dry run says why. The page [New foods](#new-foods) shows what was added.
 
+**How food names are written** (`FOOD_NAMES`, under Advanced options), for each food that Companion adds. Only capitals change, never a letter:
+
+| Choice | "Olive Oil" | "greek yogurt" |
+|---|---|---|
+| `lower` (default) | olive oil | Greek yogurt |
+| `all_lower` | olive oil | greek yogurt |
+| `title` | Olive Oil | Greek Yogurt |
+| `sentence` | Olive oil | Greek yogurt |
+| `upper` | OLIVE OIL | GREEK YOGURT |
+| `as_written` | Olive Oil | greek yogurt |
+
+Companion has a list of names that keep their capital: countries, places and well-known brands. Another word with a capital keeps it in `lower` when the words before it have none
+("smoked Fage"), because it can be a brand; common food words never do ("smoked paprika"). `lower` is meant for English: in German every noun has a capital, so choose `sentence` or `as_written` there. A food that is in Mealie already is found whatever its capitals are, and keeps its name.
+
+**My own names** (`MY_FOOD_NAMES`, under Advanced options): brands or other names that the list does not have, with commas, such as `Fage, Club House`. They are written just as you type them, wherever
+they are whole words in a name, before Companion's own list, and also with `all_lower` and `upper`. At most 200, each at most 60 characters. A name can't be there twice with other capitals.
+They help in other languages too. While `RENAME_FOODS` is on, Settings first says how many foods a change renames.
+
 **Two foods in one line** (`SPLIT_TWO_FOODS`, on by default, under Advanced options): "Salt and freshly ground black pepper, to taste" becomes two lines, salt and pepper, both linked,
 each with "to taste" in the note. Only when it is certain: two foods with "and" or "&" between them, each exactly one food in Mealie, no amount, and either salt is one of them or
 the line ends with words such as "to taste" or "for serving". "1 tsp salt and pepper" and "macaroni and cheese" stay as they are, and so does the line when Mealie has one food called
-"salt and pepper", or when the recipe has an Easy to follow copy already. A step that links to the old line links to both. Undo makes it one line again.
+"salt and pepper", or when the recipe has an Easy to follow copy already. A step that links to the old line links to both. Undo makes it one line again. Pepper alone, such as "Pepper to taste", is black pepper too when Mealie has only that one.
 
 **Foods chosen by the AI** (`AI_FOODS`): with "lavender" in Mealie, "1 tbsp dry lavender buds" becomes 1 tablespoon lavender, with "dry, buds" in the note.
 - Companion makes a short list of foods whose whole name is in the line, and the AI only says which one, or none. It never writes text and never makes a food.
@@ -416,7 +461,7 @@ Mealie), at `MEALIE_BACKUP_TIME` (03:30, in the container's time zone). Off by d
 
 ### Backup
 **Settings, Backup** (Mealie admins only) downloads one file with the settings, the tag list, people and groups, and
-everyone's choices for their own messages. Restoring first shows what would change; you choose which parts you want
+everyone's choices for their own messages. After a first rename it also has the original names of foods (see [Names of foods](#names-of-foods-one-way-of-writing-them)). Restoring first shows what would change; you choose which parts you want
 back. How it was before is saved in `backups/` in the data folder.
 
 - **Not in it**, so nobody can use the file to get in: the Mealie token, `NOTIFY_URL`, the AI key, access keys and
@@ -424,10 +469,13 @@ back. How it was before is saved in `backups/` in the data folder.
 - Recipes, the history and the undo data are not in it either. To keep those, copy the whole data folder.
 - On a new server: connect to Mealie first, then restore. The Mealie address is never restored. If the backup has
   another AI server, the AI key is removed: a key is only sent to the server it was entered for.
+- **Original names of foods** are parts of their own, and only for the same Mealie. One adds the names that are not here. The other also goes over different names that are here: it is
+  off until you choose it, and says how many of those are newer. Choose it when Companion lost its files and saved the names again later. Mealie itself is not changed by either: that is
+  the button "Put the original names back" on the page Names of foods.
 ```bash
 docker exec mealie-companion companion backup                        # saves the file in /data/backups
 docker exec mealie-companion companion restore <file>                # shows what would change
-docker exec mealie-companion companion restore <file> --apply        # does it (--only settings: just that part)
+docker exec mealie-companion companion restore <file> --apply        # does it (--only settings: just that part; --only originals-here: see above)
 ```
 
 ## Web page (beta)
@@ -457,7 +505,7 @@ pages. On a phone, most of them are behind the **More** button.
 - While Companion works on recipes by itself, Home shows the step, the recipe and how far it is, and under **What waits** what
   comes next, for each step. It keeps itself up to date. What needs your OK is not in there: that is under Waiting.
 - **Stop** finishes the recipe it is busy with (with the AI that can take a few minutes) and then starts no other. Companion
-  stays stopped, also after a restart, until someone presses **Continue**. Home says who stopped it and since when.
+  stays stopped, also after a restart, until someone presses **Continue**. Home says who stopped it and since when. The button is always there, also when nothing waits and in a dry run.
 - While it is stopped, Companion changes no recipe, deletes no tag and asks the AI nothing by itself. It still checks the
   connection, makes backups of Mealie and keeps the list of what waits. Your own buttons, commands and access keys still work.
 - Everyone who sees Home sees this; the buttons are for people who may change the settings.
@@ -660,8 +708,9 @@ front. Companion does the math itself; no AI is needed. It is off until you say 
 - Only what lacks it gets it. `350°F (175°C)`, `1 cup (120 g) flour` or an ingredient with `900 g` in its name or note stays as it is.
   The same size is never there twice: `1 pound (16 ounces)` becomes `1 pound (16 ounces / 455 g)`.
 - No second bracket next to one of the recipe's writer: `1 cup (8 oz) butter` becomes `1 cup (8 oz / 225 g) butter`. When what is in
-  that bracket is not surely the same amount, as in `1 cup (packed) sugar` or `350°F (375°F for glass)`, nothing is added there.
-  Only a bracket that is clearly about another amount gets a neighbor: `4 cups (960 ml) (1 cup / 240 ml per person)`.
+  that bracket is not surely the same amount, as in `1 cup (from an 8 oz block) cheese` or `1 cup (2 sticks) butter`, nothing is added there.
+  Only a bracket that is clearly about something else gets a neighbor: `4 cups (960 ml) (1 cup / 240 ml per person)`, one with only
+  describing words, `1 cup (240 ml) (packed) sugar`, and a temperature for another pan or oven, `350°F (175°C) (375°F / 190°C for glass)`.
 - When the two sizes do not match, as in `3 pounds (905 g)`, Companion updates only a bracket it wrote itself. Any other
   one stays, without a third size beside it: the dry run, `measure <recipe-slug>` or the log says so.
 - **You change an amount later:** change only the size in front, `350°F (175°C)` to `375°F (175°C)`, and Companion corrects the bracket
@@ -842,7 +891,7 @@ The AI **suggests** clearer, better-ordered steps; nothing changes until you app
 With `CLEANUP=true`, the service asks for a suggestion on each new recipe after parsing
 it; `show` lists the ones waiting for you. Without it, use `suggest` by hand.
 A step fails the checks if it invents or changes an amount, time or temperature, drops
-an ingredient, loses a "not" or "without" or puts it with something else ("Do not stir. Add the milk." into "Stir. Do not add the milk."), swaps times or temperatures, loses a small detail that matters ("room temperature butter", "beaten eggs", "gently stir", "cool completely"), makes a food-safety claim, or
+an ingredient, loses a "not" or "without" or puts it with something else ("Do not stir. Add the milk." into "Stir. Do not add the milk."), swaps times or temperatures, loses a small detail that matters ("room temperature butter", "beaten eggs", "gently stir", "cool completely", "in advance", "a little at a time"), makes a food-safety claim, or
 can't keep step titles, ingredient links and timers. Such a step keeps the recipe's own words, together with the steps that belong to it, and all checks run
 again on the whole. The Waiting page says which steps, and why, and with `CLEANUP_AUTO` such a suggestion waits for your OK. The whole suggestion is thrown away when that does not help,
 when more than half of the recipe's steps would have to go back (steps that the AI joined count as one when only a small detail is lost), or when nothing better is left. A change that copies an amount from the ingredient list into a
@@ -874,6 +923,8 @@ the AI joins or splits, or that point at a step that moved ("the remaining sugar
 
 **Without asking** (`CLEANUP_AUTO`, off by default, only an admin can switch it on): new steps go on the recipe at once, but
 only if there is nothing to check: no warning, no change left out because of an amount, and the AI says it added nothing. The others still wait for you.
+So does one where the AI added something that matters without saying so, such as "discard the solids", "line the tin with paper liners", "wearing gloves" or a food such as wine or almonds, when nothing like it is anywhere in the recipe. The
+Waiting page says what it added, and you can approve it as usual. It goes by a list of actions, things and foods in English, so it does not notice everything.
 The checks catch wrong amounts, times and temperatures, not every odd sentence, so try it with your AI first. Each one can
 be undone, and "Recipe done" messages tell you about them.
 ```bash
@@ -1363,7 +1414,7 @@ the same computer (what would be sent, and to where), **not with a real account*
 | Discord | `discord://WEBHOOK_ID/WEBHOOK_TOKEN` | Channel settings, Integrations, Webhooks. The two parts at the end of the webhook's address |
 | Telegram | `tgram://BOT_TOKEN/CHAT_ID` | The token from @BotFather. Send your bot a message, then open `https://api.telegram.org/botBOT_TOKEN/getUpdates` for the chat id |
 | Gotify | `gotifys://HOST/APP_TOKEN` (`gotify://` for http) | Gotify, Apps, Create application |
-| Pushover | `pover://USER_KEY@APP_TOKEN` | Your user key on pushover.net, and an application you create there |
+| Pushover | `pover://USER_KEY@APP_TOKEN` | Your user key on pushover.net, and an application you create there. Paid after a trial and not tested by us: testers are welcome, please say so in [issue 13](https://github.com/tinkerhound/Mealie-Companion/issues/13) |
 | Matrix | `matrixs://USER:PASSWORD@HOST/%23ROOM` (`matrix://` for http) | An account for the messages and its room. `%23` stands for `#` |
 | Slack | `slack://A/B/C` | Create an incoming webhook: the three parts after `/services/` |
 | Email | `mailtos://USER:PASSWORD@DOMAIN?to=YOU@example.com` | For Gmail an app password. Another server: add `&smtp=HOST` |

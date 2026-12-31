@@ -216,7 +216,7 @@ def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]
         card.update(old=saved.get("oldSteps") or [], links=any(linked), kept=saved.get("kept") or [],
                     new=[{**s, "from": ", ".join(map(str, froms[n])) if n < len(froms) else "",
                           "linked": " · ".join(x["text"] for part in linked[n:n + 1] for x in part)} for n, s in enumerate(new)],
-                    warnings=saved.get("warnings") or [], additions=saved.get("additions") or [],
+                    warnings=saved.get("warnings") or [], additions=saved.get("additions") or [], unsaid=saved.get("unsaid") or [],
                     words=saved.get("newWords") or [])
         changes = [change_words(change) for change in saved.get("changes") or []]
         if len(changes) > 1:  # a single one: Approve or Reject

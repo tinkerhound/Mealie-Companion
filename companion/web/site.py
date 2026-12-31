@@ -24,14 +24,14 @@ from ..log import add_secrets, get_logger
 from ..mealie import MealieClient, renew_sign_in, sign_in
 from ..my_notify import (SIGNIN, Changed, Courier, MySettings, Note, check_address, new_topic, tidy_address, topic_of)
 from ..notify import notify_policy
-from ..options import BY_KEY, check, default
+from ..options import BY_KEY, FOOD_STYLES, check, default
 from ..people import People, PeopleDamaged, PeopleError
 from ..state import STATUS_FILE, State
 from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import author_page, blanks_page, easy_page, history_page, import_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
+from . import author_page, blanks_page, easy_page, food_names_page, history_page, import_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -673,6 +673,85 @@ class Site:
     def ask_about_blanks(self, config: Config) -> None:
         self._ask_ai(blanks_page.JOB, config, people.SETTINGS, lambda job, config, ai, client: blanks_page.ask(config, ai, client, job), what=blanks_page.ASK, stop=False)
 
+    # --- names of foods -----------------------------------------------------------------------------
+
+    def _food_names_job(self, config: Config, what: str, work: Callable[[Job, MealieClient, Callable[[], str]], Any], also: Callable[[Config], str] = lambda now: "") -> None:
+        def blocked() -> str:  # asked again before each one
+            now = self.config()
+            return food_names_page.why_not(now) or also(now) or (food_names_page.OTHER_STYLE if what == food_names_page.RENAME and (now.food_names, now.my_food_names) != (config.food_names, config.my_food_names) else "")
+
+        if why := blocked():
+            raise Refused(f"Nothing was changed. {why}", 409)
+        food_names_page.originals(config.data_dir), food_names_page.load(config.data_dir)  # damaged: say so now
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+
+        def run(job: Job) -> Any:
+            with self.in_words():
+                return work(job, client, blocked)
+
+        if not self.jobs.start(food_names_page.JOB, run, what=what, stop=False):
+            raise Refused(STILL_BUSY, 409)
+        log.info("On the web page%s: names of foods, %s", self._by(), what)
+
+    def rename_foods(self, config: Config, rows: list[dict]) -> None:
+        self._food_names_job(config, food_names_page.RENAME, lambda job, client, blocked: food_names_page.rename(config, client, job, rows, self.now, blocked))
+
+    def _bare_blocked(self, now: Config) -> str:
+        """Going on without a backup of Mealie is what the service would do, so what stops the service stops this too."""
+        if background.stopped(self.data_dir):
+            return "Companion is stopped. Press Continue on Home first."
+        return "" if now.rename_foods else "“Rename foods by itself” is off."
+
+    def food_names_bare(self, config: Config, mark: str | None = None) -> dict | None:
+        """The question to rename without a backup of Mealie, or with ``mark`` the yes to it. For this one time: nothing about it is saved."""
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+        if why := food_names_page.why_not(config) or self._bare_blocked(config) or server.confirm(config.data_dir, client):
+            raise Refused(f"Nothing was changed. {why}", 409)
+        if mealie_backup.running(self.data_dir):
+            raise Refused("Nothing was changed. A backup of Mealie is being made now. Look again when it is done.", 409)
+        if mealie_backup.opened_backup_there(self.data_dir, client, self.now()):
+            raise Refused("Nothing was changed. There is a good backup of Mealie now: Companion renames them by itself at its next check.", 409)
+        if mark is None:
+            return food_names_page.question_bare(client, config, self.now())
+        rows = food_names_page.rows_bare(client, config, self.now(), mark)
+        self._food_names_job(config, food_names_page.RENAME, lambda job, client, blocked: food_names_page.rename(config, client, job, rows, self.now, blocked, bare=True), self._bare_blocked)
+        return None
+
+    def undo_food_names(self, config: Config, number: int, only: str) -> None:
+        self._food_names_job(config, food_names_page.UNDO, lambda job, client, blocked: food_names_page.undo(config, client, job, number, only, blocked))
+
+    def restore_food_names(self, config: Config, mark: str) -> None:
+        """All that the question showed, and RENAME_FOODS goes off first: else the service would rename them again."""
+        if why := food_names_page.why_not(self.config()):
+            raise Refused(f"Nothing was changed. {why}", 409)
+        if self.jobs.busy():
+            raise Refused(STILL_BUSY, 409)
+        rows, left = food_names_page.rows_back(MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), config, mark)
+        if self.config().rename_foods:
+            with self._save_lock:
+                self._saved(lambda: save_changes(self.data_dir, {"RENAME_FOODS": "false"}))
+        self._food_names_job(config, food_names_page.RESTORE, lambda job, client, blocked: food_names_page.restore(config, client, job, rows, left, blocked))
+
+    def rename_question(self, config: Config, changes: Mapping[str, str], saved: dict[str, dict] | None = None) -> str:
+        """What saving these settings does to the foods in Mealie, by itself. ``saved``: with these original names, from a backup. "" = nothing new."""
+        on, style = changes.get("RENAME_FOODS", str(config.rename_foods).lower()) == "true", changes.get("FOOD_NAMES", config.food_names)
+        asked = {"RENAME_FOODS", "FOOD_NAMES", "MY_FOOD_NAMES"} & set(changes)
+        if not on or not asked and saved is None or style not in FOOD_STYLES or style == "as_written":
+            return ""
+        try:
+            own = check(BY_KEY["MY_FOOD_NAMES"], changes.get("MY_FOOD_NAMES", config.my_food_names))
+        except ValueError:
+            return ""  # saving says what is wrong with it
+        try:
+            count, of, twins = food_names_page.how_many(config, MealieClient(config.mealie_url, config.token, timeout=10, retries=0), style, own, saved)
+        except (HttpError, OSError) as exc:
+            log.warning("Could not count the foods to rename: %s", exc)
+            return "Companion can't say now how many foods in Mealie get another name: Mealie or the saved names can't be read. It can be many."
+        if not (asked or count):
+            return ""
+        return (f"{count} of the {of} foods in Mealie {'gets' if count == 1 else 'get'} another name at the next check, and later ones too." if count else "All foods in Mealie are written like that already. Later ones are renamed too.") + (
+            f" {twins} more {'has' if twins == 1 else 'have'} a twin and {'stays as it is' if twins == 1 else 'stay as they are'}." if twins else "")
+
     # --- recipes from files -------------------------------------------------------------------------
 
     def may_send_files(self, sid: str) -> bool:
@@ -682,6 +761,15 @@ class Site:
             return bool(config and person and person.mealie_url == config.mealie_url and import_page.NEED in self.access(person))
         except Exception as exc:  # a damaged file: then the page says so, and there is no room for files
             log.warning("Can't tell whether someone may send files (%s)", type(exc).__name__)
+            return False
+
+    def may_send_backup(self, sid: str) -> bool:
+        """The same, for a file on the page Backup."""
+        try:
+            config, person = self.config(), self.sessions.get(sid)
+            return bool(config and person and person.mealie_url == config.mealie_url and person.admin)
+        except Exception as exc:
+            log.warning("Can't tell whether someone may send a backup (%s)", type(exc).__name__)
             return False
 
     def import_files(self, config: Config, person: Session, seen: str) -> None:
@@ -892,6 +980,8 @@ class Site:
         """Something that reads or writes every file at once: what can go wrong, in words."""
         try:
             return work(self.connection(config).get("groupId") or "")
+        except food_names_page.FileBad as exc:
+            raise Refused(str(exc), 500) from None
         except (TagSettingsError, PeopleDamaged, ValueError) as exc:
             log.error("Backup: a file can't be read: %s", exc if isinstance(exc, (TagSettingsError, PeopleDamaged)) else type(exc).__name__)
             raise Refused("One of Companion's own files is damaged, so this can't be done. The log says which.", 500) from None
@@ -908,6 +998,10 @@ class Site:
         data = self._whole(config, lambda group: backup.make(self.data_dir, config, mealie_group=group, now=self.now()))
         log.info("Backup downloaded on the web page%s", self._by())
         return backup.file_name(self.now()), backup.as_file(data)
+
+    def left_out_of_backup(self) -> str:
+        """Why a backup made now would not have the original names of foods. "" = it has them, or there are none."""
+        return backup.left_out(backup.originals_part(self.data_dir, ""))
 
     def plan_restore(self, config: Config, data: Mapping[str, Any], address_ok: Callable[[str], bool]) -> tuple[backup.Plan, str]:
         """(what restoring would do now, what stands for that)."""

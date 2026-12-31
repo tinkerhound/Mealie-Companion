@@ -20,7 +20,7 @@ from ..log import get_logger
 from ..mealie import MealieClient
 from ..measure_feature import MeasureSettings, no_percents
 from ..options import BY_KEY, OPTIONS, TAGS
-from ..plain_words import shown as shown_as
+from ..plain_words import CHOICES, shown as shown_as
 from ..people import (APPROVE, DELETE_TAGS, NO_ACCESS, SEE, SETTINGS, UNDO, TAGS as CHANGE_TAGS, PeopleChanged, PeopleDamaged,
                       PeopleError)
 from ..state import State, iso
@@ -29,7 +29,7 @@ from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
 from ..waiting import count_waiting
 from . import easy_page as easy_pages
-from . import ai_page, api, author_page, blanks_page, foods_page, history_page, home, import_page, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
+from . import ai_page, api, author_page, blanks_page, food_names_page, foods_page, history_page, home, import_page, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, STILL_BUSY, Refused, Site, _in_words
 
@@ -44,7 +44,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "history_file": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,), "import_files": (import_page.NEED,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "blanks": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
+         "easy_page": (APPROVE,), "import_files": (import_page.NEED,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "blanks": (SETTINGS,), "food_names": (SETTINGS,), "food_originals": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -112,6 +112,8 @@ def create_app(site: Site) -> Flask:
             return None
         if request.endpoint == "import_files" and request.method == "POST" and site.may_send_files(request.cookies.get(SESSION_COOKIE, "")):
             request.max_content_length, request.max_form_parts = import_page.MAX_BODY, import_page.MAX_PARTS  # before the form is read
+        if request.endpoint == "backup_page" and request.method == "POST" and site.may_send_backup(request.cookies.get(SESSION_COOKIE, "")):
+            request.max_content_length = backup.MAX_BODY
         if request.method == "POST":
             if (not same_origin(head.get("Origin", ""), request.host, public)
                     or not site.forms.ok(g.browser, request.form.get("form_token", ""))):
@@ -258,7 +260,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("blanks"), url_for("import_files"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
+        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("blanks"), url_for("food_names"), url_for("import_files"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"), url_for("version_page"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
@@ -601,6 +603,65 @@ def create_app(site: Site) -> Flask:
         return render_template("blanks.html", title="Fill in the blanks", note=note, why=why, job=job, busy=site.jobs.busy(), ask=ask, view=view, block=blanks_page.why_not(config),
                                dry_run=config.dry_run, ai_on=config.ai_on, always=BY_KEY["MEASURE_LINES_ALWAYS"].label, more=shown + blanks_page.FIRST,
                                labels_link=f"{mealie}/group/data/labels" if mealie else "")
+
+    @app.route("/food-names", methods=["GET", "POST"])
+    def food_names():
+        """Foods whose name is not written as FOOD_NAMES says. Only what is ticked, after a question, and only capitals."""
+        config, ask, note = g.config, None, None
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+        if request.method == "POST":
+            do = request.form.get("do")
+            try:
+                if request.form.get("keep") or request.form.get("offer"):
+                    g.person.note = food_names_page.keep(config, client, request.form.get("keep") or request.form["offer"], "keep" in request.form)
+                elif do in ("ask", "ask-restore"):
+                    need(do == "ask" or UNDO in g.can)
+                    if why := server.question(config.data_dir):
+                        raise Refused(why, 409)
+                    ask = food_names_page.question(client, config, request.form.getlist("food")) if do == "ask" else food_names_page.question_back(client, config)
+                elif do == "rename":
+                    site.rename_foods(config, food_names_page.picks(request.form.get("picks", "")))
+                elif do in ("ask-bare", food_names_page.BARE):
+                    ask = site.food_names_bare(config, None if do == "ask-bare" else request.form.get("picks", ""))
+                elif do == "undo":
+                    need(UNDO in g.can)
+                    site.undo_food_names(config, request.form.get("n", 0, type=int), request.form.get("id", ""))
+                elif do == "restore":
+                    need(UNDO in g.can)
+                    site.restore_food_names(config, request.form.get("picks", ""))
+                elif do == "stop":
+                    site.stop_job(food_names_page.JOB)
+            except (Refused, waiting_page.CantDo, HttpError) as exc:
+                g.person.note = refusal(exc)
+            except OSError as exc:
+                log.error("Names of foods: %s", exc)
+                said(str(exc) if isinstance(exc, food_names_page.FileBad) else food_names_page.NO_FILE, bad=True)
+            if ask is None:
+                return redirect(url_for("food_names"), 303)
+        else:
+            note, g.person.note = g.person.note, None
+        why, job, view = server.question(config.data_dir), site.jobs.of(food_names_page.JOB), None
+        shown = min(max(request.args.get("show", 0, type=int), food_names_page.FIRST), food_names_page.MOST)
+        if not (why or ask or job and job.running):
+            try:
+                view = food_names_page.build(config, client, shown=shown, at=day_and_time)
+            except HttpError as exc:
+                note = note or refusal(exc)
+            except OSError as exc:
+                log.error("Names of foods: %s", exc)
+                why = str(exc) if isinstance(exc, food_names_page.FileBad) else food_names_page.NO_FILE
+        name, example = CHOICES["FOOD_NAMES"][config.food_names]
+        return render_template("food_names.html", title="Names of foods", note=note, why=why, job=job, busy=site.jobs.busy(), ask=ask, view=view, block=food_names_page.why_not(config), style=name, example=example,
+                               by_itself=config.rename_foods, as_written=config.food_names == food_names_page.AS_WRITTEN, dry_run=config.part("ingredients").dry_run, more=shown + food_names_page.FIRST)
+
+    @app.get("/food-names/original.csv")
+    def food_originals():
+        """How the foods were called before Companion renamed any."""
+        try:
+            text = food_names_page.as_csv(site.data_dir)
+        except OSError as exc:
+            return message("No file", str(exc), 500)
+        return Response(text, content_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="food-names-original.csv"'})
 
     @app.route(import_page.PATH, methods=["GET", "POST"])
     def import_files():
@@ -1096,8 +1157,9 @@ def create_app(site: Site) -> Flask:
                 return redirect(url_for("settings_group", slug=slug), 303)
             asks = ("dry-run" if changes.get("DRY_RUN") == "false" else
                     "parts" if (ends := settings_page.dry_run_ends(config, changes)) else
-                    "older" if changes.get("BACKFILL") == "true" and not config.dry_run else "")  # from here on it changes many recipes
-            if asks and (backup_wanted("Before turning the dry run off" if asks != "older" else "Before older recipes")
+                    "older" if changes.get("BACKFILL") == "true" and not config.dry_run else
+                    "names" if site.rename_question(config, changes) else "")  # from here on it changes many recipes
+            if asks and (backup_wanted({"older": "Before older recipes", "names": "Before renaming foods"}.get(asks, "Before turning the dry run off"))
                          or request.form.get("confirm") != "yes"):
                 confirm = asks
                 off = settings_page.dry_run_off(config, changes) if asks == "dry-run" else {}
@@ -1127,7 +1189,7 @@ def create_app(site: Site) -> Flask:
             fields=settings_page.fields(group, config, typed=typed, errors=errors, admin=g.person.admin, notes={
                 "UNDO_DAYS": settings_page.about_undo(config.undo_days, site.undo_size())} if slug == "running" else ai_page.notes(config, site.ai_helper if g.person.admin else None, day_and_time) if slug == "ai" else None,
                 people=site.people_to_choose(config) if slug == "running" else None), models=models, tested=tested, problems=problems, seen=g.seen, idle=settings_page.nothing_added(config) if slug == "measurements" else "",
-            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, off=off, preview=preview_page.safe_summary(config, off["measurements"]) if off.get("ingredients") else None,
+            mealie_url=config.mealie_url if slug == "mealie" else "", confirm=confirm, renames=site.rename_question(config, changes) if confirm else "", dry_names=config.part("ingredients").dry_run, off=off, preview=preview_page.safe_summary(config, off["measurements"]) if off.get("ingredients") else None,
             offer=site.backup_offer(config, day_and_time) if confirm else None, ends=ends,
             saved="saved" in request.args and request.method == "GET", backup_on="backup" in request.args), status
 
@@ -1185,7 +1247,7 @@ def create_app(site: Site) -> Flask:
 
     # --- backup (admins only: not in NEEDS) -----------------------------------------------------------
 
-    @app.route("/backup", methods=["GET", "POST"])
+    @app.route(backup.PATH, methods=["GET", "POST"])
     def backup_page():
         me, config = g.person, g.config
 
@@ -1238,9 +1300,9 @@ def create_app(site: Site) -> Flask:
         if job and job.error:
             mealie["problem"] = ""  # the message above says it already; after a reload this line does
         return render_template(
-            "backup.html", title="Backup", note=note, mealie=mealie, plan=todo, seen=seen, made=day_and_time(todo.made_at) if todo else "",
+            "backup.html", title="Backup", note=note, mealie=mealie, left_out="" if todo else site.left_out_of_backup(), plan=todo, seen=seen, renames=site.rename_question(config, todo.food_names, todo.originals.after() if todo.originals else None) if todo else "", made=day_and_time(todo.made_at) if todo else "",
             rows=[{"id": p, "name": backup.NAMES[p], "lines": todo.lines.get(p), "problems": todo.problems.get(p),
-                   "on": not (todo.other_mealie and p in (backup.PEOPLE, backup.MESSAGES))}
+                   "on": not (todo.other_mealie and p in (backup.PEOPLE, backup.MESSAGES) or p == backup.ORIGINALS_HERE)}
                    for p in backup.PARTS if p in todo.lines or p in todo.problems] if todo else [])
 
     @app.get("/backup/file")

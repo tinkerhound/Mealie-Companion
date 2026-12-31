@@ -300,6 +300,15 @@ class WaitingTests(WebTest):
         self.assertIn('<details><summary>Show 2 words that were not in the recipe</summary><p class="sm">large, remaining</p>'
                       "</details>", b.get("/waiting").text)
 
+    def test_what_the_ai_added_without_saying_so(self):
+        b = self.start()
+        r = self.steps_wait()
+        self.assertNotIn("without saying so", b.get("/waiting").text)
+        store = SuggestionStore(self.data)
+        store.save({**store.get(r["id"]), "unsaid": ["discard the <b>solids", "cover"]})
+        self.assertIn("The AI added this without saying so: “discard the &lt;b&gt;solids”, “cover”. It is not in the recipe.", b.get("/waiting").text)
+        self.assertIn("Butter Cookies has the new steps.", self.click(b, "approve", "Butter Cookies"))  # never in a person's way
+
     def test_approve_steps(self):
         b = self.start()
         r = self.steps_wait()

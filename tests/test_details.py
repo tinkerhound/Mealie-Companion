@@ -121,6 +121,89 @@ WRONG = [
     ("Sprinkle with toasted almonds.", "Sprinkle with almonds."),
 ]
 
+# "In advance", "a little at a time", "one at a time", "in batches": good rewrites...
+HOW_SAME = [
+    ("Make the sauce a day in advance.", "Make the sauce the day before."),
+    ("Add the stock a ladleful at a time.", "Add one ladle of stock. Wait until it is soaked up. Add the next ladle."),
+    ("Bake the cookies in batches.", "Bake one tray of cookies, then the next."),
+    ("Add the water, 1 tablespoon at a time.", "Add the water by the tablespoon."),
+    ("Make the dough ahead of time.", "Prepare the dough in advance."),
+    ("The dough can be made ahead.", "You can make the dough earlier."),
+    ("Soak the beans the night before.", "Soak the beans overnight."),
+    ("The filling can be made up to 3 days ahead.", "The filling keeps for up to 3 days."),
+    ("Chop the vegetables in advance.", "Chop the vegetables before you start cooking."),
+    ("Prepare the dressing beforehand.", "Make the dressing first."),
+    ("Make the salsa ahead and chill it.", "Make the salsa. Chill it until needed."),
+    ("Go ahead and add the milk.", "Add the milk."),
+    ("Now go ahead and mix the flour and the sugar.", "Mix the flour and sugar."),
+    ("Make sure to go ahead and stir.", "Stir."),
+    ("Put the tray straight ahead in the oven.", "Put the tray in the oven."),
+    ("Preheat the oven ahead of time.", "Preheat the oven."),
+    ("Bake in the oven, preheated in advance.", "Bake in the preheated oven."),
+    ("Add the milk a little at a time.", "Gradually add the milk."),
+    ("Add the milk a little at a time, whisking.", "Slowly whisk in the milk."),
+    ("Gradually add the flour.", "Add the flour bit by bit."),
+    ("Gradually beat in the sugar.", "Beat in the sugar, a spoonful at a time."),
+    ("Gradually whisk in the oil.", "Whisk in the oil in a thin stream."),
+    ("Add the oil little by little.", "Drizzle in the oil while mixing."),
+    ("Add the flour in three additions.", "Add a third of the flour and mix. Repeat with the rest."),
+    ("Add the stock a ladle at a time.", "Add a ladle of stock. Let it soak in before adding the next."),
+    ("Add the water one tablespoon at a time.", "Add the water by the tablespoon, slowly."),
+    ("Add the spinach a handful at a time.", "Add the spinach in handfuls."),
+    ("Gradually bring the soup to a boil.", "Bring the soup to a boil."),
+    ("The sauce gradually thickens.", "The sauce thickens."),
+    ("Add the eggs one at a time.", "Add the eggs one by one."),
+    ("Add the eggs one at a time, beating well.", "Add the eggs, beating well after each."),
+    ("Beat in the eggs one by one.", "Beat in the first egg, then the second egg."),
+    ("Add the eggs, one egg at a time.", "Add 1 egg at a time."),
+    ("Dip the fillets one at a time in the flour.", "Dip each fillet in the flour."),
+    ("Fry the pancakes one after the other.", "Fry the pancakes individually."),
+    ("Fry the chicken in batches.", "Fry the chicken, a few pieces at a time."),
+    ("Brown the beef in batches.", "Brown half of the beef. Take it out and brown the rest."),
+    ("Working in batches, fry the dumplings.", "Fry the dumplings in two rounds. Do not crowd the pan."),
+    ("Bake the cookies in two batches.", "Bake one tray of cookies, then the remaining cookies."),
+    ("Boil the gnocchi a few at a time.", "Boil the gnocchi in small batches."),
+    ("Blend the soup in batches.", "Blend the soup in portions."),
+    ("Add the butter one piece at a time.", "Add the butter piece by piece."),
+    ("Take the butter out of the fridge ahead of time so it softens.", "Let the butter soften on the counter."),
+    ("Cook the shrimp in batches so the pan is not crowded.", "Cook the shrimp in two or three goes."),
+    ("Add the stock gradually, stirring until absorbed.", "Add a little stock, stir until absorbed, and add more."),
+    ("Working with one sheet at a time, brush with butter.", "Brush one sheet with butter. Do the same with the other sheets."),
+    ("Start the rice ahead because it takes long.", "Start with the rice, because it takes long."),
+]
+# ... and what is lost.
+HOW_WRONG = [
+    ("Make the sauce a day in advance.", "Make the sauce."),
+    ("Prepare the filling ahead of time.", "Prepare the filling. Put it in the pie first."),
+    ("Make the dough in advance.", "Make the dough. Roll it out first."),
+    ("Stir in the butter a knob at a time.", "Stir in the butter."),
+    ("Make the dough ahead of time.", "Make the dough."),
+    ("The dough can be made ahead.", "Make the dough."),
+    ("Soak the beans the night before.", "Soak the beans."),
+    ("The filling can be made up to 3 days ahead.", "Make the filling."),
+    ("Chop the vegetables in advance.", "Chop the vegetables."),
+    ("Prepare the dressing beforehand.", "Prepare the dressing."),
+    ("Go ahead and make the glaze in advance.", "Go ahead and make the glaze."),
+    ("Add the milk a little at a time.", "Add the milk."),
+    ("Add the milk a little at a time, whisking.", "Whisk in the milk."),
+    ("Gradually add the flour.", "Add the flour."),
+    ("Beat in the sugar gradually.", "Beat in the sugar."),
+    ("Add the oil little by little.", "Add the oil."),
+    ("Add the flour in three additions.", "Add the flour."),
+    ("Add the stock a ladle at a time.", "Add the stock."),
+    ("Add the water one tablespoon at a time.", "Add the water."),
+    ("Add the spinach a handful at a time.", "Add the spinach."),
+    ("Add the eggs one at a time.", "Add the eggs."),
+    ("Add the eggs one at a time.", "Gradually add the eggs."),
+    ("Beat in the eggs one by one, then the milk gradually.", "Beat in the eggs, then the milk gradually."),
+    ("Add the eggs, one egg at a time.", "Add the eggs and beat."),
+    ("Fry the pancakes one after the other.", "Fry the pancakes."),
+    ("Fry the chicken in batches.", "Fry the chicken."),
+    ("Working in batches, fry the dumplings.", "Fry the dumplings."),
+    ("Boil the gnocchi a few at a time.", "Boil the gnocchi."),
+    ("Bake the cookies in two batches.", "Bake the cookies."),
+]
+
 
 V = "Add the milk, and vanilla if using."
 # Good rewrites with something you may leave out.
@@ -194,6 +277,26 @@ class DetailTests(unittest.TestCase):
             with self.subTest(old, new=new):
                 self.assertTrue(lost([old], [new]))
 
+    def test_when_and_in_what_parts(self):
+        for old, new in HOW_SAME:
+            with self.subTest(old, new=new):
+                self.assertEqual(lost([old], [new]), [])
+        for old, new in HOW_WRONG:
+            with self.subTest(old, new=new):
+                self.assertEqual(len(lost([old], [new])), 1)
+        self.assertEqual(lost(["Add the milk a little at a time."], ["Add the milk."]), ["detail lost: a little at a time"])
+        self.assertEqual(lost(["Make the sauce ahead of time."], ["Make the sauce."]), ["detail lost: ahead of time"])
+        # the step beside it says it, about the same food or about another one
+        eggs = ["Beat the butter.", "Add the eggs one at a time.", "Add the milk gradually."]
+        self.assertEqual(lost(eggs, ["Beat the butter. Add the eggs one at a time.", "Beat the eggs in.", "Add the milk gradually."]), [])
+        self.assertEqual(lost(["Whisk the milk.", "Add the flour gradually."], ["Slowly whisk the milk.", "Add the flour."], foods=["flour", "milk"]), [])  # as often as before
+        self.assertEqual(lost(["Slowly whisk the milk.", "Add the flour gradually."], ["Slowly whisk the milk.", "Add the flour."]), ["detail lost: gradually"])
+
+    def test_the_pages_say_what_went(self):
+        steps, foods = [{"text": "Now add the eggs one at a time, and mix."}], [{"food": {"name": "eggs"}}]
+        self.assertEqual(easy._lost_details(steps, foods, [{"text": "Add the eggs. Mix.", "from": 1}]), ["The recipe says “one at a time”, and this version does not"])
+        self.assertEqual(easy._lost_details(steps, foods, [{"text": "Add the eggs. Mix after each egg.", "from": 1}]), [])
+
     def test_what_you_may_leave_out(self):
         for old, new in MAY_SKIP:
             with self.subTest(old, new=new):
@@ -226,7 +329,7 @@ class DetailTests(unittest.TestCase):
                 self.assertEqual(lost(old, [new], [[0, 1]]), [])
 
     def test_unchanged_and_upper_case(self):
-        for step in [*CLEAR, *(x for pair in SAME + WRONG for x in pair)]:
+        for step in [*CLEAR, *(x for pair in SAME + WRONG + HOW_SAME + HOW_WRONG for x in pair)]:
             with self.subTest(step):
                 self.assertEqual(lost([step], [step + " "]), [])
                 self.assertEqual(lost([step], [step.upper()]), [])
@@ -283,6 +386,14 @@ class SuggestionTests(unittest.TestCase):
                 data = self.made(new)
                 self.assertEqual([s["text"] for s in data["newSteps"]], [self.OLD[k] if k == n else t for k, t in enumerate(new)])
                 self.assertEqual(data["kept"], [f"Step {n + 1} under “Now” keeps the old words: {why}"])
+
+    def test_a_step_that_lost_how_gets_its_words_back(self):
+        old = [*self.OLD[:3], "Now go ahead and mix the flour into the butter a little at a time, and keep on mixing.", self.OLD[4]]
+        new = [*self.OLD[:3], "Mix the flour into the butter.", self.OLD[4]]
+        with unittest.mock.patch.object(self, "OLD", old):
+            data = self.made([self.NEW[0], *new[1:]])
+        self.assertEqual([s["text"] for s in data["newSteps"]], [self.NEW[0], *old[1:]])
+        self.assertEqual(data["kept"], ["Step 4 under “Now” keeps the old words: the AI had left out “a little at a time”."])
 
     def test_the_note_of_a_line_counts(self):
         """In Mealie the food is "egg", and "beaten" is in the note."""

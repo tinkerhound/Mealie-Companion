@@ -222,6 +222,11 @@ def _one_line_again(lines: list[dict]) -> list[dict]:
     return out
 
 
+def is_split(first: dict, second: dict) -> bool:
+    """Companion made these two lines of one, and nobody changed them since."""
+    return len(_one_line_again([first, second])) == 1
+
+
 def ingredients(recipe: dict) -> dict[str, Any]:
     """What ``_read`` gives, and with "joined" the same for the recipe before "salt and pepper to taste" became two lines."""
     lines = recipe.get("recipeIngredient") or []

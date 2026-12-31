@@ -6,6 +6,7 @@ import copy
 import threading
 from typing import Mapping
 
+from .. import backup
 from ..log import get_logger, route_library_logger
 from . import import_page
 from .site import Site
@@ -50,6 +51,10 @@ class WebServer:
                         parse_cookie(self.headers.get("COOKIE", "")).get(SESSION_COOKIE, "")):
                     self.adj = copy.copy(self.adj)
                     self.adj.max_request_body_size = import_page.MAX_BODY
+                elif self.command == "POST" and self.path == backup.PATH and site.may_send_backup(
+                        parse_cookie(self.headers.get("COOKIE", "")).get(SESSION_COOKIE, "")):
+                    self.adj = copy.copy(self.adj)
+                    self.adj.max_request_body_size = backup.MAX_BODY
 
             def received(self, data):
                 used = super().received(data)

@@ -35,7 +35,7 @@ log = get_logger("web")
 OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and people
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup", "names", "easy", "easy-sync")),
+    "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup", "names", "doubled", "easy", "easy-sync")),
     "measurements": ("Measurements and times", ("measure", "times")), "titles": ("Titles", ("titles",)),
     "tags": ("Tags", ("tags", "tidy", "archive", "unarchive")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100

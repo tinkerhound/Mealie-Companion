@@ -402,11 +402,13 @@ class AiStageTest(unittest.TestCase):
                 self.assertEqual(after["recipeInstructions"][0]["text"], "Grease the pan.")
 
     def test_something_to_check_waits(self):
-        for what in ("addition", "warning"):
+        for what in ("addition", "unsaid", "warning"):
             with self.subTest(what):
                 reply = json.loads(json.dumps(GOOD))
                 if what == "addition":
                     reply["additions"] = ["a bowl"]
+                elif what == "unsaid":
+                    reply["steps"][2]["text"] = "Add the flour. Cover with foil. Bake at 350°F for 12 minutes."
                 else:
                     reply["steps"][1]["text"] = "Mix 1 cup butter and the sugar until creamy."
                 comp, recipe = self.applied(reply)

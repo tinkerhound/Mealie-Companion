@@ -56,6 +56,16 @@ class EndToEnd(unittest.TestCase):
 
     # --- processing ------------------------------------------------------------------
 
+    def test_undo_after_a_food_got_other_capitals(self):
+        slug = self.add("Cookies", ["2 cups flour", "1 tbsp sugar"])
+        before = copy.deepcopy(self.fake.recipes[slug]["recipeIngredient"])
+        self.run_parse(slug)
+        self.client.update_item("food", {**self.client.get_item("food", self.flour["id"]), "name": "FLOUR"})
+        self.assertEqual(self.fake.recipes[slug]["recipeIngredient"][0]["food"]["name"], "FLOUR")
+        undo(self.client, self.store, slug)
+        self.assertEqual(self.fake.recipes[slug]["recipeIngredient"], before)
+        self.assertEqual(self.fake.foods[0]["name"], "FLOUR")
+
     def test_happy_path(self):
         slug = self.add("Cookies", ["2 cups flour", "1 tbsp sugar"])
         before = copy.deepcopy(self.fake.recipes[slug])

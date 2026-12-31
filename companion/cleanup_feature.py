@@ -22,7 +22,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import choices, clear_steps, food_weights, nots, step_links, until
+from . import choices, clear_steps, food_weights, nots, step_links, unsaid, until
 from .ai import AiBadReply, AiClient
 from .amounts import amount
 from .cleanup_checks import ACCEPTED_SCHEMA, SUGGESTION_SCHEMA, CheckResult, _facts, _food_guesses, _words, check_suggestion, ingredient_names, single_changes
@@ -354,6 +354,7 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str,
         "additions": check.additions,
         "newWords": check.new_words,
         "warnings": check.warnings,
+        "unsaid": unsaid.added(recipe, [s["text"] for s in check.steps], check.additions) if check.ok and _in_english(recipe) else [],
         # what can be left out by itself, see chosen_steps
         "changes": single_changes(steps, ingredients, reply["steps"], frozenset(n for n, x in enumerate(linked, 1) if x))
         if check.ok else [],
@@ -368,6 +369,11 @@ def _checked(recipe: dict, reply: dict, model: str, level: str, created_at: str,
     if check.unchanged:
         raise NoChange(f"The AI suggests no changes for {recipe.get('name')!r}: its steps already read well")
     return Suggestion(recipe, check, data)
+
+
+def _in_english(recipe: dict) -> bool:
+    from .easy import language  # it imports this file
+    return language(recipe) == "en"
 
 
 def _put_back(said: list[dict], left_out: dict[int, dict], original: list[dict]) -> list[tuple[int, dict]]:
@@ -825,8 +831,8 @@ def suggestions_after_parse(data_dir: Path, before: dict, after: dict, *,
 
 def nothing_to_check(saved: dict) -> bool:
     """May this one be applied without asking (CLEANUP_AUTO)? Only if the page would show no warning, no step had to be
-    put back, and the AI says it added nothing."""
-    return not (saved.get("problems") or saved.get("warnings") or saved.get("additions") or saved.get("kept"))
+    put back, and the AI added nothing: not by its own words, and not without saying so (unsaid.py)."""
+    return not any(saved.get(key) for key in ("problems", "warnings", "additions", "unsaid", "kept"))
 
 
 def _steps_named(numbers: list[int]) -> str:
@@ -980,6 +986,8 @@ def describe(saved: dict) -> list[str]:
     out += [""] * bool(saved.get("kept")) + [f"  {text}" for text in saved.get("kept") or []]
     adds = saved.get("additions") or []
     out += ["", "Added by the AI: " + ("; ".join(adds) if adds else "nothing listed")]
+    if saved.get("unsaid"):
+        out.append("Added without saying so: " + "; ".join(saved["unsaid"]))
     warnings = saved.get("warnings") or []
     if warnings:
         out += ["", "Check before approving:"] + [f"  ! {w}" for w in warnings]

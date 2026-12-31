@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from . import cleanup_checks as checks
 from . import choices, details, easy_notes, easy_prep, easy_words, nots, step_links, until
@@ -311,11 +311,18 @@ def fingerprint(recipe: dict) -> dict:
 
 
 def basis(recipe: dict) -> dict:
-    """What a suggestion was made from. It can only be approved while this is the same."""
+    """What a suggestion was made from. It can only be approved while this is the same (``same_basis``)."""
     return {
         "steps": [[s.get("title") or "", s.get("text") or ""] for s in recipe.get("recipeInstructions") or []],
         "ingredients": [_line_key(i) for i in recipe.get("recipeIngredient") or []],
     }
+
+
+def same_basis(a: Any, b: Any) -> bool:
+    """Whatever the capitals of a food are: Mealie shows a new name of a food in all recipes, and nobody changed the recipe."""
+    def plain(x: Any) -> Any:
+        return {**x, "ingredients": [[*i[:2], i[2].casefold(), *i[3:]] for i in x["ingredients"]]} if isinstance(x, dict) and "ingredients" in x else x
+    return plain(a) == plain(b)
 
 
 def _line_key(ing: dict) -> list:
@@ -1364,7 +1371,7 @@ def followed(saved: dict, before: dict, after: dict) -> dict | None:
     """``saved`` after Companion itself changed the recipe from ``before`` to ``after``: it follows when nothing
     it was made from says something else, else it is marked to be made again. None: a person had changed the
     recipe already, so it stays as it is."""
-    if saved.get("basis") != basis(before) or basis(after) == basis(before):
+    if not same_basis(saved.get("basis"), basis(before)) or basis(after) == basis(before):
         return None
     from . import easy_sync  # here: it imports this module
     texts = [[s.get("text") or "" for s in r.get("recipeInstructions") or []] for r in (before, after)]
@@ -1495,7 +1502,7 @@ class EasyStore:
         folder = self.root / "log"
         if not folder.is_dir():
             return False
-        return any((read_checked(p, aside=False) or {}).get("basis") == made_from
+        return any(same_basis((read_checked(p, aside=False) or {}).get("basis"), made_from)
                    for kind in ("rejected", "removed") for p in folder.glob(f"*-{recipe_id}-{kind}.json"))
 
     def was_removed(self, recipe_id: str) -> bool:
@@ -1672,7 +1679,7 @@ def apply(client: MealieClient, snapshots: SnapshotStore, store: EasyStore, reci
         raise CleanupRefused(f"No Easy to follow version waiting for {name!r}; run easy suggest first")
     if saved.get("remake") or saved.get("remakeFailed"):
         raise CleanupRefused(REMAKING if saved.get("remake") else NOT_REMADE)
-    if basis(recipe) != saved["basis"]:
+    if not same_basis(basis(recipe), saved["basis"]):
         raise Outdated(f"{name!r} was changed after this version was made; run easy suggest again "
                        "(easy reject removes the old one)")
     if "totalTime" in saved and saved["totalTime"] != (recipe.get("totalTime") or ""):
@@ -1716,7 +1723,7 @@ def apply(client: MealieClient, snapshots: SnapshotStore, store: EasyStore, reci
         store.set_making(recipe["id"], None)
     try:
         # Edited while Mealie made the copy: it would hold the new ingredients with the old steps.
-        if not there and not half and basis(client.get_recipe(recipe["id"])) != saved["basis"]:
+        if not there and not half and not same_basis(basis(client.get_recipe(recipe["id"])), saved["basis"]):
             raise Outdated(f"{name!r} was changed just now, so no copy was made; run easy suggest again")
         new_tags = target.get("tags") or []
         for one in tags:

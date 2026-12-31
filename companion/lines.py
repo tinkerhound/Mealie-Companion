@@ -26,7 +26,7 @@ import unicodedata
 import uuid
 from dataclasses import dataclass, field, replace
 
-from . import food_names, line_check
+from . import food_case, food_names, line_check
 from .amounts import amount
 from .catalog import FRACTIONS, Catalog, normalize, phrase_in_text, word_variants
 
@@ -109,6 +109,8 @@ class Rules:
     foods_per_recipe: int = 0  # with create_foods: so many new ones at most; 0 = no limit
     foods_per_day: int = 0
     split_two: bool = False  # "Salt and pepper to taste" becomes two lines
+    food_names: str = food_case.AS_WRITTEN  # how the name of a new food is written
+    my_food_names: str = ""
 
 
 # Short forms Mealie's parser does not know, written out before the line is sent to it. Only
@@ -368,6 +370,26 @@ def _find_known_food(name: str, text: str, catalog: Catalog) -> tuple[dict | Non
     return None, ""
 
 
+# "Pepper to taste", "1/2 tsp freshly ground pepper": the spice. Not "1 pepper", "fresh pepper" or "peppers", which can be the vegetable.
+_THE_SPICE = re.compile(r"(?:(?:[\d\s/.,¼½¾⅛⅓⅔]+|an?\s+)?(?:teaspoons?|tsps?|tablespoons?|tbsps?|pinch(?:es)?|dash(?:es)?)\b\.?\s+(?:of\s+)?)?"
+                        r"((?:(?:fresh\s+(?=ground|cracked)|freshly|ground|cracked|coarse|coarsely|fine|finely)\s*)*)pepper", re.I)
+
+
+_OR_MORE = re.compile(r"[\s,(]*\b(?:(?:plus|and) (?:more|extra)|or (?:more|(?=to taste)))\b(?:\s*(?:to taste|(?:if|as) needed|for (?:serving|garnish|garnishing|seasoning|sprinkling|finishing)))?\s*\)?$", re.I)
+
+
+def _black_pepper(name: str, text: str, catalog: Catalog) -> tuple[dict | None, str]:
+    """(the food black pepper, "freshly ground") when the whole line is only about pepper, the spice, and Mealie has black pepper but no pepper."""
+    text = _OR_MORE.sub("", " ".join(text.split()).rstrip(" .*"))
+    end = _FOR_TWO.search(text)
+    said = _THE_SPICE.fullmatch((text[:end.start()] if end else text).strip(" ,"))
+    words = normalize(name).split()
+    if not said or not words or words[-1] != "pepper" or not set(words[:-1]) <= set(normalize(said[1]).split()) or catalog.find_food_by_name("pepper"):
+        return None, ""
+    food = catalog.find_food_by_name("black pepper")
+    return (food, " ".join(words[:-1])) if food else (None, "")
+
+
 def _in_line_order(note: str, text: str) -> str:
     """The parts of a note in the order they have in the line. As it was when one of them is not in the line exactly once."""
     line = normalize(text).split()
@@ -604,6 +626,8 @@ def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: R
         else:
             name = (parsed_food.get("name") or "").strip()
             food, taken = _find_known_food(name, text, catalog)
+            if food is None:
+                food, taken = _black_pepper(name, text, catalog)
             if food is not None:
                 note = _join_note(taken, note)
             elif name:
@@ -624,7 +648,7 @@ def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: R
                     d.reason = f"no new food {plain or name!r}: it is not certain which side of the dash names the food"
                     return d
                 else:
-                    pending_name = plain or name
+                    pending_name = food_case.styled(plain or name, rules.food_names, rules.my_food_names)
                     pending_note = _join_note(taken, note)
                 note_food = name
 
@@ -824,6 +848,31 @@ def _only_a_name(name: str, catalog: Catalog) -> bool:
             and not any(catalog.units_at_start(w) for w in name.split()))
 
 
+_CLEAR_OR = re.compile(r"\s+or\s+([^\W\d_][\w'’-]*(?:\s+[^\W\d_][\w'’-]*){0,3})[\s.*]*", re.I)
+
+
+def _clear_or(text: str, end: int, food: dict | None, note: str, catalog: Catalog) -> bool:
+    """"1/3 cup olive oil or melted butter": is what stands behind the food surely one other food, also when the parser names none? Only right behind
+    a food in Mealie, up to the end of the line, with one food in the line before it, and both with a whole name of their own. A word in front of
+    the "or" may belong to both ("ground turkey or pork", "garlic powder or onion"): then one word behind it is only clear when it is such as butter or water.
+    The parser has to have kept the words in its note: a line of which it lost some stays text."""
+    m = _CLEAR_OR.fullmatch(text, end)
+    if not m or not food or not set(normalize(m[1]).split()) <= set(normalize(note).split()) or re.search(r"[,;:()/+&]|\b(?:and|or|with|plus)\b", re.sub(r"\d\s*/\s*\d", "", text[:end]), re.I):
+        return False
+    words, name = normalize(m[1]).split(), normalize(food["name"]).split()
+    front = [w for w in normalize(text[:end]).split() if not (_HAS_NUMBER.search(w) or w in NUMBER_WORDS | {"of", "about"} or catalog.units_at_start(w))]
+    other = normalize(_without_details(m[1])[0] or m[1]).split()
+    if {"spray", "vegetable", "vegetables"} & set(other[-1:]) or len(front) > 1 and len(other) == 1 and (
+            other[0] not in _WHOLE or re.fullmatch(_SHARED, other[0]) or {front[-1], other[0]} == {"milk", "cream"}):  # "coconut milk or cream"
+        return False
+    if not words or not name or set(words) & (_MORE_THAN_A_FOOD | NUMBER_WORDS) or any(catalog.units_at_start(w) for w in m[1].split()):
+        return False
+    if re.fullmatch(_SHARED, name[-1]) and words[-1] not in _WHOLE:  # "lemon juice or lime": the juice of it
+        return False
+    same = words[-1] == name[-1] and len(words) > 1 and normalize(text[:end]).split()[-1:] == name[-1:]  # "lemon juice or lime juice"
+    return same or _own_name(food["name"], m[1])
+
+
 def _alternatives(text: str, food: dict | None, names: list[str], ing: dict, catalog: Catalog) -> tuple[list[dict], list[str]]:
     """What the line itself says can be used in place of its food: the foods in Mealie, and the words, which stay in the note. One that
     Mealie does not have is left out. No foods at all when a part is more than a food ("or 1 Tbsp lemon juice"), or may belong to something else in the line."""
@@ -836,7 +885,7 @@ def _alternatives(text: str, food: dict | None, names: list[str], ing: dict, cat
         behind = text[m.end():].strip()
         fits = before <= DETAIL_WORDS and (not behind or behind[0] in ",.;")  # not "chicken (or pork) stock", "milk with butter (or margarine)"
         said.append((m[0].strip("() ").rstrip(), (m["a"] or m["b"]) if fits else ""))
-    if ing.get("substitutions") and end is not None and (m := _OR_BEHIND.match(text, end)):  # the parser saw one too
+    if end is not None and (ing.get("substitutions") or not said and _clear_or(text, end, food, ing.get("note") or "", catalog)) and (m := _OR_BEHIND.match(text, end)):  # the parser saw one too, or it is clear
         said.append((m["all"].strip(" ,"), re.sub(r"^\s*,?\s*(?:or\s+)?", "", m["all"], flags=re.I)))
     out: list[dict] = []
     for _, what in said:

@@ -99,8 +99,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--label", default="", help="now: your own name for it, shown only in Companion")
     sp = sub.add_parser("restore", help="show what a backup would change (changes nothing without --apply)")
     sp.add_argument("file", help="the backup, for example /data/backups/companion-backup-20261220T120000.json")
-    sp.add_argument("--only", action="append", choices=("settings", "tags", "people", "messages"),
-                    help="only this part (may be given more than once)")
+    sp.add_argument("--only", action="append", choices=("settings", "tags", "people", "messages", "originals", "originals-here"),
+                    help="only this part (may be given more than once). originals-here: original names of foods also over other ones that are here; only when you ask for it")
     sp.add_argument("--apply", action="store_true", help="put it back")
     sub.add_parser("healthcheck", help="exit 0 if healthy (used by Docker's HEALTHCHECK)")
     sub.add_parser("test-notify", help="send one test message to NOTIFY_URL and say what is switched on")

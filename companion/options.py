@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .ai_extra import clean as clean_extra
+from .food_case import check_own
 from .lines import RANGE_MODES
 from .measures import DIRECTIONS
 from .store import whole
@@ -44,6 +45,8 @@ NOTIFY_SWITCHES = ("auto", "on", "off")
 TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
 # CLEANUP_LEVEL: how much a suggestion for clearer steps may change. The same checks for all three.
 CLEANUP_LEVELS = ("light", "normal", "thorough")
+# FOOD_NAMES: how the names of foods are written (``food_case.py``)
+FOOD_STYLES = ("lower", "all_lower", "title", "sentence", "upper", "as_written")
 STEP_NAMES_MODES = ("off", "missing", "all")
 # EASY_FOR and EASY_STYLE: which recipes get an Easy to follow version, and how short its steps are
 EASY_FOR_MODES = ("chosen", "new")
@@ -54,6 +57,7 @@ EASY_SYNC_WHERE_MODES = ("to-copy", "to-original", "both")
 TITLE_WHERE_MODES = ("ends", "anywhere")
 TITLE_APPLY_MODES = ("ask", "auto")
 TITLE_PHRASES_MAX, TITLE_PHRASE_CHARS = 50, 60
+MY_FOOD_NAMES_MAX = 200
 # MEASURE_LINES: what goes behind an ingredient line: nothing | what it comes to ("905 g") | the rule ("1 lb = 454 g")
 MEASURE_LINES_MODES = ("off", "amount", "rule")
 NOTIFY_GROUPINGS = ("per-check", "per-recipe")
@@ -172,6 +176,16 @@ OPTIONS: tuple[Option, ...] = (
            "to find them in Mealie. Empty = no tag.", empty_is_off=True),
     Option("CREATE_FOODS", PARSING, "bool", False, "Create missing foods",
            "Add foods Mealie does not know yet. The Mealie user needs the right to manage group data."),
+    Option("FOOD_NAMES", PARSING, "choice", "lower", "How food names are written",
+           "For the foods that Companion makes. lower = olive oil, and names keep their capital (Greek yogurt); all_lower = everything small (greek yogurt); "
+           "title = Olive Oil; sentence = Olive oil; upper = OLIVE OIL; as_written = as the recipe has it. "
+           "Lower is for English. For German, where every noun has a capital, choose sentence or as_written.", choices=FOOD_STYLES),
+    Option("MY_FOOD_NAMES", PARSING, "text", "", "My own names",
+           "Names in foods that Companion does not know, with commas between them, for example: Fage, Club House. They are always written just like that, "
+           "whatever the style (not with as_written). Only capitals change."),
+    Option("RENAME_FOODS", PARSING, "bool", False, "Rename foods by itself",
+           "Rename all foods in Mealie that are not written like that, those there now and those that come later. Only capitals change. Off = only on the page "
+           "Names of foods, where you say yes first."),
     Option("NEW_FOODS_PER_RECIPE", PARSING, "int", 20, "New foods in one recipe, at most",
            "With Create missing foods. The lines above this limit stay as text and the recipe gets the review tag. 0 = no limit.",
            minimum=0, maximum=1000, unit="foods"),
@@ -201,7 +215,7 @@ OPTIONS: tuple[Option, ...] = (
            "Off = the AI may reword every step. For recipes in English."),
     Option("CLEANUP_AUTO", CLEANUP, "bool", False, "Apply clearer steps by itself",
            "Put new steps on the recipe without asking, but only when there is nothing to check: no warning, and the "
-           "AI added nothing. The rest still waits for you. Each one can be undone."),
+           "AI added nothing, also not without saying so. The rest still waits for you. Each one can be undone."),
     Option("STEP_NAMES", CLEANUP, "choice", "off", "Suggest step names",
            "The AI suggests a short name for steps, like Bake, which Mealie shows instead of Step: 8. The step text stays. "
            "off = never; missing = only steps without a real name; all = every step. You approve each one. Needs the AI.",
@@ -557,6 +571,8 @@ def check(o: Option, raw: str | None) -> Any:
         return clean_extra(raw, o.key)
     if o.key == "TITLE_REMOVE_WORDS":
         return ", ".join(phrases(raw, o.key))
+    if o.key == "MY_FOOD_NAMES":
+        return ", ".join(check_own(phrases(raw, o.key, MY_FOOD_NAMES_MAX, fold=False), o.key))
     if o.key == "AI_HELPER_URL":
         return _check_helper_url(o.key, raw)
     if o.key == "NOTIFY_URL" and "://" not in raw:
@@ -580,8 +596,8 @@ def _check_helper_url(name: str, raw: str) -> str:
     return raw
 
 
-def phrases(text: str, name: str = "TITLE_REMOVE_WORDS") -> list[str]:
-    """The words and phrases from a list with commas, without empty or double ones."""
+def phrases(text: str, name: str = "TITLE_REMOVE_WORDS", most: int = TITLE_PHRASES_MAX, fold: bool = True) -> list[str]:
+    """The words and phrases from a list with commas, without empty or double ones. ``fold``: other capitals are the same one."""
     if "\n" in text or "\r" in text:
         raise ValueError(f"{name} must be one line, with commas between the words")
     out: dict[str, str] = {}
@@ -590,9 +606,9 @@ def phrases(text: str, name: str = "TITLE_REMOVE_WORDS") -> list[str]:
         if len(part) > TITLE_PHRASE_CHARS:
             raise ValueError(f"{name}: one entry is longer than {TITLE_PHRASE_CHARS} characters (put commas between them)")
         if part:
-            out.setdefault(part.casefold(), part)
-    if len(out) > TITLE_PHRASES_MAX:
-        raise ValueError(f"{name} can have at most {TITLE_PHRASES_MAX} entries, got {len(out)}")
+            out.setdefault(part.casefold() if fold else part, part)
+    if len(out) > most:
+        raise ValueError(f"{name} can have at most {most} entries, got {len(out)}")
     return list(out.values())
 
 

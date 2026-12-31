@@ -681,6 +681,21 @@ class EasyTest(test_loop_ai.AiStageTest):
         self.assertTrue(self.store.was_rejected(r["id"], easy.basis(r)))
         self.assertEqual(self.store.waiting(), [])
 
+    def test_other_capitals_in_a_food_are_no_edit(self):
+        """The page Names of foods: Mealie shows the new name in the recipe, and nobody changed the recipe."""
+        comp, r = self.made()
+        [saved], live = self.store.waiting(), self.fake.recipes[r["slug"]]
+        live["recipeIngredient"][0]["food"] = {"id": "f", "name": "Best Flour"}
+        linked = easy.basis(live)
+        self.assertFalse(easy.same_basis(saved["basis"], linked))  # another line than it was made from
+        self.store.save({**saved, "basis": linked})
+        live["recipeIngredient"][0]["food"]["name"] = "best flour"
+        self.assertNotEqual(easy.basis(live), linked)
+        comp.cycle()
+        self.assertEqual(len(self.store.waiting()), 1)
+        self.apply(comp, r)
+        self.assertTrue(self.the_copy())
+
     def test_dry_run_makes_nothing(self):
         comp, r = self.made()
         done = self.apply(comp, r, dry_run=True)

@@ -7,6 +7,18 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of those files, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **One way of writing food names** (`FOOD_NAMES`, Settings, Ingredients, Advanced options): a food that Companion adds to Mealie is now written with small letters, and names keep their
+  capital: "Olive Oil" becomes olive oil, "greek yogurt" becomes Greek yogurt. You can also choose everything small, Every Word, First word, ALL CAPITALS, or `as_written`: as before, just
+  as the recipe has it. Foods that are in Mealie already keep their name.
+- **Names of foods:** a new page, linked on Home, that lists the foods in Mealie that are not written the way you chose, and renames those you tick after a question. Only capitals change, no
+  recipe is written, and a food with a twin is left alone. The names from before are saved first: there is Undo, and one button puts all original names back. Tested with a made-up Mealie only.
+- **Rename foods by itself** (`RENAME_FOODS`, Settings, Ingredients, Advanced options, off): all foods in Mealie follow `FOOD_NAMES`, also those that come in later. Settings says how many
+  that are first, and so does the question before you restore a backup of the settings. Before more than 20 at once Companion makes a backup of Mealie. Tested with a made-up Mealie only.
+- **My own names** (`MY_FOOD_NAMES`, Settings, Ingredients, Advanced options): brands and names in foods that Companion does not know, such as Fage or Club House. They are written just as you type them.
+- **Original names of foods in Companion's backup file:** the names from before Companion renamed any can come back when its data folder is lost. A part of its own when you restore, only for the
+  same Mealie, and never over other names that are there unless you choose that. A backup file can now be up to 8 MB; before, the page refused one above 64 kB.
+- **Go on without a backup of Mealie:** when Companion wants to rename more than 20 foods by itself and can't make a backup of Mealie, the page Names of foods has a button to do it anyway, that one
+  time, after a clear warning. By itself Companion still waits, also for the few that are left when you stop it halfway. Tested with a made-up Mealie only.
 - **A smooth pause of the AI:** when your own program says `paused`, Companion asks the AI nothing any more, not even between two questions about one recipe. What was cut off is
   not a failure: it waits, and goes on by itself after `back` or when the pause ends. That now also counts for buttons on the pages and jobs of access keys, which used to fail. They say
   that they wait and why, can be stopped, and wait at most 12 hours. For programs: `busy` and `can` in the answer of `POST /api/v1/ai` (`ai_busy` and `ai_can` in the status), `"wait": true` for a
@@ -67,6 +79,8 @@ Nothing is lost: take the lines it names out of those files, or go forward again
 - **A description of the addresses for access keys** (OpenAPI), at `/api/v1/openapi.json` with a key, and in the repo as `companion/web/openapi.json`.
 
 ### Changed
+- **The menu on the left** is as high as the page and starts at its edge, and the soft orange glow comes from behind it. On a phone it comes from the menu at the bottom.
+- **Stop on Home is always there**, also when Companion is not busy and nothing waits, for example just before you end the dry run.
 - **"Salt and pepper to taste" becomes two lines** (`SPLIT_TWO_FOODS`, Settings, Ingredients, Advanced options, on): one for salt and one for pepper, both linked, each with "to taste".
   Only without an amount and when Mealie has both foods; the dry run shows both lines, and undo makes it one line again. A step that links to the line links to both.
   Tested with a made-up Mealie only, not with a real one yet.
@@ -100,6 +114,19 @@ Nothing is lost: take the lines it names out of those files, or go forward again
   A setting can still be given to Docker for the first start; after that, Docker values did nothing already.
 
 ### Fixed
+- **"Pepper to taste" on its own is black pepper** when Mealie has that and no "pepper": Companion no longer makes a second food for it. Also "1/2 teaspoon freshly ground pepper". Not "1 pepper" or "red pepper".
+- **Easy to follow copies after an undo of "salt and pepper" as two lines:** a later edit of that line could offer an update with pepper twice in the copy, and an edit of the salt in the copy one that
+  took the pepper out of the original. Both waited for a yes. Now the copy gets the one line, and the other way is by hand.
+- **README:** Pushover is paid after a trial and not tested by us; testers are welcome in issue 13.
+- **Clearer steps: small additions of the AI need your OK.** With `CLEANUP_AUTO` on, new steps with something that the AI added without saying so ("discard the solids", "cover with foil", "wearing gloves") now wait
+  for you. The Waiting page says what was added, also without that setting. It goes by a list, in English, so it does not notice everything.
+- **Clearer steps and Easy to follow copies: more lost details noticed.** "In advance" and "ahead of time", "a little at a time" and "gradually", "one at a time" and "in batches" may not just go. In clearer steps that
+  step keeps the recipe's words; an easy copy says it as a warning. The same in other words is fine: "slowly" for "a little at a time", "the day before" for "in advance". For English.
+- **Import files: doubled step titles.** Mealie's AI can put the whole text of a step in its title too. Companion now takes such a title out of a recipe it just imported, with Undo. The step
+  itself, a short name such as "Bake", and all other recipes stay as they are. Tested with a made-up Mealie only.
+- **Other measurements next to words in brackets:** `1 cup (packed) sugar` now gets its other size too, `1 cup (240 ml) (packed) sugar`, also in an ingredient line. A temperature for another pan
+  or oven gets its own: `350°F (375°F for glass)` becomes `350°F (175°C) (375°F / 190°C for glass)`. Any other bracket of the recipe's writer is treated as before.
+- **Names of foods with an apostrophe:** "Olio d'Oliva" and "Huile d'Olive" now become olio d'oliva and huile d'olive. A place keeps its capital: piment d'Espelette, jambon d'Auvergne.
 - **Waiting: no Approve where it would be refused.** A suggestion for a recipe with your `LEAVE_ALONE_TAG` says so now, like an archived one, instead of a button that was refused.
   That also counts for an easy copy with such a tag. When a change can go two ways, only the way to the recipe with the tag is off.
 - **Import files** says how many files were not sent when its list was damaged while they were being sent.
@@ -108,6 +135,8 @@ Nothing is lost: take the lines it names out of those files, or go forward again
 - **"16 oz. package cream cheese" no longer stays text** because Mealie calls the unit "pack": package, pack and pkg are one unit now. The size is never lost. When the parser makes
   16 packages or 1 package of it, the line becomes 16 ounces, with "package" in the note.
 - **"Salt and pepper to taste" also becomes two lines when Mealie only has "black pepper"** and no "pepper": next to salt, that is the pepper that is meant.
+- **"1/3 cup olive oil or melted butter" gets butter as a substitute** in Mealie, also when the parser does not name one: only when the line ends with one other food that Mealie has.
+  "Almond or peanut butter" and "milk or dark chocolate" are not certain, so there the words only stay in the note.
   "16 pack slider rolls" and "12-pack rolls" stay text: that is one pack of 16, not 16 packs.
 - **A step name that only repeats the step** (as in recipes that Mealie's AI makes of a PDF) counts as no name, so Companion suggests a short one.
 - **The dry run says why a bread has no baker's percentages yet** when one of its foods is new in Mealie.

@@ -107,6 +107,23 @@ class SyncTest(EasyTest):
         self.set_step(self.copied(), 1, "Mix the butter and the sugar well until creamy.")
         self.quiet(comp)
 
+    def test_other_capitals_in_a_food_do_not_count(self):
+        comp = self.pair_up()
+        flour = self.fake.add_food("All-Purpose Flour")
+        for recipe in (self.original(), self.copied()):
+            [line] = [i for i in recipe["recipeIngredient"] if "flour" in frozen(i)]
+            line.update(food=copy.deepcopy(flour), note="", quantity=2, unit={"id": "c", "name": "cup", "pluralName": "cups"}, display="")
+            self.saved(recipe)
+        self.look(comp)
+        for recipe in (self.original(), self.copied()):  # as Mealie does it: the recipes themselves are not saved
+            [line] = [i for i in recipe["recipeIngredient"] if (i.get("food") or {}).get("id") == flour["id"]]
+            line["food"]["name"] = "all-purpose flour"
+        waits = len(self.queue.waiting())
+        self.saved(self.original())  # and also not when someone saves one for another reason
+        self.look(comp)
+        self.assertEqual(len(self.queue.waiting()), waits)
+        self.assertEqual(waits, 0)
+
     def test_a_line_means_the_same_as_text_and_parsed(self):
         cup = {"name": "cup", "pluralName": "cups"}
         for text, parsed in (("2 cups flour", {"quantity": 2, "unit": cup, "food": {"name": "flour"}, "note": ""}),

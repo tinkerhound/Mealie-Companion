@@ -22,8 +22,8 @@ from .state import iso
 from .store import file_lock, read_json, write_json
 
 FILE = "background-stopped.json"
-LINES, AI, NAMES, EASY, MEASURES, TITLES, AUTHORS, SYNC, TAGS = (
-    "lines", "ai", "names", "easy", "measures", "titles", "authors", "sync", "tags")
+LINES, AI, NAMES, EASY, MEASURES, TITLES, AUTHORS, SYNC, TAGS, FOODS = (
+    "lines", "ai", "names", "easy", "measures", "titles", "authors", "sync", "tags", "foods")
 # step -> (while it is busy with it, on the list of what waits)
 WORDS = {
     LINES: ("Reading ingredient lines", "Ingredient lines"),
@@ -35,6 +35,7 @@ WORDS = {
     AUTHORS: ("Looking up who wrote it", "Authors"),
     SYNC: ("Comparing recipes with their easy copies", "Edited recipes with an easy copy"),
     TAGS: ("Cleaning up tags", "Tag clean-up"),
+    FOODS: ("Renaming foods", "Names of foods"),
 }
 NEED_AI = (AI, NAMES, EASY)
 SHOWN = 10  # names on the list, for each step
