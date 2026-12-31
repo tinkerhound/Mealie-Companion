@@ -339,6 +339,7 @@ def follow_rename(data_dir: Path, before: dict, after: dict) -> None:
     from .easy import EasyStore
     from .step_names import NameSuggestionStore
     from .tagging import TagSuggestionStore
+    from .food_words import FoodWords
     from .waiting import TagQueue
     rid, slug, name = before["id"], after.get("slug"), after.get("name")
     try:
@@ -352,5 +353,6 @@ def follow_rename(data_dir: Path, before: dict, after: dict) -> None:
             if saved:
                 store.save({**saved, "slug": slug, "name": name})
         TagQueue(data_dir).renamed(rid, name or "")
+        FoodWords(data_dir).renamed(rid, name or "", slug or "")
     except (OSError, ValueError, KeyError) as exc:
         log.warning("Could not look at what waits for %r after its new name (%s)", name, exc)

@@ -26,7 +26,7 @@ from .measure_feature import (FEATURE, NOTE_TITLES, ONLY_GRAMS, TITLES, MeasureS
                               as_read, marker, still_fits, wrote)
 from .measures import behind, followed, holds, is_amount, taken_back, unmeasured, wording
 from .store import FAILED, PENDING, WRITTEN, SnapshotStore, trimmed, utc_now
-from .writer import WriteResult, apply_change, marker_value, with_marker
+from .writer import WORDS, WriteResult, apply_change, marker_value, with_marker
 
 log = get_logger("measure")
 STEPS, LINES, NOTES = "recipeInstructions", "recipeIngredient", "notes"
@@ -73,7 +73,7 @@ def known(store: SnapshotStore, recipe: dict) -> Known:
             continue
         old, sent = snap.get("old") or {}, snap.get("sent") or {}
         out.last.update({kind: sent[kind] for kind in (STEPS, LINES) if sent.get(kind)})
-        if snap.get("feature") != FEATURE or not _done_by_us(recipe):
+        if snap.get("feature") not in (FEATURE, WORDS) or not _done_by_us(recipe):
             continue
         out.times |= {new[_TIME] for before, new in zip(old.get(STEPS) or [], sent.get(STEPS) or [])
                       if new.get(_TIME) and new[_TIME] != before.get(_TIME)}

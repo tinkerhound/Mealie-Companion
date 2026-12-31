@@ -155,7 +155,8 @@ HELP = {
     "NEW_FOODS_PER_DAY": "The same for all recipes together. With a Mealie that has no foods yet and many recipes to do, you may want "
                          "more. 0 = no limit.",
     "AI_FOODS": "For a line such as “dry lavender buds”: the AI may pick a food that Mealie has already (lavender), and the other words go in the "
-                "note. It never makes a food. If the AI is not sure or does not answer, the line is done without it. Needs the AI (Settings, AI).",
+                "note. It never makes a food. If the AI is not sure or does not answer, the line is done without it. About a word that nobody knows, the AI may "
+                "suggest on the page Waiting what was meant. Needs the AI (Settings, AI).",
     "SPLIT_TWO_FOODS": "“Salt and pepper to taste” becomes a line for salt and a line for pepper, both linked, each with “to taste”. Only without an "
                        "amount, and only when Mealie has both foods. Undo makes it one line again. Off = such a line stays as text.",
     "CLEANUP_LEVEL": "",

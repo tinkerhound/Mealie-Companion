@@ -27,7 +27,7 @@ from ..state import State, iso
 from ..store import Busy, own_trouble
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
-from ..waiting import count_waiting
+from ..waiting import FOOD_WORD, count_waiting
 from . import easy_page as easy_pages
 from . import ai_page, api, author_page, blanks_page, food_names_page, foods_page, history_page, home, import_page, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
@@ -883,6 +883,8 @@ def create_app(site: Site) -> Flask:
                     need(SETTINGS in g.can)
                     chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
                     ask = real_steps.question(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), item, seen, chosen)
+                elif item.partition(":")[0] == FOOD_WORD and do.startswith("word-"):
+                    g.person.note = site.answer_word(config, do, item, seen, request.form.get("name", ""), request.form.get("alias") == "yes")
                 elif do in ("approve", "reject", "as-is", "ask"):
                     chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
                     card = request.form.get("card", "")
@@ -912,8 +914,11 @@ def create_app(site: Site) -> Flask:
 
             def left_alone() -> dict[str, str]:
                 return waiting_page.left_alone(config, MealieClient(config.mealie_url, config.token, timeout=5, retries=0))
+
+            def foods() -> list[str]:
+                return waiting_page.food_choices(config, MealieClient(config.mealie_url, config.token, timeout=5, retries=0))
             view = waiting_page.build(
-                site.data_dir, config, left_alone=left_alone, kind=kind, shown=shown, outdated=site.outdated, versions=known.versions(), kinds=kinds, no_idea=known.ai_failed_list if config.ai_on else (), first=again.about["id"] if again else "",
+                site.data_dir, config, left_alone=left_alone, foods=foods, kind=kind, shown=shown, outdated=site.outdated, versions=known.versions(), kinds=kinds, no_idea=known.ai_failed_list if config.ai_on else (), first=again.about["id"] if again else "",
                 at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                 link=lambda slug: home.recipe_link(mealie, group, slug))
         except Exception as exc:  # any shape of damage in a file

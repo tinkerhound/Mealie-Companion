@@ -72,7 +72,7 @@ _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
 # DRY_RUN_PARTS: what can stay in a dry run on its own, and the features (as in the snapshots) that belong to it.
-DRY_PARTS = {"ingredients": ("parse",), "measurements": ("measure",), "steps": ("cleanup", "names"), "titles": ("titles",), "tags": ("tags", "tidy"),
+DRY_PARTS = {"ingredients": ("parse", "words"), "measurements": ("measure",), "steps": ("cleanup", "names"), "titles": ("titles",), "tags": ("tags", "tidy"),
              "easy": ("easy", "easy-sync"), "author": ("author",)}
 
 BACKUP_MODES = ("off", "daily", "weekly")

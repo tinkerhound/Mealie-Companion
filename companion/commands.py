@@ -236,6 +236,8 @@ def undo_cmd(config: Config, slug: str, force: bool, out: TextIO, client: Mealie
     if result.foods_left:
         print(f"New foods stay in Mealie: {', '.join(result.foods_left)}. Delete them there if you don't want them.",
               file=out)
+    if result.forgotten:
+        print(result.forgotten, file=out)
     return OK
 
 
@@ -454,7 +456,7 @@ def status(config: Config, out: TextIO, client: MealieClient | None = None, ai=N
 def waiting_cmd(config: Config, out: TextIO) -> int:
     """Everything that waits for the owner's OK, each with the commands to say yes or no."""
     from .history import show_time
-    from .waiting import DELETE_TAG, commands_for, list_waiting
+    from .waiting import DELETE_TAG, FOOD_WORD, commands_for, list_waiting
     items = list_waiting(config.data_dir)
     if not items:
         print("Nothing is waiting for you.", file=out)
@@ -470,6 +472,8 @@ def waiting_cmd(config: Config, out: TextIO) -> int:
         for label, command in (("look:", look), ("yes:", yes), ("no:", no)):
             if command:
                 print(f"  {label:<6}{command}", file=out)
+        if item.kind == FOOD_WORD:
+            print("  answer it on the page Waiting", file=out)
     if sum(i.kind == DELETE_TAG for i in items) > 1:
         print("\nDelete all the unused tags at once: tags approve --deletes", file=out)
     if config.dry_run:

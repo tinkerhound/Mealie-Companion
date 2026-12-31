@@ -17,6 +17,7 @@ from .as_is import AsIsStore
 from .cleanup_feature import SuggestionStore, only_stand_in
 from .easy import EasyStore
 from .httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
+from .food_words import FoodWords
 from .log import get_logger
 from .mealie import MealieClient
 from .step_names import NameSuggestionStore
@@ -36,7 +37,7 @@ class GoneRecipes:
     """In memory: after a restart it starts counting again."""
 
     def __init__(self, data_dir: Path):
-        self.steps, self.tags, self.queue = SuggestionStore(data_dir), TagSuggestionStore(data_dir), TagQueue(data_dir)
+        self.steps, self.tags, self.queue, self.words = SuggestionStore(data_dir), TagSuggestionStore(data_dir), TagQueue(data_dir), FoodWords(data_dir)
         self.names, self.titles = NameSuggestionStore(data_dir), TitleStore(data_dir)
         self.easy, self.as_is = EasyStore(data_dir), AsIsStore(data_dir)
         self._next: dict[str, datetime] = {}  # id -> when to ask Mealie (again)
@@ -54,6 +55,7 @@ class GoneRecipes:
         names |= {rid: name for n in self.queue.new_names().values() for rid, name in (n.get("wantedBy") or {}).items()}
         waiting = (self.steps.waiting() + self.names.waiting() + self.titles.waiting() + self.tags.waiting()
                    + self.easy.waiting())
+        names |= {rid: r["name"] for w in self.words.all().values() for rid, r in w["recipes"].items()}
         names.update({s["recipeId"]: s.get("name") or "" for s in waiting})
         return names
 
@@ -115,5 +117,6 @@ class GoneRecipes:
                 store.log(saved, OUTCOME, now)
                 store.remove(recipe_id)
         self.queue.forget_recipe(recipe_id)
+        self.words.drop(recipe_id)
         self.as_is.forget(recipe_id)
         log.info("Recipe %s is not in Mealie any more: what waited for it is off the list", recipe_id)

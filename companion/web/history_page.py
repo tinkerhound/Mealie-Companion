@@ -35,7 +35,7 @@ log = get_logger("web")
 OTHER, OWN = "other", "companion"  # OWN: changes to settings, the tag list and people
 # in the address: (the word on the page, the features; none = everything)
 FILTERS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "": ("All", ()), "ingredients": ("Ingredients", ("parse",)), "steps": ("Steps", ("cleanup", "names", "doubled", "easy", "easy-sync")),
+    "": ("All", ()), "ingredients": ("Ingredients", ("parse", "words")), "steps": ("Steps", ("cleanup", "names", "doubled", "easy", "easy-sync")),
     "measurements": ("Measurements and times", ("measure", "times")), "titles": ("Titles", ("titles",)),
     "tags": ("Tags", ("tags", "tidy", "archive", "unarchive")), "undone": ("Undone", ("undo",)), OWN: ("Settings", ()), OTHER: ("Other", ())}
 FIND_MAX = 100
@@ -101,6 +101,10 @@ def _ai_foods(snap: dict) -> list[str]:
     return [f"Food chosen by the AI: {x['food']}, for “{x['name']}”" for x in snap.get("aiFoods") or []]
 
 
+def _learned(snap: dict) -> list[str]:
+    return [f"Learned word: “{x['word']}” is {x['to']}" for x in snap.get("learned") or []]
+
+
 def _look(c: Change, most: int = SHOWN_LINES) -> list[str]:
     """Which lines need a look, so nobody has to search for them."""
     if not c.look or c.status in (FAILED, UNDONE):
@@ -138,7 +142,7 @@ def _full_row(c: Change, snap: dict, link: Callable[[str], str], buttons: set[st
 
 
 def _whole_row(c: Change, snap: dict, row: dict[str, Any]) -> dict[str, Any]:
-    return {**row, "lines": _titles(snap) + _servings(snap) + _own_times(snap) + (_author(snap) if c.feature == author.FEATURE else []) + (_photo(snap) if c.feature == photo.FEATURE else []) + (page_data.lines(snap) if c.feature == page_data.FEATURE else []) + _ai_foods(snap) + row["lines"],
+    return {**row, "lines": _titles(snap) + _servings(snap) + _own_times(snap) + (_author(snap) if c.feature == author.FEATURE else []) + (_photo(snap) if c.feature == photo.FEATURE else []) + (page_data.lines(snap) if c.feature == page_data.FEATURE else []) + _ai_foods(snap) + _learned(snap) + row["lines"],
             "parts": before_after(c, snap)}
 
 
@@ -346,6 +350,8 @@ def undo_change(config: Config, client: MealieClient, change_id: str, *, force: 
     lines = []
     if result.foods_left:
         lines.append(f"These new foods stay in Mealie: {', '.join(result.foods_left)}.")
+    if result.forgotten:
+        lines.append(result.forgotten)
     if writes_stopped(data_dir):
         lines.append("Companion still does not change recipes by itself. When all is well, run “companion resume” in "
                      "the container.")

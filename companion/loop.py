@@ -55,6 +55,7 @@ someone presses Continue a check only looks: no stage starts a recipe, deletes a
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import threading
 import time
@@ -77,7 +78,7 @@ from .health import (ADDRESS, BACKUP, BACKUP_RIGHTS, CYCLE_ERROR, DATA, HARD, RI
 from .as_is import AsIsStore
 from .gone import SURE_AFTER, GoneRecipes
 from .httpclient import AUTH, FORBIDDEN, NETWORK, NOT_FOUND, REDIRECT, TIMEOUT, HttpError
-from .ai import AiBadReply, AiClient, AiPaused, AiUnavailable, way_of
+from .ai import AiBadReply, AiClient, AiError, AiPaused, AiUnavailable, way_of
 from .ai import busy as ai_busy
 from .cleanup_feature import (CleanupRefused, SuggestionRejected, SuggestionStore, apply_suggestion, follow_recipe,
                               is_cleaned, nothing_to_check, suggest, suggestions_after_parse)
@@ -93,7 +94,7 @@ from .parse_feature import DONE, ParseSettings, SaveFailed, is_locked_for, is_ma
 from .state import CUTOFF_REQUEST_FILE, STATUS_FILE, Busy, State, cutoff_time, iso, write_lock
 from .store import WRITTEN, SnapshotStore, cant_write, own_trouble, read_json, utc_now
 from .writer import EditedMeanwhile, LeftAlone, OnlyTag, VerifyError, WriteResult, has_tag, left_alone_by, name_taken, not_chosen, refuse_left_alone
-from . import ai_foods, ai_helper, ai_pause, author, background, easy, easy_notes, easy_sync, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
+from . import ai_foods, ai_helper, ai_pause, author, background, easy, easy_notes, easy_sync, food_words, health, mealie_backup, measure_again, measure_feature, server, step_names, tag_cleanup, tagging, titles
 from .tagsettings import TagSettingsError, load as load_tag_settings
 from .waiting import EASY, NAMES, STEPS, TAGS, TagQueue
 
@@ -633,6 +634,7 @@ class Companion:
             self._run_self_test(now)
 
         self._parse_stage(now, report)
+        self._ask_about_words(now)
         self._ask_again()
         self._release_names()
         self._release_easy()
@@ -827,6 +829,9 @@ class Companion:
 
     @_step(background.LINES)
     def _parse_stage(self, now: datetime, report: dict) -> None:
+        if (rules := rules_of(self.config)) != self.settings.rules:  # his own food list was changed, or a word was learned
+            self.settings = dataclasses.replace(self.settings, rules=rules)
+            self._dry_seen.clear()
         candidates = self._list_candidates()
         report["new"] = len(candidates)
         ready = [s for s in candidates if self._settled(s, now)]
@@ -1020,6 +1025,36 @@ class Companion:
             self.state.mark_seen(rid, new)
         if self.state.ai_done_at(rid) == old:
             self.state.ai_finish(rid, new)
+
+    def _follow_answers(self, rid: str, upd: str) -> None:
+        """A person said on the page which food a word is, and only that line was changed: no reason to do anything else again."""
+        seen, asked = self.state.seen_at(rid), self.state.ai_done_at(rid)
+        if not seen or seen == upd and (not asked or asked == upd):
+            return
+        try:
+            if food_words.after_answers(self.store, rid, seen, upd):
+                self.state.mark_seen(rid, upd)
+            if food_words.after_answers(self.store, rid, asked, upd):
+                self.state.ai_finish(rid, upd)
+        except (OSError, ValueError, KeyError) as exc:  # damaged undo data: then it is looked at as after any edit
+            log.warning("Could not see what changed %s (%s)", rid, type(exc).__name__)
+
+    def _ask_about_words(self, now: datetime) -> None:
+        """AI_FOODS: a word that is no food in Mealie and is close to no known name. Once for each word; the answer is only shown."""
+        if not self.settings.ai_foods or self._dry("ingredients") and not self.config.ai_during_dry_run:
+            return
+        for key, word in food_words.to_ask(self.data_dir)[:food_words.AT_ONCE]:
+            if self._halt() or self._ai_away(self.now()) or not ai_foods._may_ask(self.config, self.now()):
+                return
+            try:
+                food_words.ask(self.config, key, word)
+            except AiError as exc:
+                ai_foods.rest(self.config, exc)
+                log.info("The AI was not asked about the word %r (%s)", word["word"], exc)
+                return
+            except (OSError, Busy) as exc:
+                log.warning("Could not keep what the AI said about a word (%s)", type(exc).__name__)
+                return
 
     def _follow_said(self, listed: dict[str, str]) -> None:
         """What came of "Ask again" stays on the pages after Companion's own writes, also those of a person's OK on the page and in a command.
@@ -2416,6 +2451,7 @@ class Companion:
             listed[rid] = upd
             if self._passed_over(rid):
                 continue
+            self._follow_answers(rid, upd)
             if self.state.seen_at(rid) == upd or self.state.skipped(rid, upd) or (rid, upd) in self._dry_seen:
                 continue
             out.append(s)

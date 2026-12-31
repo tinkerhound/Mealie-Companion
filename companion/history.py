@@ -316,7 +316,7 @@ def _tag_changes(snap: dict) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 
 # --- in words, for the history command ------------------------------------------------------
 
-FEATURE_WORDS = {"parse": "ingredients parsed", "cleanup": "steps made clearer", "tags": "tagged",
+FEATURE_WORDS = {"parse": "ingredients parsed", "words": "a food that was not found, by your answer", "cleanup": "steps made clearer", "tags": "tagged",
                  "tidy": "tags tidied", "measure": "other measurements or step times added",
                  "names": "steps named", "doubled": "doubled step titles taken out", "servings": "servings filled in", "times": "prep or cook time filled in", "author": "author and source kept", "photo": "photo added", "page": "filled in from the recipe's page", "titles": "title cleaned up", "easy": "easy to follow version",
                  "archive": "put in the archive", "unarchive": "taken out of the archive",

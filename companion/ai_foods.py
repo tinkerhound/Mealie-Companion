@@ -80,6 +80,11 @@ def _may_ask(config: Config, now: datetime) -> bool:
                 or time.monotonic() < _silent.get((config.ai_base_url, config.ai_model), 0))
 
 
+def rest(config: Config, exc: ai.AiError) -> None:
+    if isinstance(exc, (ai.AiUnavailable, ai.AiCutOff)) and not isinstance(exc, ai.AiPaused):
+        _silent[config.ai_base_url, config.ai_model] = time.monotonic() + REST
+
+
 def _ask(config: Config, recipe: dict, lines: list, catalog: Catalog) -> list[dict]:
     data = {"lines": [{"line": n, "text": d.text, "food": d.unknown_food, "foods": [{"number": k, "name": food["name"]} for k, (food, _) in enumerate(found, 1)]}
                       for n, (d, found) in enumerate(lines, 1)]}
@@ -89,8 +94,7 @@ def _ask(config: Config, recipe: dict, lines: list, catalog: Catalog) -> list[di
         log.info("The AI did not choose foods for %r: it is paused. Its lines are done without it", recipe.get("name"))
         return []
     except ai.AiError as exc:
-        if isinstance(exc, (ai.AiUnavailable, ai.AiCutOff)):
-            _silent[config.ai_base_url, config.ai_model] = time.monotonic() + REST
+        rest(config, exc)
         log.warning("The AI did not choose foods for %r (%s); its lines are done without it", recipe.get("name"), exc)
         return []
     answers: dict[int, list[dict]] = {}

@@ -416,6 +416,18 @@ class Site:
         log.info("On the web page%s%s: %s", self._by(), ", during the dry run" if card else "", note["text"])
         return note
 
+    def answer_word(self, config: Config, do: str, item_id: str, seen: str, name: str, alias: bool) -> dict:
+        """What a person said about a food that was not found. Returns what to tell the person."""
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+        try:
+            note = waiting_page.answer_word(config, client, item_id, seen, do, name, alias)
+        except waiting_page.CantDo as exc:
+            return {"text": str(exc), "lines": [], "bad": True}
+        except HttpError as exc:
+            return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
+        log.info("On the web page%s: %s", self._by(), note["text"])
+        return note
+
     def suggest_again(self, config: Config, item_id: str) -> None:
         """Ask the AI again about this recipe, in the background."""
         saved = waiting_page.saved_item(self.data_dir, item_id)

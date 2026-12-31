@@ -14,6 +14,7 @@ from .catalog import Catalog
 from .config import Config
 from .food_fit import use
 from .httpclient import FORBIDDEN, HttpError
+from .food_words import remember
 from .known_foods import FoodListStore
 from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingredients, decide_lines, each_half,
                     limit_new_foods, link_second_lines, needs_review, proof_of_halves, second_proof, select_lines, without_bracket)
@@ -187,14 +188,17 @@ def process_recipe(client: MealieClient, store: SnapshotStore, recipe: dict, cat
         else:
             changes["tags"] = with_tag(changes.get("tags") or recipe.get("tags") or [], ai_tag)
 
+    learned = [d.learned for d in decisions if d.learned and d.status == ACCEPTED and (d.create_food or d.line["food"])]
     try:
         write = apply_change(client, store, recipe, changes, feature=FEATURE, dry_run=settings.dry_run,
                              note={"createdFoods": sorted(made), "needsLook": _needs_look(decisions, failed),
-                                   **({"aiFoods": [{"name": c["name"], "food": c["food"]} for c in by_ai]} if by_ai else {})}, now=now)
+                                   **({"aiFoods": [{"name": c["name"], "food": c["food"]} for c in by_ai]} if by_ai else {}),
+                                   **({"learned": learned} if learned else {})}, now=now)
     except HttpError as exc:
         if made:
             raise SaveFailed(exc, sorted(made)) from exc
         raise
+    remember(store.root.parent, recipe, decisions, old_lines if settings.dry_run else new_lines, catalog, settings.rules.known, dry_run=settings.dry_run, now=now())
     outcome = ParseOutcome(name, DONE, decisions, skipped, sorted(made), sorted(failed), food_error, review, write)
     log.info("%s %r: %d accepted, %d left as text for review, %d unchanged%s",
              "Would update" if settings.dry_run else "Updated", name, counts[ACCEPTED], counts[REJECTED],

@@ -24,6 +24,7 @@ from typing import Callable
 
 from . import easy, easy_sync, step_names, titles
 from .cleanup_feature import CleanupRefused, SuggestionStore, reject_suggestion as reject_steps
+from .food_words import FoodWords
 from .log import get_logger
 from .state import iso
 from .store import Busy, file_lock, read_checked, utc_now, write_json
@@ -110,6 +111,7 @@ class AsIsStore:
         for item in queue.of(recipe_id):  # only off the list, not answered: ``_end`` has the two compared again
             queue.change(item["key"], drop=True)
         TagQueue(d).forget_recipe(recipe_id)  # approving a new tag name would put it on this recipe
+        FoodWords(d).drop(recipe_id)
 
         def note(data: dict) -> None:
             if recipe_id in data["recipes"]:

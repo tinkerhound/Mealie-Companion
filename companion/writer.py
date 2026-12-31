@@ -35,6 +35,8 @@ MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup",
            "tidy": "mealieCompanionTidy", "measure": "mealieCompanionMeasure",
            "names": "mealieCompanionNames", "titles": "mealieCompanionTitle",
            "easy": "mealieCompanionEasyOf"}  # in an Easy to follow copy: the id of the original
+WORDS = "words"  # the feature of food_words.py: a person said which food a word is
+MARKERS[WORDS] = MARKERS["parse"]  # it finishes what parsing began
 PHOTO = "photo"  # the feature of add_photo
 ARCHIVE, UNARCHIVE = "archive", "unarchive"  # ARCHIVE_TAG on or off, by a person
 WRITABLE = ("name", "recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes", "recipeServings", "nutrition", "prepTime", "performTime")
@@ -139,6 +141,7 @@ class WriteResult:
     dry_run: bool = False
     foods_left: tuple[str, ...] = ()  # undo: foods made for the change that stay in Mealie
     removed: bool = False  # undo of an Easy to follow copy: the copy was deleted
+    forgotten: str = ""  # undo of an answer about a word: what became of that word
 
 
 def marker_value(summary: str, now: datetime | None = None) -> str:
@@ -703,6 +706,9 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     if created:
         log.info("Undo of %r does not remove foods Companion created: %s", recipe["name"], ", ".join(created))
         result.foods_left = tuple(created)
+    if snap["feature"] == WORDS:
+        from .food_words import undone  # here: it imports this module
+        result.forgotten = undone(store.root.parent, snap)
     return result
 
 
@@ -814,6 +820,9 @@ def take_back_undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, 
     _note(store, path, recipe, status=UNDONE, undoneAt=now().isoformat())
     if snap.get("forced"):  # the person's edits are back too: an undo has to ask about them again
         store.update(result.snapshot, updatedAtAfter=None)
+    if original.exists() and (was := read_json(original)).get("feature") == WORDS:
+        from .food_words import redone  # here: it imports this module
+        redone(store.root.parent, was)
     return result
 
 

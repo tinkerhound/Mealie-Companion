@@ -19,13 +19,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
 
-from .catalog import Catalog, normalize, word_variants
+from .catalog import Catalog, normalize
 from .store import damaged_copies, file_lock, read_checked, write_json
 
 BUILT_IN = Path(__file__).with_name("known_foods.txt")
 FILE = "food-list.json"
 MOST = 5000  # foods of his own
 MOST_LETTERS = 80
+_ENDS = (("ie", "y"), ("ve", "f"), ("oe", "o"), ("che", "ch"), ("she", "sh"), ("xe", "x"), ("sse", "ss"), ("ze", "z"))
 _NAME = re.compile(r"[^\W_](?:[^\n\r\t=,\[\]#]*[^\s=,\[\]#])?")
 
 
@@ -45,9 +46,13 @@ class Food:
 
 
 def key_of(name: str) -> str:
-    """The same for "Oreo" and "oreos"."""
+    """The same for "Oreo" and "oreos", "leaf" and "leaves". Only to compare: it need not be a word."""
     words = normalize(name).split()
-    return " ".join([*words[:-1], min(word_variants(words[-1]))]) if words else ""
+    if not words:
+        return ""
+    last = words[-1][:-1] if len(words[-1]) > 2 and words[-1].endswith("s") and not words[-1].endswith("ss") else words[-1]
+    end = next(((end, short) for end, short in _ENDS if last.endswith(end) and len(last) > len(end) + 1), ("", ""))
+    return " ".join([*words[:-1], last.removesuffix(end[0]) + end[1]])
 
 
 def name_problem(name: str) -> str:
@@ -109,7 +114,7 @@ class KnownFoods:
         self.foods, self.blocked, self.words, self.broken = tuple(foods), tuple(blocked), dict(words or {}), broken
         self._own = _catalog(self.foods)
         self._blocked = _catalog(Food(x) for x in self.blocked)
-        self._words = Catalog(({"id": k, "name": w["word"]} for k, w in self.words.items()), [])
+        self.learned = Catalog(({"id": k, "name": w["word"]} for k, w in self.words.items()), [])
         said = json.dumps([[f.line for f in self.foods], self.blocked, sorted((k, w["to"]) for k, w in self.words.items()), broken])
         self._sign = hashlib.sha256(said.encode()).hexdigest()[:12]
 
@@ -142,7 +147,7 @@ class KnownFoods:
 
     def word(self, name: str) -> dict | None:
         """What the owner said about this word: {"word", "to", "at"}."""
-        hit = self._words.find_food_by_name(name)
+        hit = self.learned.find_food_by_name(name)
         return self.words[hit["id"]] if hit else None
 
 

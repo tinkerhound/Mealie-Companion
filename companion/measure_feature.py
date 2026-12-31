@@ -41,7 +41,7 @@ from .measures import (BOTH, KINDS, METRIC, US, What, _both, add_other, in_own_b
                        says_other, says_own, unread_doubts, without)
 from .mixed_numbers import FRACTION, NUMBER_WORDS, V, joined, unmarked
 from .store import PENDING, WRITTEN, SnapshotStore, utc_now
-from .writer import MARKERS, WriteResult, apply_change, marker_value, with_marker
+from .writer import MARKERS, WORDS, WriteResult, apply_change, marker_value, with_marker
 
 log = get_logger("measure")
 FEATURE = "measure"
@@ -180,13 +180,15 @@ def wrote(store: SnapshotStore, recipe: dict, *, undone: bool = False) -> Wrote:
         log.warning("Can't see which measurements in %r are from Companion (%s)", recipe.get("name"), exc)
         return out
     for _, snap in history:
-        if snap.get("feature") != FEATURE or snap.get("status") not in (WRITTEN, PENDING):
+        if snap.get("feature") not in (FEATURE, WORDS) or snap.get("status") not in (WRITTEN, PENDING):
             continue
         out.notes |= {(n.get("title"), n.get("text")) for n in (snap.get("sent") or {}).get("notes") or []
                       if (n.get("title") or "").startswith(sum(NOTE_TITLES, ())) and n not in ((snap.get("old") or {}).get("notes") or [])}
         for kind, name, kept, key in (("recipeIngredient", "note", out.lines, lambda x: x.get("referenceId")),
                                       ("recipeInstructions", "text", out.steps, lambda x: _words(x.get("text") or ""))):
-            again = (snap.get("renewed") or {}).get(kind)  # (measure_again.py: it says itself what is ours)
+            again = (snap.get("renewed") or snap.get("pieces") or {}).get(kind)  # (measure_again.py, food_words.py: they say themselves what is ours)
+            if snap["feature"] == WORDS and again is None:
+                continue
             for n, (old, new) in enumerate(zip(*((snap.get(side) or {}).get(kind) or [] for side in ("old", "sent")))):
                 was, now = old.get(name) or "", new.get(name) or ""
                 before = kept.get(key(old), set())
