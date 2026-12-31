@@ -1414,7 +1414,7 @@ the same computer (what would be sent, and to where), **not with a real account*
 | Discord | `discord://WEBHOOK_ID/WEBHOOK_TOKEN` | Channel settings, Integrations, Webhooks. The two parts at the end of the webhook's address |
 | Telegram | `tgram://BOT_TOKEN/CHAT_ID` | The token from @BotFather. Send your bot a message, then open `https://api.telegram.org/botBOT_TOKEN/getUpdates` for the chat id |
 | Gotify | `gotifys://HOST/APP_TOKEN` (`gotify://` for http) | Gotify, Apps, Create application |
-| Pushover | `pover://USER_KEY@APP_TOKEN` | Your user key on pushover.net, and an application you create there |
+| Pushover | `pover://USER_KEY@APP_TOKEN` | Your user key on pushover.net, and an application you create there. Paid after a trial and not tested by us: testers are welcome, please say so in [issue 13](https://github.com/tinkerhound/Mealie-Companion/issues/13) |
 | Matrix | `matrixs://USER:PASSWORD@HOST/%23ROOM` (`matrix://` for http) | An account for the messages and its room. `%23` stands for `#` |
 | Slack | `slack://A/B/C` | Create an incoming webhook: the three parts after `/services/` |
 | Email | `mailtos://USER:PASSWORD@DOMAIN?to=YOU@example.com` | For Gmail an app password. Another server: add `&smtp=HOST` |
