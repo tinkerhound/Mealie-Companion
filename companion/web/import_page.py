@@ -33,8 +33,10 @@ from ..httpclient import AUTH, BAD_RESPONSE, FORBIDDEN, NETWORK, NOT_SENT, REDIR
 from ..log import get_logger
 from ..mealie import MealieClient
 from ..people import IMPORT, SEE
-from ..state import iso, write_lock
-from ..store import Busy, Renames, check_rows, damaged_copies, file_lock, read_checked, whole, write_json
+from ..state import iso, stop_writes, write_lock
+from ..step_names import DOUBLED, without_doubled
+from ..store import Busy, Renames, SnapshotStore, check_rows, damaged_copies, file_lock, read_checked, whole, write_json
+from ..writer import EditedMeanwhile, VerifyError, apply_change, not_chosen
 from .blanks_page import NO_FILE, OTHER_MEALIE
 from .jobs import Job
 from .waiting_page import CantDo
@@ -395,6 +397,7 @@ def send(config: Config, client: MealieClient, job: Job, ids: list[str], now: Ca
             update(item_id, state=state, why=why, slug=slug, name=name, recipe=recipe)
             if state == MADE:
                 _delete(data_dir, [item])
+                _take_out_doubled(config, client, recipe, look, now)
         except (Busy, OSError) as exc:  # it stays "sending", so "not sure": never sent again by itself
             log.error("Import files: %s", exc)
             end = NO_FILE
@@ -420,3 +423,25 @@ def _send(client: MealieClient, folder: Path, item: dict) -> tuple[str, str, str
         return MADE, "", recipe["slug"], _short(str(recipe["name"])) or slug, str(recipe["id"])
     except (HttpError, KeyError, TypeError):  # it is there: Mealie gave its address
         return MADE, "", slug, slug, ""
+
+
+def _take_out_doubled(config: Config, client: MealieClient, recipe_id: str, blocked: Callable[[], str], now: Callable[[], datetime]) -> None:
+    """Mealie's AI can put the text of each step in its title too. Only in the recipe that was made just now, and whatever goes wrong here, that one is made."""
+    if not recipe_id or config.part("steps").dry_run:
+        return
+    try:
+        with write_lock(config.data_dir, timeout=LOCK_WAIT):
+            if blocked():
+                return
+            recipe = client.get_recipe(recipe_id)
+            old = recipe.get("recipeInstructions") or []
+            if (steps := without_doubled(old)) != old and not not_chosen(recipe, config):
+                apply_change(client, SnapshotStore(config.data_dir), recipe, {"recipeInstructions": steps}, feature=DOUBLED, now=now)
+                log.info("Took the step titles that said the same as their step out of %r (undo with: undo %s)", recipe["name"], recipe["slug"])
+    except VerifyError as exc:
+        log.error("Import files: %s", exc)
+        stop_writes(config.data_dir, str(exc), now())
+    except EditedMeanwhile as exc:  # also: it has the tag that keeps Companion away
+        log.info("Import files: the step titles stay (%s)", exc)
+    except Exception as exc:
+        log.warning("Import files: the step titles stay (%s: %s)", type(exc).__name__, exc)

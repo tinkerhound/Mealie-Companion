@@ -456,3 +456,24 @@ def describe(saved: dict) -> list[str]:
     if saved.get("dropped"):
         out += ["", "Left out:"] + [f"  - {d}" for d in saved["dropped"]]
     return out
+
+
+# --- what Mealie's AI puts in twice ------------------------------------------------------------------
+
+DOUBLED = "doubled"  # the feature of a write that empties such titles
+
+
+def without_doubled(steps: list[dict]) -> list[dict]:
+    """The steps, without a title or name that only says the same as its step: the whole text, or its whole first sentence. One of up to three words is
+    a name, also when the step says no more: "Bake" on "Bake."."""
+    def plain(text: str) -> str:
+        return " ".join(text.split()).casefold().rstrip(" .!?:;,…")
+
+    out = copy.deepcopy(steps)
+    for step in out:
+        text = (step.get("text") or "").strip()
+        says = {plain(text), plain(re.split(r"(?<=[.!?…])\s+|\n", text)[0])} - {""}
+        for key in ("title", "summary"):
+            if len((step.get(key) or "").split()) > 3 and plain(step[key]) in says:
+                step[key] = ""
+    return out

@@ -218,6 +218,8 @@ for an older one that can't, the page says so. For photos and scanned PDFs that 
 - **Each file is a recipe**, or all files together are one, for photos of several pages. You can let Mealie make new tags and categories (off at first).
 - You see a list and say yes once. Mealie then makes one recipe at a time, and you can stop before the next. In a dry run nothing is sent.
 - For each file you see the new recipe or why there is none. Failed ones can be tried again without choosing the files again.
+- Mealie's AI can put the whole text of a step in its title too. Companion takes such a title out of the recipe it just made: only one that says the same as the step or its first
+  sentence, never the step itself, and a short name such as "Bake" stays. History has Undo. Not while steps are kept in a dry run, or for a recipe Companion leaves alone.
 - **Nothing is sent twice by itself.** Without a clear answer, or after a restart in the middle, it says "Not sure": look in Mealie first.
 - **No undo in Companion:** delete a recipe you don't want in Mealie. The recipes belong to Companion's own Mealie account, and History says who asked for them.
   If Companion only handles recipes with a tag or of some people (`ONLY_TAG`, `ONLY_USERS`), it leaves the new ones alone unless they fit that.

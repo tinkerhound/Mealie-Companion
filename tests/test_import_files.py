@@ -16,13 +16,16 @@ from unittest import mock
 from companion import ai_pause, backup, httpclient, merge, server
 from companion.config import save_changes
 from companion.httpclient import HttpError, JsonClient, multipart
+from companion.mealie import MealieClient
 from companion.people import APPROVE, IMPORT, NO_ACCESS, PERMISSIONS, SEE, SETTINGS, UNDO, person_mark
-from companion.state import stop_writes
-from companion.store import write_json
+from companion.state import stop_writes, writes_stopped
+from companion.step_names import without_doubled
+from companion.store import SnapshotStore, write_json
 from companion.web import import_page
 from companion.web.app import SESSION_COOKIE
 from companion.web.server import MAX_BODY, WebServer
-from tests.fake_mealie import FakeMealie
+from companion.writer import undo
+from tests.fake_mealie import TOKEN, FakeMealie
 from tests.test_web import NOW, WebTest
 
 PAGE, ROUTE = "/import", "/api/recipes/create/ai"
@@ -74,6 +77,86 @@ class ImportTest(WebTest):
 
     def sent(self):
         return [r["body"] for r in self.fake.requests if r["path"] == ROUTE]
+
+
+class DoubledTitlesTests(ImportTest):
+    """Mealie's AI can put a step's text in its title too: such a title goes, in the recipe that was just made and nowhere else."""
+    LONG = "Preheat the oven to 350°F. Grease a loaf pan."
+    STEPS = [(LONG, LONG), ("preheat the  oven to 350°f", LONG), ("Bake", "Bake."), ("Mix it well", "Mix it well."), ("Make the dough today", "Mix the flour and the water."),
+             ("Preheat the oven to 350°F and wait", LONG), ("", "Serve.")]
+
+    def make(self, b, *files, **changes):
+        add = self.fake.add_recipe
+
+        def made(*args, **more):
+            recipe = self.fake.recipes[add(*args, **more)["slug"]]
+            recipe["recipeInstructions"] = [{**recipe["recipeInstructions"][0], "title": title, "text": text} for title, text in self.STEPS]
+            recipe.update(changes)
+            return recipe
+        with mock.patch.object(self.fake, "add_recipe", made):
+            self.add(b, *(files or [("a.jpg", JPG + b"Soup")]))
+            return self.yes(b)
+
+    def titles(self, slug="soup"):
+        return [s["title"] for s in self.fake.recipes[slug]["recipeInstructions"]]
+
+    def patches(self):
+        return self.fake.count("PATCH")
+
+    AS_MADE = [title for title, _ in STEPS]
+    REPAIRED = ["", "", *AS_MADE[2:]]
+
+    def test_only_a_title_that_says_the_same(self):
+        b = self.start()
+        other = self.fake.add_recipe("Old", steps=[self.LONG])["slug"]
+        self.fake.recipes[other]["recipeInstructions"][0]["title"] = self.LONG
+        self.assertIn("1 new recipe in Mealie.", self.make(b))
+        self.assertEqual((self.titles(), self.titles(other), self.patches()), (self.REPAIRED, [self.LONG], 1))
+        self.assertEqual([s["text"] for s in self.fake.recipes["soup"]["recipeInstructions"]], [text for _, text in self.STEPS])
+        page = self.text(b, "/history?kind=steps")
+        self.assertIn("Doubled step titles taken out", page)
+        self.assertIn("by Alex", page)
+        undo(MealieClient(self.fake.url, TOKEN), SnapshotStore(self.data), "soup")
+        self.assertEqual(self.titles(), self.AS_MADE)
+
+    def test_a_name_in_the_other_field_and_nothing_to_do(self):
+        step = {"title": "", "summary": self.LONG, "text": self.LONG, "durationSeconds": 60}
+        self.assertEqual(without_doubled([step]), [{**step, "summary": ""}])
+        for title, text in ((None, None), ("Four words are here", ""), ("Bake for 5 minutes", "Bake for 5 minutes or until golden. Cool."), ("", "")):
+            self.assertEqual(without_doubled([{"title": title, "text": text}]), [{"title": title, "text": text}])
+        b = self.start()
+        self.add(b, ("a.jpg", JPG + b"Soup"))
+        self.assertIn("1 new recipe", self.yes(b))
+        self.assertEqual(self.patches(), 0)
+
+    def test_what_keeps_companion_away(self):
+        for env, changes in (({"DRY_RUN_PARTS": "steps"}, {}), ({"LEAVE_ALONE_TAG": "Hands off"}, {"tags": [{"id": "1", "name": "Hands off", "slug": "hands-off"}]}), ({"ONLY_TAG": "Mine"}, {})):
+            with self.subTest(env):
+                self.setUp()
+                self.assertIn("1 new recipe in Mealie.", self.make(self.start(**env), **changes))
+                self.assertEqual((self.titles(), self.patches(), self.states()), (self.AS_MADE, 0, ["made"]))
+
+    def test_a_failure_never_makes_the_import_fail(self):
+        for fault in (500, 400, "lost"):
+            with self.subTest(fault):
+                self.setUp()
+                b = self.start()
+                for _ in range(9):
+                    self.fake.fail_next("PATCH", "/api/recipes/soup", fault)
+                page = self.make(b, ("a.jpg", JPG + b"Soup"), ("b.jpg", JPG + b"Pie"))
+                self.assertIn("2 new recipes in Mealie.", page)
+                self.assertEqual((self.states(), self.titles("pie"), self.kept()), (["made", "made"], self.REPAIRED, []))
+        with mock.patch.object(import_page, "without_doubled", side_effect=RuntimeError("oops")):
+            self.assertIn("1 new recipe in Mealie.", self.make(b, ("a.jpg", JPG + b"Tea")))
+
+    def test_an_answer_that_is_not_right_stops_all_writing(self):
+        b = self.start()
+        self.fake.patch_mutator = lambda recipe: recipe.update(description="other")
+        page = self.make(b, ("a.jpg", JPG + b"Soup"), ("b.jpg", JPG + b"Pie"))
+        self.assertIn("1 new recipe in Mealie.", page)
+        self.assertIn("Companion has stopped changing recipes", page)
+        self.assertEqual((self.states(), len(self.sent())), (["made", "waiting"], 1))
+        self.assertTrue(writes_stopped(self.data))
 
 
 class PageTests(ImportTest):
