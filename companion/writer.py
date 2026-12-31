@@ -35,6 +35,8 @@ MARKERS = {"parse": "mealieCompanionParse", "cleanup": "mealieCompanionCleanup",
            "tidy": "mealieCompanionTidy", "measure": "mealieCompanionMeasure",
            "names": "mealieCompanionNames", "titles": "mealieCompanionTitle",
            "easy": "mealieCompanionEasyOf"}  # in an Easy to follow copy: the id of the original
+WORDS = "words"  # the feature of food_words.py: a person said which food a word is
+MARKERS[WORDS] = MARKERS["parse"]  # it finishes what parsing began
 PHOTO = "photo"  # the feature of add_photo
 ARCHIVE, UNARCHIVE = "archive", "unarchive"  # ARCHIVE_TAG on or off, by a person
 WRITABLE = ("name", "recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes", "recipeServings", "nutrition", "prepTime", "performTime")
@@ -139,6 +141,7 @@ class WriteResult:
     dry_run: bool = False
     foods_left: tuple[str, ...] = ()  # undo: foods made for the change that stay in Mealie
     removed: bool = False  # undo of an Easy to follow copy: the copy was deleted
+    forgotten: str = ""  # undo of an answer about a word: what became of that word
 
 
 def marker_value(summary: str, now: datetime | None = None) -> str:
@@ -366,14 +369,23 @@ def _note(store: SnapshotStore, path: Path, recipe: dict, **changes) -> None:
                                   f"data folder ({exc.strerror or type(exc).__name__})") from exc
 
 
-def _follow_own_write(store: SnapshotStore, before: dict, after: dict, feature: str) -> None:
-    """Tell the others that this was Companion and not a person."""
+def _follow_own_write(store: SnapshotStore, before: dict, after: dict, feature: str, undone: str = "") -> None:
+    """Tell the others that this was Companion and not a person. ``undone``: the feature of the change that an undo takes off, or puts back."""
     from .easy_sync import own_write  # here: it imports this module
-    own_write(store.root.parent, before, after, feature)
+    own_write(store.root.parent, before, after, WORDS if undone == WORDS else feature)
     from . import as_is, easy, step_names  # here: they import this module
     as_is.follow_own_write(store.root.parent, before, after)
     easy.follow_own_write(store.root.parent, before, after)
     step_names.follow_own_write(store.root.parent, before, after)
+
+
+def _first_feature(path: Path, snap: dict) -> str:
+    """The feature of the change that this undo, or this undo of an undo, is about. "" for no undo."""
+    feature = ""
+    while snap.get("undoes") and (undone := path.with_name(str(snap["undoes"]))).is_file():
+        snap = read_json(undone)
+        feature = snap.get("feature") or ""
+    return feature
 
 
 def _foods_and_units(recipe: dict) -> list:
@@ -449,7 +461,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
         _note(store, path, base, status=WRITTEN, updatedAtAfter=after["updatedAt"])
     except NotNoted as exc:  # the answer is still checked first
         not_noted = exc
-    _follow_own_write(store, fresh, after, feature)
+    _follow_own_write(store, fresh, after, feature, _first_feature(path, note or {}))
     if "name" in body:
         from .titles import follow_rename  # here: titles imports this module
         follow_rename(store.root.parent, fresh, after)
@@ -703,6 +715,12 @@ def undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, *, force: 
     if created:
         log.info("Undo of %r does not remove foods Companion created: %s", recipe["name"], ", ".join(created))
         result.foods_left = tuple(created)
+    if snap["feature"] == WORDS:
+        from .food_words import undone  # here: it imports this module
+        result.forgotten = undone(store.root.parent, snap)
+    elif snap["feature"] == "parse":
+        from .food_words import parse_undone
+        parse_undone(store, result)
     return result
 
 
@@ -814,6 +832,12 @@ def take_back_undo(client: MealieClient, store: SnapshotStore, slug_or_id: str, 
     _note(store, path, recipe, status=UNDONE, undoneAt=now().isoformat())
     if snap.get("forced"):  # the person's edits are back too: an undo has to ask about them again
         store.update(result.snapshot, updatedAtAfter=None)
+    if original.exists() and (was := read_json(original)).get("feature") == WORDS:
+        from .food_words import redone  # here: it imports this module
+        redone(store.root.parent, was)
+    elif snap.get("foodWords"):
+        from .food_words import wait_again
+        wait_again(store.root.parent, snap["foodWords"])
     return result
 
 

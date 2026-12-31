@@ -234,7 +234,7 @@ class SaveTests(SettingsTest):
         before = load_saved(self.data)
         new = save_changes(self.data, {"POLL_SECONDS": 300, "CREATE_FOODS": True, "REVIEW_TAG": "Look"})
         self.assertEqual(load_saved(self.data), new)
-        self.assertEqual((new.poll_seconds, new.create_foods, new.review_tag), (300, True, "Look"))
+        self.assertEqual((new.poll_seconds, new.create_foods, new.review_tag), (300, "any", "Look"))
         self.assertEqual((new.token, new.ai_tag), (before.token, before.ai_tag))
         self.assertEqual(stat.S_IMODE(self.secrets.stat().st_mode), 0o600)
 

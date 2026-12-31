@@ -75,7 +75,7 @@ class Everything(test_everything.AllOnTest):
             comp._use(dataclasses.replace(comp.config, dry_run_parts=""), comp.alerts.notifier)  # done once it is off
             self.rounds(comp, 8)
             if part in ("ingredients", "measurements"):
-                self.assertLessEqual(set(DRY_PARTS[part]), self.written(), part)
+                self.assertLessEqual(set(DRY_PARTS[part]) - {"words"}, self.written(), part)  # "words" is only written by a person's answer
 
     def test_the_last_look_also_stops_a_way_that_was_missed(self):
         """As if none of the stages looked at the setting."""

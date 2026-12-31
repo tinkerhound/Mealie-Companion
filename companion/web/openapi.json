@@ -191,7 +191,8 @@
         "titles",
         "tags",
         "new-tag",
-        "delete-tag"
+        "delete-tag",
+        "food-word"
        ]
       }
      }
@@ -1242,7 +1243,8 @@
           "titles",
           "tags",
           "new-tag",
-          "delete-tag"
+          "delete-tag",
+          "food-word"
          ]
         },
         "title": {

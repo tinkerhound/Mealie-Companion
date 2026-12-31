@@ -277,11 +277,11 @@ Switch: none. Looking only: nothing here can approve.
 | `total` | How many wait in all; with `kind`: of that kind |
 | `items` | The oldest first. Each has the fields below |
 | `id` | An id for this suggestion |
-| `kind` | `steps`, `names`, `easy`, `easy-sync`, `titles`, `tags`, `new-tag`, `delete-tag` |
+| `kind` | `steps`, `names`, `easy`, `easy-sync`, `titles`, `tags`, `new-tag`, `delete-tag`, `food-word` |
 | `title` | A heading in words |
 | `detail` | A line in words |
 | `since` | Since when it waits |
-| `recipe` | The last part of the recipe's address in Mealie; `null` for `new-tag` and `delete-tag` |
+| `recipe` | The last part of the recipe's address in Mealie; `null` for `new-tag`, `delete-tag` and `food-word` |
 | `recipes` | Names of the recipes it is about |
 | `suggestion` | The whole suggestion. **Its fields depend on the kind** and may change between versions |
 

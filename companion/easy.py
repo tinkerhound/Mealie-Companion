@@ -1367,6 +1367,16 @@ def _old_steps(recipe: dict) -> list[dict]:
             for s in recipe.get("recipeInstructions") or []]
 
 
+def _only_foods(before: dict, after: dict) -> bool:
+    """The only difference in the ingredients: a line got its food, or lost it again, and its amount is as it was (``food_words``)."""
+    old, new = (r.get("recipeIngredient") or [] for r in (before, after))
+    def same(a: dict, b: dict, *keys: str) -> bool:
+        return all((a.get(k) or 0) == (b.get(k) or 0) for k in keys)
+    return len(old) == len(new) and all(
+        same(a, b, "referenceId", "quantity", "title") and same(a.get("unit") or {}, b.get("unit") or {}, "id")
+        and (same(a.get("food") or {}, b.get("food") or {}, "id") and same(a, b, "note") or bool(a.get("food")) != bool(b.get("food"))) for a, b in zip(old, new))
+
+
 def followed(saved: dict, before: dict, after: dict) -> dict | None:
     """``saved`` after Companion itself changed the recipe from ``before`` to ``after``: it follows when nothing
     it was made from says something else, else it is marked to be made again. None: a person had changed the
@@ -1378,7 +1388,7 @@ def followed(saved: dict, before: dict, after: dict) -> dict | None:
     lines = [{"lines": easy_sync.snap(r)["lines"], "steps": []} for r in (before, after)]
     new = {**saved, "basis": basis(after), "basedOnUpdatedAt": after["updatedAt"], "oldSteps": _old_steps(after),
            "name": after.get("name") or saved.get("name"), "slug": after.get("slug") or saved.get("slug")}
-    if texts[0] != texts[1] or easy_sync.differences(lines[0], lines[1]):
+    if texts[0] != texts[1] or easy_sync.differences(lines[0], lines[1]) and not _only_foods(before, after):
         return {**new, "remake": True}
     if saved.get("remake") or saved.get("remakeFailed"):
         return new

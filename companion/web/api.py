@@ -36,7 +36,7 @@ from ..mealie import MealieClient
 from ..options import CLEANUP_LEVELS, OPTIONS, PARSERS, as_text
 from ..state import STATUS_FILE
 from ..store import Busy, whole
-from ..waiting import DELETE_TAG, EASY, EASY_SYNC, NAMES, NEW_TAG, STEPS, TAGS, TITLES, list_waiting
+from ..waiting import DELETE_TAG, EASY, EASY_SYNC, FOOD_WORD, NAMES, NEW_TAG, STEPS, TAGS, TITLES, list_waiting
 from . import home, waiting_page
 from .history_page import what
 from .jobs import JobFailed
@@ -50,7 +50,7 @@ MAX_RECIPES = 10  # in one test
 MAX_ITEMS = 100  # in one answer
 KEEP_JOBS = 20
 MAX_WAITING = 5  # jobs that wait for the AI at the same time, all keys together
-KINDS = (STEPS, NAMES, EASY, EASY_SYNC, TITLES, TAGS, NEW_TAG, DELETE_TAG)  # of what waits
+KINDS = (STEPS, NAMES, EASY, EASY_SYNC, TITLES, TAGS, NEW_TAG, DELETE_TAG, FOOD_WORD)  # of what waits
 MAX_TEXT = 250  # Home Assistant refuses a state of more than 255 characters
 DESCRIPTION = Path(__file__).with_name("openapi.json")  # OpenAPI; a test keeps it in step with the addresses here
 _SLUG = re.compile(r"\w[\w-]{0,199}")  # no dots or slashes: it becomes part of an address in Mealie

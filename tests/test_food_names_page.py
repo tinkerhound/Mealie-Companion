@@ -912,7 +912,7 @@ class ByItselfTests(FoodNamesTest):
         path = settings.settings_path(self.data)
         path.write_text("".join(line for line in path.read_text().splitlines(True) if "FOOD_NAMES" not in line and "RENAME_FOODS" not in line))
         config = load_saved(self.data)
-        self.assertEqual((config.create_foods, config.food_names, config.rename_foods), (True, "lower", False))
+        self.assertEqual((config.create_foods, config.food_names, config.rename_foods), ("any", "lower", False))
         self.cycle(), self.cycle()
         self.assertEqual((self.names(), self.puts()), (NAMES, 0))
         old = json.loads(backup.as_file(backup.make(self.data, config)))

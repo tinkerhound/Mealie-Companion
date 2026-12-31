@@ -338,7 +338,7 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 | `MIN_CONFIDENCE` | `0.85` | A line the parser is less sure about (0 to 1) stays as text and gets the review tag. Just under it, a line with words in brackets at the end is parsed once more without them (not with the `openai` parser) |
 | `REVIEW_TAG` | `Needs review` | The tag for recipes that need a look. Empty = no tag |
 | `DONE_TAG` | *(empty)* | A tag for each recipe whose ingredients Companion has done from now on, for example `Parsed by Companion`, to find them in Mealie. A tag of its own, not one of the others here. Empty = no tag |
-| `CREATE_FOODS` | `false` | Add foods Mealie does not know yet. Needs "User can manage group data"; without it the name stays in the note, and Home says so |
+| `CREATE_FOODS` | `list` | Add foods Mealie does not know yet, when a recipe needs one: `off`, `list` (only foods on the food list) or `any`. An installation from before the food list that never set it stays `off`; `true` means `any`, `false` means `off`. See below. Needs "User can manage group data"; without it the name stays in the note, and Home says so |
 | `FOOD_NAMES` | `lower` | How Companion writes the name of a food it adds: `lower`, `all_lower`, `title`, `sentence`, `upper` or `as_written`. See below |
 | `MY_FOOD_NAMES` | none | Brands and other names in foods that Companion does not know, with commas: `Fage, Club House`. Always written just as you type them, with each choice of `FOOD_NAMES` except `as_written` |
 | `RENAME_FOODS` | `false` | Rename the foods in Mealie that are not written like `FOOD_NAMES`, by itself: those there now and later ones. See [Names of foods](#names-of-foods-one-way-of-writing-them) |
@@ -348,9 +348,37 @@ fills in nutrition, cuisine and diet that are still empty in Mealie.
 | `SPLIT_TWO_FOODS` | `true` | "Salt and pepper to taste" becomes a line for salt and a line for pepper. See below |
 | `BACKFILL` | `false` | Also work on recipes that were in Mealie before Companion. That can be your whole library: look at the dry run first |
 
-With `CREATE_FOODS` on, Companion does not add a food whose name looks like a piece of a line: with an amount or brackets in it, only a unit, a
+**The food list** (`CREATE_FOODS=list`): Companion comes with a list of about 1500 common foods, Canadian names first, then American, Mexican, South
+American and European ones ([`known_foods.txt`](companion/known_foods.txt)). A missing food is only made when a recipe needs it and it is on that list or
+on your own, and it gets the main name there: "beetroot" becomes beet. When Mealie has the food under another name of the list, that one is used and none is made.
+What is not on the list stays in the note, and Companion asks you about it (see below). Your own list goes before the one that comes with Companion, and no update
+changes it (`food-list.json` in Companion's data folder). The page **Food list** is linked on Home, and in Settings beside `CREATE_FOODS`. It needs the permission Change settings:
+- Find a food on both lists, add your own foods with other names for exactly the same food, and **block** a food: that one is never made, also not with `any`.
+- With the AI set up, a button at a food of your own asks it for other names. Nothing is ticked: you choose.
+- **Learned words:** what you said about words that were not found. Change or forget them. Recipes that were done keep what they have.
+- **Add all to Mealie**, for a whole group of the list. You see how many and which first. What Mealie has under any name is skipped, and so is what you blocked. It follows the dry run of
+  Ingredients, `NEW_FOODS_PER_DAY` does not count for it, and Stop works. There is no Undo: new foods stay in Mealie. You don't need this, as Companion makes a food when a recipe needs it.
+- Under Advanced options: your own list as a text file, to download or to add from. A line that can't be used is named with its number, and you see the rest before it is saved. Blocked foods
+  and learned words are not in that file.
+
+With `CREATE_FOODS` on `list` or `any`, Companion does not add a food whose name looks like a piece of a line: with an amount or brackets in it, only a unit, a
 part of a sentence, very long, or with a word about preparing it ("crushed cookies"). Names of products such as "crushed tomatoes" and "hot sauce"
 are fine. Such a line keeps its amount and unit, and the name stays in the note, as with `CREATE_FOODS` off. The dry run says why. The page [New foods](#new-foods) shows what was added.
+
+**A food that is not found:** the rest of the recipe is done right away. The line gets its amount and unit, the name stays in the note, and the word waits under
+**Waiting**, once for all recipes that use it: "I can't find “oerio”. Did you mean Oreo?"
+- **Yes, change it**, **It is right: add this food** (it goes on your own list), **Something else** (type the proper name, or pick one), or **Keep as text** (not asked again).
+- More than five recipes are done in the background, with progress and a Stop button.
+- When no line could be changed, nothing is learned.
+- The guess comes from the spelling, compared with Mealie's foods and the food list. No AI is needed. Only when the spelling finds nothing and `AI_FOODS` is on, the AI is asked,
+  once for each word, and the card says that it was the AI. A guess alone never changes anything.
+- One answer finishes all lines with that word. Only those lines change, and what belongs to them: the other measurement, a substitute, the link in a step. The recipe is not read
+  again, and the AI does no work for it. A line that someone changed in Mealie meanwhile is left alone.
+- Companion remembers the answer. The next recipe with that word is done without a question, and History says "Learned word".
+- With **Something else** you can also save the word as another name of that food in Mealie (off by default).
+- **Undo** in History puts the lines of that recipe back and forgets the word, so it waits again. A food that was made, and another name you saved in Mealie, stay there.
+- An Easy to follow copy that was there already follows by the rules of `EASY_SYNC`, as with any edit, also after Undo.
+- You are asked with every choice of `CREATE_FOODS`, also `off`: that setting is about foods that Companion makes by itself. In a dry run the card shows, and an answer only says what it would do.
 
 **How food names are written** (`FOOD_NAMES`, under Advanced options), for each food that Companion adds. Only capitals change, never a letter:
 
@@ -379,7 +407,8 @@ the line ends with words such as "to taste" or "for serving". "1 tsp salt and pe
 - Companion makes a short list of foods whose whole name is in the line, and the AI only says which one, or none. It never writes text and never makes a food.
 - Companion's own rules come first and last. Where a word may make it another product, the AI is not even asked: coconut milk is not milk, and dried
   cranberries are not cranberries. Nor about the second food of a line ("oil or butter"). If the AI is not sure, the line is done as without it.
-- With `CREATE_FOODS` on, a food the AI finds goes before making a new one.
+- With `CREATE_FOODS` on `list` or `any`, a food the AI finds goes before making a new one.
+- For a word that is not found at all, the AI may also suggest what was meant (see "A food that is not found" above). That is only shown to you.
 - The dry run and the history say "food chosen by the AI", and the recipe gets the `AI_TAG`. **Do this one for real** writes the food you saw: the AI is not asked again.
 - Parsing goes on without the AI while it is paused, busy with something else, or silent (then it is left alone for 5 minutes). Such a recipe is **not** done
   again by itself when the AI is back; `process <recipe-slug>` does its lines that are still text. In a dry run it follows `AI_DURING_DRY_RUN`.
@@ -1287,6 +1316,7 @@ does not look at those.
 
 ## What is waiting, and what was changed
 **On the web page**, open **Waiting** (the number in the menu is how many things need your OK):
+- **Foods not found:** a word in an ingredient line that Mealie does not know, with a guess of what was meant. See "A food that is not found" under [Parsing](#parsing).
 - **Step suggestions:** the steps now and the suggested ones, side by side, and what the AI added. Switch off a change to keep that part word
   for word as it is now; what was split, joined or moved together is one change. The rest goes through the same checks again,
   and if it doesn't work without a change you switched off, nothing is written and the page says which one.

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .. import TESTED_MEALIE_VERSIONS, tag_sorting, tagging, tagsettings
-from .. import access_keys, actor, ai_pause, background, backup, mealie_backup, merge, people, release, server, settings as files
+from .. import access_keys, actor, ai_pause, background, backup, food_words, mealie_backup, merge, people, release, server, settings as files
 from ..loop import container_tz
 from ..ai import AiBadReply, AiClient, AiPaused, AiUnavailable, paused_words
 from ..ai_helper import AiHelper
@@ -31,7 +31,7 @@ from ..store import Busy, SnapshotStore, read_json, utc_now, write_json
 from ..tag_cleanup import plan_recipe, tidied_copy
 from ..tagsettings import TagSettings, TagSettingsError
 from ..waiting import list_waiting
-from . import author_page, blanks_page, easy_page, food_names_page, history_page, import_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
+from . import author_page, blanks_page, easy_page, food_list_page, food_names_page, history_page, import_page, links_page, merge_page, missing_page, older_page, photo_page, preview_page, real_steps, recipe_page, same_page, tags_page, waiting_page
 from .guard import CHECK_EVERY, RETRY_AFTER, FormTokens, Session, Sessions, TryLimit, new_setup_code
 from .jobs import Job, JobFailed, Jobs
 from .pictures import Pictures
@@ -416,6 +416,39 @@ class Site:
         log.info("On the web page%s%s: %s", self._by(), ", during the dry run" if card else "", note["text"])
         return note
 
+    def answer_word(self, config: Config, do: str, item_id: str, seen: str, name: str, alias: bool) -> dict:
+        """What a person said about a food that was not found. Returns what to tell the person."""
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+        try:
+            note = waiting_page.answer_word(config, client, item_id, seen, do, name, alias)
+        except waiting_page.CantDo as exc:
+            return {"text": str(exc), "lines": [], "bad": True}
+        except HttpError as exc:
+            return {"text": self._mealie_trouble(exc), "lines": [], "bad": True}
+        log.info("On the web page%s: %s", self._by(), note["text"])
+        return note
+
+    def answer_word_in_many(self, config: Config, do: str, item_id: str, seen: str, name: str, alias: bool, many: int) -> None:
+        """The same in the background, for many recipes."""
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+
+        def work(job: Job) -> dict:
+            job.total = many
+
+            def step() -> None:
+                job.done += 1
+
+            def stopped() -> str:
+                return "Stopped, as you asked." if job.about["stop"] else blanks_page.why_not((now := self.config()) and now.part("ingredients"))
+
+            with self.in_words():
+                note = waiting_page.answer_word(config, client, item_id, seen, do, name, alias, step, stopped)
+            log.info("On the web page%s: %s", self._by(), note["text"])
+            return note
+
+        if not self.jobs.start("all", work, what=waiting_page.FOOD_WORD, stop=False, told=set()):
+            raise Refused(STILL_BUSY, 409)
+
     def suggest_again(self, config: Config, item_id: str) -> None:
         """Ask the AI again about this recipe, in the background."""
         saved = waiting_page.saved_item(self.data_dir, item_id)
@@ -672,6 +705,33 @@ class Site:
 
     def ask_about_blanks(self, config: Config) -> None:
         self._ask_ai(blanks_page.JOB, config, people.SETTINGS, lambda job, config, ai, client: blanks_page.ask(config, ai, client, job), what=blanks_page.ASK, stop=False)
+
+    # --- the food list ------------------------------------------------------------------------------
+
+    def add_food_group(self, config: Config, group: str, seen: str) -> None:
+        def blocked() -> str:  # asked again before each one
+            return food_list_page.why_not(self.config())
+
+        if why := blocked():
+            raise Refused(f"Nothing was changed. {why}", 409)
+        config = config.part("ingredients")
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+
+        def run(job: Job) -> Any:
+            with self.in_words():
+                return food_list_page.add_group(config, client, job, group, seen, self.now, blocked)
+
+        if not self.jobs.start(food_list_page.JOB, run, stop=False):
+            raise Refused(STILL_BUSY, 409)
+        log.info("On the web page%s: foods of the group %r into Mealie", self._by(), group)
+
+    def ask_food_names(self, config: Config, name: str) -> None:
+        self._ask_ai(food_list_page.NAMES_JOB, config, people.SETTINGS, lambda job, config, ai, client: {"name": name, "names": food_words.more_names(config, name)}, id=name)
+
+    def used_food_names(self) -> None:
+        """What the AI said was looked at and saved."""
+        if job := self.jobs.of(food_list_page.NAMES_JOB):
+            job.about["used"] = True
 
     # --- names of foods -----------------------------------------------------------------------------
 

@@ -1,0 +1,99 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro n(count, thing) %}{{ count }} {{ thing }}{{ 's' if count != 1 }}{% endmacro %}
+{% macro food(r) %}<div class="row"><div class="grow"><div class="strong">{{ r.name }}{% if r.blocked %} <span class="pill bad">Blocked</span>{% endif %}{% if r.own and q %} <span class="pill">Yours</span>{% endif %}</div>
+{% if r.others %}<div class="sm">Also: {{ r.others }}</div>{% endif %}{% if q and r.group %}<div class="soft sm">{{ r.group }}</div>{% endif %}</div>
+{% if q or group %}<form method="post" action="{{ here }}">{{ parts.token() }}{{ place() }}<input type="hidden" name="name" value="{{ r.name }}">
+<button class="b" name="do" value="{{ 'unblock' if r.blocked else 'block' }}" aria-label="{{ 'Unblock' if r.blocked else 'Block' }} {{ r.name }}">{{ 'Unblock' if r.blocked else 'Block' }}</button></form>{% endif %}
+{% if r.own %}<a class="b" href="{{ url_for('food_list', edit=r.name, _anchor='add') }}" aria-label="Change {{ r.name }}">Change</a>{% endif %}</div>{% endmacro %}
+{% macro place() %}{% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}{% if group %}<input type="hidden" name="group" value="{{ group }}">{% endif %}{% endmacro %}
+{% block head %}{% if job and job.running or names_job and names_job.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block above %}<p class="above"><a href="{{ here if ask or q or group or view and view.edit else url_for('home_page') }}">{{ 'Food list' if ask or q or group or view and view.edit else 'Home' }}</a></p>{% endblock %}
+{% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if ask and ask.do == 'import' %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+<h2>Put {{ n(ask.count, 'food') }} on your own list?</h2>
+{% if ask.problems %}<p role="alert"><span class="pill bad">Left out</span> {{ n(ask.problems | length, 'line') }} can't be used:</p><ul>{% for p in ask.problems[:20] %}<li>{{ p }}</li>{% endfor %}{% if ask.problems | length > 20 %}<li>And {{ ask.problems | length - 20 }} more.</li>{% endif %}</ul>{% endif %}
+{% if ask.gone %}<p>These foods on your list have the same names, and are replaced: <span class="strong">{{ ask.gone | join(', ') }}</span></p>{% endif %}
+<details{% if ask.count < 15 %} open{% endif %}><summary>{{ n(ask.count, 'food') }}</summary><ul>{% for f in ask.foods %}<li>{{ f }}</li>{% endfor %}</ul></details>
+<p class="soft sm">Nothing changes in Mealie. A food is made there when a recipe needs it.</p>
+<input type="hidden" name="text" value="{{ ask.text }}"><input type="hidden" name="seen" value="{{ ask.seen }}">
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a><button class="b p" name="do" value="import">Yes, save</button></div>
+</form>
+{% elif ask %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}
+<h2>Add {{ n(ask.count, 'food') }} to Mealie?</h2>
+<p>From: <span class="strong">{{ ask.title }}</span>.{% if ask.there %} Mealie has {{ ask.there }} of them already, under this or another name.{% endif %}{% if ask.blocked %} {{ ask.blocked }} {{ 'is' if ask.blocked == 1 else 'are' }} blocked and left out.{% endif %}</p>
+<details{% if ask.count < 15 %} open{% endif %}><summary>Which foods</summary><p>{{ ask.names | join(', ') }}</p></details>
+<p class="soft sm">New foods stay in Mealie. There is no Undo here: you can delete them in Mealie. You don't need this: Companion makes a food by itself when a recipe needs it.</p>
+{% if block %}<p class="error" role="alert">{{ block }}</p>{% endif %}
+<input type="hidden" name="group" value="{{ ask.group }}"><input type="hidden" name="seen" value="{{ ask.seen }}">
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a>{% if not block %}<button class="b p" name="do" value="add-group">Yes, add {{ 'it' if ask.count == 1 else 'them' }}</button>{% endif %}</div>
+</form>
+{% elif job and job.running %}
+{{ parts.progress(job, 'Stopping' if job.about.stop else 'Adding foods to Mealie', 'foods') }}
+{{ parts.stop(job) }}
+{% else %}
+{% if job and job.error %}{{ parts.problem(job.error) }}{% elif job and job.result %}{{ parts.outcome(job.result) }}{% endif %}
+{% if view.broken %}<div class="card"><p role="alert"><span class="pill bad">Check</span> Your own food list is damaged. Until this is solved Companion makes no foods, because it can't see what you blocked. The damaged file is in Companion's data folder, beside food-list.json. You can put a good one back there, or start again.</p>
+<form method="post" action="{{ here }}">{{ parts.token() }}<div class="row end"><button class="b" name="do" value="fresh">Start with an empty list</button></div></form></div>{% endif %}
+{% if not (q or group or view.edit) %}<p class="soft">{% if mode == 'any' %}Companion makes every food that a recipe needs, except the ones you block.{% elif mode == 'list' %}Companion makes a missing food in Mealie only when it is on this list: {{ view.count }} common foods, and your own.{% else %}Companion makes no missing foods by itself now. This list also helps to guess what a word means.{% endif %} <a href="{{ url_for('settings_group', slug='parsing') }}#CREATE_FOODS">Change it in Settings</a></p>{% endif %}
+{% if not view.edit %}<form class="card row" method="get" action="{{ here }}" role="search"><div class="grow"><label for="q">Find a food</label><input id="q" type="search" name="q" value="{{ q }}" maxlength="60" autocomplete="off"></div><button class="b">Find</button></form>{% endif %}
+{% if q %}
+{% if view.rows %}<div class="card list">
+{% for r in view.rows %}{{ food(r) }}
+{% endfor %}</div>
+{% if view.left %}<p class="mid"><a class="b" href="{{ url_for('food_list', q=q, show=more) }}">Show more ({{ view.left }} left)</a></p>{% endif %}
+{% else %}<div class="card soft">Nothing on the list has “{{ q }}” in its name.</div>{% endif %}
+{% if not view.known %}<form class="card" method="post" action="{{ here }}">{{ parts.token() }}{{ place() }}<input type="hidden" name="name" value="{{ q }}"><p>“{{ q }}” is not on the list{{ ', and you blocked it' if view.q_blocked }}.</p>
+<div class="row end">{% if view.q_blocked %}<button class="b" name="do" value="unblock">Unblock it</button>{% else %}<button class="b" name="do" value="block">Never make this food</button>{% endif %}<button class="b p" name="do" value="save">Add it to your list</button></div></form>{% endif %}
+{% elif group %}
+<h2>{{ group }}</h2>
+<div class="card list">
+{% for r in view.rows %}{{ food(r) }}
+{% endfor %}</div>
+<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="group" value="{{ group }}"><div class="row end"><button class="b" name="do" value="ask-group"{% if busy %} disabled{% endif %}>Add all to Mealie…</button></div></form>
+{% else %}
+<h2 id="add">{{ 'Change ' ~ view.edit.name if view.edit else 'Your own foods' }}</h2>
+{% if view.own and not view.edit %}<div class="card list">
+{% for r in view.own %}{{ food(r) }}
+{% endfor %}</div>{% endif %}
+<form class="card" method="post" action="{{ here }}">{{ parts.token() }}{% if view.edit %}<input type="hidden" name="instead" value="{{ view.edit.name }}">{% endif %}
+<label for="name">{{ 'Name' if view.edit else 'Add a food' }}</label><input id="name" name="name" value="{{ view.edit.name if view.edit }}" maxlength="60" autocomplete="off" required>
+<label for="others">Other names for exactly the same food, with commas</label><input id="others" name="others" value="{{ view.edit.others if view.edit }}" maxlength="600" autocomplete="off">
+{% if view.ideas %}<p class="sm"><span class="pill">AI</span> Tick the names that mean exactly the same food:</p>
+{% for x in view.ideas %}<label class="check"><input type="checkbox" name="idea" value="{{ x }}"><span>{{ x }}</span></label>
+{% endfor %}{% elif view.ideas is not none %}<p class="soft sm">The AI knows no other names.</p>{% endif %}
+<div class="row end">{% if view.edit %}<button class="b" name="do" value="remove">Take it off the list</button>{% endif %}<button class="b p" name="do" value="save">{{ 'Save' if view.edit else 'Add' }}</button></div></form>
+{% if view.edit and ai_on %}{% if names_job and names_job.running %}<p class="soft" role="status">The AI is thinking of other names.</p>{% else %}{% if names_job and names_job.error %}{{ parts.problem(names_job.error) }}{% endif %}
+<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="name" value="{{ view.edit.name }}"><button class="b" name="do" value="ask-names"{% if busy %} disabled{% endif %}>Ask the AI for other names</button></form>{% endif %}{% endif %}
+{% if not view.edit %}
+{% if view.words %}<h2>Learned words</h2>
+<p class="soft sm">What you said about words that Mealie does not know. Companion uses it without asking.</p>
+<div class="card list">
+{% for w in view.words %}<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="key" value="{{ w.key }}"><div class="row"><div class="grow">“{{ w.word }}” {% if w.to %}is <span class="strong">{{ w.to }}</span>{% else %}<span class="strong">stays text</span>{% endif %}<div class="soft sm">{{ w.at }}</div></div>
+<button class="b" name="do" value="forget" aria-label="Forget {{ w.word }}">Forget</button></div>
+<details><summary class="sm">Change</summary><label for="to-{{ loop.index }}">“{{ w.word }}” is</label><input id="to-{{ loop.index }}" name="to" value="{{ w.to }}" maxlength="60" autocomplete="off"><div class="row end"><button class="b" name="do" value="word" aria-label="Save what {{ w.word }} is">Save</button></div></details></form>
+{% endfor %}</div>{% endif %}
+{% if view.blocked %}<h2>Blocked</h2>
+<p class="soft sm">Companion never makes these foods, whatever the settings say. One that is in Mealie already is still used.</p>
+<div class="card list">{% for x in view.blocked %}<form class="row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="name" value="{{ x }}"><div class="grow">{{ x }}</div><button class="b" name="do" value="unblock" aria-label="Unblock {{ x }}">Unblock</button></form>
+{% endfor %}</div>{% endif %}
+<h2>The list of Companion</h2>
+<details><summary>{{ view.count }} foods in {{ view.groups | length }} groups</summary><div class="card list">
+{% for x in view.groups %}<div class="row"><div class="grow"><a href="{{ url_for('food_list', group=x.name) }}">{{ x.name }}</a></div><span class="soft sm">{{ x.count }}</span></div>
+{% endfor %}</div></details>
+<details class="adv"><summary><span class="strong">Advanced options</span></summary><div class="in">
+<p class="strong">Your own list as a file</p>
+<p class="soft sm">A text file with one food on each line: “name”, or “name = other name, other name”.</p>
+{% if view.own %}<p><a class="b" href="{{ url_for('food_list_file') }}">Download your list</a></p>{% endif %}
+<form method="post" action="{{ here }}" enctype="multipart/form-data">{{ parts.token() }}<p><input type="file" name="file" accept=".txt,text/plain" aria-label="Food list file" required></p><div class="row end"><button class="b" name="do" value="look">Look at this file…</button></div></form>
+{% if view.own %}<p class="strong">Your own list in Mealie</p>
+<p class="soft sm">Not needed: Companion makes a food when a recipe needs it.</p>
+<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="group" value="own"><div class="row end"><button class="b" name="do" value="ask-group"{% if busy %} disabled{% endif %}>Add all your foods to Mealie…</button></div></form>{% endif %}
+</div></details>
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

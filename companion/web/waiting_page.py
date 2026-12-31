@@ -15,13 +15,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from .. import easy, easy_notes, easy_sync, server, step_names, titles
+from .. import easy, easy_notes, easy_sync, food_words, server, step_names, titles
 from ..ai import AiClient
 from ..as_is import AsIsStore
 from ..cleanup_feature import (CleanupRefused, NoChange, Outdated, SuggestionRejected, SuggestionStore,
                                apply_suggestion as apply_steps, change_words, reject_suggestion as reject_steps, suggest)
 from ..config import Config
 from ..httpclient import NOT_FOUND, HttpError
+from ..known_foods import FoodListStore
 from ..mealie import MealieClient
 from ..state import stop_writes, write_lock, writes_stopped
 from ..store import Busy, Renames, SnapshotStore, utc_now
@@ -33,7 +34,7 @@ from ..tagging import (NothingToAdd, Picks, TagsOutdated, TagsRefused, TagSugges
 from ..tagsettings import TagSettingsError, load
 from ..titles import TitleStore
 from ..step_names import NameSuggestionStore
-from ..waiting import DELETE_TAG, EASY, EASY_SYNC, NAMES, NEW_TAG, STEPS, TAGS, TITLES, Item, TagQueue, kinds_for, list_waiting
+from ..waiting import DELETE_TAG, EASY, EASY_SYNC, FOOD_WORD, NAMES, NEW_TAG, STEPS, TAGS, TITLES, Item, TagQueue, kinds_for, list_waiting
 from ..writer import EditedMeanwhile, LeftAlone, VerifyError, has_tag, refuse_left_alone, slugify
 
 ARCHIVED, LEFT_ALONE = "archived", "with your leave alone tag"
@@ -41,7 +42,8 @@ ABOUT_ONE = (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS)  # the kinds that are 
 SHOWN = 20  # how many at first, and how many more each time
 LOCK_WAIT = 15  # seconds; a page should not hang while Companion writes a recipe
 # kind: (the filter, one, several)
-KINDS = {STEPS: ("Steps", "step suggestion", "step suggestions"),
+KINDS = {FOOD_WORD: ("Foods not found", "food that was not found", "foods that were not found"),
+         STEPS: ("Steps", "step suggestion", "step suggestions"),
          NAMES: ("Step names", "set of step names", "sets of step names"),
          TITLES: ("Titles", "new title", "new titles"),
          EASY: ("Easy to follow", "Easy to follow version", "Easy to follow versions"),
@@ -49,7 +51,7 @@ KINDS = {STEPS: ("Steps", "step suggestion", "step suggestions"),
          NEW_TAG: ("New names", "new name", "new names"), DELETE_TAG: ("Unused tags", "unused tag", "unused tags")}
 
 
-PART = {STEPS: "steps", NAMES: "steps", TITLES: "titles", EASY: "easy", EASY_SYNC: "easy", TAGS: "tags", NEW_TAG: "tags", DELETE_TAG: "tags"}  # of DRY_RUN_PARTS
+PART = {FOOD_WORD: "ingredients", STEPS: "steps", NAMES: "steps", TITLES: "titles", EASY: "easy", EASY_SYNC: "easy", TAGS: "tags", NEW_TAG: "tags", DELETE_TAG: "tags"}  # of DRY_RUN_PARTS
 
 
 class CantDo(Exception):
@@ -86,6 +88,8 @@ def saved_item(data_dir: Path, item_id: str) -> dict | None:
             return TitleStore(data_dir).get(key)
     except ValueError:  # not a recipe id
         return None
+    if kind == FOOD_WORD:
+        return food_words.FoodWords(data_dir).get(key)
     if kind == NEW_TAG:
         return TagQueue(data_dir).new_names().get(key)
     return TagQueue(data_dir).deletes().get(key) if kind == DELETE_TAG else None
@@ -111,10 +115,11 @@ def mark_all(data_dir: Path, items: Iterable[Item]) -> str:
 
 def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: set, at: Callable[[str], str],
           link: Callable[[str], str], first: str = "", versions: dict[str, str] | None = None, kinds: tuple[str, ...] = tuple(KINDS),
-          no_idea: Iterable[dict] = (), left_alone: Callable[[], dict[str, str]] = dict) -> dict[str, Any]:
+          no_idea: Iterable[dict] = (), left_alone: Callable[[], dict[str, str]] = dict, foods: Callable[[], list[str]] = list) -> dict[str, Any]:
     """Everything the template needs. ``kind``: "" for all; ``first``: the item to put on top;
     ``kinds``: what this person may see; ``versions``: recipe id -> the newest updatedAt Companion knows;
-    ``no_idea``: ``State.ai_failed_list``; ``left_alone``: see the function with that name, only asked for when it matters."""
+    ``no_idea``: ``State.ai_failed_list``; ``left_alone``: see the function with that name, only asked for when it matters.
+    ``foods``: the names to pick from for a food that was not found, asked for only when there is one."""
     items = [i for i in list_waiting(data_dir) if i.kind in kinds]
     counts = {k: sum(i.kind == k for i in items) for k in kinds}
     many = [k for k in kinds if counts[k] > 1 and k in all_at_once(config) and kind in ("", k)]
@@ -143,7 +148,7 @@ def build(data_dir: Path, config: Config, *, kind: str, shown: int, outdated: se
                         *({"kind": k, "word": KINDS[k][0], "count": counts[k]} for k in kinds)],
             "as_is": [{"id": rid, "name": x["name"], "link": link(x["slug"]), "at": at(x["at"])}
                       for rid, x in sorted(as_is.items(), key=lambda kv: kv[1]["at"], reverse=True)],
-            "unused": unused, "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
+            "foods": foods() if any(c["kind"] == FOOD_WORD for c in cards) else [], "unused": unused, "cards": cards, "left": max(0, len(wanted) - shown), "total": len(items),
             "bulk": [{"kind": k, "text": _all_text(k, len(good)), "left_out": left_out} for k, (good, left_out) in ready.items() if len(good) > 1]}
 
 
@@ -198,7 +203,7 @@ def _edited_since(item: Item, saved: dict, versions: dict[str, str]) -> bool:
 
 def all_at_once(config: Config) -> tuple[str, ...]:
     """The kinds with a button for all of them (APPROVE_ALL)."""
-    every = tuple(k for k in KINDS if k not in (EASY, EASY_SYNC))  # these are read one by one
+    every = tuple(k for k in KINDS if k not in (EASY, EASY_SYNC, FOOD_WORD))  # these are read one by one
     return {"off": (), "unused-tags": (DELETE_TAG,)}.get(config.approve_all, every)
 
 
@@ -237,6 +242,9 @@ def _card(item: Item, saved: dict, link: Callable[[str], str]) -> dict[str, Any]
                     + [{"value": a["name"], "name": a["name"], "category": a["kind"] == "category", "new": True}
                        for a in picks.auto],
                     time=picks.times.words() if picks.times else "", dropped=picks.dropped)
+    elif item.kind == FOOD_WORD:
+        card.update(name=saved["word"], guesses=saved["guesses"], by=saved["by"], recipes=[{"name": r["name"], "link": link(r["slug"])} for r in saved["recipes"].values()],
+                    lines=list(dict.fromkeys(x["text"] for r in saved["recipes"].values() for x in r["lines"]))[:3])
     elif item.kind == NEW_TAG:
         card.update(what=saved.get("kind", "tag"),
                     choices=[{"value": rid, "name": name or "?"} for rid, name in (saved.get("wantedBy") or {}).items()])
@@ -300,6 +308,8 @@ def approve(config: Config, client: MealieClient, item_id: str, seen: str, chose
     """Do it, and say what happened: {"text", "lines", "bad"}. ``chosen``: the tags to add, the changes of the
     steps or the step names to make, or for a new name the ids of the recipes that get it; None = all. Raises CantDo or HttpError."""
     kind = item_id.partition(":")[0]
+    if kind == FOOD_WORD:
+        raise CantDo("Choose one of the answers on the card.")
     config = config.part(PART[kind]) if kind in PART else config
     data_dir, dry = config.data_dir, config.dry_run
     if why := server.confirm(data_dir, client):
@@ -424,6 +434,81 @@ def _delete(config: Config, client: MealieClient, ids: Iterable[str]) -> dict:
                  bool(r.failed))
 
 
+# --- a food that was not found ---------------------------------------------------------------------
+
+
+YES, ADD, OTHER, TEXT = "word-yes:", "word-add", "word-other", "word-text"  # the answers on the card; after YES the number of the guess
+
+
+def food_choices(config: Config, client: MealieClient) -> list[str]:
+    """Names to pick from: Mealie's foods, and the food list. Without Mealie's when it does not answer."""
+    try:
+        names = [f["name"] for f in client.list_foods()]
+    except HttpError:
+        names = []
+    names += [food.name for _, foods in FoodListStore(config.data_dir).load().lists for food in foods]
+    return sorted({n.casefold(): n for n in reversed(names)}.values(), key=str.casefold)
+
+
+MANY_RECIPES = 5  # an answer for more of them is work with progress
+
+
+def is_long(config: Config, item_id: str, do: str) -> int:
+    """How many recipes this answer writes, when a page would wait too long for it. 0: it is done at once."""
+    saved = saved_item(config.data_dir, item_id) or {"recipes": {}}
+    many = len(saved["recipes"])
+    return many if many > MANY_RECIPES and do != TEXT and not config.part(PART[FOOD_WORD]).dry_run else 0
+
+
+def _some(names: list[str], most: int = 5) -> str:
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
+def answer_word(config: Config, client: MealieClient, item_id: str, seen: str, do: str, name: str = "", alias: bool = False,
+                step: Callable[[], None] = lambda: None, stopped: Callable[[], str] = str) -> dict:
+    """What a person said about a word. ``step`` and ``stopped``: as in ``food_words.answer``. Raises CantDo or HttpError."""
+    config = config.part(PART[FOOD_WORD])
+    data_dir, dry, key = config.data_dir, config.dry_run, item_id.partition(":")[2]
+    if why := server.confirm(data_dir, client):
+        raise CantDo(why, stop=True)
+    try:
+        if do == TEXT:
+            with _nobody_writes(data_dir):
+                word = _look_up(data_dir, item_id, seen)["word"]
+                food_words.keep_text(data_dir, key, word, dry_run=dry, now=utc_now())
+            return _said(dry, f"“{word}” stays text. Companion does not ask about it again. You can change that on the page Food list.", f"“{word}” would stay text, and Companion would not ask again.")
+        with _changing(config):
+            saved = _look_up(data_dir, item_id, seen)
+            word = saved["word"]
+            if do == ADD:
+                name = word
+            elif do == OTHER:
+                if not (name := " ".join(name.split())):
+                    raise CantDo("Nothing was changed: type the proper name first, or pick one from the list.")
+            else:
+                n = do.removeprefix(YES)
+                if not n.isdecimal() or int(n) >= len(saved["guesses"]):
+                    raise CantDo("Choose one of the answers on the card.")
+                name = saved["guesses"][int(n)]
+            done = food_words.answer(config, client, key, saved, name, alias=alias and do == OTHER, step=step, stopped=stopped)
+    except food_words.NoAnswer as exc:
+        raise CantDo(f"{exc}.") from None
+    except Busy:
+        raise CantDo("Companion is busy. Try again in a minute.") from None
+    same = done.word.casefold() == done.to.casefold()
+    lines = [f"Done in: {_some(done.written)}."] if done.written and not dry else []
+    if done.changed:
+        lines.append(f"Not changed, because someone changed that line in Mealie: {_some(done.changed)}.")
+    lines += [f"Still waiting: {x}." for x in done.later] + ([done.alias] if done.alias else [])
+    made = f" {done.to} is a new food in Mealie." if done.new else ""
+    if done.stopped:
+        lines.insert(0, f"{done.stopped} {'The last recipe still waits' if done.left == 1 else f'The other {done.left} recipes still wait'}.")
+    if not dry and not done.learned:
+        return _said(dry, f"No recipe was changed, so Companion did not learn what “{done.word}” is.{made}", "", lines, True)
+    would = (f"{done.to} would be made as a new food in Mealie. " if done.new else "") + f"This line would get the food {done.to} in: {_some(done.written)}."
+    return _said(dry, (f"{done.to} is right." if same else f"“{done.word}” is {done.to} from now on.") + made, would, lines, bool(done.later or done.stopped))
+
+
 @contextmanager
 def _nobody_writes(data_dir: Path) -> Iterator[None]:
     """Around a no: an approval that is being written now is finished first, so that "nothing is changed" is true."""
@@ -442,6 +527,8 @@ def reject(config: Config, item_id: str, seen: str) -> dict:
 
 def _reject(config: Config, item_id: str, seen: str) -> dict:
     kind, _, key = item_id.partition(":")
+    if kind == FOOD_WORD:
+        raise CantDo("Choose one of the answers on the card.")
     saved, data_dir = _look_up(config.data_dir, item_id, seen), config.data_dir
     name = saved.get("name") or saved.get("slug")
     try:

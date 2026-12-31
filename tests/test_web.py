@@ -797,10 +797,11 @@ class SettingsTests(WebTest):
         r = self.save(b, "parsing", PARSER="brute", CREATE_FOODS="true", REVIEW_TAG="")
         self.assertEqual((r.status_code, r.headers["Location"]), (303, "/settings/parsing?saved=1"))
         c = load_saved(self.data)
-        self.assertEqual((c.parser, c.create_foods, c.review_tag, c.poll_seconds), ("brute", True, "", 77))
+        self.assertEqual((c.parser, c.create_foods, c.review_tag, c.poll_seconds), ("brute", "any", "", 77))
         self.assertIn("Saved.", b.get("/settings/parsing?saved=1").text)
-        self.save(b, "parsing", CREATE_FOODS=None)
-        self.assertFalse(load_saved(self.data).create_foods)
+        for given, want in (("false", "off"), ("list", "list"), ("any", "any"), ("off", "off")):
+            self.save(b, "parsing", CREATE_FOODS=given)
+            self.assertEqual(load_saved(self.data).create_foods, want)
 
     def test_mistakes_stay_in_the_form_and_save_nothing(self):
         self.connected()

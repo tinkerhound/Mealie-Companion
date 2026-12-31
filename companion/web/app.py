@@ -27,9 +27,10 @@ from ..state import State, iso
 from ..store import Busy, own_trouble
 from ..tag_sorting import sorting_notes
 from ..tagsettings import TagSettingsError
-from ..waiting import count_waiting
+from ..same_names import tidy
+from ..waiting import FOOD_WORD, count_waiting
 from . import easy_page as easy_pages
-from . import ai_page, api, author_page, blanks_page, food_names_page, foods_page, history_page, home, import_page, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
+from . import ai_page, api, author_page, blanks_page, food_list_page, food_names_page, foods_page, history_page, home, import_page, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, STILL_BUSY, Refused, Site, _in_words
 
@@ -44,7 +45,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "history_file": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,), "import_files": (import_page.NEED,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "blanks": (SETTINGS,), "food_names": (SETTINGS,), "food_originals": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
+         "easy_page": (APPROVE,), "import_files": (import_page.NEED,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "blanks": (SETTINGS,), "food_names": (SETTINGS,), "food_list": (SETTINGS,), "food_list_file": (SETTINGS,), "food_originals": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -260,7 +261,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("blanks"), url_for("food_names"), url_for("import_files"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
+        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("blanks"), url_for("food_names"), url_for("food_list"), url_for("import_files"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"), url_for("version_page"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
@@ -368,7 +369,7 @@ def create_app(site: Site) -> Flask:
         return render_template("older.html", title="Older recipes", note=note, job=job, ask=ask, why=why, busy=site.jobs.busy(),
                                result=job.result if job and not job.running and (ask or not (job.result or {}).get("ask")) else None,
                                left=older_page.left_before(config), batch=older_page.BATCH, dry_run=config.dry_run,
-                               measures=MeasureSettings.of(config).name if MeasureSettings.of(config).on else "", foods=config.create_foods,
+                               measures=MeasureSettings.of(config).name if MeasureSettings.of(config).on else "", foods=config.makes_foods,
                                offer=site.backup_offer(config, day_and_time) if ask else None)
 
     @app.route("/whats-missing", methods=["GET", "POST"])
@@ -663,6 +664,72 @@ def create_app(site: Site) -> Flask:
             return message("No file", str(exc), 500)
         return Response(text, content_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="food-names-original.csv"'})
 
+    @app.route("/food-list", methods=["GET", "POST"])
+    def food_list():
+        """Which foods Companion may make in Mealie, and what it learned about words. Recipes are never touched here."""
+        config, form, ask, note = g.config, request.form, None, None
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+        q, group, edit = tidy(request.values.get("q", ""))[:60], request.values.get("group", ""), request.args.get("edit", "")
+        group = group if group in food_list_page.groups() else ""
+        if request.method == "POST":
+            do, name = form.get("do"), form.get("name", "")
+            try:
+                if do == "save":
+                    name, g.person.note = food_list_page.save_food(config, name, [*form.get("others", "").split(","), *form.getlist("idea")], form.get("instead", ""))
+                    if form.getlist("idea"):
+                        site.used_food_names()
+                elif do == "remove":
+                    g.person.note = food_list_page.remove_food(config, form.get("instead", ""))
+                elif do in ("block", "unblock"):
+                    g.person.note = food_list_page.block(config, name, do == "block")
+                elif do == "word":
+                    g.person.note = food_list_page.change_word(config, form.get("key", ""), form.get("to", ""), site.now())
+                elif do == "forget":
+                    g.person.note = food_list_page.forget_word(config, form.get("key", ""))
+                elif do == "fresh":
+                    g.person.note = food_list_page.start_again(config)
+                elif do == "ask-names":
+                    site.ask_food_names(config, name)
+                    edit = name
+                elif do == "look":
+                    sent = request.files.get("file")
+                    if not sent or not sent.filename:
+                        raise waiting_page.CantDo("Choose a file first.")
+                    ask = food_list_page.look_at(config, sent.read(food_list_page.MOST_BYTES + 1))
+                elif do == "import":
+                    g.person.note = food_list_page.save_file(config, form.get("text", ""), form.get("seen", ""))
+                elif do == "ask-group":
+                    if why := server.question(config.data_dir):
+                        raise Refused(why, 409)
+                    ask = food_list_page.question(config, client, form.get("group", ""))
+                elif do == "add-group":
+                    site.add_food_group(config, form.get("group", ""), form.get("seen", ""))
+                    group = ""
+                elif do == "stop":
+                    site.stop_job(food_list_page.JOB)
+            except (Refused, waiting_page.CantDo, HttpError, Busy) as exc:
+                g.person.note = refusal(exc)
+                edit = form.get("instead", "")
+            if ask is None:
+                return redirect(url_for("food_list", q=q or None, group=group or None, edit=edit or None), 303)
+        else:
+            note, g.person.note = g.person.note, None
+        names_job, shown = site.jobs.of(food_list_page.NAMES_JOB), min(max(request.args.get("show", 0, type=int), food_list_page.FIRST), 2000)
+        ideas = names_job.result if names_job and not names_job.about.get("used") else None
+        view = food_list_page.build(config, q=q, group=group, edit=edit, shown=shown, at=day_and_time, ideas=ideas)
+        names_job = names_job if names_job and view["edit"] and names_job.about.get("id") == edit else None
+        return render_template("food_list.html", title="Food list", note=note, ask=ask, view=view, q=q, group=group, job=site.jobs.of(food_list_page.JOB), names_job=names_job, busy=site.jobs.busy(), ai_on=config.ai_on,
+                               mode=config.create_foods, block=food_list_page.why_not(config) if ask else "", more=shown + food_list_page.FIRST)
+
+    @app.get("/food-list/own.txt")
+    def food_list_file():
+        """The own list, in the form of the list that comes with Companion."""
+        try:
+            text = food_list_page.as_text(g.config)
+        except waiting_page.CantDo as exc:
+            return message("No file", str(exc), 409)
+        return Response(text, content_type="text/plain; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="food-list.txt"'})
+
     @app.route(import_page.PATH, methods=["GET", "POST"])
     def import_files():
         """Recipes from PDFs and photos, made by Mealie's own AI: choose files, say yes to the list, see how each one went. Everyone has a list of their own."""
@@ -883,6 +950,12 @@ def create_app(site: Site) -> Flask:
                     need(SETTINGS in g.can)
                     chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
                     ask = real_steps.question(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), item, seen, chosen)
+                elif item.partition(":")[0] == FOOD_WORD and do.startswith("word-"):
+                    said = config, do, item, seen, request.form.get("name", ""), request.form.get("alias") == "yes"
+                    if many := waiting_page.is_long(config, item, do):
+                        site.answer_word_in_many(*said, many)
+                    else:
+                        g.person.note = site.answer_word(*said)
                 elif do in ("approve", "reject", "as-is", "ask"):
                     chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
                     card = request.form.get("card", "")
@@ -912,8 +985,11 @@ def create_app(site: Site) -> Flask:
 
             def left_alone() -> dict[str, str]:
                 return waiting_page.left_alone(config, MealieClient(config.mealie_url, config.token, timeout=5, retries=0))
+
+            def foods() -> list[str]:
+                return waiting_page.food_choices(config, MealieClient(config.mealie_url, config.token, timeout=5, retries=0))
             view = waiting_page.build(
-                site.data_dir, config, left_alone=left_alone, kind=kind, shown=shown, outdated=site.outdated, versions=known.versions(), kinds=kinds, no_idea=known.ai_failed_list if config.ai_on else (), first=again.about["id"] if again else "",
+                site.data_dir, config, left_alone=left_alone, foods=foods, kind=kind, shown=shown, outdated=site.outdated, versions=known.versions(), kinds=kinds, no_idea=known.ai_failed_list if config.ai_on else (), first=again.about["id"] if again else "",
                 at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc),
                 link=lambda slug: home.recipe_link(mealie, group, slug))
         except Exception as exc:  # any shape of damage in a file

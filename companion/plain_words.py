@@ -97,6 +97,10 @@ CHOICES: dict[str, dict[str, tuple[str, str]]] = {
         "warnings": ("Problems and warnings", "Also when something needs attention soon."),
         "review": ("Also when I'm needed", "Also when something waits for your OK."),
         "activity": ("Everything", "Also every recipe Companion worked on.")},
+    "CREATE_FOODS": {
+        "off": ("Never", "The name stays in the note of the line."),
+        "list": ("Only foods on the food list", "More than a thousand common foods, and the ones you add yourself."),
+        "any": ("Every food", "Whatever name the recipe has, unless it looks like a piece of a line.")},
     "NOTIFY_GROUPING": {
         "per-check": ("Together", "One message for all recipes of one check."),
         "per-recipe": ("One for each recipe", "")},
@@ -137,7 +141,7 @@ HELP = {
     "DONE_TAG": "The name of a tag, for example Parsed by Companion. Each recipe whose ingredients Companion does from now on gets it, "
                 "so that you can find them in Mealie. Make this tag in Mealie first, unless Companion's user may manage group data. "
                 "Empty = no tag.",
-    "CREATE_FOODS": "Add a food to Mealie when a recipe has one that Mealie does not know. Companion's Mealie user needs "
+    "CREATE_FOODS": "Add a food to Mealie when a recipe needs one that Mealie does not have. Companion's Mealie user needs "
                     "the right “manage group data”.",
     "FOOD_NAMES": "For the foods that Companion adds to Mealie. A food that is in Mealie already keeps its name: rename those on the page Names of foods (link on Home). Small letters are for English: "
                   "for German, where every noun has a capital, choose “First word with a capital” or “As the recipe has it”.",
@@ -151,7 +155,8 @@ HELP = {
     "NEW_FOODS_PER_DAY": "The same for all recipes together. With a Mealie that has no foods yet and many recipes to do, you may want "
                          "more. 0 = no limit.",
     "AI_FOODS": "For a line such as “dry lavender buds”: the AI may pick a food that Mealie has already (lavender), and the other words go in the "
-                "note. It never makes a food. If the AI is not sure or does not answer, the line is done without it. Needs the AI (Settings, AI).",
+                "note. It never makes a food. If the AI is not sure or does not answer, the line is done without it. About a word that nobody knows, the AI may "
+                "suggest on the page Waiting what was meant. Needs the AI (Settings, AI).",
     "SPLIT_TWO_FOODS": "“Salt and pepper to taste” becomes a line for salt and a line for pepper, both linked, each with “to taste”. Only without an "
                        "amount, and only when Mealie has both foods. Undo makes it one line again. Off = such a line stays as text.",
     "CLEANUP_LEVEL": "",

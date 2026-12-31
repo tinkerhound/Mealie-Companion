@@ -1,0 +1,1554 @@
+# Common foods, as they may be added to Mealie. English, one food per line, small letters unless it is a name.
+# "name = other name, other name": the other names mean exactly the same food. Not a kind of it, and not something that can be used instead.
+# Leave out: brands, amounts, units, and how it is prepared (chopped, melted). Add a food under the heading where a shop would have it.
+
+[Vegetables]
+acorn squash
+alfalfa sprout
+Anaheim pepper
+artichoke
+arugula = rocket
+asparagus
+avocado
+banana pepper
+bean
+bean sprout
+beet = beetroot
+Belgian endive
+bell pepper
+bird's eye chile
+bitter melon
+black radish
+bok choy = pak choi
+broad bean = fava bean
+broccoli
+broccolini
+Brussels sprout
+butternut squash
+cabbage
+cactus paddle = nopal
+carrot
+cauliflower
+celery
+celery root = celeriac
+chanterelle mushroom
+chayote = chayote squash, christophene, mirliton
+cherry pepper
+cherry tomato
+chicory
+chile pepper = chili pepper
+Chinese broccoli = gai lan
+collard greens
+corn
+corn on the cob
+cremini mushroom = crimini mushroom
+cubanelle pepper
+cucumber
+daikon = daikon radish
+dandelion green
+delicata squash
+eggplant = aubergine
+endive
+enoki mushroom
+escarole
+fennel bulb
+fiddlehead = fiddlehead green
+fingerling potato
+frisée
+garlic
+garlic scape
+ginger root = fresh ginger
+grape tomato
+green bean
+green bell pepper
+green cabbage
+green onion = scallion, spring onion
+green pea
+green tomato
+habanero pepper
+heirloom tomato
+Hubbard squash
+Hungarian wax pepper
+iceberg lettuce
+jalapeño
+Jerusalem artichoke = sunchoke
+jicama
+kabocha squash
+kale
+king oyster mushroom
+kohlrabi
+lamb's quarters
+leaf lettuce
+leek
+lettuce
+lotus root
+microgreens
+morel mushroom
+mushroom
+mustard greens
+napa cabbage
+new potato
+okra
+onion
+orange bell pepper
+oyster mushroom
+parsnip
+pattypan squash
+pea
+pea shoot
+pearl onion
+pepperoncini
+poblano pepper
+porcini mushroom
+portobello mushroom
+potato
+pumpkin
+purslane
+radicchio
+radish
+rapini = broccoli rabe
+red bell pepper
+red cabbage
+red onion
+red potato
+romaine lettuce
+romanesco
+russet potato
+rutabaga = swede
+Savoy cabbage
+scotch bonnet pepper
+serrano pepper
+shallot
+shiitake mushroom
+snow pea
+sorrel
+spaghetti squash
+spinach
+squash
+stinging nettle
+sugar snap pea
+sweet onion
+sweet potato
+Swiss chard
+taro
+Thai chile
+tomatillo
+tomato
+turnip
+turnip greens
+Vidalia onion
+watercress
+wax bean = yellow wax bean
+white mushroom = button mushroom
+white onion
+white potato
+wild leek = ramp
+wild mushroom
+winter squash
+yam
+yellow bell pepper
+yellow onion
+yellow potato
+yellow squash
+yuca = cassava, manioc
+zucchini = courgette
+
+[Fruit]
+açaí
+acerola
+apple
+apricot
+Asian pear
+bakeapple = cloudberry
+banana
+bitter orange = Seville orange
+black currant
+blackberry
+blood orange
+blueberry
+breadfruit
+cantaloupe
+cherry
+chokecherry
+clementine
+coconut
+crabapple
+cranberry
+custard apple
+damson plum
+dragon fruit = pitaya
+elderberry
+feijoa
+fig
+gooseberry
+Granny Smith apple
+grape
+grapefruit
+green apple
+green mango
+guava
+haskap = honeyberry
+honeydew melon
+huckleberry
+jackfruit
+key lime
+kiwi
+kumquat
+lemon
+lime
+lingonberry = partridgeberry
+loganberry
+longan
+loquat
+lychee = litchi
+mandarin orange
+mango
+Meyer lemon
+mulberry
+nectarine
+orange
+papaya
+passion fruit
+peach
+pear
+persimmon
+pineapple
+plantain
+plum
+pomegranate
+pomelo
+prickly pear = cactus pear
+quince
+raspberry
+red currant
+rhubarb
+saskatoon berry = saskatoon
+sea buckthorn
+sour cherry
+soursop = guanábana
+star fruit = carambola
+strawberry
+tamarillo
+tamarind
+tangerine
+watermelon
+wild blueberry
+
+[Dried fruit]
+candied fruit
+candied ginger = crystallized ginger
+currant
+date
+dried apple
+dried apricot
+dried banana chips = banana chips
+dried blueberry
+dried cherry
+dried cranberry
+dried fig
+dried mango
+dried pineapple
+glacé cherry = candied cherry
+golden raisin
+Medjool date
+mixed dried fruit
+mixed peel = candied peel
+prune
+raisin
+
+[Fresh herbs]
+basil = fresh basil
+chervil
+chives = fresh chives
+cilantro = fresh cilantro, fresh coriander
+culantro = recao
+curly parsley
+curry leaf
+dill = fresh dill
+epazote
+flat-leaf parsley = Italian parsley
+fresh lavender
+hoja santa
+lemon balm
+lemongrass
+lovage
+makrut lime leaf = kaffir lime leaf
+marjoram = fresh marjoram
+mint = fresh mint
+oregano = fresh oregano
+parsley = fresh parsley
+rosemary = fresh rosemary
+sage = fresh sage
+shiso
+tarragon = fresh tarragon
+Thai basil
+thyme = fresh thyme
+
+[Dried herbs and spices]
+achiote = annatto
+adobo seasoning
+Aleppo pepper
+allspice
+amchur = mango powder
+ancho chili powder
+anise seed = aniseed
+asafoetida = hing
+baharat
+bay leaf
+berbere
+black cumin
+black pepper
+black peppercorn
+blackening seasoning
+Cajun seasoning
+caraway seed
+cardamom
+cayenne pepper
+celery salt
+celery seed
+chili powder
+Chinese five spice = five spice powder
+chipotle powder
+cinnamon
+cinnamon stick
+coriander seed
+cream of tartar
+Creole seasoning
+cumin
+cumin seed
+curry powder
+dill seed
+dried basil
+dried chives
+dried dill
+dried marjoram
+dried mint
+dried onion flakes = dehydrated onion
+dried oregano
+dried parsley
+dried rosemary
+dried sage
+dried savoury = dried savory
+dried tarragon
+dried thyme
+fennel seed
+fenugreek seed
+fines herbes
+garam masala
+garlic flakes
+garlic powder
+garlic salt
+ginger
+gochugaru
+green cardamom pod
+green peppercorn
+ground allspice
+ground anise
+ground cardamom
+ground cinnamon
+ground cloves
+ground coriander
+ground cumin
+ground fennel
+ground fenugreek
+ground ginger
+ground mace
+ground mustard = dry mustard, mustard powder
+ground nutmeg
+ground turmeric
+ground white pepper
+herbes de Provence
+Italian seasoning
+jerk seasoning
+juniper berry
+lavender
+lemon pepper
+licorice root = liquorice root
+mace
+Mexican oregano
+Montreal steak spice = Montreal steak seasoning
+mustard seed
+nigella seed
+nutmeg
+onion powder
+onion salt
+paprika
+peppercorn
+pickling spice
+pink peppercorn
+poppy seed
+poultry seasoning
+pumpkin pie spice
+ras el hanout
+red pepper flakes = crushed red pepper, chili flakes
+saffron
+seasoning salt = seasoned salt
+shichimi togarashi
+Sichuan peppercorn = Szechuan peppercorn
+smoked paprika
+star anise
+sumac
+summer savoury = summer savory
+taco seasoning
+tandoori masala
+turmeric
+vanilla bean
+vanilla powder
+white pepper
+whole cloves
+za'atar
+
+[Salt]
+coarse salt
+curing salt
+flaky sea salt
+kosher salt
+pickling salt
+rock salt
+salt
+sea salt
+smoked salt
+
+[Baking]
+active dry yeast
+agar-agar
+all-purpose flour = plain flour
+almond extract
+almond flour
+almond paste
+apple pie spice
+arrowroot = arrowroot starch, arrowroot flour
+baker's ammonia
+baking chocolate
+baking powder
+baking soda = bicarbonate of soda
+barley flour
+Belgian chocolate
+bittersweet chocolate
+black cocoa powder
+bread flour = strong flour
+brown rice flour
+brown sugar
+buckwheat
+buckwheat flour
+butter extract
+butterscotch chips
+cacao nib
+cake flour
+candy cane
+candy melts
+chickpea flour = gram flour, besan
+chocolate
+chocolate chips
+chocolate hazelnut spread
+chocolate sandwich cookie crumbs
+citric acid
+cocoa butter
+cocoa powder
+coconut flour
+coconut sugar
+cornflake crumbs
+cornmeal
+cornstarch
+dark brown sugar
+dark chocolate
+demerara sugar
+dextrose
+dulce de leche
+Dutch-process cocoa powder
+edible glitter
+flour
+food colouring = food coloring
+fresh yeast
+gelatin
+glucose syrup
+gluten-free flour
+glutinous rice flour = sweet rice flour
+granulated sugar
+icing sugar = powdered sugar, confectioners' sugar
+instant yeast
+lemon extract
+light brown sugar
+malt powder
+malted milk powder
+maple extract
+maple sugar
+marshmallow
+marshmallow creme
+marzipan
+masa harina
+meringue powder
+milk chocolate
+mincemeat
+mini chocolate chips
+muscovado sugar
+non-diastatic malt powder
+oat bran
+oat flour
+orange extract
+orange flower water = orange blossom water
+panela = piloncillo
+pastry flour
+peanut butter chips
+pectin
+peppermint extract
+potato flour
+potato starch
+powdered milk = milk powder, dry milk
+praline paste
+rice flour
+rose water
+rum extract
+rye flour
+sanding sugar
+self-rising flour = self-raising flour
+semisweet chocolate
+semolina
+shortening = vegetable shortening
+shredded coconut
+spelt flour
+sprinkles
+sugar
+sugar cube
+superfine sugar = caster sugar
+tapioca flour = tapioca starch
+tart shell
+tartaric acid
+toffee bits
+turbinado sugar
+unsweetened chocolate
+vanilla bean paste
+vanilla extract
+vanilla sugar
+vital wheat gluten
+wheat bran
+wheat germ
+white chocolate
+white chocolate chips
+white rye flour
+whole wheat flour = wholemeal flour
+xanthan gum
+yeast
+
+[Sweeteners]
+agave syrup = agave nectar
+allulose
+artificial sweetener
+barley malt syrup
+birch syrup
+brown rice syrup
+buckwheat honey
+cane syrup
+corn syrup
+date syrup
+erythritol
+golden syrup
+honey
+maple butter
+maple syrup
+maple taffy
+molasses
+monk fruit sweetener
+simple syrup
+sorghum syrup
+stevia
+sucralose
+table syrup = pancake syrup
+treacle
+
+[Dairy and eggs]
+aged cheddar cheese = old cheddar cheese
+American cheese
+Asiago cheese
+blue cheese
+bocconcini
+brie
+burrata
+butter
+buttermilk
+Camembert
+cheddar cheese
+cheese
+cheese curds
+cheese slice
+cheese spread
+chocolate milk
+clotted cream
+colby jack cheese
+cotija cheese
+cottage cheese
+cream
+cream cheese
+crème fraîche
+duck egg
+Edam cheese
+egg
+egg white
+egg yolk
+Emmental cheese
+evaporated milk
+farmer's cheese
+feta cheese
+fontina cheese
+ghee
+goat cheese
+goat milk
+Gorgonzola cheese
+gouda cheese
+Greek yogurt
+Gruyère cheese
+half-and-half
+halloumi
+Havarti cheese
+Jarlsberg cheese
+kefir
+labneh = lebneh
+lactose-free milk
+Limburger cheese
+liquid egg white
+Manchego cheese
+marble cheese
+mascarpone
+Mexican crema
+mild cheddar cheese
+milk
+Monterey Jack cheese
+mozzarella cheese
+Muenster cheese
+Neufchâtel cheese
+Oaxaca cheese
+Oka cheese
+paneer
+Parmesan cheese
+pecorino Romano cheese
+pepper jack cheese
+processed cheese
+provolone cheese
+quail egg
+quark
+queso fresco
+raclette cheese
+ricotta cheese
+Roquefort cheese
+salted butter
+sharp cheddar cheese
+skim milk
+smoked gouda cheese
+sour cream
+sour milk
+Stilton cheese
+sweetened condensed milk
+Swiss cheese
+table cream
+taleggio cheese
+unsalted butter
+whey
+whipped cream
+whipping cream = heavy cream, heavy whipping cream
+white cheddar cheese
+whole milk = homogenized milk, homo milk
+yogurt
+
+[Milk without dairy]
+almond milk
+cashew milk
+coconut cream
+coconut milk
+coconut yogurt
+hemp milk
+nutritional yeast
+oat milk
+plant-based milk
+rice milk
+soy creamer
+soy milk
+soy yogurt
+vegan butter
+vegan cheese
+vegan cream cheese
+vegan mayonnaise
+vegan sour cream
+
+[Meat]
+andouille sausage
+back bacon
+back ribs = baby back ribs
+bacon
+beef
+beef bone
+beef brisket
+beef chuck roast
+beef heart
+beef liver
+beef shank
+beef short ribs
+beef suet
+beef tenderloin
+beef tongue
+blade roast
+blood sausage = boudin noir
+bologna
+bone marrow
+bratwurst
+breakfast sausage
+capicola
+chicken sausage
+chorizo
+chuck steak
+coppa
+corned beef
+cretons
+cube steak
+eye of round roast
+farmer's sausage
+flank steak
+flat iron steak
+garlic sausage
+ground beef = beef mince, minced beef
+ground lamb = lamb mince, minced lamb
+ground pork = pork mince, minced pork
+ground veal = veal mince
+guanciale
+ham
+ham hock
+hanger steak
+headcheese
+Italian sausage
+kielbasa
+lamb
+lamb chop
+lamb liver
+lamb shank
+lamb shoulder
+leg of lamb
+liverwurst
+marrow bone
+meatball
+merguez
+mortadella
+New York strip steak = striploin steak
+oxtail
+pancetta
+pastrami
+peameal bacon
+pepperoni
+pork
+pork back fat
+pork belly
+pork butt roast
+pork chop
+pork cutlet
+pork hock
+pork liver
+pork loin
+pork ribs
+pork rind
+pork shoulder
+pork tenderloin
+prosciutto
+rack of lamb
+rib roast = prime rib roast
+ribeye steak = rib eye steak
+round steak
+rump roast
+salami
+salt pork
+sausage
+sausage meat
+sirloin steak
+sirloin tip roast
+skirt steak
+smoked meat
+smoked sausage
+spare ribs
+speck
+steak
+stewing beef
+summer sausage
+T-bone steak
+tri-tip
+tripe
+turkey bacon
+turkey sausage
+veal
+veal cutlet
+veal shank
+wiener = frankfurter
+
+[Poultry]
+chicken
+chicken breast
+chicken carcass
+chicken drumstick
+chicken gizzard
+chicken heart
+chicken leg
+chicken liver
+chicken neck
+chicken tender
+chicken thigh
+chicken wing
+Cornish hen = Cornish game hen
+duck
+duck breast
+duck fat
+duck leg
+foie gras
+goose
+goose fat
+ground chicken = chicken mince, minced chicken
+ground turkey = turkey mince, minced turkey
+guinea fowl
+pheasant
+quail
+rotisserie chicken
+squab
+turkey
+turkey breast
+turkey drumstick
+turkey thigh
+turkey wing
+whole chicken
+whole turkey
+
+[Fish and seafood]
+anchovy
+Arctic char
+barramundi
+basa
+bass
+bluefish
+branzino
+calamari
+candied salmon
+canned salmon
+catfish
+caviar
+clam
+cockle
+cod
+conch
+crab
+crab meat
+crawfish = crayfish
+cuttlefish
+dried shrimp
+eel
+fish
+fish roe
+flounder
+geoduck
+grouper
+haddock
+halibut
+herring
+imitation crab
+king crab
+kippered herring = kipper
+lake trout
+langoustine
+lobster
+lobster tail
+lox
+mackerel
+mahi mahi
+maple smoked salmon
+marlin
+monkfish
+mussel
+octopus
+oyster
+perch
+pickerel
+pike
+pollock
+pompano
+prawn
+rainbow trout
+red snapper
+rockfish
+sablefish = black cod
+salmon
+salt cod = bacalao
+sardine
+scallop
+sea bass
+sea urchin
+shark
+shrimp
+skate
+smelt
+smoked herring
+smoked mackerel
+smoked oyster
+smoked salmon
+snow crab
+sockeye salmon
+soft-shell crab
+sole
+squid
+sturgeon
+surf clam
+swordfish
+tilapia
+trout
+tuna
+tuna steak
+turbot
+walleye
+whitefish
+whiting
+
+[Beans and lentils]
+adzuki bean = azuki bean
+black bean
+black-eyed pea
+black lentil
+brown lentil
+cannellini bean
+chana dal
+chickpea = garbanzo bean
+cranberry bean = borlotti bean
+edamame
+flageolet bean
+great northern bean
+green lentil
+green split pea
+kidney bean
+lentil
+lima bean
+lupini bean
+mayocoba bean = peruano bean
+mung bean
+navy bean = haricot bean, white pea bean
+pigeon pea = gandul
+pinto bean
+Puy lentil = French lentil
+red lentil
+soybean = soya bean
+split pea
+toor dal
+urad dal
+white bean
+yellow split pea
+
+[Tofu and such]
+extra firm tofu
+firm tofu
+plant-based ground meat
+seitan
+silken tofu
+soy curls
+tempeh
+textured vegetable protein
+tofu
+veggie burger patty
+
+[Grains, rice and pasta]
+acini di pepe
+amaranth
+angel hair pasta = capellini
+Arborio rice
+barley
+basmati rice
+black rice
+bran cereal
+breadcrumbs
+brown basmati rice
+brown rice
+bucatini
+buckwheat groats
+bulgur
+cannelloni
+cavatappi
+cellophane noodles = glass noodles, bean thread noodles
+chow mein noodles
+corn flakes
+couscous
+cracked wheat
+ditalini
+egg noodles
+elbow macaroni
+farfalle
+farro
+fettuccine
+fonio
+freekeh
+fregola
+fusilli
+gemelli
+gnocchi
+granola
+grits
+hominy
+instant noodles
+instant rice
+jasmine rice
+jumbo pasta shells
+kamut
+lasagna noodles
+linguine
+lo mein noodles
+long-grain white rice
+macaroni
+maftoul
+manicotti
+millet
+muesli
+noodle
+oat
+oat groats
+orecchiette
+orzo
+panko breadcrumbs
+pappardelle
+parboiled rice = converted rice
+pasta
+pasta shells = conchiglie
+pearl barley
+pearl couscous = Israeli couscous
+penne
+perogy = pierogi, pyrohy, varenyky
+polenta
+pot barley
+puffed rice
+quick oats
+quinoa
+ramen noodles
+ravioli
+red rice
+rice
+rice cereal
+rice noodles
+rice vermicelli
+rigatoni
+rolled oats = old-fashioned oats
+rotini
+rye berry
+sago
+shirataki noodles
+soba noodles
+spaetzle
+spaghetti
+spelt
+steel-cut oats
+sticky rice = glutinous rice
+sushi rice
+tagliatelle
+tapioca
+tapioca pearl
+teff
+tortellini
+udon noodles
+vermicelli
+wheat berry
+wild rice
+wild rice blend
+ziti
+
+[Bread and wraps]
+arepa
+bagel
+baguette
+bannock
+biscuit mix
+bread
+bread roll
+breadstick
+brioche
+cake mix
+challah
+ciabatta
+corn tortilla
+cornbread
+croissant
+crouton
+crumpet
+dinner roll
+dumpling wrapper
+egg roll wrapper
+empanada wrapper
+English muffin
+flatbread
+flour tortilla
+focaccia
+French bread
+frozen bread dough
+hamburger bun
+hot dog bun
+Italian bread
+kaiser roll
+lavash
+matzo
+matzo meal
+Montreal bagel
+multigrain bread
+naan
+pancake mix
+paratha
+phyllo dough = phyllo pastry, filo pastry
+pie crust
+pita bread
+pizza crust
+pizza dough
+potato bread
+pretzel bun
+puff pastry
+pumpernickel bread
+raisin bread
+rice paper
+roti
+rye bread
+shortcrust pastry
+slider bun
+sourdough bread
+spring roll wrapper
+taco shell
+tortilla
+tostada shell
+tourtière pastry
+white bread
+whole wheat bread
+wonton wrapper
+
+[Nuts and seeds]
+almond
+almond butter
+almond meal
+black sesame seed
+black walnut
+blanched almond
+Brazil nut
+cashew
+cashew butter
+chestnut
+chia seed
+flaxseed = linseed
+ground flaxseed
+hazelnut
+hazelnut butter
+hemp heart
+hemp seed
+hickory nut
+macadamia nut
+mixed nuts
+nut butter
+peanut
+peanut butter
+peanut powder
+pecan
+pepita
+pine nut
+pistachio
+psyllium husk
+pumpkin seed
+pumpkin seed butter
+sesame seed
+sliced almonds = flaked almonds
+sunflower seed
+sunflower seed butter
+tahini
+walnut
+
+[Oil and fat]
+achiote oil
+avocado oil
+bacon fat = bacon drippings, bacon grease
+beef tallow = tallow
+canola oil
+chili oil
+coconut oil
+cooking spray
+corn oil
+extra virgin olive oil
+flaxseed oil
+grapeseed oil
+hazelnut oil
+lard
+margarine
+mustard oil
+oil
+olive oil
+peanut oil
+safflower oil
+schmaltz = chicken fat
+sesame oil
+soybean oil
+sunflower oil
+toasted sesame oil
+truffle oil
+vegetable oil
+walnut oil
+
+[Vinegar]
+apple cider vinegar
+balsamic vinegar
+black vinegar
+cane vinegar
+champagne vinegar
+coconut vinegar
+malt vinegar
+pickling vinegar
+raspberry vinegar
+red wine vinegar
+rice vinegar
+sherry vinegar
+vinegar
+white vinegar
+white wine vinegar
+
+[Sauces and condiments]
+adobo sauce
+aioli
+aji amarillo paste
+aji panca paste
+Alfredo sauce
+anchovy paste
+apple butter
+barbecue rub
+barbecue sauce
+black bean sauce
+blue cheese dressing
+brown sauce
+browning sauce = gravy browning
+Caesar dressing
+capers
+chermoula
+chili crisp
+chili garlic sauce
+chimichurri
+chipotle sauce
+chow chow
+chutney
+cocktail sauce
+cranberry sauce
+curry paste
+Dijon mustard
+dill pickle
+doenjang
+donair sauce
+enchilada sauce
+fish sauce
+French dressing
+fruit ketchup
+gochujang
+gravy
+gravy mix
+green curry paste
+guacamole
+harissa
+hoisin sauce
+honey mustard
+horseradish
+horseradish mustard
+hot sauce
+hummus
+Italian dressing
+kecap manis
+ketchup = catsup
+kimchi
+lemon curd
+liquid smoke
+mango chutney
+maple mustard
+marmalade
+mayonnaise = mayo
+mint sauce
+mirin
+miso paste
+mole paste
+mustard
+oyster sauce
+peanut sauce
+pepper jelly
+pesto
+pickle relish
+pizza sauce
+plum sauce
+pomegranate molasses
+ranch dressing
+raspberry jam
+recaíto
+red curry paste
+relish
+remoulade
+salsa
+sambal oelek
+satay sauce
+shrimp paste
+sofrito
+soy sauce
+sriracha
+ssamjang
+steak sauce
+strawberry jam
+sweet and sour sauce
+sweet chili sauce
+tahini sauce
+tamari
+tamarind paste
+teriyaki sauce
+thousand island dressing
+tzatziki
+wasabi
+whole grain mustard
+Worcestershire sauce
+yellow curry paste
+yellow mustard
+
+[Cans and jars]
+apple pie filling
+applesauce
+artichoke hearts
+baked beans
+bamboo shoot
+black olive
+blueberry pie filling
+canned black beans
+canned chickpeas
+canned corn
+canned crushed tomatoes
+canned diced tomatoes
+canned fruit cocktail = fruit cocktail
+canned green beans
+canned kidney beans
+canned lentils
+canned mandarin oranges
+canned mushrooms
+canned peaches
+canned pears
+canned peas
+canned pineapple
+canned potatoes
+canned pumpkin = pumpkin purée
+canned tuna
+canned whole tomatoes
+cherry pie filling
+chipotle pepper
+chipotle peppers in adobo sauce
+clam juice
+cream of chicken soup
+cream of mushroom soup
+creamed corn
+fire-roasted tomatoes
+grape leaves = vine leaves
+green chilies
+green olive
+hearts of palm
+jam
+Kalamata olive
+maraschino cherry
+marinara sauce
+olive
+onion soup mix
+pickle
+pickled beet
+pickled ginger
+pickled herring
+pickled jalapeño
+pickled onion
+pimento = pimiento
+pimento-stuffed olive
+preserved lemon
+refried beans
+roasted garlic
+roasted red peppers
+salsa verde
+sauerkraut
+sun-dried tomato
+tomato passata = passata
+tomato paste
+tomato purée
+tomato sauce
+tomato soup
+water chestnut
+
+[Stock]
+beef broth = beef stock
+beef consommé
+bone broth
+bouillon cube = stock cube
+bouillon powder
+broth
+chicken broth = chicken stock
+clam broth
+dashi
+demi-glace
+fish broth = fish stock
+turkey broth = turkey stock
+vegetable broth = vegetable stock
+
+[Frozen]
+frozen berries
+frozen blueberries
+frozen broccoli
+frozen corn
+frozen edamame
+frozen french fries = french fries
+frozen hash browns = hash browns
+frozen mango
+frozen mixed vegetables
+frozen peas
+frozen puff pastry
+frozen shrimp
+frozen spinach
+frozen strawberries
+frozen yogurt
+ice
+ice cream
+sherbet
+sorbet
+tater tots
+vanilla ice cream
+whipped topping
+
+[Juice and drinks]
+almond liqueur
+aloe juice
+apple cider
+apple juice
+apple juice concentrate
+bitters
+black tea
+chai tea
+chicory coffee
+chocolate syrup
+clam tomato juice
+club soda
+coconut water
+coffee
+cola
+cranberry cocktail
+cranberry juice
+espresso powder
+ginger ale
+ginger beer
+grape juice
+grapefruit juice
+green tea
+grenadine
+hibiscus flower
+horchata
+hot chocolate mix
+iced tea
+instant coffee
+lemon juice
+lemon-lime soda
+lemonade
+lemonade concentrate
+lime juice
+limeade
+matcha
+orange juice
+orange juice concentrate
+pineapple juice
+pomegranate juice
+root beer
+sparkling water
+tea
+tomato juice
+tonic water
+vegetable juice
+water
+yerba mate
+
+[Citrus zest]
+citrus zest
+grapefruit zest
+lemon zest
+lime zest
+orange zest
+
+[Wine, beer and spirits]
+absinthe
+amaretto
+apple brandy
+beer
+bourbon
+brandy
+cachaça
+Calvados
+champagne
+coffee liqueur
+cognac
+cooking wine
+dark rum
+dry red wine
+dry sherry
+dry white wine
+gin
+grappa
+hard cider
+ice wine
+Irish cream
+kirsch
+lager
+maple liqueur
+Marsala wine
+mezcal
+orange liqueur
+pisco
+port
+prosecco
+red wine
+rice wine
+rum
+rye whisky
+sake
+Scotch whisky
+Shaoxing wine = Shaoxing rice wine
+sherry
+sparkling wine
+stout
+tequila
+triple sec
+vermouth
+vodka
+whiskey
+white rum
+white wine
+wine
+
+[Game and wild meat]
+alligator
+bison
+caribou
+elk
+escargot = snail
+frog legs
+ground bison
+moose
+muskox
+rabbit
+venison
+wild boar
+
+[Seaweed]
+dulse
+furikake
+kombu
+nori
+wakame
+
+[Snacks and crackers]
+animal crackers
+cheese puffs
+corn chips
+cracker
+digestive biscuit
+dill pickle chips
+gingersnap
+graham cracker
+graham crumbs = graham cracker crumbs
+ketchup chips
+ladyfingers = savoiardi
+popcorn
+popcorn kernels
+potato chips
+pretzel
+rice cracker
+saltine cracker = soda cracker
+shortbread cookie
+tortilla chips
+vanilla wafer
+wafer cookie

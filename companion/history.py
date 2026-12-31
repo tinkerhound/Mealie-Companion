@@ -57,9 +57,10 @@ ADMIN = "admin"
 MERGED = "foods-merged"  # two foods or units, or an attempt to: "title", "lines"
 BLANKS = "blanks-filled"  # empty details of foods and units filled in, or that taken back: "title", "lines"
 FOODS_RENAMED = "foods-renamed"  # the capitals in names of foods, or that taken back: "title", "lines"
+FOODS_ADDED = "foods-added"  # a group of the food list put into Mealie: "title", "lines"
 IMPORTED = "recipe-imported"  # a recipe that Mealie made from files, or maybe made: "title", "lines"
 KINDS = (TAG_CREATED, TAG_DELETED, NAME_APPROVED, NAME_REJECTED, DELETE_APPROVED, DELETE_REJECTED,
-         TAGS_SORTED, MERGED, BLANKS, FOODS_RENAMED, IMPORTED, *OWN_KINDS)
+         TAGS_SORTED, MERGED, BLANKS, FOODS_RENAMED, FOODS_ADDED, IMPORTED, *OWN_KINDS)
 MAX_LINES, MAX_LINE = 40, 300
 log = get_logger("history")
 BY = (actor.SERVICE, actor.COMMAND, actor.WEB, actor.KEY)  # who did it; for a person on the web page also "who" (the name)
@@ -316,7 +317,7 @@ def _tag_changes(snap: dict) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
 
 # --- in words, for the history command ------------------------------------------------------
 
-FEATURE_WORDS = {"parse": "ingredients parsed", "cleanup": "steps made clearer", "tags": "tagged",
+FEATURE_WORDS = {"parse": "ingredients parsed", "words": "a food that was not found, by your answer", "cleanup": "steps made clearer", "tags": "tagged",
                  "tidy": "tags tidied", "measure": "other measurements or step times added",
                  "names": "steps named", "doubled": "doubled step titles taken out", "servings": "servings filled in", "times": "prep or cook time filled in", "author": "author and source kept", "photo": "photo added", "page": "filled in from the recipe's page", "titles": "title cleaned up", "easy": "easy to follow version",
                  "archive": "put in the archive", "unarchive": "taken out of the archive",
@@ -361,7 +362,7 @@ def describe_event(e: dict, *, lines: bool = True) -> str:
     if e.get("kind") in OWN_KINDS:
         words = OWN_KINDS[e["kind"]] + (" by hand, in the file" if e.get("byHand") else "")
         return words + (f": {'; '.join(map(str, e.get('lines') or []))}" if lines else "")
-    if e.get("kind") in (MERGED, BLANKS, FOODS_RENAMED, IMPORTED):
+    if e.get("kind") in (MERGED, BLANKS, FOODS_RENAMED, FOODS_ADDED, IMPORTED):
         return str(e.get("title") or "Changed foods or units") + (f": {'; '.join(map(str, e.get('lines') or []))}" if lines else "")
     kind, item = e.get("kind", ""), f"{e.get('nameKind') or 'tag'} {e.get('name', '')}"
     if kind == TAG_CREATED:

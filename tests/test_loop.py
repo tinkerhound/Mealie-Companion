@@ -287,7 +287,7 @@ class LoopTest(unittest.TestCase):
 
     def test_missing_right_to_add_foods_is_said_even_in_a_dry_run(self):
         self.fake.user["canOrganize"] = False
-        comp = self.companion(create_foods=True, dry_run=True)
+        comp = self.companion(create_foods="any", dry_run=True)
         comp.cycle()
         self.assertIn("may not add foods", self.problems()["mealie_rights"])
         self.assertTrue(self.status()["healthy"])  # everything else works
@@ -295,11 +295,11 @@ class LoopTest(unittest.TestCase):
         comp.cycle()
         self.assertEqual(self.problems(), {})
         self.fake.user["canOrganize"] = False
-        self.companion().cycle()  # CREATE_FOODS off: nothing to say
+        self.companion(create_foods="off").cycle()  # CREATE_FOODS off: nothing to say
         self.assertEqual(self.problems(), {})
 
     def test_refused_food_is_said_and_the_recipe_needs_a_look(self):
-        comp = self.companion(create_foods=True)
+        comp = self.companion(create_foods="any")
         comp.cycle()
         slug = self.recipe("Berries", ["2 cups blackberries"])
         self.fake.fail_next("POST", "/api/foods", 403)
@@ -310,7 +310,7 @@ class LoopTest(unittest.TestCase):
         self.assertIn("mealie_rights", self.problems())
 
     def test_refused_review_tag_leaves_no_foods_behind(self):
-        comp = self.companion(create_foods=True)
+        comp = self.companion(create_foods="any")
         comp.cycle()
         self.recipe("Mixed", ["2 cups blackberries", "2-3 cups flour"])
         self.fake.fail_next("POST", "/api/organizers/tags", 403)
@@ -320,7 +320,7 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(len(comp.state.skip_list), 1)
 
     def test_foods_of_a_recipe_that_was_never_saved_are_named(self):
-        comp = self.companion(create_foods=True)
+        comp = self.companion(create_foods="any")
         comp.cycle()
         self.recipe("Stew", ["2 cups turnips"])
         self.fake.fail_next("PATCH", "/api/recipes/", 422, times=3)

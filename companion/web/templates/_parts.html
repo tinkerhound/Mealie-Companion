@@ -94,6 +94,7 @@ same question again, so the person goes on by themselves. #}
 {% if f.kind in ('choice', 'many') %}<span class="strong" id="l-{{ f.key }}">{{ f.label }}</span>
 {% else %}<label for="i-{{ f.key }}">{{ f.label }}</label>{% endif %}
 <p class="soft sm" id="h-{{ f.key }}"{% if not f.help %} hidden{% endif %}>{{ f.help }}</p>
+{% if f.key == 'CREATE_FOODS' %}<p class="sm"><a href="{{ url_for('food_list') }}">Food list</a></p>{% endif %}
 {% if f.note %}<p class="sm{{ '' if f.note[1] else ' soft' }}">{% if f.note[1] %}<span class="pill bad">Check</span> {% endif %}{{ f.note[0] }}</p>{% endif %}
 {% if f.error %}<p class="error sm" id="e-{{ f.key }}" role="alert">{{ f.error }}</p>{% endif %}
 </div>

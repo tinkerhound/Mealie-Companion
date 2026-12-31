@@ -10,6 +10,7 @@ Kinds:
 * ``titles``      a shorter or calmer name       (stored by titles.TitleStore)
 * ``tags``        a tag suggestion             (stored by tagging.TagSuggestionStore)
 * ``new-tag``     a tag or category name the AI wants that is not on the list
+* ``food-word``   a word in an ingredient line that is no food in Mealie (stored by food_words.FoodWords)
 * ``delete-tag``  a junk tag or category left on no recipe, to delete from Mealie (TAG_CLEANUP=approve)
 
 The two tag kinds live in ``<data>/waiting/tags.json``:
@@ -34,6 +35,7 @@ from typing import Iterable
 from .cleanup_feature import SuggestionStore
 from .easy import EasyStore
 from .easy_sync import SyncStore, changes_text
+from .food_words import FoodWords
 from .people import APPROVE, DELETE_TAGS
 from .step_names import NameSuggestionStore
 from .store import damaged_copies, file_lock, read_checked, utc_now, write_json
@@ -48,6 +50,8 @@ TITLES = "titles"
 TAGS = "tags"
 NEW_TAG = "new-tag"
 DELETE_TAG = "delete-tag"
+FOOD_WORD = "food-word"
+EVERY = (FOOD_WORD, STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS, NEW_TAG, DELETE_TAG)
 TAGS_FILE = "tags.json"
 
 
@@ -276,16 +280,20 @@ def list_waiting(data_dir: Path) -> list[Item]:
         items.append(Item(id=f"{DELETE_TAG}:{tag_id}", kind=DELETE_TAG,
                           title=f"Delete the {d.get('kind', 'tag')} {d['name']} from Mealie",
                           detail=d.get("reason", ""), since=d.get("at", ""), target=d["name"]))
+    for key, w in FoodWords(data_dir).all().items():
+        names = [r["name"] for r in w["recipes"].values()]
+        items.append(Item(id=f"{FOOD_WORD}:{key}", kind=FOOD_WORD, title=f"I can't find “{w['word']}”", detail=f"A food in {len(names)} recipe{'s' if len(names) != 1 else ''}"
+                          + (f". Did you mean {' or '.join(w['guesses'])}?" if w["guesses"] else ""), since=w["firstAt"], recipes=tuple(names), target=w["word"]))
     items.sort(key=lambda i: i.since)
     return items
 
 
 def kinds_for(can: Iterable[str]) -> tuple[str, ...]:
     """The kinds someone with these permissions decides about; the others are not shown to them."""
-    return tuple(k for k in (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS, NEW_TAG, DELETE_TAG) if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
+    return tuple(k for k in EVERY if (DELETE_TAGS if k == DELETE_TAG else APPROVE) in can)
 
 
-def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, NAMES, TITLES, EASY, EASY_SYNC, TAGS, NEW_TAG, DELETE_TAG)) -> int:
+def count_waiting(data_dir: Path, kinds: Iterable[str] = EVERY) -> int:
     """How many things of these kinds wait, for the number in the menu. A damaged file does not count."""
     from .tagging import TagSuggestionStore
     queue = TagQueue(data_dir)._load()
@@ -295,6 +303,7 @@ def count_waiting(data_dir: Path, kinds: Iterable[str] = (STEPS, NAMES, TITLES, 
              EASY: lambda: len(EasyStore(data_dir).waiting()),
              EASY_SYNC: lambda: len(SyncStore(data_dir).waiting()),
              TAGS: lambda: len(TagSuggestionStore(data_dir).waiting()),
+             FOOD_WORD: lambda: len(FoodWords(data_dir).all()),
              NEW_TAG: lambda: len(queue["newNames"]), DELETE_TAG: lambda: len(queue["deletes"])}
     return sum(count[k]() for k in kinds)
 
@@ -309,6 +318,7 @@ COMMANDS = {
     TAGS: ("tags show", "tags apply", "tags reject"),
     NEW_TAG: ("", "tags approve", "tags reject"),
     DELETE_TAG: ("", "tags approve", "tags reject"),
+    FOOD_WORD: ("", "", ""),  # answered on the page: it is no yes or no
 }
 
 

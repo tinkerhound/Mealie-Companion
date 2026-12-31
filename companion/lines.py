@@ -26,9 +26,10 @@ import unicodedata
 import uuid
 from dataclasses import dataclass, field, replace
 
-from . import food_case, food_names, line_check
+from . import food_case, food_names, line_check, spelling
 from .amounts import amount
 from .catalog import FRACTIONS, Catalog, normalize, phrase_in_text, word_variants
+from .known_foods import Food, KnownFoods
 
 # statuses
 SKIPPED = "skipped"  # not a candidate (title only, linked recipe, already parsed ...)
@@ -111,6 +112,9 @@ class Rules:
     split_two: bool = False  # "Salt and pepper to taste" becomes two lines
     food_names: str = food_case.AS_WRITTEN  # how the name of a new food is written
     my_food_names: str = ""
+    known: KnownFoods | None = None  # the food list, his own words in it
+    only_known: bool = False  # with create_foods: only foods on that list
+    asking: bool = False  # only to see what a line would be with a food that a person still has to name (``Decision.wait``)
 
 
 # Short forms Mealie's parser does not know, written out before the line is sent to it. Only
@@ -192,6 +196,8 @@ class Decision:
     review: bool = False  # accepted, but the recipe still gets the review tag (an amount was chosen)
     no_food: str = ""  # why the line got no food. Nothing is wrong with the line, so no review tag
     unknown_food: str = ""  # the name in the line that is no food in Mealie; what AI_FOODS may ask about
+    wait: dict | None = field(default=None, repr=False)  # a person can say which food it is: {"word", "line": the line with that food, which is still None in it}
+    learned: dict | None = None  # the food was found by what a person said about this word before: {"word", "to"}
     ai_food: dict | None = None  # the food was chosen by the AI (``ai_foods``)
     instead: tuple[str, ...] = ()  # names of the foods that the line got as substitutes
     second: dict | None = None  # a line to add right behind this one: the pepper of "Salt and pepper to taste"
@@ -303,13 +309,13 @@ def _quantity_problem(text: str, qty) -> str | None:
     return None
 
 
-def _new_food_problem(name: str, text: str, confidence) -> str | None:
+def _new_food_problem(name: str, text: str, confidence, listed: bool = False) -> str | None:
     words = normalize(name).split()
     if not words:
         return "empty food name"
     if confidence is None:
         return "the parser did not say how sure it is of it"
-    if (part := sorted(set(words) & PART_WORDS)) and not set(words) & _LEAVES:
+    if not listed and (part := sorted(set(words) & PART_WORDS)) and not set(words) & _LEAVES:
         return f"its name has “{part[0]}” in it, a part of a plant"
     if not phrase_in_text(name, text):
         return "it is not written like that in the line"
@@ -368,6 +374,21 @@ def _find_known_food(name: str, text: str, catalog: Catalog) -> tuple[dict | Non
         if food is not None:
             return food, " ".join(w for w in (taken, part_words) if w)
     return None, ""
+
+
+def _on_the_list(name: str, text: str, known: KnownFoods | None) -> tuple[Food | None, str]:
+    """The food on the food list that the parser's name means, found as strictly as one in Mealie, and the words that go to the note."""
+    for catalog, foods in known.lists if known else ():
+        food, taken = _find_known_food(name, text, catalog)
+        if food is not None:
+            return foods[int(food["id"])], taken
+    return None, ""
+
+
+def _learned(name: str, text: str, known: KnownFoods | None) -> tuple[dict | None, str]:
+    """What the owner said about this name in the line, and the words that go to the note."""
+    hit, taken = _find_known_food(name, text, known.learned) if known else (None, "")
+    return (known.words[hit["id"]], taken) if hit else (None, "")
 
 
 # "Pepper to taste", "1/2 tsp freshly ground pepper": the spice. Not "1 pepper", "fresh pepper" or "peppers", which can be the vegetable.
@@ -516,8 +537,16 @@ def _with_size(text: str, ing: dict, catalog: Catalog) -> dict:
 
 def decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: Rules, *, known: tuple[dict, str] | None = None) -> Decision:
     """``known``: the food for ``Decision.unknown_food``, which these rules do not find, and the words that go to the note."""
-    d = _decide_line(pick, old, result, catalog, rules, known)
-    return _with_remark(d, pick.remark, catalog) if d.status == ACCEPTED and pick.remark else d
+    def decided(rules: Rules) -> Decision:
+        d = _decide_line(pick, old, result, catalog, rules, known)
+        return _with_remark(d, pick.remark, catalog) if d.status == ACCEPTED and pick.remark else d
+
+    d = decided(rules)
+    if d.no_food and rules.known and not known:
+        again = decided(replace(rules, asking=True))
+        if again.status == ACCEPTED and again.create_food:
+            d.wait = {"word": again.create_food, "line": again.line}
+    return d
 
 
 def _with_remark(d: Decision, remark: str, catalog: Catalog) -> Decision:
@@ -609,55 +638,88 @@ def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: R
     note_food = None  # food name kept as text in the note
     pending_note = ""  # the note once that food is created
     no_food = ""
+    also: list[str] = []  # other names of the food, from the food list
     parsed_food = ing.get("food")
     if parsed_food:
         food_id = parsed_food.get("id")
         if known:
             food, taken = known
             note = _join_note(taken, note)
-        elif food_id:
-            food = catalog.foods.get(food_id)
-            if food is None:
-                d.reason = f"food {parsed_food.get('name')!r} has an id Mealie did not list"
-                return d
-            if not catalog.food_in_text(food, text):
-                d.reason = f"matched food {food['name']!r} does not appear in the line"
-                return d
+        elif food_id and food_id not in catalog.foods:
+            d.reason = f"food {parsed_food.get('name')!r} has an id Mealie did not list"
+            return d
+        elif food_id and catalog.food_in_text(catalog.foods[food_id], text):
+            food = catalog.foods[food_id]
         else:
-            name = (parsed_food.get("name") or "").strip()
+            name, meant = (parsed_food.get("name") or "").strip(), ""
+            if food_id:  # Mealie's parser looks past a typing mistake: "2 cups choclate"
+                meant = catalog.foods[food_id]["name"]
+                name = spelling.piece(text, catalog.food_names(catalog.foods[food_id])) if rules.known else ""
+                if not name:
+                    d.reason = f"matched food {meant!r} does not appear in the line"
+                    return d
             food, taken = _find_known_food(name, text, catalog)
             if food is None:
                 food, taken = _black_pepper(name, text, catalog)
+            listed = said = None
+            if food is None:
+                said, taken = _learned(name, text, rules.known)
+            if said and said["to"] and rules.asking:
+                said, taken = None, ""
+            if said and said["to"]:
+                listed, also = rules.known.find(said["to"]), [said["word"], *rules.known.names(said["to"])]
+                food = next((f for x in also[1:] if (f := catalog.find_food_by_name(x))), None)
+                d.learned = {"word": said["word"], "to": said["to"]}
+            elif food is None and not said and rules.only_known and not rules.asking:
+                listed, taken = _on_the_list(name, text, rules.known)
+                also = listed.names if listed else []
+                food = next((f for x in also if (f := catalog.find_food_by_name(x))), None)  # "beetroot", and Mealie has beet
             if food is not None:
                 note = _join_note(taken, note)
             elif name:
                 d.unknown_food = name
-                plain, taken = _without_details(name)  # a new food gets the plain name too
-                problem = _new_food_problem(plain or name, text, conf.get("food"))
+                plain, taken = (listed.name, taken) if listed else (said["to"], taken) if said else _without_details(name)  # a new food gets the plain name too
+                problem = _new_food_problem(next((x for x in also if phrase_in_text(x, text)), plain or name), text, conf.get("food"), listed=bool(listed))
                 food_conf = conf.get("food")
                 none_made = f"no food: Mealie has none called “{plain or name}”, and none was made because "
-                if not rules.create_foods:
-                    no_food = none_made + "making new foods is off"
+                if said and not said["to"]:
+                    no_food, d.unknown_food = f"no food: you chose to keep “{said['word']}” as text", ""
+                elif rules.asking and rules.known.broken:
+                    no_food = "no food: your food list is damaged"
+                elif rules.asking and rules.known.is_blocked(plain or name):
+                    no_food = none_made + "you blocked it on the food list"
+                elif rules.asking and not _new_food_problem(name, text, 1, listed=True):
+                    pass
+                elif meant and not listed:
+                    no_food = f"no food: Mealie has none called “{plain or name}”. It may be a typing mistake for “{meant}”"
+                elif not rules.create_foods:
+                    no_food = none_made + ("your food list is damaged" if rules.known and rules.known.broken else "making new foods is off")
+                elif rules.known and rules.known.is_blocked(plain or name):
+                    no_food = none_made + "you blocked it on the food list"
+                elif rules.only_known and not listed:
+                    no_food = none_made + "it is not on the food list"
                 elif problem:
                     no_food = none_made + problem
                 elif not isinstance(food_conf, (int, float)) or food_conf < rules.min_confidence:
                     no_food = none_made + "the parser is not sure enough of the name"
+                if no_food:
+                    pass
                 elif junk := food_names.why_not(plain or name):
                     no_food = f"{plain or name!r} does not look like the name of a food, so it was not added to Mealie: {junk}"
                 elif _DASH.search(re.sub(r"\([^()]*\)", " ", text)):  # "Topping - 2 cups sugar"
                     d.reason = f"no new food {plain or name!r}: it is not certain which side of the dash names the food"
                     return d
                 else:
-                    pending_name = food_case.styled(plain or name, rules.food_names, rules.my_food_names)
+                    pending_name = plain or name if rules.asking else food_case.styled(plain or name, rules.food_names, rules.my_food_names)
                     pending_note = _join_note(taken, note)
                 note_food = name
 
     both = _shared_ending(text, (parsed_food or {}).get("name") or "", catalog) if (food or note_food) and not known and (unit or not qty) else None
     if both:  # "chicken or beef stock" is chicken stock, whatever part of it the parser took for the food
-        food, pending_name, note_food, no_food, d.unknown_food = both.food, None, None, "", ""
+        food, pending_name, note_food, no_food, d.unknown_food, d.learned, also = both.food, None, None, "", "", None, []
         note = _with_words(note, [both.details])
 
-    if not both and (food or note_food) and (whole := _part_of_a_name(text, catalog.food_names(food) if food else [pending_name or "", note_food])):
+    if not both and (food or note_food) and (whole := _part_of_a_name(text, [*catalog.food_names(food), *also] if food else [pending_name or "", note_food])):
         d.reason = f"food {food['name'] if food else note_food!r} may be only a part of the name: “or … {whole}” can belong to both"
         return d
 
@@ -673,7 +735,7 @@ def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: R
         "substitutions": copy.deepcopy(old.get("substitutions") or []),
     })
     if food or note_food:
-        instead, words = (both.instead, [both.words]) if both else _alternatives(text, food, catalog.food_names(food) if food else [pending_name or "", note_food], ing, catalog)
+        instead, words = (both.instead, [both.words]) if both else _alternatives(text, food, [*catalog.food_names(food), *also] if food else [pending_name or "", note_food], ing, catalog)
         note, pending_note = _with_words(note, words), _with_words(pending_note, words) if pending_name else ""
         base["note"] = note
         if (food or pending_name) and "substitutions" in old and not old["substitutions"]:  # not one that a person set, and not in a Mealie that has none
@@ -681,7 +743,7 @@ def _decide_line(pick: Pick, old: dict, result: dict, catalog: Catalog, rules: R
             d.instead = tuple(f["name"] for f in instead)
 
     if unit or food or qty or pending_name:  # else the line stays as text anyway
-        names = catalog.food_names(food) if food else [pending_name] if pending_name else []
+        names = [*(catalog.food_names(food) if food else [pending_name]), *also] if food or pending_name else []
         kept = pending_note if pending_name else _join_note(note_food, note)
         result_ = line_check.check(text, qty=qty, unit=unit, food_names=names,
                                    notes=[kept],

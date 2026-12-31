@@ -47,6 +47,8 @@ TAG_CLEANUP_MODES = ("off", "recipes", "approve", "auto")
 CLEANUP_LEVELS = ("light", "normal", "thorough")
 # FOOD_NAMES: how the names of foods are written (``food_case.py``)
 FOOD_STYLES = ("lower", "all_lower", "title", "sentence", "upper", "as_written")
+# CREATE_FOODS: which foods Companion makes in Mealie. Before the food list it was on or off: true is any, false is off
+CREATE_FOODS_MODES = ("off", "list", "any")
 STEP_NAMES_MODES = ("off", "missing", "all")
 # EASY_FOR and EASY_STYLE: which recipes get an Easy to follow version, and how short its steps are
 EASY_FOR_MODES = ("chosen", "new")
@@ -70,7 +72,7 @@ _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
 # DRY_RUN_PARTS: what can stay in a dry run on its own, and the features (as in the snapshots) that belong to it.
-DRY_PARTS = {"ingredients": ("parse",), "measurements": ("measure",), "steps": ("cleanup", "names"), "titles": ("titles",), "tags": ("tags", "tidy"),
+DRY_PARTS = {"ingredients": ("parse", "words"), "measurements": ("measure",), "steps": ("cleanup", "names"), "titles": ("titles",), "tags": ("tags", "tidy"),
              "easy": ("easy", "easy-sync"), "author": ("author",)}
 
 BACKUP_MODES = ("off", "daily", "weekly")
@@ -174,8 +176,9 @@ OPTIONS: tuple[Option, ...] = (
     Option("DONE_TAG", PARSING, "text", "", "Done tag",
            "The name of a tag, for example Parsed by Companion. Put on each recipe whose ingredients Companion has done from now on, "
            "to find them in Mealie. Empty = no tag.", empty_is_off=True),
-    Option("CREATE_FOODS", PARSING, "bool", False, "Create missing foods",
-           "Add foods Mealie does not know yet. The Mealie user needs the right to manage group data."),
+    Option("CREATE_FOODS", PARSING, "choice", "list", "Create missing foods",
+           "Add foods Mealie does not know yet, when a recipe needs one: off = never; list = only foods on Companion's food list or your own; any = every "
+           "food. The Mealie user needs the right to manage group data. An installation from before the food list that never set it keeps off.", choices=CREATE_FOODS_MODES),
     Option("FOOD_NAMES", PARSING, "choice", "lower", "How food names are written",
            "For the foods that Companion makes. lower = olive oil, and names keep their capital (Greek yogurt); all_lower = everything small (greek yogurt); "
            "title = Olive Oil; sentence = Olive oil; upper = OLIVE OIL; as_written = as the recipe has it. "
@@ -541,6 +544,8 @@ def check(o: Option, raw: str | None) -> Any:
             return False
         raise ValueError(f"{o.key} must be true or false, got {raw!r}")
     if o.kind == "choice":
+        if o.key == "CREATE_FOODS" and raw.lower() in _TRUE | _FALSE:
+            return "any" if raw.lower() in _TRUE else "off"
         for c in o.choices:
             if c.lower() == raw.lower():
                 return c
