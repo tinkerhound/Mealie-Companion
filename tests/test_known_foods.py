@@ -40,7 +40,7 @@ class KnownFoodsTests(unittest.TestCase):
             self.assertEqual(names, sorted(names), group)
             for n, name, others in foods:
                 for x in [name, *others]:
-                    self.assertRegex(x, r"\A[^\W\d_][^\W\d_'-]*(?:[ -][^\W\d_][^\W\d_'-]*)*'?(?: [^\W\d_]+)?\Z", f"line {n}")
+                    self.assertRegex(x, r"\A[^\W\d_]+(?:'?[ -][^\W\d_]+|'[^\W\d_]+)*\Z", f"line {n}")
 
 
 if __name__ == "__main__":
