@@ -45,6 +45,15 @@ class SortTags(unittest.TestCase):
         self.assertEqual(r.skipped, ["AI enhanced", "Needs review"])
         self.assertEqual(self.ai_server.requests, [])
 
+    def test_without_an_ai_other_spellings_are_joined(self):
+        s = ts.parse({"categories": ["Main Dish"]})
+        names = [("Kohlrabis", 1), ("Potatoes", 5), ("Potato", 1), ("tomato", 4), ("Tomatoes", 2), ("GlutenFree", 1), ("Gluten Free", 3), ("Quick & Easy", 2), ("Quick and Easy", 1),
+                 ("Crème", 1), ("Creme", 2), ("MainDish", 9), ("Main Dish", 1), ("Shoes", 1), ("Show", 1), ("Pot", 1), ("Pate", 1), ("Creamed", 1)]
+        r = sort_tags(None, [tag(n, c) for n, c in names], [], s)
+        self.assertEqual({(d.name, d.into) for d in r.of(MERGE)}, {("Potatoes", "Potato"), ("Tomatoes", "tomato"), ("GlutenFree", "Gluten Free"),
+                                                                 ("Quick and Easy", "Quick & Easy"), ("Crème", "Creme")})
+        self.assertEqual({d.name for d in r.unsorted}, {"Kohlrabis", "MainDish", "Shoes", "Show", "Pot", "Pate", "Creamed"})
+
     def test_without_an_ai_only_the_rules(self):
         s = ts.parse({"categories": ["Main", "Drink"], "merge": {"Beverage": "Drink"}, "remove": ["Coal"], "keep": ["Pie"], "never": ["Secret"]})
         r = sort_tags(None, [tag("summer"), tag("Shrub", 1), tag("shrubs", 5), tag("Lavender", 2), tag("Recipe"), tag("Pies"), tag("Coal"), tag("Beverage"),

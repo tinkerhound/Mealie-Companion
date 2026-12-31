@@ -232,7 +232,7 @@ OPTIONS: tuple[Option, ...] = (
            "Companion fills it in: 25 minutes, the lower number, as Mealie does. A time that is there stays, and a step where it is not certain "
            "gets none. No AI needed. Only for recipes in English. While a suggestion for clearer steps waits for your OK, this waits too."),
     Option("LINK_STEPS", CLEANUP, "bool", False, "Link ingredients to the steps as they are",
-           "In new recipes, link each ingredient to the step where it goes in. Mealie shows it under that step, and its amount changes with the servings. "
+           "In new recipes, and in one done before once you edit it, link each ingredient to the step where it goes in. Mealie shows it under that step, and its amount changes with the servings. "
            "The words of the steps stay. Only where it is certain, so many get no link, and a recipe that has any link already is left alone. "
            "No AI needed. Only for recipes in English. While a suggestion for clearer steps waits for your OK, this waits too."),
     Option("TITLE_REMOVE_WORDS", CLEANUP, "text", "", "Words to take out of names",

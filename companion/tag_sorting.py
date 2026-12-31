@@ -23,9 +23,11 @@ happens to it, and the owner can choose on the page Tidy old tags. What was chos
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from .ai import AiClient
 from .history import TAGS_SORTED, ActivityLog
@@ -173,7 +175,7 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
             for_ai.append({"name": name, "recipes": count, "examples": examples.get(tag.get("id"), [])})
 
     if ai is None:
-        _by_the_rules(result, for_ai, cats)
+        _by_the_rules(result, for_ai, cats, vocab)
         return result
     data_lists = {"wordList": list(vocab.values()), "categories": list(cats.values()),
                   **_hints(settings)}
@@ -222,10 +224,14 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
     return result
 
 
-def _by_the_rules(result: SortResult, others: list[dict], cats: dict[str, str]) -> None:
+def _by_the_rules(result: SortResult, others: list[dict], cats: dict[str, str], vocab: dict[str, str]) -> None:
     """The names that are not on the word list, without an AI: one that has several spellings becomes one, the rest is for the owner."""
-    result.decisions += [Decision(t["name"], KEEP, by="match", recipes=t["recipes"]) for t in others]
+    listed = {_looser(n): n for n in vocab.values()}
+    for t in others:
+        into = listed.get(_looser(t["name"])) if name_key(t["name"]) not in cats else None
+        result.decisions.append(Decision(t["name"], MERGE if into else KEEP, into or "", "same name as on the word list" if into else "", by="match", recipes=t["recipes"]))
     _fold_near_duplicates(result, cats)
+    _fold_near_duplicates(result, {}, _looser, leave=set(cats))
     into = {d.into for d in result.of(MERGE)}
     alone = [d for d in result.of(KEEP) if d.name not in into or name_key(d.name) in cats]
     result.decisions = [d for d in result.decisions if d not in alone]
@@ -238,17 +244,23 @@ def _by_the_rules(result: SortResult, others: list[dict], cats: dict[str, str]) 
             result.unsorted.append(Decision(d.name, "", recipes=d.recipes))
 
 
+def _looser(name: str) -> str:
+    """``name_key``, and also the same with or without accents and spaces, with "&" for "and", and "potatoes" for "potato". The owner checks the list."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c)).replace("&", " and ")
+    return re.sub(r"\s+", "", name_key(re.sub(r"oes$", "o", plain.strip(), flags=re.I)))
+
+
 def _hints(settings: TagSettings) -> dict:
     return {"keepApart": [list(g) for g in settings.separate], "meanings": dict(settings.meanings)}
 
 
-def _fold_near_duplicates(result: SortResult, cats: dict[str, str]) -> None:
+def _fold_near_duplicates(result: SortResult, cats: dict[str, str], key_of: Callable[[str], str] = name_key, leave: Iterable[str] = ()) -> None:
     """Kept tags that are the same name ("Drink" / "Drinks", or a category spelled another way)
     become one: the category spelling wins, then the tag on most recipes, then the shorter name."""
     groups: dict[str, list[Decision]] = {}
     for d in result.decisions:
-        if d.action == KEEP:
-            groups.setdefault(name_key(d.name), []).append(d)
+        if d.action == KEEP and name_key(d.name) not in leave:
+            groups.setdefault(key_of(d.name), []).append(d)
     for key, group in groups.items():
         category = cats.get(key)
         if category is not None:
