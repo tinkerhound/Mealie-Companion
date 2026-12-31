@@ -678,6 +678,21 @@ with a unit round to the nearest quarter (1/4 cup, 1/4 tsp), and to whole number
 
 **Limits:** when you scale a recipe in Mealie, the amount scales but the note does not.
 
+## Ingredients under the steps, without AI
+Mealie can show the ingredients of a step under that step, with amounts that change with the servings. With `LINK_STEPS=true` (Settings, Steps and
+titles; off by default) Companion makes those links in new recipes, for the steps as they are. Not one word of a step changes. Plain rules, no AI.
+
+- **Not certain? Then no link:** the rules are those of the [clearer steps](#step-clean-up-beta-ai-on). In 121 test recipes about half of the possible links were
+  made (439 of 850) and none was wrong; four could be argued about. `Add the rest of the butter`, `mix everything` and `garnish with the herbs` get none.
+- A recipe that has any link already is left alone completely. So is an ingredient that is still text.
+- Only for recipes in English. It goes in the same change as the other measurements and step times: one undo takes all of them back, and after that Companion
+  does not do it again. The dry run shows each link first ("Step 1, linked to: 2 cups flour").
+- With clearer steps on, those come first, with their own links (`CLEANUP_LINKS`). While a suggestion waits for your OK, this waits too. The other way around: a step with links can't
+  be split any more by a later suggestion for clearer steps.
+- When you change the words of a step later, its links stay as they are.
+- Older recipes: on the page Older recipes, or `measure <recipe-slug>`. A recipe that got its measurements or step times before is not looked at
+  again on that page; the command does it.
+
 ## Step times
 Mealie has a field for the time of a step and shows it with the step. With `STEP_TIMES=true` (Settings, Steps and titles; off by default)
 Companion fills it in for new recipes, from the words of the step. Plain rules, no AI.

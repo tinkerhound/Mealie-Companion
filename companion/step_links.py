@@ -32,6 +32,7 @@ Only for lines with a food: while a line is still text, nobody knows for certain
 
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import Callable
 
@@ -739,6 +740,17 @@ def find(original_steps: list[dict], ingredients: list[dict], new: list[dict], l
         if here == {"all"} and "all" in there and "no" not in here | there and not elsewhere:
             out[step].append(ref)
     return out
+
+
+def own(steps: list[dict], ingredients: list[dict]) -> list[dict]:
+    """The recipe's own steps, words unchanged, with the links that are certain (LINK_STEPS, no AI). Nobody proposes here, so each line is tried at each step and
+    the words alone decide. A recipe with any link is left alone: someone may have made it."""
+    if any(s.get("ingredientReferences") for s in steps):
+        return steps
+    refs = [i.get("referenceId") for i in ingredients]
+    said = [{"text": s.get("text") or "", "from": [n], "uses": list(range(1, len(refs) + 1))} for n, s in enumerate(steps, 1)]
+    return [{**copy.deepcopy(s), "ingredientReferences": [{"referenceId": ref} for ref in more]} if more else s
+            for s, more in zip(steps, find(steps, ingredients, said, refs))]
 
 
 def _shares_the_end(names: set[str], others: list[tuple[tuple[set[str], set[str]], dict]], texts: list[str]) -> bool:

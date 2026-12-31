@@ -32,7 +32,7 @@ what Home and the status say, and makes a check try the AI at once when it is ba
 A program of the owner's own can say that the AI is paused (ai_pause.py): then it is not asked, and
 there are no alerts about it. When the pause is over the AI is tried at once.
 
-Then the measure stage (``MEASURE_STEPS``, ``MEASURE_LINES``, ``MEASURE_NOTE``, ``STEP_TIMES``; no AI): it adds the other system of
+Then the measure stage (``MEASURE_STEPS``, ``MEASURE_LINES``, ``MEASURE_NOTE``, ``STEP_TIMES``, ``LINK_STEPS``; no AI): it adds the other system of
 measurement, and the time a step says. It comes last, so the AI and the person who checks its steps see the recipe as it was written: a recipe
 waits while the AI still has to look at its steps, or while new steps wait for an OK.
 Every ``OLDER_EVERY``, older recipes that a person had measured (so not on the list of step 4) are compared by ``updatedAt``:
@@ -2771,7 +2771,7 @@ class Companion:
         if c.get("stepsApplied"):
             lines.append(f"Steps: {c['stepsApplied']} recipes got clearer steps without asking.")
         if c.get("measured"):
-            lines.append(f"Measurements and step times: added to {c['measured']} recipes.")
+            lines.append(f"Measurements, step times and ingredient links: added to {c['measured']} recipes.")
         if any(c.get(k) for k in ("tagged", "tidied", "tagsDeleted")):
             lines.append(f"Tags: {c.get('tagged', 0)} recipes tagged, {c.get('tidied', 0)} tidied, "
                          f"{c.get('tagsDeleted', 0)} unused tags deleted.")

@@ -127,6 +127,7 @@ class Config:
     attempts_per_recipe: int = default("ATTEMPTS_PER_RECIPE")
     self_test_minutes: int = default("SELF_TEST_MINUTES")
     step_times: bool = default("STEP_TIMES")
+    link_steps: bool = default("LINK_STEPS")
     measure_steps: bool = default("MEASURE_STEPS")
     measure_lines: str = default("MEASURE_LINES")
     measure_lines_always: bool = default("MEASURE_LINES_ALWAYS")
@@ -197,7 +198,7 @@ class Config:
         """These settings for one part of DRY_PARTS: ``dry_run`` says whether that part is in a dry run. What a person starts for ingredients
         does the measurements in one go: those are left out while only they are in one."""
         dry = self.dry_parts
-        off = {"measure_steps": False, "measure_lines": "off", "measure_note": False, "step_times": False, "bakers_percent": False}
+        off = {"measure_steps": False, "measure_lines": "off", "measure_note": False, "step_times": False, "link_steps": False, "bakers_percent": False}
         return replace(self, dry_run=name in dry, **(off if name == "ingredients" and name not in dry and "measurements" in dry else {}))
 
     @property
@@ -337,6 +338,7 @@ class Config:
             "ATTEMPTS_PER_RECIPE": str(self.attempts_per_recipe),
             "SELF_TEST_MINUTES": str(self.self_test_minutes),
             "STEP_TIMES": str(self.step_times).lower(),
+            "LINK_STEPS": str(self.link_steps).lower(),
             "MEASURE_STEPS": str(self.measure_steps).lower(),
             "MEASURE_LINES": self.measure_lines,
             "MEASURE_LINES_ALWAYS": str(self.measure_lines_always).lower(),

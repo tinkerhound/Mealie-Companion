@@ -170,7 +170,7 @@ def measure_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
         return ERROR
     _header(recipe, out)
     if result is None:
-        print("Nothing to add: no measurements or times, they are there already, or Mealie can convert the ingredient itself.", file=out)
+        print("Nothing to add: no measurements, times or links, they are there already, or Mealie can convert the ingredient itself.", file=out)
         _print_doubts(todo.doubts, out)
         return OK
     for text in todo.said:

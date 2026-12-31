@@ -229,6 +229,10 @@ OPTIONS: tuple[Option, ...] = (
            "Mealie has a field for the time of a step and shows it with the step. When a step of a new recipe says one, like Bake for 25 to 30 minutes, "
            "Companion fills it in: 25 minutes, the lower number, as Mealie does. A time that is there stays, and a step where it is not certain "
            "gets none. No AI needed. Only for recipes in English. While a suggestion for clearer steps waits for your OK, this waits too."),
+    Option("LINK_STEPS", CLEANUP, "bool", False, "Link ingredients to the steps as they are",
+           "In new recipes, link each ingredient to the step where it goes in. Mealie shows it under that step, and its amount changes with the servings. "
+           "The words of the steps stay. Only where it is certain, so many get no link, and a recipe that has any link already is left alone. "
+           "No AI needed. Only for recipes in English. While a suggestion for clearer steps waits for your OK, this waits too."),
     Option("TITLE_REMOVE_WORDS", CLEANUP, "text", "", "Words to take out of names",
            "Words or phrases to take out of the names of new recipes, with commas, for example: Recipe, Easy, The Best. "
            "Empty = off. No AI needed. Mealie makes a new web address from a new name, so old links and bookmarks to "
@@ -404,7 +408,7 @@ OPTIONS: tuple[Option, ...] = (
     Option("DRY_RUN", ADVANCED, "bool", True, "Dry run", "Show what would change, but change nothing in Mealie. Only Undo still works for real."),
     Option("DRY_RUN_PARTS", ADVANCED, "parts", "", "Keep in a dry run",
            "Only counts while the dry run is off: the parts named here, with commas between them, still only show what they would do. ingredients = "
-           "amounts, units and foods, new foods too; measurements = the other measurements and step times; steps = clearer steps and step names; "
+           "amounts, units and foods, new foods too; measurements = the other measurements, step times and links without AI; steps = clearer steps and step names; "
            "tags = the AI's tags and tidying; easy = easy copies and keeping them the same; author = what the recipe's page says. Empty = none.",
            choices=tuple(DRY_PARTS), empty_is_off=True),
     Option("LEAVE_ALONE_TAG", ADVANCED, "text", "", "Leave recipes alone",
