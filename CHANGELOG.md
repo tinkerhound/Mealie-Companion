@@ -7,6 +7,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of those files, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **The food list** (`CREATE_FOODS`, Settings, Ingredients): Companion can now add missing foods only when they are on a list of about 1500 common foods that comes with it, or on your own.
+  "beetroot" becomes beet, and a food that Mealie has under another name of the list is used. The setting has three choices: never, only from the list, every food. New installations start with
+  the list. Yours keeps what it did: `true` is every food, `false` is never, and when you never set it, it stays off. Tested with a made-up Mealie only.
 - **One way of writing food names** (`FOOD_NAMES`, Settings, Ingredients, Advanced options): a food that Companion adds to Mealie is now written with small letters, and names keep their
   capital: "Olive Oil" becomes olive oil, "greek yogurt" becomes Greek yogurt. You can also choose everything small, Every Word, First word, ALL CAPITALS, or `as_written`: as before, just
   as the recipe has it. Foods that are in Mealie already keep their name.

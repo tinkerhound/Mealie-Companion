@@ -32,6 +32,7 @@ from .options import (ADMIN_GROUPS, ADMIN_KEYS, AI_UNAVAILABLE_MODES, BY_KEY, DR
                       NOTIFY_LEVELS, NOTIFY_SWITCHES, OPTIONS, PARSERS, SECRET_KEYS, TAG_CLEANUP_MODES,
                       ConfigError, Option, as_text, can_be_sent, check, default, unseen)
 from .people import SETTINGS
+from .state import data_dir_used
 
 
 class NotSetUp(ConfigError):
@@ -58,7 +59,7 @@ class Config:
     stale_seconds: int = default("STALE_SECONDS")
     parser: str = default("PARSER")
     min_confidence: float = default("MIN_CONFIDENCE")
-    create_foods: bool = default("CREATE_FOODS")
+    create_foods: str = default("CREATE_FOODS")
     food_names: str = default("FOOD_NAMES")
     my_food_names: str = default("MY_FOOD_NAMES")
     rename_foods: bool = default("RENAME_FOODS")
@@ -210,6 +211,10 @@ class Config:
         return bool(self.ai_base_url and self.ai_model)
 
     @property
+    def makes_foods(self) -> bool:
+        return self.create_foods != "off"
+
+    @property
     def uses_ai(self) -> bool:
         """True when something is switched on that asks the AI about new recipes."""
         return (self.cleanup or self.ai_tags or self.step_names != "off"
@@ -244,7 +249,7 @@ class Config:
             "STALE_SECONDS": str(self.stale_seconds),
             "PARSER": self.parser,
             "MIN_CONFIDENCE": str(self.min_confidence),
-            "CREATE_FOODS": str(self.create_foods).lower(),
+            "CREATE_FOODS": self.create_foods,
             "FOOD_NAMES": self.food_names,
             "MY_FOOD_NAMES": self.my_food_names or "(none)",
             "RENAME_FOODS": str(self.rename_foods).lower(),
@@ -367,9 +372,17 @@ def load_saved(data_dir: Path) -> Config:
     """The settings in the data folder. A missing file is an error here, not a reason to look
     at the Docker values. Raises ConfigError, or Busy while someone else is saving."""
     values = files.read(data_dir)
+    _foods_as_before(values, new=False)
     sources = {key: files.SECRETS_FILE for key in SECRET_KEYS}
     return _build(values, data_dir, sources, [], where=str(data_dir),
                   no_token=f"MEALIE_TOKEN in {files.SECRETS_FILE} is required (create an API token in Mealie)")
+
+
+def _foods_as_before(values: dict[str, str], *, new: bool) -> None:
+    """CREATE_FOODS was off until the food list came, and every settings.yml from after that says what it is. So nothing about it means:
+    from before, and an update must not start to make foods there."""
+    if not (values.get("CREATE_FOODS") or "").strip():
+        values["CREATE_FOODS"] = default("CREATE_FOODS") if new else "off"
 
 
 def _from_docker(env: Mapping[str, str], data_dir: Path) -> Config:
@@ -394,6 +407,8 @@ def _from_docker(env: Mapping[str, str], data_dir: Path) -> Config:
         for key, value in files.read_secrets(data_dir).items():
             if value.strip():
                 values[key], sources[key] = value, files.SECRETS_FILE
+    # (An installation from before the settings files, or one whose settings.yml was removed, has one of these.)
+    _foods_as_before(values, new=not data_dir_used(data_dir) and not files.secrets_path(data_dir).exists())
     return _build(values, data_dir, sources, problems, no_token="" if failed_token else
                   "MEALIE_TOKEN or MEALIE_TOKEN_FILE is required (create an API token in Mealie)")
 
@@ -504,6 +519,7 @@ def finish_setup(data_dir: Path, start: Mapping[str, str], *, url: str, token: s
     data_dir = Path(data_dir)
     with files.lock(data_dir):
         raw = files.read(data_dir) if files.exists(data_dir) else dict(start)
+        _foods_as_before(raw, new=not files.exists(data_dir) and not data_dir_used(data_dir))
         raw.update(MEALIE_URL=url, MEALIE_TOKEN=token, DRY_RUN=as_text(dry_run))
         new = _build(raw, data_dir, {key: files.SECRETS_FILE for key in SECRET_KEYS}, [], no_token="no token")
         check_notify_url(new)

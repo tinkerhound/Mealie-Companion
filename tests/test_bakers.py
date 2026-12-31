@@ -120,7 +120,7 @@ class ServiceTests(feature.ServiceTest):
         super().setUp()
         for food in ("water", "instant yeast", "salt", "almonds"):
             self.fake.add_food(food)
-        self.config = dataclasses.replace(self.config, measure_steps=False, measure_lines="off", measure_note=False, bakers_percent=True)
+        self.config = dataclasses.replace(self.config, measure_steps=False, measure_lines="off", measure_note=False, bakers_percent=True, create_foods="off")
 
     def bread(self, comp):
         return self.add(comp, ("500 grams flour", "325 grams water", "5 grams instant yeast"), ("Knead and bake.",))

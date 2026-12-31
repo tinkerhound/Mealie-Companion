@@ -2399,7 +2399,7 @@ class Companion:
         may = True if user.get("admin") else user.get("canOrganize")
         if may:
             self._foods_refused = False
-        if self.config.create_foods and (may is False or self._foods_refused):
+        if self.config.makes_foods and (may is False or self._foods_refused):
             self._raise(RIGHTS, WARNING, "Companion's Mealie user may not add foods, so new food names stay in the note. "
                                          "In Mealie, turn on “User can manage group data” for that user, or turn "
                                          "CREATE_FOODS off.")

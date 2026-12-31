@@ -105,7 +105,7 @@ class AiFoodsTests(WebTest):
         self.addCleanup(self.ai.__exit__)
 
     def start(self, **env):
-        self.connected(**{"DRY_RUN": "true", "SETTLE_SECONDS": "0", "BACKFILL": "true", "AI_FOODS": "true", "AI_BASE_URL": self.ai.url, "AI_MODEL": "fake-model", **env})
+        self.connected(**{"DRY_RUN": "true", "SETTLE_SECONDS": "0", "BACKFILL": "true", "CREATE_FOODS": "false", "AI_FOODS": "true", "AI_BASE_URL": self.ai.url, "AI_MODEL": "fake-model", **env})
         self.fake.foods.clear()
         self.fake.units.clear()
         self.fake.add_unit("cup", "cups")

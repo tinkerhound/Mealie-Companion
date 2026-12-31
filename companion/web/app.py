@@ -368,7 +368,7 @@ def create_app(site: Site) -> Flask:
         return render_template("older.html", title="Older recipes", note=note, job=job, ask=ask, why=why, busy=site.jobs.busy(),
                                result=job.result if job and not job.running and (ask or not (job.result or {}).get("ask")) else None,
                                left=older_page.left_before(config), batch=older_page.BATCH, dry_run=config.dry_run,
-                               measures=MeasureSettings.of(config).name if MeasureSettings.of(config).on else "", foods=config.create_foods,
+                               measures=MeasureSettings.of(config).name if MeasureSettings.of(config).on else "", foods=config.makes_foods,
                                offer=site.backup_offer(config, day_and_time) if ask else None)
 
     @app.route("/whats-missing", methods=["GET", "POST"])

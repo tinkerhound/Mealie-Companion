@@ -14,6 +14,7 @@ from .catalog import Catalog
 from .config import Config
 from .food_fit import use
 from .httpclient import FORBIDDEN, HttpError
+from .known_foods import FoodListStore
 from .lines import (ACCEPTED, REJECTED, UNCHANGED, Decision, Rules, build_ingredients, decide_lines, each_half,
                     limit_new_foods, link_second_lines, needs_review, proof_of_halves, second_proof, select_lines, without_bracket)
 from .log import get_logger
@@ -32,7 +33,9 @@ DONE = "done"
 
 
 def rules_of(config: Config) -> Rules:
-    return Rules(config.min_confidence, config.create_foods, config.ranges, config.new_foods_per_recipe, config.new_foods_per_day, config.split_two_foods, config.food_names, config.my_food_names)
+    known = FoodListStore(config.data_dir).load()
+    return Rules(config.min_confidence, config.makes_foods and not known.broken, config.ranges, config.new_foods_per_recipe, config.new_foods_per_day, config.split_two_foods, config.food_names, config.my_food_names,
+                 known, config.create_foods == "list")
 
 
 @dataclass

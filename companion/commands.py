@@ -570,7 +570,7 @@ def eval_parse(config: Config, file: Path | None, out: TextIO, *, report_path: P
         f"# Parse eval: {settings.parser} parser, {datetime.now().strftime('%Y-%m-%d %H:%M')}",
         "",
         f"Companion {__version__}, MIN_CONFIDENCE {config.min_confidence}, CREATE_FOODS "
-        f"{str(config.create_foods).lower()}. Nothing was changed in Mealie.",
+        f"{config.create_foods}. Nothing was changed in Mealie.",
         "",
         f"- Recipes: {counts['recipes']} read, {counts['recipes failed']} could not be read, "
         f"{counts['recipes needing review']} would get the review tag"

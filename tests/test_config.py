@@ -41,7 +41,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual((c.poll_seconds, c.settle_seconds, c.stale_seconds), (120, 60, 1800))
         self.assertEqual(c.parser, "nlp")
         self.assertEqual(c.min_confidence, 0.85)
-        self.assertFalse(c.create_foods)
+        self.assertEqual(c.create_foods, "list")  # a new installation; one from before stays off: test_known_foods
         self.assertEqual(c.review_tag, "Needs review")
         self.assertFalse(c.backfill)
         self.assertTrue(c.dry_run)  # only a clear DRY_RUN=false lets Companion write
