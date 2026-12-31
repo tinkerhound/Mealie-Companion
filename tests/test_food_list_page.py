@@ -218,6 +218,21 @@ class FileTests(FoodListPageTest):
         self.assertEqual(self.known().foods, ())
 
 
+class SameCheckTests(WordsTest):
+    def test_a_file_is_checked_as_the_box_is(self):
+        from companion.web import food_list_page
+        self.start()
+        ask = food_list_page.look_at(self.config, "saskatoon berry\n1 cup sugar\nkale\nchopped\nzorble = 2 cups zorble\n")
+        self.assertEqual(ask["foods"], ["saskatoon berry", "kale"])
+        self.assertEqual([p.partition(":")[0] for p in ask["problems"]], ["Line 2", "Line 4", "Line 5"])
+        self.assertIn("“1 cup sugar” does not look like the name of a food", ask["problems"][0])
+        with self.assertRaises(food_list_page.CantDo):
+            food_list_page.look_at(self.config, "chopped\n")
+        text = "kale\nchopped\n"  # nor when someone sends it past the question
+        food_list_page.save_file(self.config, text, food_list_page._mark([text, food_list_page._own(self.config)]))
+        self.assertEqual([f.name for f in self.known().foods], ["kale"])
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

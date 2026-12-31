@@ -66,8 +66,8 @@ def name_problem(name: str) -> str:
     return ""
 
 
-def read_text(text: str) -> tuple[list[Food], list[str]]:
-    """(the foods, what is wrong with which line) of a list as in ``known_foods.txt``."""
+def read_text(text: str, no_food: Callable[[Food], str] = lambda food: "") -> tuple[list[Food], list[str]]:
+    """(the foods, what is wrong with which line) of a list as in ``known_foods.txt``. ``no_food``: why this food can't be on it, or ""."""
     foods, problems, group, seen = [], [], "", {}
     for n, line in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
         line = line.strip()
@@ -84,6 +84,7 @@ def read_text(text: str) -> tuple[list[Food], list[str]]:
             wrong = f"“{twice}” is on line {seen[key_of(twice)]} already"
         if not wrong and len(set(keys)) < len(keys):
             wrong = "one name is there twice"
+        wrong = wrong or no_food(Food(name, tuple(others)))
         if wrong:
             problems.append(f"Line {n}: {wrong}.")
             continue

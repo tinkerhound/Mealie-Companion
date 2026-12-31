@@ -108,7 +108,7 @@ def save_food(config: Config, name: str, others: list[str], instead: str = "") -
     if not foods:
         raise CantDo(f"Nothing was changed: {problems[0].partition(': ')[2] if problems else 'type a name first.'}")
     food = foods[0]
-    if why := next((f"“{x}” does not look like the name of a food: {w}" for x in food.names if not _known(x) and (w := food_names.why_not(x))), ""):
+    if why := _no_food(food):
         raise CantDo(f"Nothing was changed: {why}.")
 
     def change(data: dict) -> None:
@@ -122,6 +122,11 @@ def save_food(config: Config, name: str, others: list[str], instead: str = "") -
     blocked = FoodListStore(config.data_dir).load().is_blocked(food.name)
     return food.name, _told(f"“{food.name}” is on your own list{', with ' + ', '.join(food.others) if food.others else ''}. Nothing was changed in Mealie.",
                             *(["It is blocked, so Companion still does not make it."] if blocked else []))
+
+
+def _no_food(food: Food) -> str:
+    """Why this can't be on his own list, or ""."""
+    return next((f"“{x}” does not look like the name of a food: {why}" for x in food.names if not _known(x) and (why := food_names.why_not(x))), "")
 
 
 def _known(name: str) -> bool:
@@ -202,7 +207,7 @@ def look_at(config: Config, raw: bytes | str) -> dict:
         text = raw if isinstance(raw, str) else raw.decode("utf-8")
     except UnicodeDecodeError:
         raise CantDo("That is not a text file. A food list has one food on each line.") from None
-    foods, problems = read_text(text)
+    foods, problems = read_text(text, _no_food)
     if not foods:
         raise CantDo(f"There is no food in it that can be used. {problems[0] if problems else ''}".strip())
     data = {"foods": [{"name": f.name, "others": list(f.others)} for f in FoodListStore(config.data_dir).load().foods]}
@@ -218,7 +223,7 @@ def save_file(config: Config, text: str, seen: str) -> dict:
     text = text.replace("\r\n", "\n")
     if seen != _mark([text, _own(config)]):
         raise CantDo("Nothing was changed: your list is different now from what you saw. Please choose the file again.")
-    foods = read_text(text)[0]
+    foods = read_text(text, _no_food)[0]
     _change(config, lambda data: _put(data, foods) and None)
     return _told(f"{len(foods)} {'food is' if len(foods) == 1 else 'foods are'} on your own list now. Nothing was changed in Mealie.")
 
