@@ -1011,6 +1011,7 @@ penne
 perogy = pierogi, pyrohy, varenyky
 polenta
 pot barley
+potsticker = pot sticker
 puffed rice
 quick oats
 quinoa
