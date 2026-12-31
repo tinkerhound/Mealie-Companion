@@ -368,6 +368,8 @@ are fine. Such a line keeps its amount and unit, and the name stays in the note,
 **A food that is not found:** the rest of the recipe is done right away. The line gets its amount and unit, the name stays in the note, and the word waits under
 **Waiting**, once for all recipes that use it: "I can't find “oerio”. Did you mean Oreo?"
 - **Yes, change it**, **It is right: add this food** (it goes on your own list), **Something else** (type the proper name, or pick one), or **Keep as text** (not asked again).
+- More than five recipes are done in the background, with progress and a Stop button.
+- When no line could be changed, nothing is learned.
 - The guess comes from the spelling, compared with Mealie's foods and the food list. No AI is needed. Only when the spelling finds nothing and `AI_FOODS` is on, the AI is asked,
   once for each word, and the card says that it was the AI. A guess alone never changes anything.
 - One answer finishes all lines with that word. Only those lines change, and what belongs to them: the other measurement, a substitute, the link in a step. The recipe is not read
@@ -375,7 +377,7 @@ are fine. Such a line keeps its amount and unit, and the name stays in the note,
 - Companion remembers the answer. The next recipe with that word is done without a question, and History says "Learned word".
 - With **Something else** you can also save the word as another name of that food in Mealie (off by default).
 - **Undo** in History puts the lines of that recipe back and forgets the word, so it waits again. A food that was made, and another name you saved in Mealie, stay there.
-- An Easy to follow copy that was there already keeps its own line as it is.
+- An Easy to follow copy that was there already follows by the rules of `EASY_SYNC`, as with any edit, also after Undo.
 - You are asked with every choice of `CREATE_FOODS`, also `off`: that setting is about foods that Companion makes by itself. In a dry run the card shows, and an answer only says what it would do.
 
 **How food names are written** (`FOOD_NAMES`, under Advanced options), for each food that Companion adds. Only capitals change, never a letter:

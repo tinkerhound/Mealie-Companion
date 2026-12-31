@@ -52,7 +52,7 @@ from .mealie import MealieClient
 from .mixed_numbers import spoken, unmarked
 from .store import _SAFE_ID, SnapshotStore, file_lock, read_checked, utc_now, write_json
 from .step_names import _words
-from .writer import apply_change, has_tag, refuse_left_alone
+from .writer import WORDS, apply_change, has_tag, refuse_left_alone
 
 log = get_logger("easy")
 FEATURE = "easy-sync"
@@ -884,9 +884,17 @@ def _lock(data_dir: Path):
     return file_lock(Path(data_dir) / "easy-pairs.lock", timeout=10)
 
 
+def _named(side: dict, before: dict, after: dict) -> dict:
+    """The saved facts of the original when a person said which food a word is (``food_words``), or took that back: that is an edit to hand on. A line
+    that was only text must not count as the same line, parsed since. ``word``: the food it got, so the steps may go on saying the word (``doubt``)."""
+    foods = [{x.get("referenceId"): (x.get("food") or {}).get("id") for x in r.get("recipeIngredient") or []} for r in (before, after)]
+    now = {x["ref"]: x["food"] for x in snap(after)["lines"]}
+    return {**side, "lines": [{**x, "parsed": True, "from": "", "word": now.get(x["ref"])} if foods[0].get(x["ref"]) != foods[1].get(x["ref"]) else x for x in side["lines"]]}
+
+
 def own_write(data_dir: Path, before: dict, after: dict, feature: str = "") -> None:
-    """Companion changed a recipe itself (parsing, clearer steps, undo ...): that is no edit to hand on. A person's
-    edits that were not handled yet stay what they are. Never a reason for the write to fail."""
+    """Companion changed a recipe itself (parsing, clearer steps, undo ...): that is no edit to hand on, but for a person's answer about a word.
+    A person's edits that were not handled yet stay what they are. Never a reason for the write to fail."""
     if feature == FEATURE:
         return  # ``approve`` does this itself
     try:
@@ -899,6 +907,9 @@ def own_write(data_dir: Path, before: dict, after: dict, feature: str = "") -> N
                 if not side or not pair.get("sync"):
                     continue
                 base = _upgraded(pair["sync"])
+                if feature == WORDS and side == "original":
+                    store.set_pair(rid, {**pair, "sync": {**base, side: _named(base[side], before, after)}})
+                    continue
                 was = _known(base[side], snap(before), is_copy=side == "copy")
                 made = _onward(base[side], was, snap(after), edits(base[side], was, side))
                 if side == "copy" and base.get("lines") and [s["raw"] for s in was["steps"]] == [s["raw"] for s in snap(after)["steps"]] and (
@@ -1056,7 +1067,9 @@ def _lines_for_copy(base: dict, now: dict, original: dict, target: dict) -> tupl
                 del out[at + 1]
             else:
                 unsure = f"The copy has a line of its own for {ingredient_line(second[1])}."
-        if at is not None and _same_line(line_facts(out[at]), line):
+        here = line_facts(out[at]) if at is not None else None
+        still_text = here and was and was["parsed"] and not here["parsed"] and here["food"] != line["food"]  # read from the same words, but another food since
+        if here and _same_line(here, line) and not still_text:
             continue  # it says so already
         if at is None:
             if was:
@@ -2144,6 +2157,8 @@ def doubt(base: dict, now: dict, way: str, plan: dict, original: dict, target: d
                 return f"There is more than one line of {name}, so Companion is not sure which one changed."
         if line and (line["unit"] not in ("", *UNIT_WORDS) or (was and bool(was["unit"]) != bool(line["unit"]))):
             return f"The unit of {name} is not clear."
+        if was and line and was.get("word") == line["food"] and was["amount"] == line["amount"]:
+            continue  # it is the same food under its proper name
         if was and (not line or _food_of(was) != food_now) and \
                 not any(_food_of(was) in x["food"] for x in new["lines"]) \
                 and any(_food_of(was) in _food_words(text) for text in steps):

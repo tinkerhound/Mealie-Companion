@@ -428,6 +428,27 @@ class Site:
         log.info("On the web page%s: %s", self._by(), note["text"])
         return note
 
+    def answer_word_in_many(self, config: Config, do: str, item_id: str, seen: str, name: str, alias: bool, many: int) -> None:
+        """The same in the background, for many recipes."""
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+
+        def work(job: Job) -> dict:
+            job.total = many
+
+            def step() -> None:
+                job.done += 1
+
+            def stopped() -> str:
+                return "Stopped, as you asked." if job.about["stop"] else blanks_page.why_not((now := self.config()) and now.part("ingredients"))
+
+            with self.in_words():
+                note = waiting_page.answer_word(config, client, item_id, seen, do, name, alias, step, stopped)
+            log.info("On the web page%s: %s", self._by(), note["text"])
+            return note
+
+        if not self.jobs.start("all", work, what=waiting_page.FOOD_WORD, stop=False, told=set()):
+            raise Refused(STILL_BUSY, 409)
+
     def suggest_again(self, config: Config, item_id: str) -> None:
         """Ask the AI again about this recipe, in the background."""
         saved = waiting_page.saved_item(self.data_dir, item_id)

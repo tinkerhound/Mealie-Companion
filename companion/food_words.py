@@ -19,11 +19,12 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from . import ai, food_case, food_names, measure_again, measure_feature, spelling, step_links
-from .catalog import Catalog
+from .catalog import Catalog, normalize
 from .cleanup_feature import is_cleaned, suggestions_after_parse
 from .config import Config
 from .httpclient import FORBIDDEN, NOT_FOUND, HttpError
@@ -35,7 +36,7 @@ from .new_foods import NewFoods
 from .same_names import aliases, tidy
 from .state import iso
 from .store import Busy, SnapshotStore, file_lock, read_checked, utc_now, write_json
-from .writer import WORDS as FEATURE, EditedMeanwhile, LeftAlone, _same_qty, apply_change, marker_value, refuse_left_alone, with_marker
+from .writer import WORDS as FEATURE, EditedMeanwhile, LeftAlone, VerifyError, WriteResult, _same_qty, apply_change, marker_value, refuse_left_alone, with_marker
 
 log = get_logger("foods")
 FILE = "foods.json"
@@ -129,6 +130,22 @@ def _names(catalog: Catalog, known: KnownFoods) -> list[tuple[str, str]]:
     return out
 
 
+@lru_cache(maxsize=4)
+def _words_in(foods: tuple[Food, ...]) -> frozenset[str]:
+    words = {x for f in foods for n in f.names for x in normalize(n).split()}
+    return frozenset(words | set(map(key_of, words)))
+
+
+def _may_be_meant(word: str, name: str, real: frozenset[str]) -> bool:
+    """A word that is in the name of a food is no typing mistake: "cloves" is in "whole cloves", so it is not chives, and "pork lion" is some pork.
+    It may still be a part of the name, or only the spaces are different."""
+    word, name = normalize(word), normalize(name)
+    if word.replace(" ", "") == name.replace(" ", ""):
+        return True
+    right = {key_of(x) for x in word.split() if x in real or key_of(x) in real and not x.endswith(("oe", "ie"))}  # "tomatoe" is wrong
+    return len(right) < len(set(word.split())) and right <= set(map(key_of, name.split()))
+
+
 def guess(word: str, catalog: Catalog, known: KnownFoods) -> tuple[list[str], str]:
     """(the foods it may be a typing mistake for, by what): without the AI."""
     said = known.word(word)
@@ -136,7 +153,9 @@ def guess(word: str, catalog: Catalog, known: KnownFoods) -> tuple[list[str], st
         return [said["to"]], SPELLING
     if known.find(word):
         return [], ON_LIST
-    found = spelling.near(word, _names(catalog, known))
+    real = frozenset().union(*(_words_in(foods) for _, foods in known.lists))
+    names = [(n, means) for n, means in _names(catalog, known) if _may_be_meant(word, n, real)]
+    found = spelling.near(word, names) or spelling.near(key_of(word), names)  # "onoins" is "onoin" first
     return found, SPELLING if found else ""
 
 
@@ -245,6 +264,9 @@ class Answered:
     changed: list[str] = field(default_factory=list)  # their line is not as Companion left it: nothing was written
     later: list[str] = field(default_factory=list)  # with why; these still wait
     alias: str = ""  # what came of the other name in Mealie
+    learned: bool = False
+    stopped: str = ""  # why it ended early, and how many recipes were left then
+    left: int = 0
 
 
 def keep_text(data_dir: Path, key: str, word: str, *, dry_run: bool, now: datetime) -> Answered:
@@ -252,6 +274,32 @@ def keep_text(data_dir: Path, key: str, word: str, *, dry_run: bool, now: dateti
         FoodListStore(data_dir).change(lambda data: data["words"].update({key: {"word": word, "to": "", "at": iso(now)}}))
         FoodWords(data_dir).change(lambda data: data["words"].pop(key, None))
     return Answered(word)
+
+
+def _bare_lines(store: SnapshotStore, recipe: dict) -> tuple[list[dict], Any]:
+    """(its lines without the sizes that Companion put behind an amount, those sizes)."""
+    ours = measure_feature.wrote(store, recipe)
+    return [measure_feature._bare(x, measure_feature._done_by_us(recipe), ours) for x in recipe.get(LINES) or []], ours
+
+
+def _can_write(client: MealieClient, store: SnapshotStore, waits: dict) -> bool:
+    """One of the lines still is as it was left, so that an answer changes something."""
+    for rid, there in waits["recipes"].items():
+        if there["dry"]:
+            return True
+        try:
+            recipe = client.get_recipe(rid)
+            refuse_left_alone(client, recipe)
+        except LeftAlone:
+            continue
+        except HttpError as exc:
+            if exc.kind not in (FORBIDDEN, NOT_FOUND):
+                raise
+            continue
+        lines = _bare_lines(store, recipe)[0]
+        if any(_place(lines, x) is not None for x in there["lines"]):
+            return True
+    return False
 
 
 def food_for(name: str, catalog: Catalog, known: KnownFoods, config: Config) -> tuple[dict | None, str]:
@@ -283,8 +331,10 @@ def make_food(client: MealieClient, data_dir: Path, name: str, recipe: dict, now
     return food
 
 
-def answer(config: Config, client: MealieClient, key: str, waits: dict, name: str, *, alias: bool = False, now: Callable[[], datetime] = utc_now) -> Answered:
+def answer(config: Config, client: MealieClient, key: str, waits: dict, name: str, *, alias: bool = False, now: Callable[[], datetime] = utc_now,
+           step: Callable[[], None] = lambda: None, stopped: Callable[[], str] = str) -> Answered:
     """``name``: the food that a person says it is. The caller holds the write lock, and gives ``config.part("ingredients")``.
+    The word is learned with the first line that is written. ``step``: called after each recipe; ``stopped``: asked before each one why not to go on.
     Raises NoAnswer, HttpError or VerifyError; what was done by then is noted, and the rest still waits."""
     data_dir, word = config.data_dir, waits["word"]
     lists, store = FoodListStore(data_dir), FoodWords(data_dir)
@@ -296,21 +346,33 @@ def answer(config: Config, client: MealieClient, key: str, waits: dict, name: st
         out.written = sorted((r["name"] for r in waits["recipes"].values()), key=str.casefold)
         out.alias = f"“{word}” would become another name of {to} in Mealie." if alias and key_of(word) != key_of(to) else ""
         return out
-    if make:
+    if make and _can_write(client, SnapshotStore(data_dir), waits):
         rid, first = next(iter(waits["recipes"].items()))
         food = make_food(client, data_dir, make, {"id": rid, "name": first["name"], "slug": first["slug"]}, now())
         catalog.add_food(food)
         to = out.to = food["name"]
+    elif make:
+        out.new = False
     listed = bool(make) and known.find(to) is None  # so that it is on the list from now on
 
     def learn(data: dict) -> None:
         data["words"][key] = {"word": word, "to": to, "at": iso(now())}
         if listed:
             data["foods"].append({"name": to, "others": []})
-    lists.change(learn)
-    for rid, there in sorted(waits["recipes"].items(), key=lambda kv: kv[1]["name"].casefold()):
+
+    def learned() -> None:
+        if not out.learned:
+            lists.change(learn)
+            out.learned = True
+    todo = sorted(waits["recipes"].items(), key=lambda kv: kv[1]["name"].casefold())
+    for n, (rid, there) in enumerate(todo):
+        if why := stopped():
+            out.stopped, out.left = why, len(todo) - n
+            break
         if there["dry"]:  # it is done as a whole later on, and the word is known by then
+            learned()
             store.drop(rid, key)
+            step()
             continue
         said = {"word": word, "to": to, "key": key, "listed": listed, "waits": {**{k: waits[k] for k in ("word", "firstAt", "guesses", "by")}, "recipes": {rid: there}}}
         try:
@@ -318,21 +380,30 @@ def answer(config: Config, client: MealieClient, key: str, waits: dict, name: st
                 "createdFoods": [to] if make else [], "learned": [{"word": word, "to": to}], "answered": said}, now)
         except LeftAlone as exc:
             out.later.append(f"{there['name']}: {exc}")
+            step()
             continue
         except EditedMeanwhile:
             out.later.append(f"{there['name']}: someone edited it in Mealie at the same moment")
+            step()
             continue
+        except VerifyError:  # it was written
+            learned()
+            raise
         except HttpError as exc:
             if exc.kind == FORBIDDEN:
                 out.later.append(f"{there['name']}: Mealie did not let Companion change it")
+                step()
                 continue
             if exc.kind != NOT_FOUND:
                 raise
             done = None  # deleted in Mealie
+        if done:
+            learned()
         store.drop(rid, key)
+        step()
         if done is not None:
             (out.written if done else out.changed).append(there["name"])
-    if alias and key_of(word) != key_of(to):
+    if alias and out.learned and key_of(word) != key_of(to):
         out.alias = _other_name(client, food["id"], word)
     return out
 
@@ -364,17 +435,18 @@ def _place(lines: list[dict], wanted: dict) -> int | None:
     return found[0] if len(found) == 1 and same(lines[found[0]]) else None
 
 
-def _write(config: Config, client: MealieClient, store: SnapshotStore, rid: str, there: dict, word: str, food: dict, catalog: Catalog, note: dict,
+def _write(config: Config, client: MealieClient, store: SnapshotStore, rid: str, there: dict, word: str, food: dict | None, catalog: Catalog, note: dict,
            now: Callable[[], datetime]) -> bool:
-    """Puts the food in the lines of one recipe. False: none of them is as it was left."""
+    """Puts the food in the lines of one recipe. False: none of them is as it was left. ``food``: None when there was no line for it, so it was not made."""
     recipe = client.get_recipe(rid)
     refuse_left_alone(client, recipe)
     old = recipe.get(LINES) or []
-    ours = measure_feature.wrote(store, recipe)  # the sizes that Companion put behind an amount
-    bare = [measure_feature._bare(x, measure_feature._done_by_us(recipe), ours) for x in old]
+    bare, ours = _bare_lines(store, recipe)
     at = [(n, x) for x in there["lines"] if (n := _place(bare, x)) is not None]
     if not at:
         return False
+    if food is None:
+        raise EditedMeanwhile(f"{recipe.get('name')!r} was changed back at the same moment")
     settings = measure_feature.MeasureSettings.of(config)
     measured = settings.on and measure_feature._done_by_us(recipe)
     lines, plain, pieces = copy.deepcopy(old), copy.deepcopy(old), [[] for _ in old]
@@ -420,6 +492,42 @@ def _linked(config: Config, recipe: dict, lines: list[dict], at: list[int], word
 # --- undo ------------------------------------------------------------------------------------------------
 
 
+def _put_back(data: dict, words: dict[str, dict]) -> None:
+    for key, w in copy.deepcopy(words).items():
+        data["words"].setdefault(key, {**w, "recipes": {}})["recipes"].update(w["recipes"])
+
+
+def parse_undone(store: SnapshotStore, result: WriteResult) -> None:
+    """The lines are as they were before Companion read them, so nothing in them waits for an answer. Kept with the undo, for when that is taken back."""
+    data_dir, recipe, gone = store.root.parent, result.recipe, {}
+    try:
+        lines = _bare_lines(store, recipe)[0]
+
+        def off(data: dict) -> None:
+            for key, w in data["words"].items():
+                there = w["recipes"].get(recipe["id"])
+                if there and not there["dry"] and (left := [x for x in there["lines"] if _place(lines, x) is None]):
+                    gone[key] = {**w, "recipes": {recipe["id"]: {**there}}}
+                    there["lines"] = [x for x in there["lines"] if x not in left]
+                    if not there["lines"]:
+                        del w["recipes"][recipe["id"]]
+        words = FoodWords(data_dir)
+        if words.path.exists():
+            words.change(off)
+        if gone:
+            store.update(result.snapshot, foodWords=gone)
+    except (OSError, Busy, KeyError, TypeError, ValueError) as exc:
+        log.warning("Could not take the words of %r off the waiting list (%s: %s)", recipe.get("name"), type(exc).__name__, exc)
+
+
+def wait_again(data_dir: Path, words: dict[str, dict]) -> None:
+    """That undo was taken back."""
+    try:
+        FoodWords(data_dir).change(lambda data: _put_back(data, words))
+    except (OSError, Busy, KeyError, TypeError, ValueError) as exc:
+        log.warning("Could not put words back on the waiting list (%s: %s)", type(exc).__name__, exc)
+
+
 def undone(data_dir: Path, snap: dict) -> str:
     """An answer was undone: the word is forgotten and waits again. Returns that in words, for the person."""
     said = snap.get("answered") or {}
@@ -430,10 +538,8 @@ def undone(data_dir: Path, snap: dict) -> str:
             if said["listed"]:
                 data["foods"] = [f for f in data["foods"] if f["name"] != said["to"] or f["others"]]
 
-        def wait(data: dict) -> None:
-            data["words"].setdefault(said["key"], {**copy.deepcopy(said["waits"]), "recipes": {}})["recipes"].update(copy.deepcopy(said["waits"]["recipes"]))
         FoodListStore(data_dir).change(forget)
-        FoodWords(data_dir).change(wait)
+        FoodWords(data_dir).change(lambda data: _put_back(data, {said["key"]: said["waits"]}))
     except (OSError, Busy, KeyError, TypeError, ValueError, AttributeError) as exc:
         log.warning("Could not forget a learned word (%s: %s)", type(exc).__name__, exc)
         return ""

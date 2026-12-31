@@ -13,7 +13,8 @@ Nothing is lost: take the lines it names out of those files, or go forward again
 - **A food that is not found waits for you, the rest of the recipe is done.** Waiting shows one card for each word: "I can't find “oerio”. Did you mean Oreo?" You say yes, add it as it is,
   give the proper name, or keep it as text. Your answer changes only the lines with that word, in all recipes that have it, and Companion remembers it. The guess comes from the
   spelling; with `AI_FOODS` on, the AI is asked once about a word that the spelling can't explain. A typing mistake that Mealie's parser looked past ("choclate") now waits too, where the
-  line stayed as text before. Undo puts the line back and forgets the word. Tested with a made-up Mealie and a made-up AI only.
+  line stayed as text before. Undo puts the line back and forgets the word. An easy copy follows as with any edit (`EASY_SYNC`). An answer for more than five recipes shows its progress and
+  can be stopped. Tested with a made-up Mealie and a made-up AI only.
 - **The page Food list**, linked on Home and in Settings beside "Create missing foods": find a food, add your own with other names, block a food, change or forget learned words, put a whole
   group of the list into Mealie after a question, and your own list as a text file. Tested with a made-up Mealie only.
 - **One way of writing food names** (`FOOD_NAMES`, Settings, Ingredients, Advanced options): a food that Companion adds to Mealie is now written with small letters, and names keep their

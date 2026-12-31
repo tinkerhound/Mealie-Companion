@@ -450,12 +450,23 @@ def food_choices(config: Config, client: MealieClient) -> list[str]:
     return sorted({n.casefold(): n for n in reversed(names)}.values(), key=str.casefold)
 
 
+MANY_RECIPES = 5  # an answer for more of them is work with progress
+
+
+def is_long(config: Config, item_id: str, do: str) -> int:
+    """How many recipes this answer writes, when a page would wait too long for it. 0: it is done at once."""
+    saved = saved_item(config.data_dir, item_id) or {"recipes": {}}
+    many = len(saved["recipes"])
+    return many if many > MANY_RECIPES and do != TEXT and not config.part(PART[FOOD_WORD]).dry_run else 0
+
+
 def _some(names: list[str], most: int = 5) -> str:
     return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
 
-def answer_word(config: Config, client: MealieClient, item_id: str, seen: str, do: str, name: str = "", alias: bool = False) -> dict:
-    """What a person said about a word. Raises CantDo or HttpError."""
+def answer_word(config: Config, client: MealieClient, item_id: str, seen: str, do: str, name: str = "", alias: bool = False,
+                step: Callable[[], None] = lambda: None, stopped: Callable[[], str] = str) -> dict:
+    """What a person said about a word. ``step`` and ``stopped``: as in ``food_words.answer``. Raises CantDo or HttpError."""
     config = config.part(PART[FOOD_WORD])
     data_dir, dry, key = config.data_dir, config.dry_run, item_id.partition(":")[2]
     if why := server.confirm(data_dir, client):
@@ -479,7 +490,7 @@ def answer_word(config: Config, client: MealieClient, item_id: str, seen: str, d
                 if not n.isdecimal() or int(n) >= len(saved["guesses"]):
                     raise CantDo("Choose one of the answers on the card.")
                 name = saved["guesses"][int(n)]
-            done = food_words.answer(config, client, key, saved, name, alias=alias and do == OTHER)
+            done = food_words.answer(config, client, key, saved, name, alias=alias and do == OTHER, step=step, stopped=stopped)
     except food_words.NoAnswer as exc:
         raise CantDo(f"{exc}.") from None
     except Busy:
@@ -490,8 +501,12 @@ def answer_word(config: Config, client: MealieClient, item_id: str, seen: str, d
         lines.append(f"Not changed, because someone changed that line in Mealie: {_some(done.changed)}.")
     lines += [f"Still waiting: {x}." for x in done.later] + ([done.alias] if done.alias else [])
     made = f" {done.to} is a new food in Mealie." if done.new else ""
+    if done.stopped:
+        lines.insert(0, f"{done.stopped} {'The last recipe still waits' if done.left == 1 else f'The other {done.left} recipes still wait'}.")
+    if not dry and not done.learned:
+        return _said(dry, f"No recipe was changed, so Companion did not learn what “{done.word}” is.{made}", "", lines, True)
     would = (f"{done.to} would be made as a new food in Mealie. " if done.new else "") + f"This line would get the food {done.to} in: {_some(done.written)}."
-    return _said(dry, (f"{done.to} is right." if same else f"“{done.word}” is {done.to} from now on.") + made, would, lines, bool(done.later))
+    return _said(dry, (f"{done.to} is right." if same else f"“{done.word}” is {done.to} from now on.") + made, would, lines, bool(done.later or done.stopped))
 
 
 @contextmanager

@@ -5,14 +5,17 @@ import html
 import io
 import json
 import re
+import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
-from companion import ai_foods, commands, spelling
+from companion import ai_foods, commands, food_words, mealie_backup, spelling
 from companion.catalog import Catalog
 from companion.config import load_saved, save_changes
 from companion.food_words import FoodWords, guess
-from companion.known_foods import FoodListStore, KnownFoods, built_in
+from companion.known_foods import Food, FoodListStore, KnownFoods, built_in
 from companion.loop import Companion
 from companion.preview import PreviewStore
 from companion.waiting import FOOD_WORD, count_waiting, list_waiting
@@ -26,12 +29,28 @@ NAMES = [(n, f.name) for f in built_in() for n in f.names] + [("Oreo", "Oreo")]
 class SpellingTests(unittest.TestCase):
     def test_what_is_close(self):
         for word, means in (("oerio", ["Oreo"]), ("cinamon", ["cinnamon"]), ("tomatos", ["tomato"]), ("brocolli", ["broccoli"]), ("Jalepeno", ["jalapeño"]), ("choclate", ["chocolate"]),
-                            ("vanila extract", ["vanilla extract"]), ("beaf", ["bean", "beef"]), ("zorbles", []), ("xy", []), ("", []), ("fgi", [])):
+                            ("vanila extract", ["vanilla extract"]), ("beaf", ["beef"]), ("zorbles", []), ("xy", []), ("", []), ("fgi", [])):
             self.assertEqual(spelling.near(word, NAMES), means, word)
 
     def test_short_words_are_not_guessed_at(self):
         for word, name in (("ham", "jam"), ("lime", "lemon"), ("pea", "tea"), ("corn", "cork oil"), ("rice", "mice"), ("milk", "silk")):
             self.assertEqual(spelling.near(word, [(name, name)]), [], word)
+
+    def test_another_consonant_makes_another_word(self):
+        for word, name in (("bran", "bean"), ("cloves", "chives"), ("cord", "corn"), ("mild", "milk"), ("shallot", "scallop"), ("rapini", "rotini"), ("radish", "relish")):
+            self.assertEqual(spelling.near(word, [(name, name)]), [], word)
+        for word, name in (("bazil", "basil"), ("ginjer", "ginger"), ("suagr", "sugar"), ("tumeric", "turmeric"), ("samon", "salmon"), ("chixken", "chicken")):
+            self.assertEqual(spelling.near(word, [(name, name)]), [name], word)
+
+    def test_a_word_of_a_food_on_the_list_is_no_mistake(self):
+        oreo = Catalog([{"id": "1", "name": "Oreo"}], [])
+        for word in ("cloves", "pita", "bran", "caster", "damson", "mung", "harina", "palm"):
+            self.assertEqual(guess(word, oreo, KnownFoods())[0], [], word)
+        for word, means in (("tomatoe", "tomato"), ("potatoe", "potato"), ("parsely", "parsley"), ("oerio", "Oreo"), ("onoins", "onion"), ("black peper", "black pepper"), ("pork lion", "pork loin"),
+                            ("feta", "feta cheese"), ("mozarella", "mozzarella cheese")):
+            self.assertEqual(guess(word, oreo, KnownFoods()), ([means], "spelling"), word)
+        self.assertEqual(guess("zorbel", oreo, KnownFoods([Food("zorble")])), (["zorble"], "spelling"))
+        self.assertEqual(guess("zorbel", oreo, KnownFoods([Food("zorble"), Food("zorbel bread")])), ([], ""))  # his own list counts too
 
     def test_the_piece_of_the_line(self):
         self.assertEqual(spelling.piece("2 cups Choclate chips, chopped", ["chocolate chips"]), "Choclate chips")
@@ -329,7 +348,191 @@ class AnswerTests(WordsTest):
         self.assertEqual(self.words(), {})
 
 
+    def test_nothing_is_learned_or_made_when_nothing_was_written(self):
+        b = self.start(LEAVE_ALONE_TAG="Hands off")
+        self.add("3 cups oerio", "2 cups zorbles")
+        self.loop.cycle()
+        self.fake.recipes["cake"]["tags"] = [self.fake.add_tag("Hands off")]
+        text = self.answer(b, "word-add", "zorble")
+        self.assertIn("No recipe was changed, so Companion did not learn what “zorbles” is.", text)
+        self.assertIn("Still waiting: Cake:", text)
+        self.fake.recipes["cake"]["tags"] = []
+        for line in self.fake.recipes["cake"]["recipeIngredient"]:
+            line["quantity"] = 9
+        self.fake.recipes["cake"]["updatedAt"] = self.fake.now()
+        self.assertIn("No recipe was changed", self.answer(b, "word-yes:0"))
+        self.assertIn("No recipe was changed", self.answer(b, "word-add", "zorble"))
+        self.assertEqual((self.known().words, self.known().foods, len(self.fake.foods), self.words()), ({}, (), 3, {}))
+
+
+class ManyRecipesTests(WordsTest):
+    def many(self, n=8):
+        b = self.start()
+        for i in range(n):
+            self.add("3 cups oerio", name=f"R{i}")
+        self.loop.cycle(), self.loop.cycle()
+        self.assertEqual(len(self.words()["oerio"]["recipes"]), n)
+        return b
+
+    def ended(self):
+        for _ in range(200):
+            if not (job := self.page.jobs.of("all")).running:
+                return job
+            time.sleep(0.05)
+        self.fail("it did not end")
+
+    def done(self):
+        return sum(r["recipeIngredient"][0]["food"] is not None for r in self.fake.recipes.values())
+
+    def held(self, b, then):
+        """Answers, and does ``then`` while the third recipe is at its turn."""
+        there, go, n, write = threading.Event(), threading.Event(), [0], food_words._write
+
+        def slow(*args, **more):
+            n[0] += 1
+            if n[0] == 3:
+                there.set(), go.wait(10)
+            return write(*args, **more)
+        with mock.patch.object(food_words, "_write", slow):
+            page = self.answer(b, "word-yes:0")
+            self.assertTrue(there.wait(10))
+            try:
+                then()
+            finally:
+                go.set()
+            return page, self.ended()
+
+    def test_progress_and_the_outcome_once(self):
+        b = self.many()
+        _, job = self.held(b, lambda: self.assertIn("2 of 8 recipes done.", self.page_text(b)))
+        self.assertEqual((job.error, job.done, job.total, self.done()), ("", 8, 8, 8))
+        self.assertIn("“oerio” is Oreo from now on.", self.page_text(b))
+        self.assertNotIn("“oerio” is Oreo from now on.", self.page_text(b))
+        self.assertEqual({(x["recipeIngredient"][0]["quantity"], x["recipeIngredient"][0]["originalText"]) for x in self.fake.recipes.values()}, {(3, "3 cups oerio")})
+
+    def test_stop_and_go_on(self):
+        b = self.many()
+        _, job = self.held(b, lambda: b.post("/waiting", {"do": "stop"}))
+        self.assertEqual((self.done(), len(self.words()["oerio"]["recipes"])), (3, 5))
+        self.assertIn("Stopped, as you asked. The other 5 recipes still wait.", job.result["lines"])
+        self.page_text(b)
+        self.answer(b, "word-yes:0")
+        self.assertEqual((self.done(), self.words()), (8, {}))
+
+    def test_a_dry_run_that_is_switched_on_meanwhile(self):
+        _, job = self.held(self.many(), lambda: save_changes(self.data, {"DRY_RUN": "true"}))
+        self.assertEqual(self.done(), 3)
+        self.assertIn("The dry run is on", " ".join(job.result["lines"]))
+
+    def test_an_old_page(self):
+        b = self.many()
+        b.post("/waiting", {"id": f"{FOOD_WORD}:oerio", "seen": "x", "do": "word-yes:0"})
+        self.assertIn("different now from what you saw", self.ended().error)
+        self.assertEqual((self.done(), self.known().words), (0, {}))
+
+
+class EasyCopyTests(WordsTest):
+    """The easy copy is made while the word still waits."""
+    STEPS = ("Melt the butter in a pot. Stir in the sugar.", "Add the flour and the oerio and mix until smooth.", "Bake at 350°F for 30 minutes.")
+
+    def cycles(self, n):
+        for _ in range(n):
+            self.at += timedelta(minutes=10)
+            self.loop.cycle()
+
+    def pair(self, line="3 cups oerio", make=True, **env):
+        from tests.test_everything import Smart
+        b = self.with_ai(EASY="true", EASY_FOR="new", MEASURE_LINES="amount", **env)
+        self.at = NOW
+        self.loop.now = lambda: self.at
+        self.ai.replies = Smart(self.ai)
+        self.fake.add_food("butter")
+        self.cycles(1)
+        self.add("1 cup butter", line, "2 cups flour", steps=self.STEPS)
+        self.cycles(6)
+        found = re.search(r'name="id" value="(easy:[^"]+)"><input type="hidden" name="seen" value="([^"]+)"', b.get("/waiting").text)
+        self.assertTrue(found)
+        if make:
+            b.post("/waiting", {"id": found[1], "seen": found[2], "do": "approve"})
+            self.cycles(3)
+            self.copy = next(s for s in self.fake.recipes if s != "cake")
+        return b
+
+    def approve_change(self, b):
+        found = re.search(r'name="id" value="(easy-sync:[^"]+)"><input type="hidden" name="seen" value="([^"]+)"', b.get("/waiting").text)
+        self.assertTrue(found, "no change waits")
+        way = re.search(r'name="on" value="([^"]+)"', b.get("/waiting?kind=easy-sync").text)
+        b.post("/waiting", {"id": found[1], "seen": found[2], "do": "approve", **({"choose": "yes", "on": way[1]} if way else {})})
+
+    def test_auto_writes_the_copy_and_undo_too(self):
+        with mock.patch.object(mealie_backup, "fresh_backup_there", return_value=True):
+            b = self.pair(EASY_SYNC="auto")
+            before = {s: copy.deepcopy(self.fake.recipes[s]["recipeIngredient"]) for s in ("cake", self.copy)}
+            asked, parsed = len(self.ai.requests), self.parsed()
+            self.answer(b, "word-yes:0")
+            self.cycles(4)
+            self.assertEqual([self.line(s, 1) for s in ("cake", self.copy)], [(3, "cup", "Oreo", "(720 ml)")] * 2)
+            self.assertEqual([x["originalText"] for x in self.fake.recipes[self.copy]["recipeIngredient"]], [x["originalText"] for x in before[self.copy]])
+            self.assertEqual([self.line(self.copy, n) for n in (0, 2)], [self.line("cake", n) for n in (0, 2)])
+            out = io.StringIO()
+            self.assertEqual(commands.undo_cmd(self.config, "cake", False, out), 0, out.getvalue())
+            self.cycles(4)
+            self.assertEqual(self.fake.recipes["cake"]["recipeIngredient"], before["cake"])
+            self.assertEqual(self.line(self.copy, 1), (3, "cup", None, "oerio (720 ml)"))
+            self.assertEqual((len(self.ai.requests), self.parsed(), list(self.words())), (asked, parsed, ["oerio"]))
+
+    def test_ask_asks(self):
+        for line in ("3 cups oerio", "oerio crumbs for the top"):
+            with self.subTest(line):
+                self.setUp()
+                self.fake.parse_results["oerio crumbs for the top"] = {"confidence": {"average": 0.95, "food": 0.9}, "ingredient": {"quantity": 0, "unit": None, "food": {"name": "oerio"}, "note": "crumbs for the top"}}
+                b = self.pair(line, EASY_SYNC="ask")
+                asked = len(self.ai.requests)
+                self.answer(b, "word-yes:0")
+                self.cycles(4)
+                self.assertEqual((self.line(n=1)[2], self.line(self.copy, 1)[2]), ("Oreo", None))
+                self.approve_change(b)
+                self.assertEqual(self.line(self.copy, 1), self.line(n=1))
+                self.cycles(3)
+                self.assertNotIn("easy-sync:", b.get("/waiting").text)
+                self.assertEqual(len(self.ai.requests), asked)
+
+    def test_off_leaves_it(self):
+        b = self.pair(EASY_SYNC="off")
+        self.answer(b, "word-yes:0")
+        self.cycles(4)
+        self.assertEqual((self.line(n=1)[2], self.line(self.copy, 1)[2]), ("Oreo", None))
+
+    def test_undo_does_not_ask_for_a_waiting_version_again(self):
+        b = self.pair(make=False)
+        self.answer(b, "word-yes:0")
+        self.cycles(3)
+        asked = len(self.ai.requests)
+        self.assertEqual(commands.undo_cmd(self.config, "cake", False, io.StringIO()), 0)
+        self.cycles(4)
+        self.assertEqual((len(self.ai.requests), self.line(n=1)[2]), (asked, None))
+
+
 class UndoTests(WordsTest):
+    def test_the_first_write_takes_the_card_along(self):
+        b = self.start(MEASURE_LINES="amount")
+        self.add("2 cups milk", "3 cups oerio"), self.add("1 cup oerio", name="Pie")
+        self.loop.cycle()
+        before = self.words()
+        self.assertEqual(commands.undo_cmd(self.config, "cake", False, io.StringIO()), 0)
+        while self.line(n=1)[0]:  # the measurements were a change of their own
+            self.assertEqual(commands.undo_cmd(self.config, "cake", False, io.StringIO()), 0)
+        self.assertEqual([r["name"] for r in self.words()["oerio"]["recipes"].values()], ["Pie"])
+        self.assertEqual(commands.undo_cmd(self.config, "cake", False, io.StringIO(), back=True), 0)
+        self.assertEqual(self.words(), before)
+        self.assertEqual(commands.undo_cmd(self.config, "cake", False, io.StringIO()), 0)
+        while self.line("pie")[0]:
+            self.assertEqual(commands.undo_cmd(self.config, "pie", False, io.StringIO()), 0)
+        self.loop.cycle()
+        self.assertEqual(self.words(), {})
+        self.answer(b, "word-yes:0")
+        self.assertEqual(self.known().words, {})
+
     def test_the_line_goes_back_and_the_word_is_forgotten(self):
         b = self.start()
         self.add("2 cups milk", "3 cups zorbles")

@@ -951,7 +951,11 @@ def create_app(site: Site) -> Flask:
                     chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
                     ask = real_steps.question(config, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags), item, seen, chosen)
                 elif item.partition(":")[0] == FOOD_WORD and do.startswith("word-"):
-                    g.person.note = site.answer_word(config, do, item, seen, request.form.get("name", ""), request.form.get("alias") == "yes")
+                    said = config, do, item, seen, request.form.get("name", ""), request.form.get("alias") == "yes"
+                    if many := waiting_page.is_long(config, item, do):
+                        site.answer_word_in_many(*said, many)
+                    else:
+                        g.person.note = site.answer_word(*said)
                 elif do in ("approve", "reject", "as-is", "ask"):
                     chosen = request.form.getlist("on") if request.form.get("choose") == "yes" else None
                     card = request.form.get("card", "")

@@ -48,12 +48,33 @@ def apart(a: str, b: str) -> int | None:
     return n if n <= most else None
 
 
+_ALIKE = (("ph", "f"), (r"c(?=[eiy])", "s"), ("z", "s"), ("ck|c|q", "k"), ("j", "g"), ("m", "n"))  # written for one another
+
+
+def _sounds(name: str) -> str:
+    for these, one in _ALIKE:
+        name = re.sub(these, one, name)
+    return re.sub(r"(.)\1+", r"\1", _hard(name))
+
+
+def _slip(a: str, b: str) -> bool:
+    """These two, close to each other, differ as by a typing mistake: in the vowels, a doubled letter, two that changed places, one consonant more
+    or less, or one that sounds the same. Another consonant instead makes another word (bran and bean, cloves and chives), but in a long one."""
+    a, b = sorted((a, b), key=len)
+    x, y = _sounds(a), _sounds(b)
+    if x == y or len(b) > len(a) and len(y) == len(x) + 1 and any(y[:n] + y[n + 1:] == x for n in range(len(y))):
+        return True
+    if len(x) == len(y) and any(x[:n] + x[n + 1:n + 2] + x[n:n + 1] + x[n + 2:] == y for n in range(len(x) - 1)):
+        return True
+    return min(len(a), len(b)) >= 7 and _distance(a, b, 1) == 1
+
+
 def near(word: str, names: Iterable[tuple[str, str]]) -> list[str]:
     """``names``: (a name, what it stands for). What the closest ones stand for: more than one when they are equally close, [] when none is close."""
     mine, best, out = normalize(word), None, []
     for name, means in names:
         n = apart(mine, normalize(name))
-        if n is None or best is not None and n > best:
+        if n is None or n and not _slip(mine, normalize(name)) or best is not None and n > best:
             continue
         if best is None or n < best:
             best, out = n, []

@@ -1368,13 +1368,13 @@ def _old_steps(recipe: dict) -> list[dict]:
 
 
 def _only_foods(before: dict, after: dict) -> bool:
-    """The only difference in the ingredients: a line got its food, and its amount is as it was (``food_words``)."""
+    """The only difference in the ingredients: a line got its food, or lost it again, and its amount is as it was (``food_words``)."""
     old, new = (r.get("recipeIngredient") or [] for r in (before, after))
     def same(a: dict, b: dict, *keys: str) -> bool:
         return all((a.get(k) or 0) == (b.get(k) or 0) for k in keys)
     return len(old) == len(new) and all(
         same(a, b, "referenceId", "quantity", "title") and same(a.get("unit") or {}, b.get("unit") or {}, "id")
-        and (same(a.get("food") or {}, b.get("food") or {}, "id") and same(a, b, "note") or not a.get("food") and bool(b.get("food"))) for a, b in zip(old, new))
+        and (same(a.get("food") or {}, b.get("food") or {}, "id") and same(a, b, "note") or bool(a.get("food")) != bool(b.get("food"))) for a, b in zip(old, new))
 
 
 def followed(saved: dict, before: dict, after: dict) -> dict | None:
