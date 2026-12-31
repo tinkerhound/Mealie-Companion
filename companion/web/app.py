@@ -1529,7 +1529,9 @@ def create_app(site: Site) -> Flask:
                 problem, status = str(exc), exc.status
         notes = sorting_notes(site.data_dir)
         return tags_view("tags_existing.html", "tags_existing", status, state=tags.sorting, sections=tags_page.sections(rows),
-                         names=tags.vocabulary(), courses=tags.category_choices(), left=notes.get("leftAlone") or [],
+                         without_ai=notes.get("withoutAi") is True, left=notes.get("leftAlone") or [],
+                         names=[*tags.vocabulary(), *(r["name"] for r in rows if r["do"] == "leave" and r["kind"] == "tag")],
+                         courses=[*tags.category_choices(), *(r["name"] for r in rows if r["do"] == "leave" and r["kind"] == "category")],
                          job=site.jobs.of("sort"), seen_tags=seen, problem=problem, ai_on=config.ai_on,
                          tidies=config.ai_tags or config.tidy_without_ai_tags, cleanup=config.tag_cleanup, dry_run="tags" in config.dry_parts, saved=just("saved"))
 

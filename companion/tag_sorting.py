@@ -16,6 +16,9 @@ Rules the checks enforce, whatever the AI says:
 * Companion's own tags (the AI tag and the review tag) and names on ``never`` are left alone.
 * A tag the AI did not answer for, or answered for in a way that breaks a rule, is left
   alone and reported; it is not guessed.
+
+Without an AI only the plain matching is done. Every other name is ``unsorted``: it is in no list of tags.yml, so nothing
+happens to it, and the owner can choose on the page Tidy old tags. What was chosen before stays.
 """
 
 from __future__ import annotations
@@ -120,6 +123,9 @@ class SortResult:
     skipped: list[str] = field(default_factory=list)  # Companion's own tags, never-list names
     clean: list[str] = field(default_factory=list)  # already spelled exactly as on the word list
     model: str = ""
+    unsorted: list[Decision] = field(default_factory=list)  # without an AI: for the owner to decide
+    before: list[str] = field(default_factory=list)  # without an AI: merged or removed by an earlier list, which stays
+    without_ai: bool = False
 
     def of(self, action: str) -> list[Decision]:
         return [d for d in self.decisions if d.action == action]
@@ -138,11 +144,13 @@ def _examples(recipes: Iterable[dict], key: str = "tags") -> dict[str, list[str]
 
 def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], settings: TagSettings, *,
               own_tags: Iterable[str] = ()) -> SortResult:
-    """Decide keep / merge / remove for every existing tag. Raises AiUnavailable / AiBadReply."""
-    result = SortResult()
+    """Decide keep / merge / remove for every existing tag. ``ai`` None: only by the rules. Raises AiUnavailable / AiBadReply."""
+    result = SortResult(without_ai=ai is None)
     own = {name_key(n) for n in own_tags if n}
     # The word list without earlier sorting results, so sorting again looks at those tags anew.
-    vocab = {name_key(n): n for n in replace(settings, keep=()).vocabulary()}
+    # Without the AI nothing would decide about those anew, so they stay.
+    vocab = {name_key(n): n for n in (replace(settings, keep=()) if ai else settings).vocabulary()}
+    before = set() if ai else {name_key(n) for n in (*settings.merge, *settings.remove)}
     cats = {name_key(n): n for n in settings.category_choices()}
     examples = _examples(recipes)
 
@@ -153,6 +161,8 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
         count = int(tag.get("recipeCount") or 0)
         if key in own or settings.is_blocked(name) or settings.is_by_hand(name):
             result.skipped.append(name)
+        elif key in before:
+            result.before.append(name)
         elif key in vocab:
             if vocab[key] == name:
                 result.clean.append(name)
@@ -162,8 +172,9 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
         else:
             for_ai.append({"name": name, "recipes": count, "examples": examples.get(tag.get("id"), [])})
 
-    if for_ai and ai is None:
-        raise ValueError("sorting needs the AI")
+    if ai is None:
+        _by_the_rules(result, for_ai, cats)
+        return result
     data_lists = {"wordList": list(vocab.values()), "categories": list(cats.values()),
                   **_hints(settings)}
     replies: dict[str, dict] = {}
@@ -209,6 +220,22 @@ def sort_tags(ai: AiClient | None, tags: list[dict], recipes: Iterable[dict], se
         if d.action == REMOVE and name_key(d.name) in into:
             d.action, d.why = KEEP, "other tags merge into it"
     return result
+
+
+def _by_the_rules(result: SortResult, others: list[dict], cats: dict[str, str]) -> None:
+    """The names that are not on the word list, without an AI: one that has several spellings becomes one, the rest is for the owner."""
+    result.decisions += [Decision(t["name"], KEEP, by="match", recipes=t["recipes"]) for t in others]
+    _fold_near_duplicates(result, cats)
+    into = {d.into for d in result.of(MERGE)}
+    alone = [d for d in result.of(KEEP) if d.name not in into or name_key(d.name) in cats]
+    result.decisions = [d for d in result.decisions if d not in alone]
+    for d in result.of(KEEP):
+        d.why = "its other spellings merge into it"
+    for d in alone:
+        if name_key(d.name) in cats:  # tag_cleanup does this with any tag, so it is not "stays as it is"
+            result.left_alone.append(Decision(d.name, "", why=f"has the name of the category {cats[name_key(d.name)]}: tidying makes it that category", recipes=d.recipes))
+        else:
+            result.unsorted.append(Decision(d.name, "", recipes=d.recipes))
 
 
 def _hints(settings: TagSettings) -> dict:
@@ -276,11 +303,14 @@ def describe(result: SortResult) -> list[str]:
     section("Merge", result.of(MERGE), lambda d: f"{d.name} -> {d.into}  ({uses(d)}; {d.why})")
     section("Remove", result.of(REMOVE), lambda d: f"{d.name}  ({uses(d)}; {d.why})")
     section("Left alone", result.left_alone, lambda d: f"{d.name}  ({d.why})")
+    section("Not sorted, stays as it is", result.unsorted, lambda d: f"{d.name}  ({uses(d)})")
+    if result.before:
+        lines.append(f"As on your list from before: {', '.join(result.before)}")
     if result.clean:
         lines.append(f"Already on the word list: {', '.join(result.clean)}")
     if result.skipped:
         lines.append(f"Not sorted (Companion's own, only by hand, or on your never list): {', '.join(result.skipped)}")
-    if not result.decisions and not result.left_alone:
+    if not (result.decisions or result.left_alone or result.unsorted or result.before):
         lines.append("Nothing to sort: every tag is already a clean name.")
     return lines
 
@@ -325,10 +355,11 @@ def sort_categories(ai: AiClient | None, categories: list[dict], recipes: Iterab
 
     Rules the checks enforce: a category spelled like a course is never sent to the AI; a merge
     or a course for a tag must be on the course list; names kept apart are never merged (the
-    merge becomes a tag). Raises AiUnavailable / AiBadReply.
+    merge becomes a tag). ``ai`` None: only those spelled like a course. Raises AiUnavailable / AiBadReply.
     """
     recipes = list(recipes)
-    result = SortResult()
+    result = SortResult(without_ai=ai is None)
+    before = set() if ai else {name_key(n) for n in (*settings.category_merge, *settings.category_to_tag, *settings.category_remove)}
     courses = {name_key(n): n for n in settings.category_choices()}
     examples = _examples(recipes, "recipeCategory")
     counts = _counts(recipes, "recipeCategory")
@@ -338,6 +369,8 @@ def sort_categories(ai: AiClient | None, categories: list[dict], recipes: Iterab
         count = counts.get(cat.get("id"), 0)
         if settings.is_blocked(name):
             result.skipped.append(name)
+        elif key in before:
+            result.before.append(name)
         elif key in courses:
             if courses[key] == name:
                 result.clean.append(name)
@@ -347,8 +380,9 @@ def sort_categories(ai: AiClient | None, categories: list[dict], recipes: Iterab
         else:
             for_ai.append({"name": name, "recipes": count, "examples": examples.get(cat.get("id"), [])})
 
-    if for_ai and ai is None:
-        raise ValueError("sorting needs the AI")
+    if ai is None:
+        result.unsorted = [Decision(c["name"], "", recipes=c["recipes"]) for c in for_ai]
+        return result
     replies: dict[str, dict] = {}
     if for_ai:
         reply = ai.ask(CATEGORY_TASK, {"existingCategories": for_ai, "courses": list(courses.values()),
@@ -424,11 +458,14 @@ def describe_categories(result: SortResult) -> list[str]:
     section("Keep as a new course", result.of(KEEP), lambda d: f"{d.name}  ({uses(d)}; {d.why})")
     section("Remove", result.of(REMOVE), lambda d: f"{d.name}  ({uses(d)}; {d.why})")
     section("Left alone", result.left_alone, lambda d: f"{d.name}  ({d.why})")
+    section("Not sorted, stays as it is", result.unsorted, lambda d: f"{d.name}  ({uses(d)})")
+    if result.before:
+        lines.append(f"As on your list from before: {', '.join(result.before)}")
     if result.clean:
         lines.append(f"Already courses: {', '.join(result.clean)}")
     if result.skipped:
         lines.append(f"Not sorted (on your never list): {', '.join(result.skipped)}")
-    if not result.decisions and not result.left_alone and not result.clean:
+    if not (result.decisions or result.left_alone or result.clean or result.unsorted or result.before):
         lines.append("No categories in Mealie yet.")
     return lines
 
@@ -445,7 +482,7 @@ class AlreadyReviewed(Exception):
 def save_proposal(data_dir: Path, before: TagSettings, cat_result: SortResult, result: SortResult, *, by: str) -> bool:
     """Write both results into tags.yml as a proposal. ``before``: the settings the AI was asked
     with. False if there is nothing to write. Raises AlreadyReviewed, TagSettingsError."""
-    if not result.decisions and not cat_result.decisions:
+    if not any(r.decisions or r.unsorted for r in (result, cat_result)):
         return False
     with locked(data_dir):
         # Read again: the AI took a while, and the owner may have edited the file since.
@@ -455,10 +492,14 @@ def save_proposal(data_dir: Path, before: TagSettings, cat_result: SortResult, r
         new = apply_categories(apply_to_settings(latest, result), cat_result)
         parse(new.to_data(), Path(data_dir) / TAGS_FILE)  # the same checks as when the file is read
         save(data_dir, new)
+    old = sorting_notes(data_dir) if result.without_ai else {}  # what was sorted before stays, and so does why
+    earlier = {kind: old[kind] if isinstance(old.get(kind), dict) else {} for kind in ("tags", "categories")}
     write_json(Path(data_dir) / NOTES_FILE, {
         "at": utc_now().isoformat(), "model": result.model or cat_result.model,
-        "tags": {d.name: {"why": d.why, "recipes": d.recipes} for d in result.decisions},
-        "categories": {d.name: {"why": d.why, "recipes": d.recipes} for d in cat_result.decisions},
+        "tags": earlier["tags"] | {d.name: {"why": d.why, "recipes": d.recipes} for d in result.decisions},
+        "categories": earlier["categories"] | {d.name: {"why": d.why, "recipes": d.recipes} for d in cat_result.decisions},
+        **({"withoutAi": True, "unsorted": {"tags": {d.name: d.recipes for d in result.unsorted},
+                                            "categories": {d.name: d.recipes for d in cat_result.unsorted}}} if result.without_ai else {}),
         "leftAlone": [{"name": d.name, "why": d.why} for d in cat_result.left_alone + result.left_alone]})
     ActivityLog(data_dir).add(TAGS_SORTED, by=by, model=result.model,
                               keep=len(result.of(KEEP)), merge=len(result.of(MERGE)),

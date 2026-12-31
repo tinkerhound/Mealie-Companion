@@ -8,6 +8,8 @@ import time
 import unittest
 
 from companion import tagsettings as ts
+from companion.tag_cleanup import plan_recipe
+from companion.tag_sorting import sorting_notes
 from companion.web.tags_page import MENU, SHOWN, rows, tag_groups
 from tests.fake_ai import FakeAI
 from tests.test_tagging import reply
@@ -250,6 +252,50 @@ class TagsTests(WebTest):
         self.assertEqual(r.status_code, 409)
         self.assertIn("still busy", r.text)
         self.wait()
+
+    def test_sorting_without_an_ai(self):
+        self.connected()
+        b = self.signed_in()
+        for name in ("summer", "Lavender", "Flowers", "Website", "Choc"):
+            self.fake.add_tag(name)
+        self.fake.add_category("Beverages")
+        self.assertIn("No AI is set up", b.get("/tags/existing").text)
+        self.assertEqual(b.post("/tags/existing", {"do": "sort"}).status_code, 303)
+        self.wait()
+        page = b.get("/tags/existing").text
+        self.assertIn("This list was made without the AI", page)
+        self.assertNotIn("AI's proposal", page)
+        self.assertIn("Not sorted", page)
+        notes = sorting_notes(self.data)
+        ids = {r["name"]: r["id"] for r in rows(self.tags(), notes) if r["do"] == "leave"}
+        self.assertEqual(set(ids), {"Lavender", "Flowers", "Website", "Choc", "Beverages"})
+        form = self.form(b, "/tags/existing")
+        self.assertEqual(form[f"{ids['Lavender']}.do"], ["leave"])  # nothing is decided for you
+        form.update({f"{ids['Website']}.do": "remove", f"{ids['Flowers']}.do": "merge", f"{ids['Flowers']}.into": "lavender",
+                     f"{ids['Beverages']}.do": "merge", f"{ids['Beverages']}.into": "Drink", "do": "reviewed"})
+        r = b.raw_post("/tags/existing", form)
+        self.assertEqual(r.status_code, 303, r.text)
+        t = self.tags()
+        self.assertEqual((t.cleanup_allowed, t.remove, t.merge, t.category_merge, t.keep),
+                         (True, ("Website",), {"summer": "Summer", "Flowers": "Lavender"}, {"Beverages": "Drink"}, ("Lavender",)))
+        self.assertEqual([r["name"] for r in rows(t, notes) if r["do"] == "leave"], ["Choc"])
+        recipe = {"tags": [{"name": n} for n in ("Choc", "Lavender", "Website")], "recipeCategory": []}
+        self.assertEqual([x["name"] for x in plan_recipe(recipe, t).keep_tags], ["Choc", "Lavender"])
+        self.fake.add_tag("Newer")  # again: what was chosen stays, and it is checked again
+        b.post("/tags/existing", {"do": "sort"})
+        self.wait()
+        t = self.tags()
+        self.assertEqual((t.remove, t.merge["Flowers"], t.sorting), (("Website",), "Lavender", "proposed"))
+        self.assertEqual({r["name"] for r in rows(t, sorting_notes(self.data)) if r["do"] == "leave"}, {"Choc", "Newer"})
+
+    def test_an_ai_that_is_away_is_not_replaced_by_the_rules(self):
+        b = self.with_ai()
+        self.fake.add_tag("Lavender")
+        self.ai.down = True
+        b.post("/tags/existing", {"do": "sort"})
+        self.wait()
+        self.assertIn("Not sorted yet", b.get("/tags/existing").text)
+        self.assertFalse((self.data / "tags.yml").exists())
 
     def test_sort_check_and_use(self):
         b = self.with_ai()

@@ -1293,7 +1293,9 @@ word list are merged without asking the AI. A tag the AI is unsure about, or ans
 in a way that breaks the rules, is left alone and listed. The result goes into `tags.yml`
 as a proposal (`sorting: proposed`); **nothing in Mealie changes**. Read `keep`, `merge`,
 `remove` and the `category_` lines, fix anything, then change it to `sorting: reviewed` (or do all of it on
-the page Tags, Tidy old tags). To sort again after
+the page Tags, Tidy old tags). **Without an AI** the same command and page work by the rules only: other spellings of a name on the word list, of one of your categories, or of
+each other are joined. Every other tag is listed as "Not sorted" and stays as it is, unless you choose to merge it or take it off. Nothing is guessed. What you
+chose before stays. When an AI is set up but away, nothing is sorted until it is back. To sort again after
 that, run `tags sort --again`. Then the setting `TAG_CLEANUP` decides how far
 tidying goes:
 

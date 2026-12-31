@@ -45,6 +45,19 @@ class SortTags(unittest.TestCase):
         self.assertEqual(r.skipped, ["AI enhanced", "Needs review"])
         self.assertEqual(self.ai_server.requests, [])
 
+    def test_without_an_ai_only_the_rules(self):
+        s = ts.parse({"categories": ["Main", "Drink"], "merge": {"Beverage": "Drink"}, "remove": ["Coal"], "keep": ["Pie"], "never": ["Secret"]})
+        r = sort_tags(None, [tag("summer"), tag("Shrub", 1), tag("shrubs", 5), tag("Lavender", 2), tag("Recipe"), tag("Pies"), tag("Coal"), tag("Beverage"),
+                             tag("Secret"), tag("Drinks"), tag("Main")], [], s)
+        self.assertEqual({(d.name, d.action, d.into) for d in r.decisions}, {
+            ("summer", MERGE, "Summer"), ("Shrub", MERGE, "shrubs"), ("shrubs", KEEP, ""), ("Pies", MERGE, "Pie"), ("Drinks", MERGE, "Drink")})
+        self.assertEqual(([d.name for d in r.unsorted], sorted(r.before), r.skipped), (["Lavender", "Recipe"], ["Beverage", "Coal"], ["Secret"]))
+        self.assertEqual([(d.name, "makes it that category" in d.why) for d in r.left_alone], [("Main", True)])
+        new = apply_to_settings(s, r)
+        self.assertEqual((new.remove, new.merge["Beverage"], new.sorting), (("Coal",), "Drink", "proposed"))  # what was chosen stays
+        self.assertNotIn("Lavender", (*new.keep, *new.merge, *new.remove))
+        self.assertIn("Not sorted, stays as it is (2):", describe(r))
+
     def test_ai_sorting_and_checks(self):
         tags = [tag("Recipe", 1), tag("Coal", 1), tag("Shrub", 2), tag("Drinks", 1), tag("Beverage", 1),
                 tag("Fruity", 1), tag("Lavender", 1), tag("Odd", 1)]
@@ -204,10 +217,17 @@ class SortCommand(unittest.TestCase):
         self.assertIn("set to reviewed in the meantime", out)
         self.assertEqual(ts.load(self.data).sorting, "reviewed")
 
-    def test_ai_off_or_down(self):
+    def test_no_ai_sorts_by_the_rules(self):
+        self.fake.add_tag("summer"), self.fake.add_tag("Lavender")
         code, out = self.cli("tags", "sort", AI_BASE_URL="", AI_MODEL="")
-        self.assertEqual(code, 3, out)
-        self.assertIn("AI is off", out)
+        self.assertEqual(code, 0, out)
+        self.assertIn("No AI is set up.", out)
+        self.assertIn("Lavender", out[out.index("Not sorted, stays as it is"):])
+        s = ts.load(self.data)
+        self.assertEqual((s.merge["summer"], s.sorting, s.remove), ("Summer", "proposed", ()))
+        self.assertEqual((self.ai.requests, self.fake.count("PATCH")), ([], 0))
+
+    def test_an_ai_that_is_down_is_not_replaced_by_the_rules(self):
         self.ai.down = True
         code, out = self.cli("tags", "sort")
         self.assertEqual(code, 1, out)
