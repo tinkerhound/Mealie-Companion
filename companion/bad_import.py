@@ -92,14 +92,21 @@ def repaired(recipe: dict, keys: Iterable[str] | None = None, *, title: str = ""
 
 # --- the title is an ingredient --------------------------------------------------------
 
-_UNIT = r"(?:cups?|tbsps?|tablespoons?|tsps?|teaspoons?|lbs?|pounds?|oz|ounces?|g|grams?|kg|ml|bags?|cans?|tins?|jars?|packs?|packages?|packets?|pkgs?|box(?:es)?|blocks?|bunch(?:es)?|tubs?|cartons?)"
+_UNIT = r"(?:cups?|tbsps?|tablespoons?|tsps?|teaspoons?|lbs?|pounds?|oz|ounces?|g|grams?|kg|ml|bags?|cans?|tins?|jars?|packs?|packages?|packets?|pkgs?|box(?:es)?|blocks?|bunch(?:es)?|tubs?|cartons?|sheets?|heads?|sticks?|slices?)"
 _AMOUNT = re.compile(rf"(?:[\d{FRACTIONS}][\d\s/.,{FRACTIONS}-]*|(?:an?|one|two|three|four|half\s+an?)\s+){_UNIT}\b\.?\s+(?:of\s+)?", re.I)
-_BOUGHT = re.compile(r"(?:frozen|store[- ]?bought|pre[- ]?cooked|leftover|canned|tinned)\s+", re.I)
+_BOUGHT = re.compile(r"(?:frozen|shelf[- ]stable|store[- ]?bought|pre[- ]?cooked|leftover|canned|tinned)\s+", re.I)
 _FROM_A_SHOP = re.compile(r"\((?:[^()]*\b(?:i|we)\s+(?:got|get|use|used|buy|bought|like|found)\b[^()]*|[^()]*\b(?:any\s+brand|store[- ]?bought|from\s+(?:the\s+)?(?:store|shop|freezer))\b[^()]*)\)", re.I)
-_PUT_IN = r"(?:add|stir\s+in|toss\s+in|mix\s+in|pour\s+in|drop(?:\s+in)?|layer|arrange|place|put|lay|nestle|cook|brown|sear|fry|boil)"
+_PUT_IN = r"(?:add|stir\s+in|toss\s+in|mix\s+in|pour\s+in|drop(?:\s+in)?|layer|arrange|place|put|lay|nestle|tip|scatter|crumble|season|cook|brown|sear|fry|boil)"
 _MADE_HERE = re.compile(r"\b(?:dough|batter|shape|form|roll|knead|fill|filling|wrap|wrappers?|fold|assemble|make|stuff|freez\w*|crimp|seal)\b", re.I)
 _PANTRY = frozenset("salt pepper oil water garlic butter sugar flour sauce onion egg milk vinegar powder juice broth stock starch extract".split())
 _MARKS = re.compile(r"\([^()]*\)")
+# "2 chicken breasts": with only a number it has to be a piece of meat or fish as a shop sells it. "24 meatballs" and "12 dinner rolls" are what is made.
+_COUNT = re.compile(r"\d{1,2}\s+(?=[^\W\d_])")
+_PIECES = frozenset("breast thigh drumstick leg wing tender chop cutlet steak fillet filet shank".split())
+_RAW = frozenset(("Meat", "Poultry", "Fish and seafood"))
+# Bought pastry is rolled out too. Who makes it has flour.
+_PASTRY = frozenset(("puff pastry", "frozen puff pastry", "phyllo dough", "pie crust", "pizza dough", "shortcrust pastry"))
+_ROLL_OUT = r"(?:unroll|unfold|roll\s+out|thaw|cut)"
 
 
 def _line_words(lines: list[dict]) -> set[str]:
@@ -111,29 +118,46 @@ def _is_food(name: str, known: KnownFoods) -> bool:
     return bool(name.strip()) and known.find(name) is not None
 
 
+def _piece(name: str, known: KnownFoods) -> str:
+    """"chicken" for "chicken breasts", "salmon" for "salmon fillets". "" for anything else."""
+    *front, last = normalize(name).split() or [""]
+    food = known.find(" ".join(front)) if front and word_variants(last) & _PIECES else None
+    return " ".join(front) if food and food.group in _RAW else ""
+
+
 def _lost_food(recipe: dict, lines: list[dict], steps: list[dict], known: KnownFoods) -> list[Change]:
     title = " ".join((recipe.get("name") or "").split())
     if not lines or not title:
         return []
     plain = " ".join(_MARKS.sub(" ", title).split())
     amount, bought = _AMOUNT.match(plain), _BOUGHT.match(plain)
-    rest = plain[(amount or bought).end():] if amount or bought else plain
+    count = None if amount or bought else _COUNT.match(plain)
+    rest = plain[m.end():] if (m := amount or bought or count) else plain
     if amount and (more := _BOUGHT.match(rest)):
         rest = rest[more.end():]
-    if not (amount or bought or _FROM_A_SHOP.search(title)) or re.search(r"[:&+|!?]|\b(?:and|with|or|in|on)\b", rest, re.I):
+    if not (amount or bought or count or _FROM_A_SHOP.search(title)) or re.search(r"[:&+|!?]|\b(?:and|with|or|in|on)\b", rest, re.I):
         return []
     words = rest.split(",")[0].split()
-    start = next((n for n in range(len(words)) if _is_food(" ".join(words[n:]), known)), None)
+
+    def is_it(name: str) -> bool:  # "feta" is on the list as "feta cheese"
+        return bool(_piece(name, known)) if count else _is_food(name, known) or _is_food(f"{name} cheese", known) or bool(_piece(name, known))
+
+    start = next((n for n in range(len(words)) if is_it(" ".join(words[n:]))), None)
     if start is None or not all(normalize(w) in DETAIL_WORDS | PREP_WORDS or _is_food(w, known) for w in words[:start]):
         return []
     name = " ".join(words[start:])
     heads = {v for n in [name, *known.names(name)] for v in word_variants(normalize(n).split()[-1])}
     if heads & _line_words(lines):
         return []
+    if (animal := _piece(name, known)) and not word_variants(animal.split()[-1]) & _line_words(lines):  # "Season the chicken", and no other chicken in the recipe
+        heads |= word_variants(animal.split()[-1])
+    food = known.find(name)
+    pastry = bool(food and food.name in _PASTRY) and not word_variants("flour") & _line_words(lines)
+    put_in = rf"(?:{_PUT_IN}|{_ROLL_OUT})" if pastry else _PUT_IN
     text = " ".join(s.get("text") or "" for s in steps)
-    used = re.search(rf"\b{_PUT_IN}\b(?:\s+[^\W\d_]+){{0,4}}?\s+(?:{'|'.join(map(re.escape, sorted(heads, key=len, reverse=True)))})\b", text, re.I)
+    used = re.search(rf"\b{put_in}\b(?:\s+[^\W\d_]+){{0,4}}?\s+(?:{'|'.join(map(re.escape, sorted(heads, key=len, reverse=True)))})\b", text, re.I)
     named = re.search(rf"\b(?:{'|'.join(map(re.escape, heads))})\b", text, re.I)
-    if not used or named.start() < used.start() or _MADE_HERE.search(text[:used.end()]):  # "fill the dumplings": they are what is made
+    if not used or named.start() < used.start() or _MADE_HERE.search(text[:used.start() if pastry else used.end()]):  # "fill the dumplings": they are what is made
         return []
     lost = Change(LOST, LOST, f"The title is an ingredient, and the steps use it: “{name}” is in no ingredient line.", title, (title,))
     dish = _title_of(" ".join(words), lines, known)

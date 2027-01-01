@@ -174,6 +174,33 @@ class LostFood(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "needs a title"):
                     repaired(r, ["lost", "title"])
 
+    def test_more_foods(self):
+        for title, step in (
+                ("2 chicken breasts", "Add the chicken breasts and cook for 6 minutes."), ("2 chicken breasts", "Season the chicken and sear for 6 minutes."),
+                ("2 large chicken breasts, sliced", "Cook the chicken."), ("4 salmon fillets", "Place the salmon on a tray."), ("3 pork chops", "Sear the pork chops."),
+                ("A block of feta (I got mine at the market)", "Place the feta in a dish."), ("1 block feta", "Crumble the feta on top."),
+                ("1 pack of gnocchi", "Tip the gnocchi into the dish."), ("Shelf-stable gnocchi", "Add the gnocchi."),
+                ("1 sheet puff pastry", "Lay the puff pastry on a tray."), ("Frozen puff pastry", "Roll out the puff pastry and lay it on a tray."),
+                ("Frozen puff pastry (any brand)", "Unroll the puff pastry. Top with the tomatoes.")):
+            with self.subTest(title, step=step):
+                r = recipe(title, ["2 tbsp oil", "1 cup cherry tomatoes"], ["Heat the oven.", step, "Serve."])
+                self.assertEqual(kinds(r)[:2], ["lost", "title"])
+                self.assertEqual(notes(repaired(r))[0], title)
+
+    def test_made_here_or_on_the_list(self):
+        oil = ["2 tbsp oil"]
+        for title, lines, steps in (
+                ("24 meatballs", ["1 lb beef"], ["Mix.", "Place the meatballs on a tray."]), ("12 dinner rolls", ["3 cups flour"], ["Place the rolls on a tray."]),
+                ("12 bagels", ["3 cups flour"], ["Boil the bagels."]), ("2 pizzas", ["3 cups flour"], ["Place the pizzas in the oven."]),
+                ("6 eggs", oil, ["Boil the eggs."]), ("30 minute chicken", oil, ["Add the chicken."]), ("5 spice chicken breasts", ["2 tsp spice"], ["Cook the chicken."]),
+                ("2 chicken breasts", ["1 lb chicken breast"], ["Cook the chicken breasts."]), ("2 chicken breasts", ["1 lb chicken, sliced"], ["Season the chicken."]),
+                ("2 chicken breasts", ["1 cup chicken stock"], ["Add the chicken stock."]), ("2 chicken breasts", oil, ["Heat the oil."]),
+                ("Chicken breasts", oil, ["Cook the chicken breasts."]), ("4 cauliflower steaks", oil, ["Sear the steaks."]),
+                ("Frozen puff pastry", ["2 cups flour", "1 cup butter"], ["Roll out the puff pastry."]), ("1 lb pizza dough", ["3 cups flour"], ["Cut the pizza dough in two."]),
+                ("1 lb pizza dough", ["3 cups semolina"], ["Knead it well.", "Roll out the pizza dough."]), ("1 block feta", ["200 g feta"], ["Add the feta."])):
+            with self.subTest(title, lines=lines):
+                self.assertEqual(look(recipe(title, lines, steps)), [])
+
     def test_not_an_ingredient(self):
         for title, lines, steps in (
                 ("Shrimp", ["2 tbsp oil"], self.STEPS), ("Garlic Shrimp", ["2 tbsp oil"], self.STEPS),
