@@ -201,6 +201,51 @@ class LostFood(unittest.TestCase):
             with self.subTest(title, lines=lines):
                 self.assertEqual(look(recipe(title, lines, steps)), [])
 
+    def test_a_bracket_about_the_dish(self):
+        lines, steps = ["1 can chickpeas", "2 tbsp tahini", "1 lemon"], ["Blend the chickpeas, tahini and lemon until smooth.", "Season the hummus with salt and serve."]
+        for said in ("better than store-bought", "I use canned chickpeas", "I like it better than store bought", "no need for store-bought", "I got this from my aunt", "I used a food processor",
+                     "any brand of tahini works", "we found it in an old cookbook", "I buy the tahini at the store"):
+            for last in (steps[1], "Add the hummus to a plate.", "Stir in salt and season the hummus.", "Add the hummus and some bread."):
+                with self.subTest(said, last=last):
+                    self.assertEqual(look(recipe(f"Hummus ({said})", lines, [steps[0], last])), [])
+        for said in ("store-bought is fine", "I used the canned kind"):  # could be of the dish too, and it is made here
+            self.assertEqual(look(recipe(f"Hummus ({said})", lines, steps)), [], said)
+        for said in ("I got mine at the corner store", "we bought them at the market", "any brand", "store-bought", "from the store", "I used the big ones"):
+            self.assertEqual(kinds(recipe(f"Shrimp ({said})", ["2 tbsp oil"], self.STEPS)), ["lost", "title"], said)
+
+    def test_canned_or_frozen_here(self):
+        tomato = ["5 lb tomatoes", "1 onion"]
+        for title, lines, steps in (
+                ("Canned Tomato Sauce", tomato, ["Cook the tomatoes and onion down.", "Season the sauce and ladle into jars."]),
+                ("Canned Tomato Sauce", tomato, ["Cook the tomatoes and onion down.", "Season the sauce."]),
+                ("Canned Tomato Sauce", tomato, ["Cook the tomatoes and onion down.", "Add salt to the sauce."]),
+                ("Canned Tomato Sauce", tomato, ["Cook the tomatoes and onion down.", "Add the sauce to hot jars."]),
+                ("Canned Salsa", tomato, ["Chop the tomatoes and onion.", "Boil the salsa for 10 minutes."]),
+                ("Canned Applesauce", ["4 lb apples"], ["Boil the apples until soft.", "Put the applesauce in jars."]),
+                ("Frozen Pesto", ["2 cups basil", "1/2 cup oil"], ["Blend the basil and oil.", "Place the pesto in an ice cube tray."]),
+                ("Frozen Meatballs", ["1 lb beef", "1 egg"], ["Combine the beef and egg.", "Place the meatballs on a tray."]),
+                ("Leftover Tomato Sauce", ["3 tomatoes", "1 onion"], ["Simmer the tomatoes and onion.", "Season the sauce."]),
+                ("1 jar salsa", tomato, ["Chop the tomatoes and onion.", "Season the salsa."])):
+            with self.subTest(title, steps=steps):
+                self.assertEqual(look(recipe(title, lines, steps)), [])
+        for title, steps in (("Canned chickpeas", ["Fry the onion.", "Add the chickpeas."]), ("Leftover turkey", ["Fry the onion.", "Place the turkey on top."]),
+                             ("Frozen gnocchi", ["Fry the onion.", "Stir in the gnocchi."]), ("Frozen gnocchi", ["Boil the gnocchi.", "Fry the onion."])):
+            with self.subTest(title, steps=steps):
+                self.assertEqual(kinds(recipe(title, ["1 onion"], steps)), ["lost", "title"])
+
+    def test_prepared_before_it_is_used(self):
+        for title, lines, steps in (
+                ("1 block tofu", ["2 tbsp soy sauce", "1 tbsp oil"], ["Press the tofu and cut into cubes.", "Add the tofu to a hot pan with the oil and fry.", "Add the soy sauce."]),
+                ("2 chicken breasts", ["1 tbsp oil"], ["Pat dry the chicken breasts.", "Cook the chicken."]),
+                ("2 lbs chicken thighs", ["3 tbsp soy sauce", "2 tbsp honey"], ["To make the marinade, whisk soy sauce and honey.", "Add the chicken thighs and bake."])):
+            with self.subTest(title):
+                self.assertEqual(kinds(recipe(title, lines, steps)), ["lost", "title"])
+        for title, lines, steps in (
+                ("1 block tofu", ["4 cups soy milk", "1 tsp nigari"], ["Heat the soy milk and nigari.", "Press the tofu.", "Place the tofu in water."]),
+                ("1 lb meatballs", ["1 lb beef", "1 can tomatoes"], ["Mix the beef.", "Make the sauce.", "Add the meatballs."])):
+            with self.subTest(title, made=True):
+                self.assertEqual(look(recipe(title, lines, steps)), [])
+
     def test_not_an_ingredient(self):
         for title, lines, steps in (
                 ("Shrimp", ["2 tbsp oil"], self.STEPS), ("Garlic Shrimp", ["2 tbsp oil"], self.STEPS),
@@ -227,6 +272,14 @@ class Steps(unittest.TestCase):
         self.assertEqual(new["recipeInstructions"][0]["ingredientReferences"], [{"referenceId": "r0"}])
         for steps in ([text, "Stir.", text], ["Bake.", "Bake."], ["Brush the dough with butter and leave it."] * 2, ["Fold the dough over and rest for 30 minutes."] * 2):
             self.assertEqual(look(recipe("Soup", ["1 onion"], steps)), [], steps)
+
+    def test_one_of_several_is_added_again(self):
+        for text in ("Add one egg and beat well until fully combined.", "Add an egg and mix until fully combined.", "Add 1 egg and mix until fully combined.", "Add another egg and mix until combined.",
+                     "Pour in half of the milk and mix well.", "Add a third of the flour and mix well.", "Add 1/2 cup flour and mix until smooth.", "Mix in ½ cup flour until it is smooth.",
+                     "Fry a batch of fritters until golden brown.", "Add each egg and mix until fully combined.", "Ladle a scoop of batter into the pan."):
+            r = recipe("Custard", ["2 eggs", "1 cup milk"], [text, text, "Bake."])
+            self.assertEqual(look(r), [], text)
+            self.assertEqual(repaired(r), r)
 
     def test_the_whole_method_in_one_step(self):
         text = "Preheat the oven to 350°F. Whisk the eggs and milk in a bowl. Season with salt. Pour into a dish. Bake for 30 minutes, until set. Do not let it brown. Serve warm with toast."

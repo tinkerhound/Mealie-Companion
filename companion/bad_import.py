@@ -95,7 +95,13 @@ def repaired(recipe: dict, keys: Iterable[str] | None = None, *, title: str = ""
 _UNIT = r"(?:cups?|tbsps?|tablespoons?|tsps?|teaspoons?|lbs?|pounds?|oz|ounces?|g|grams?|kg|ml|bags?|cans?|tins?|jars?|packs?|packages?|packets?|pkgs?|box(?:es)?|blocks?|bunch(?:es)?|tubs?|cartons?|sheets?|heads?|sticks?|slices?)"
 _AMOUNT = re.compile(rf"(?:[\d{FRACTIONS}][\d\s/.,{FRACTIONS}-]*|(?:an?|one|two|three|four|half\s+an?)\s+){_UNIT}\b\.?\s+(?:of\s+)?", re.I)
 _BOUGHT = re.compile(r"(?:frozen|shelf[- ]stable|store[- ]?bought|pre[- ]?cooked|leftover|canned|tinned)\s+", re.I)
-_FROM_A_SHOP = re.compile(r"\((?:[^()]*\b(?:i|we)\s+(?:got|get|use|used|buy|bought|like|found)\b[^()]*|[^()]*\b(?:any\s+brand|store[- ]?bought|from\s+(?:the\s+)?(?:store|shop|freezer))\b[^()]*)\)", re.I)
+# A bracket about buying this very thing, and nothing else: "(better than store-bought)" and "(I use canned chickpeas)" are said of a dish.
+_FROM_A_SHOP = re.compile(r"""\(\s*(?:
+    (?:i|we)\s+(?:got|get|buy|bought|found)\s+mine\b[^()]*
+    |(?:i|we)\s+(?:got|get|buy|bought|found)\s+(?:it|them|this|these)\s+(?:at|from|in)\s+[^(),;]*\b(?:store|shop|market|supermarket|freezer|aisle|costco|aldi|lidl|walmart|trader\s+joe['’]?s)\b[^()]*
+    |(?:i|we)\s+(?:use|used|like|buy|bought|got|get|found)\s+(?:the|a|some)\s+(?:[^\W\d_]+\s+){0,3}(?:ones?|kind|brand)
+    |(?:any\s+brand|store[- ]?bought|from\s+(?:the\s+)?(?:[^\W\d_]+\s+)?(?:store|shop|market|freezer))(?:\s+(?:is|are)\s+(?:fine|ok|okay|good)|\s+works)?
+    )\s*[.!]?\s*\)""", re.I | re.X)
 _PUT_IN = r"(?:add|stir\s+in|toss\s+in|mix\s+in|pour\s+in|drop(?:\s+in)?|layer|arrange|place|put|lay|nestle|tip|scatter|crumble|season|cook|brown|sear|fry|boil)"
 _MADE_HERE = re.compile(r"\b(?:dough|batter|shape|form|roll|knead|fill|filling|wrap|wrappers?|fold|assemble|make|stuff|freez\w*|crimp|seal)\b", re.I)
 _PANTRY = frozenset("salt pepper oil water garlic butter sugar flour sauce onion egg milk vinegar powder juice broth stock starch extract".split())
@@ -107,6 +113,16 @@ _RAW = frozenset(("Meat", "Poultry", "Fish and seafood"))
 # Bought pastry is rolled out too. Who makes it has flour.
 _PASTRY = frozenset(("puff pastry", "frozen puff pastry", "phyllo dough", "pie crust", "pizza dough", "shortcrust pastry"))
 _ROLL_OUT = r"(?:unroll|unfold|roll\s+out|thaw|cut)"
+# "Canned Tomato Sauce" and "Hummus (...)" can be the dish. After other work, "season the sauce" is then about what was made; only "add the sauce" is not.
+_ADDED = r"(?:add|stir\s+in|toss\s+in|mix\s+in|pour\s+in|drop\s+in|tip)"
+_WORK = re.compile(r"\b(?:mix|combine|blend|whisk|stir|pur[eé]e|mash|everything|ingredients)\b", re.I)
+_KEPT = re.compile(r"\b(?:jars?|canner|water\s+bath|ice\s+cube|mou?lds?|containers?|freez\w*|ice\s+cream\s+maker)\b", re.I)
+_INTO = r"(?!\s+(?:back\s+)?(?:in)?to\s+(?:[^\W\d_]+\s+){0,3}(?:bowls?|bags?|trays?|bottles?|plates?|platter|dish)\b)"
+_NOT_WORK = frozenset("oil butter salt pepper water".split())
+_MADE_OF_MEAT = frozenset("meatball sausage patty burger".split())
+_AS_IT_GROWS = _RAW | {"Vegetables", "Fruit"}
+_FIRST_PREPARED = r"(?:press|drain|rinse|pat|trim|thaw|cut|slice|cube|dice|chop|peel)"
+_ANOTHER_THING = re.compile(r"\bmake\s+(?:the|a|your)\s+(?:marinade|sauce|glaze|dressing|rub|gravy|slurry)\b", re.I)
 
 
 def _line_words(lines: list[dict]) -> set[str]:
@@ -155,8 +171,25 @@ def _lost_food(recipe: dict, lines: list[dict], steps: list[dict], known: KnownF
     pastry = bool(food and food.name in _PASTRY) and not word_variants("flour") & _line_words(lines)
     put_in = rf"(?:{_PUT_IN}|{_ROLL_OUT})" if pastry else _PUT_IN
     text = " ".join(s.get("text") or "" for s in steps)
-    used = re.search(rf"\b{put_in}\b(?:\s+[^\W\d_]+){{0,4}}?\s+(?:{'|'.join(map(re.escape, sorted(heads, key=len, reverse=True)))})\b", text, re.I)
-    named = re.search(rf"\b(?:{'|'.join(map(re.escape, heads))})\b", text, re.I)
+    if animal:  # nobody makes a chicken thigh: "To make the marinade, ..." is about something else
+        text = _ANOTHER_THING.sub("", text)
+    any_head = rf"(?:{'|'.join(map(re.escape, sorted(heads, key=len, reverse=True)))})\b"
+    others = {v for w in _line_words(lines) if len(w) > 2 for v in word_variants(w)} - {v for w in _NOT_WORK for v in word_variants(w)} - DETAIL_WORDS - PREP_WORDS
+
+    def worked(before: str) -> bool:  # something was done with the other ingredients
+        return bool(_WORK.search(before)) or bool(set(normalize(before).split()) & others)
+
+    grows = bool(animal) or bool(food and food.group in _AS_IT_GROWS and not word_variants(normalize(name).split()[-1]) & _MADE_OF_MEAT)
+    if (amount or count) and (grows or food and food.group == "Tofu and such"):  # "Press the tofu and cut into cubes." comes before it is used
+        first = re.search(rf"\b{_FIRST_PREPARED}\s+(?:dry\s+)?(?:the\s+|your\s+)?{any_head}(?:\s+{any_head})*", text, re.I)
+        if first and not worked(text[:first.start()]) and not re.search(rf"\b{any_head}", text[:first.start()], re.I) and not _MADE_HERE.search(text[:first.end()]):
+            text = text[first.end():]
+    used = re.search(rf"\b{put_in}\b(?:\s+[^\W\d_]+){{0,4}}?\s+{any_head}", text, re.I)
+    named = re.search(rf"\b{any_head}", text, re.I)
+    if used and not (amount or count) and not pastry and _KEPT.search(text):  # canned or frozen here
+        return []
+    if used and not grows and not pastry and (not amount or food and food.group == "Sauces and condiments") and worked(text[:named.start()]):
+        used = re.search(rf"\b{_ADDED}\s+(?:(?!(?:and|to|into|in|on|over|with|for|of)\b)[^\W\d_]+\s+){{0,3}}?{any_head}{_INTO}", text, re.I)
     if not used or named.start() < used.start() or _MADE_HERE.search(text[:used.start() if pastry else used.end()]):  # "fill the dumplings": they are what is made
         return []
     lost = Change(LOST, LOST, f"The title is an ingredient, and the steps use it: “{name}” is in no ingredient line.", title, (title,))
@@ -197,8 +230,10 @@ def _doubled(steps: list[dict]) -> list[Change]:
             for n, (old, new) in enumerate(zip(steps, without_doubled(steps))) if old != new]
 
 
-# Work that is really done twice: "Brush with butter and fold in thirds."
-_AGAIN = re.compile(r"\b(?:fold|stretch|turn|flip|knead|roll|brush|coat|rest|rise|chill|layer|repeat|spread|dip|baste|dredge|again|another|more|stir|whisk|punch|rinse|sprinkle)\b", re.I)
+# Work that is really done twice: "Brush with butter and fold in thirds.", "Add one egg and beat well.", "Pour in half of the milk."
+_AGAIN = re.compile(rf"""\b(?:fold|stretch|turn|flip|knead|roll|brush|coat|rest|rise|chill|layer|repeat|spread|dip|baste|dredge|again|another|more|stir|whisk|punch|rinse|sprinkle|beat
+    |one|each|half|halves|(?:a|one|two)[- ](?:third|quarter|fourth)s?|third|quarter|remaining|other|next|second|some|few|little|bit|part|portion|batch(?:es)?|at\s+a\s+time|alternat\w*|gradually)\b
+    |\b(?:add|mix\s+in|pour(?:\s+in)?|crack|drop|place|put|lay|take|ladle|spoon|scoop)\s+(?:in\s+)?(?:an?\b|two\b|three\b|[\d{FRACTIONS}])""", re.I | re.X)
 
 
 def _twice(steps: list[dict]) -> list[Change]:
