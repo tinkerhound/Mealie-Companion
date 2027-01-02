@@ -5,7 +5,8 @@ the whole method in one step, and that step a second time as its own name.
     repaired(recipe, keys, ...)       ->  a copy of the recipe with only the chosen changes in it. Nothing is written to Mealie here
 
 Plain rules, no AI, for English. A good recipe must give no change at all, so a sign that good recipes show too ("Serve with rice.", a few things to do in one
-step, "ketchup, mustard and relish") only counts next to one that they do not: a lost first ingredient, or a step whose name is its whole text. The words of the recipe stay as they are: they are
+step, "ketchup, mustard and relish") only counts next to one that they do not: a lost first ingredient, or a step whose name is its whole text. Only a line with a few foods to put on top is offered by itself: nothing is wrong with the
+recipe then (``only_garnish``). The words of the recipe stay as they are: they are
 moved, never rewritten, and ``_lost`` compares them before and after. An amount, a time or a number of servings is never made up.
 
 What an AI could add later, behind the same checks: a better title; an ingredient that is only named in the steps, in any wording; steps in other languages or
@@ -52,9 +53,15 @@ def look(recipe: dict, known: KnownFoods | None = None) -> list[Change]:
     found = [*_lost_food(recipe, lines, steps, known), *_doubled(steps), *_twice(steps)]
     strong = any(c.kind == LOST or c.kind == DOUBLED and _all_of_it(steps[c.at]) for c in found)
     found += _split_steps(steps, found, strong)
+    found += _split_lines(lines, known, strong)
     if strong:
-        found += [*_split_lines(lines, known), *_substitutes(lines, known), *_beside(recipe, lines, steps, known)]
+        found += [*_substitutes(lines, known), *_beside(recipe, lines, steps, known)]
     return [c for c in found if _fits(recipe, c, found)]
+
+
+def only_garnish(kinds: Iterable[str]) -> bool:
+    """Nothing looks wrong: there is only a line that could be a few lines."""
+    return set(kinds) == {SPLIT_LINE}
 
 
 def _fits(recipe: dict, change: Change, every: list[Change]) -> bool:
@@ -320,13 +327,17 @@ def _split_steps(steps: list[dict], found: list[Change], strong: bool) -> list[C
 _BETWEEN = re.compile(r"\s*,\s*(?:and\s+|&\s*)?|\s+and\s+|\s*&\s*", re.I)
 
 
-def _split_lines(lines: list[dict], known: KnownFoods) -> list[Change]:
+# Of a good recipe only these lines: "Salt and pepper to taste" and "butter and flour for the pan" are one line in most good recipes.
+_ON_TOP = re.compile(r"\b(?:for\s+(?:garnish(?:ing)?|topping|serving|sprinkling)|to\s+(?:garnish|serve))(?:\s+and\s+(?:serving|garnish))?\s*\)?$", re.I)
+
+
+def _split_lines(lines: list[dict], known: KnownFoods, strong: bool) -> list[Change]:
     out = []
     for n, line in enumerate(lines):
         if skip_reason(line) or line.get("substitutions"):
             continue
         text = " ".join(line["note"].split()).rstrip(" .")
-        if parts := _foods_in(text, known):
+        if (strong or _ON_TOP.search(text)) and (parts := _foods_in(text, known)):
             out.append(Change(f"{SPLIT_LINE} {n + 1}", SPLIT_LINE, f"Ingredient {n + 1} is {len(parts)} foods in one line.", text, tuple(parts), n))
     return out
 

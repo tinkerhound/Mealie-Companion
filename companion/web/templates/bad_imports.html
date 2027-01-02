@@ -25,6 +25,7 @@
 {% for f in view.filters %}<a href="{{ url_for('bad_imports', kind=f.kind or none) }}"{% if f.kind == kind %} class="on" aria-current="true"{% endif %}>{{ f.word }} <span class="sm">{{ f.count }}</span></a>
 {% endfor %}
 </div>
+{% if kind == 'garnish' and view.rows %}<p class="soft">These recipes are fine. Only a line such as “basil, pine nuts and chives for garnish” could be a line for each food.</p>{% endif %}
 {% if view.rows %}
 <div class="card list">
 {% for r in view.rows %}<div class="row"><div class="grow"><div class="strong"><bdi>{{ r.name }}</bdi></div><div class="soft sm">{{ r.what }}</div></div>

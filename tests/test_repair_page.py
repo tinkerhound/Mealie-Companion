@@ -123,6 +123,27 @@ class ListTests(RepairTest):
         self.look(b)
         self.assertEqual([r for r in self.fake.requests if re.match(r"/api/recipes/.", r["path"])], [])
 
+    def test_a_garnish_line_in_a_fine_recipe(self):
+        """A list of its own, no word on the recipe's page, and only after a yes."""
+        b = self.start()
+        made = self.fake.add_recipe("Tacos", ["1 lb beef", "Basil, pine nuts & chives for garnish"], steps=["Fry the beef.", "Top with basil, pine nuts and chives."])
+        self.id, self.path = made["id"], f"{PAGE}/{made['id']}"
+        before = copy.deepcopy(self.live())
+        self.assertNotIn(self.path, self.look(b))
+        page = self.text(b, f"{PAGE}?kind=garnish")
+        self.assertIn(self.path, page)
+        self.assertIn("These recipes are fine", page)
+        self.assertNotIn(self.path, self.text(b, f"/recipe/{self.id}"))
+        page = self.text(b)
+        self.assertIn("Nothing looks wrong with this recipe. An ingredient line has a few foods", page)
+        self.assertEqual(self.writes(), [])
+        r = b.post(self.path, {"key": ["split-line 2"], "do": "ask"})
+        self.assertIn("is repaired", self.yes(b, html.unescape(r.text)))
+        self.assertEqual([x["note"] for x in self.live()["recipeIngredient"]], ["1 lb beef", "Basil for garnish", "pine nuts for garnish", "chives for garnish"])
+        self.assertNotIn(self.path, self.look(b) + self.text(b, f"{PAGE}?kind=garnish"))
+        undo(self.client(), SnapshotStore(self.data), self.id)
+        self.same(self.live(), before)
+
     def test_stop_and_mealie_not_answering(self):
         b = self.start()
         self.bad()

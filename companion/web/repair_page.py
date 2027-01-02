@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import repair, server
-from ..bad_import import BESIDE, DOUBLED, LOST, SPLIT_LINE, SPLIT_STEP, SUBSTITUTE, TITLE, TWICE, look as look_at
+from ..bad_import import BESIDE, DOUBLED, LOST, SPLIT_LINE, SPLIT_STEP, SUBSTITUTE, TITLE, TWICE, look as look_at, only_garnish
 from ..config import Config
 from ..easy import EasyStore
 from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
@@ -40,9 +40,9 @@ from .waiting_page import CantDo, _changing
 log = get_logger("web")
 JOB = "bad-imports"
 FILE = "bad-imports.json"
-RULE = 1  # one more when the rules are not the same any more: then every recipe is read again
-FINE = "fine"
-KINDS = {"": "Look wrong", FINE: "Fine as they are"}
+RULE = 2  # one more when the rules are not the same any more: then every recipe is read again
+GARNISH, FINE = "garnish", "fine"
+KINDS = {"": "Look wrong", GARNISH: "Only a garnish line", FINE: "Fine as they are"}
 WORDS = {LOST: "the title is an ingredient", DOUBLED: "a step has its own text as its name", TWICE: "a step is there twice", SPLIT_STEP: "many things to do in one step",
          SPLIT_LINE: "a few foods in one line", SUBSTITUTE: "a substitute is only text", BESIDE: "something to serve with it is not in the ingredients"}
 
@@ -165,15 +165,16 @@ def build(config: Config, *, kind: str, shown: int, at: Callable[[str], str]) ->
         x, seen = fine.get(rid), data["read"].get(rid)
         return x is not None and (seen is None or seen["content"] == x["content"] or seen["updatedAt"] <= x["updatedAt"])
 
-    wrong = [{"id": rid, "name": x["name"], "what": _in_words(x["kinds"])} for rid, x in data["read"].items() if x["kinds"] and not settled(rid)]
-    away = [{"id": rid, "name": x["name"], "what": "You said that it is fine."}
+    found = [{"id": rid, "name": x["name"], "what": _in_words(x["kinds"]), "small": only_garnish(x["kinds"])} for rid, x in data["read"].items() if x["kinds"] and not settled(rid)]
+    lists = {"": [x for x in found if not x["small"]], GARNISH: [x for x in found if x["small"]]}
+    away = lists[FINE] = [{"id": rid, "name": x["name"], "what": "You said that it is fine."}
             for rid, x in fine.items() if settled(rid) and not x["repaired"]]
     if "at" not in data and not away:
         return None
-    rows = sorted(away if kind == FINE else wrong, key=lambda x: x["name"].casefold())
+    rows = sorted(lists[kind], key=lambda x: x["name"].casefold())
     when, unread = at(data["at"]) if "at" in data else "", data.get("unread", [])
-    return {"at": when[:1].lower() + when[1:], "count": data.get("count", 0), "wrong": len(wrong), "rows": rows[:shown], "left": max(0, len(rows) - shown),
-            "filters": [{"kind": k, "word": word, "count": len(away if k else wrong)} for k, word in KINDS.items()],
+    return {"at": when[:1].lower() + when[1:], "count": data.get("count", 0), "wrong": len(lists[""]), "rows": rows[:shown], "left": max(0, len(rows) - shown),
+            "filters": [{"kind": k, "word": word, "count": len(lists[k])} for k, word in KINDS.items()],
             "unread": len(unread), "unread_names": ", ".join(unread[:SHOWN_NAMES]) + (f" and {len(unread) - SHOWN_NAMES} more" if len(unread) > SHOWN_NAMES else "")}
 
 
@@ -207,10 +208,14 @@ def why_not(config: Config, recipe: dict) -> str:
     return ""
 
 
+def _wrong(changes: list) -> bool:
+    return bool(changes) and not only_garnish(c.kind for c in changes)
+
+
 def looks_wrong(config: Config, recipe: dict) -> bool:
     """For the recipe's own page: is there something to repair that nobody put away?"""
     try:
-        return not why_not(config, recipe) and not FineStore(config.data_dir).holds(recipe) and bool(look_at(recipe, FoodListStore(config.data_dir).load()))
+        return not why_not(config, recipe) and not FineStore(config.data_dir).holds(recipe) and _wrong(look_at(recipe, FoodListStore(config.data_dir).load()))
     except OSError:
         return False
 
@@ -243,7 +248,7 @@ def one(config: Config, client: MealieClient, rid: str, asked: dict | None = Non
             row.update(new=[f"Substitute: {name}{', ' + c.after[1] if c.after[1] else ''}"], make=food["make"], cant=food["why"],
                        on=c.key in (asked["make"] if food["make"] else asked["keys"]) if asked else bool(food["food"]))
         rows.append(row)
-    return {"id": rid, "name": recipe["name"] or recipe["slug"], "slug": recipe["slug"], "rows": rows, "suggestion": suggestion, "fine": bool(fine) and bool(rows), "repaired": bool(fine and fine["repaired"]),
+    return {"id": rid, "name": recipe["name"] or recipe["slug"], "slug": recipe["slug"], "rows": rows, "suggestion": suggestion, "fine": bool(fine) and bool(rows), "repaired": bool(fine and fine["repaired"]), "small": only_garnish(c.kind for c in changes),
             "seen": repair.content(recipe)}
 
 

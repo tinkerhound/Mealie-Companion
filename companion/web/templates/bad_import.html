@@ -27,6 +27,7 @@
 {% elif not view.rows %}
 <div class="card">Nothing looks wrong with this recipe.</div>
 {% else %}
+{% if view.small %}<p>Nothing looks wrong with this recipe. An ingredient line has a few foods in it: with a line for each, Mealie can know every food.</p>{% endif %}
 <p class="soft">Take off the tick where you don't want a change. The words of the recipe are moved, never rewritten. You see the whole recipe before anything is saved.</p>
 <form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="fine" value="{{ view.seen }}">
 {% for r in view.rows %}<div class="card">

@@ -286,6 +286,8 @@ the page of a recipe that looks like that; it needs the right to approve) lists 
 - **One recipe at a time:** each change has its reason and a tick. After that you see the whole recipe as it is and as it will be, and say yes. If it was edited in the
   meantime, nothing is changed. The words are moved, never rewritten; a new title is only a suggestion, and you can type your own.
 - **A substitute** ("you can use marinara sauce") needs that food in Mealie. If it is not there, Companion adds it only when you tick that.
+- **Only a garnish line** is a list of its own, for recipes that are fine: a line such as "basil, pine nuts & chives for garnish" can become a line for each food. Like all
+  of this, only after your yes.
 - **It is fine as it is** takes a recipe off the list until its words change. You can take that back under "Fine as they are".
 - **Undo** is on the History page. An Easy to follow copy stays as it is. Recipes that Companion leaves alone are not listed, and a dry run writes nothing.
 

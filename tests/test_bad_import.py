@@ -106,7 +106,9 @@ class GoodRecipes(unittest.TestCase):
         self.assertGreaterEqual(len(GOOD), 40)
         for r in good():
             with self.subTest(r["name"]):
-                self.assertEqual(look(r), [])
+                found = look(r)
+                self.assertTrue(not found or bad_import.only_garnish(c.kind for c in found))
+                self.assertEqual([c.before for c in found], {"Buttermilk Pancakes": ["Butter and maple syrup, for serving"], "Tacos": ["Lettuce and tomato, for topping"]}.get(r["name"], []))
 
     def test_nothing_to_look_at(self):
         for r in ({}, {"name": "Soup"}, recipe("Soup", [], []), recipe("Soup", ["1 onion"], [{"text": None}])):
@@ -353,8 +355,20 @@ class Lines(unittest.TestCase):
         r["recipeIngredient"][0]["food"] = {"id": "f1", "name": "sour cream"}
         self.assertEqual(kinds(r), ["doubled"])
 
-    def test_not_in_a_recipe_that_looks_good(self):
-        self.assertEqual(look(recipe("Tacos", ["Sour cream, salsa and cilantro for serving", "1 lb beef (you can use lamb if you like it stronger)"], ["Serve with rice."])), [])
+    def test_in_a_recipe_that_looks_good(self):
+        """Only a line with what goes on top, and nothing else."""
+        r = recipe("Tacos", ["Sour cream, salsa and cilantro for serving", "1 lb beef (you can use lamb if you like it stronger)", "Basil, mint and parsley", "Butter and flour for the pan"],
+                   ["Fry the beef.", "Top with sour cream, salsa and cilantro. Serve with rice."], links={0: ["r1"], 1: ["r0"]})
+        self.assertEqual([c.key for c in look(r)], ["split-line 1"])
+        new = repaired(r)
+        self.assertEqual(notes(new), ["Sour cream for serving", "salsa for serving", "cilantro for serving", *notes(r)[1:]])
+        self.assertEqual((texts(new), new["name"], new["description"]), (texts(r), r["name"], r["description"]))
+        refs = [x["referenceId"] for x in new["recipeIngredient"]]
+        self.assertEqual([[x["referenceId"] for x in s["ingredientReferences"]] for s in new["recipeInstructions"]], [["r1"], refs[:3]])
+        self.assertEqual(look(new), [])
+        for text in ("Salt and pepper to taste", "Butter and flour for the pan", "Basil and mint", "macaroni and cheese for serving", "2 tbsp basil and mint for garnish", "basil or mint for garnish"):
+            with self.subTest(text):
+                self.assertEqual(look(recipe("Tacos", [text, "1 lb beef"], ["Fry the beef.", "Serve."])), [])
 
 
 class Substitutes(unittest.TestCase):
