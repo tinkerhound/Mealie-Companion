@@ -311,6 +311,26 @@ class Steps(unittest.TestCase):
 
 
 class Lines(unittest.TestCase):
+    def test_the_line_and_its_step_both_split(self):
+        """The step says "cilantro", the new line "cilantro for topping"."""
+        for what in ("for topping", "for garnish", "to serve", "for serving"):
+            with self.subTest(what=what):
+                r = recipe("4 salmon fillets", [f"cilantro, lime and avocado {what}"], ["Add the salmon to the pan. Top with cilantro, lime and avocado."], links={0: ["r0"]})
+                changes = look(r)
+                self.assertLessEqual({"split-line", "split-step"}, {c.kind for c in changes})
+                new = repaired(r, [c.key for c in changes], title="A Dish")
+                refs = [x["referenceId"] for x in new["recipeIngredient"] if x["note"].endswith(what)]
+                self.assertEqual(len(refs), 3)
+                self.assertEqual([[x["referenceId"] for x in s["ingredientReferences"]] for s in new["recipeInstructions"]], [[], refs])
+        # a link that was wrong already, to a step with none of these foods: refused, and it says what helps
+        r = recipe("1 block tofu", ["Chili crisp, green onions & sesame seeds for garnish"],
+                   ["Add the tofu to the pan. Sprinkle with salt, pepper and paprika. Bake for 20 minutes."], links={0: ["r0"]})
+        keys = [c.key for c in look(r)]
+        with self.assertRaisesRegex(ValueError, "Take off the tick"):
+            repaired(r, keys, title="A Dish")
+        for kind in ("split-line", "split-step"):
+            repaired(r, [k for k in keys if not k.startswith(kind)], title="A Dish")
+
     def split(self, text):
         return bad_import._foods_in(text, bad_import.KnownFoods())
 

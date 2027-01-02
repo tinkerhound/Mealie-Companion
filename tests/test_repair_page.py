@@ -426,7 +426,10 @@ class OneTests(RepairTest):
                 before = copy.deepcopy(self.live())
                 self.assertIn("is repaired", self.yes(b, self.ask(b, title=TITLE)))
                 repaired = copy.deepcopy(self.live())
+                self.assertNotIn(MARKERS["parse"], repaired["extras"])  # the new lines are still to be read
+                seen = len(self.fake.requests)
                 cycles()
+                self.assertTrue([r for r in self.fake.requests[seen:] if "/parser/ingredients" in r["path"] and "pine nuts" in str(r.get("body"))], first)
                 new = self.live()
                 self.assertIn(MARKERS["parse"], new["extras"])
                 plain = lambda r: [re.sub(r"\s*\([^()]*\)", "", s["text"]) for s in r["recipeInstructions"]]  # noqa: E731
@@ -439,6 +442,13 @@ class OneTests(RepairTest):
                 while self.live()["name"] != OLD_TITLE:
                     undo(comp.client, SnapshotStore(self.data), self.id)
                 self.same(self.live(), before)
+
+    def test_an_undone_reading_stays_undone(self):
+        b = self.start()
+        self.bad(extras={MARKERS["parse"]: "2026-12-30 undone"})
+        self.look(b)
+        self.assertIn("is repaired", self.yes(b, self.ask(b, title=TITLE)))
+        self.assertEqual(self.live()["extras"][MARKERS["parse"]], "2026-12-30 undone")
 
     def test_the_question_says_that_a_copy_stays(self):
         b = self.start()

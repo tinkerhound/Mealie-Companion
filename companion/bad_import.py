@@ -86,7 +86,9 @@ def repaired(recipe: dict, keys: Iterable[str] | None = None, *, title: str = ""
     some = [c for k, c in changes.items() if k in chosen]
     new = _apply(recipe, some, title, foods)
     if lost := _lost(recipe, new, some):
-        raise ValueError(f"The repair would lose words ({lost}), so nothing is changed.")
+        split = lost == _A_LINK and {SPLIT_STEP, SPLIT_LINE} <= {c.kind for c in some}
+        raise ValueError(f"The repair would lose words ({lost}), so nothing is changed." +
+                         (" Take off the tick at the change that splits the ingredient line, or at the one that splits its step." if split else ""))
     return new
 
 
@@ -458,8 +460,12 @@ def _apply(recipe: dict, changes: list[Change], title: str, foods: dict[str, dic
     return new
 
 
+_FOR_WHAT = re.compile(r"(?<=\w),?\s+(?:for|to)\s+(?:garnish(?:ing)?|topping|top|serving|serve|seasoning|sprinkling|drizzling)\b.*$", re.I)
+
+
 def _places(texts: tuple[str, ...], lines: list[dict], linked: list[str]) -> dict[str, list[int]]:
     """Under which of the new steps each link goes. The whole name of a line is surer than ``places``, which can take "the sauce" for the soy sauce."""
+    lines = [x if x.get("food") else {**x, **{k: _FOR_WHAT.sub("", x.get(k) or "") for k in ("note", "display", "originalText")}} for x in lines]  # a step says "cilantro"
     out = step_links.places(list(texts), lines, linked)
     for line in lines:
         if (ref := line.get("referenceId")) in out and (name := step_links._find_names(step_links._written_names(line)[0])):
@@ -490,6 +496,9 @@ def _line_count(recipe: dict) -> Counter:
     return out
 
 
+_A_LINK = "a link to an ingredient"
+
+
 def _lost(old: dict, new: dict, changes: list[Change]) -> str:
     """The words that the changes would lose, or ""."""
     gone = {c.at for c in changes if c.kind == TWICE}
@@ -506,4 +515,4 @@ def _lost(old: dict, new: dict, changes: list[Change]) -> str:
     lost = _line_count(old) - _line_count(new) - may_go
     lost += _count(old.get("description")) - _count(new.get("description"))
     links = [{x.get("referenceId") for s in r.get("recipeInstructions") or [] for x in s.get("ingredientReferences") or []} for r in (old, new)]
-    return ", ".join(sorted(lost)) or ("a link to an ingredient" if links[0] - links[1] else "")
+    return ", ".join(sorted(lost)) or (_A_LINK if links[0] - links[1] else "")

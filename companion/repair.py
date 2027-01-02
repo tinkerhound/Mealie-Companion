@@ -27,7 +27,7 @@ from .log import get_logger
 from .mealie import MealieClient
 from .state import iso
 from .store import SnapshotStore, file_lock, read_checked, utc_now, whole, write_json
-from .writer import REPAIR, EditedMeanwhile, WriteResult, apply_change, marker_value, name_taken, with_marker
+from .writer import MARKERS, REPAIR, EditedMeanwhile, WriteResult, apply_change, marker_value, name_taken, with_marker
 
 log = get_logger("repair")
 FILE = "fine-as-it-is.json"
@@ -204,6 +204,8 @@ def apply(config: Config, client: MealieClient, p: Plan, *, now: Callable[[], da
                 s["substituteFoodId"] = ids.get(s.get("substituteFoodId"), s.get("substituteFoodId"))
     n = len(p.chosen)
     extras = with_marker(recipe.get("extras"), REPAIR, marker_value(f"{n} change{'' if n == 1 else 's'}", now()))
+    if "recipeIngredient" in fields and not str(extras.get(MARKERS["parse"]) or "").endswith(" undone"):
+        extras.pop(MARKERS["parse"], None)  # there are new lines to read. Lines that have their food are left as they are, and who undid the reading keeps that
     try:
         result = apply_change(client, store, recipe, {**fields, "extras": extras}, feature=REPAIR, dry_run=p.dry,
                               note={"seen": p.seen, **({"createdFoods": [f["name"] for f in made]} if made else {})}, now=now)
