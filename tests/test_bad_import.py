@@ -108,7 +108,7 @@ class GoodRecipes(unittest.TestCase):
             with self.subTest(r["name"]):
                 found = look(r)
                 self.assertTrue(not found or bad_import.only_garnish(c.kind for c in found))
-                self.assertEqual([c.before for c in found], {"Buttermilk Pancakes": ["Butter and maple syrup, for serving"], "Tacos": ["Lettuce and tomato, for topping"]}.get(r["name"], []))
+                self.assertEqual([c.before for c in found], {"Weeknight Chili": ["Sour cream and cheddar, for serving"], "Buttermilk Pancakes": ["Butter and maple syrup, for serving"], "Tacos": ["Lettuce and tomato, for topping"]}.get(r["name"], []))
 
     def test_nothing_to_look_at(self):
         for r in ({}, {"name": "Soup"}, recipe("Soup", [], []), recipe("Soup", ["1 onion"], [{"text": None}])):
@@ -359,6 +359,8 @@ class Lines(unittest.TestCase):
         self.assertEqual(self.split("Sour cream, salsa and cilantro, for serving"), ["Sour cream, for serving", "salsa, for serving", "cilantro, for serving"])
         self.assertEqual(self.split("Salsa and sour cream for topping"), ["Salsa for topping", "sour cream for topping"])
         self.assertEqual(self.split("Cilantro and salsa for serving"), ["Cilantro for serving", "salsa for serving"])
+        self.assertEqual(self.split("Lettuce, tomato & cheddar for topping"), ["Lettuce for topping", "tomato for topping", "cheddar for topping"])
+        self.assertEqual(self.split("cheddar and cheddar cheese for topping"), [])  # the same food
 
     def test_stays_one_line(self):
         for text in ("salt and vinegar chips", "boneless, skinless chicken", "2 cups basil, mint and parsley", "a handful of basil, mint and parsley", "chopped basil, mint and parsley",

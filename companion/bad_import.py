@@ -21,6 +21,7 @@ import uuid
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from typing import Any
 
 from . import step_links
 from .catalog import FRACTIONS, Catalog, normalize, word_variants
@@ -352,6 +353,11 @@ def _split_lines(lines: list[dict], known: KnownFoods, strong: bool) -> list[Cha
     return out
 
 
+def _food_or_cheese(name: str, known: KnownFoods) -> Any:
+    """The food on the list: "cheddar" is there as "cheddar cheese"."""
+    return known.find(name) or known.find(f"{name} cheese") if name.strip() else None
+
+
 def _foods_in(text: str, known: KnownFoods) -> list[str]:
     """"Chili crisp, green onions & sesame seeds for garnish" -> one line each, all "for garnish". [] when it is not certain."""
     end = _FOR_TWO.search(text) or re.search(r"\s*,?\s*for\s+topping$", text, re.I)
@@ -363,9 +369,9 @@ def _foods_in(text: str, known: KnownFoods) -> list[str]:
     # An amount can be for all of them, and so can a word in front of the first: "chopped basil, mint and parsley".
     if any(set(w) & (NUMBER_WORDS | {"or", "with", "pinch", "dash", "handful", "drizzle", "splash", "bunch"}) for w in words) or words[0][0] in DETAIL_WORDS | PREP_WORDS:
         return []
-    if _is_food(front, known) or not all(_is_food(" ".join(x[k:]), known) for x in words for k in [next((k for k, w in enumerate(x) if w not in DETAIL_WORDS), 0)]):
+    if _is_food(front, known) or not all(_food_or_cheese(" ".join(x[k:]), known) for x in words for k in [next((k for k, w in enumerate(x) if w not in DETAIL_WORDS), 0)]):
         return []
-    if len({known.find(" ".join(w for w in x if w not in DETAIL_WORDS)) for x in words}) < len(names):
+    if len({_food_or_cheese(" ".join(w for w in x if w not in DETAIL_WORDS), known) for x in words}) < len(names):
         return []
     # "onion and garlic powder", "salt and vinegar chips": the last word can be for both
     if any(len(b) > 1 and len(a) == 1 and _is_food(f"{a[0]} {b[-1]}", known) for i, a in enumerate(words) for b in words[i + 1:]):
