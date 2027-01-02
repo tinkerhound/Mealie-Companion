@@ -5,6 +5,9 @@
 <p class="group">Description</p>{% for x in s.description %}<p>{{ x }}</p>{% else %}<p class="soft">None</p>{% endfor %}
 <p class="group">Ingredients</p><ul>{% for x in s.lines %}{% if x.title %}<li class="strong">{{ x.title }}</li>{% endif %}<li>{{ x.text }}</li>{% endfor %}</ul>
 <p class="group">Steps</p><ol>{% for x in s.steps %}<li>{% if x.title %}<span class="strong">{{ x.title }}</span><br>{% endif %}{% if x.summary %}<span class="soft sm">{{ x.summary }}</span><br>{% endif %}{{ x.text }}</li>{% endfor %}</ol></div>{% endmacro %}
+{% macro by_hand(c, url) %}<p class="strong">To change in the copy yourself</p>
+<p class="sm">{% if c.why %}Companion does not change “{{ c.name }}”: {{ c.why }}.{% else %}Someone changed this in the copy, so Companion leaves it as it is.{% endif %} This is what the repair of the original changes:</p>
+<ul>{% for x in c.hand %}<li>{{ x }}</li>{% endfor %}</ul>{% if url %}<p><a href="{{ url }}" target="_blank" rel="noopener noreferrer">Open the copy in Mealie</a></p>{% endif %}{% endmacro %}
 {% block above %}<p class="above"><a href="{{ url_for('bad_imports') }}">Repair an import</a></p>{% endblock %}
 {% block content %}
 {% if note %}{{ parts.outcome(note) }}{% endif %}
@@ -13,23 +16,34 @@
 {% elif ask %}
 <form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="seen" value="{{ ask.seen }}"><input type="hidden" name="title" value="{{ ask.asked.title }}">
 {% for k in ask.asked['keys'] %}<input type="hidden" name="key" value="{{ k }}">{% endfor %}{% for k in ask.asked.make %}<input type="hidden" name="make" value="{{ k }}">{% endfor %}
-<h2>Repair {{ ask.name }}?</h2>
-<p>Below is the recipe as it is, and as it will be.{% if ask.make %} Mealie also gets a new food: {{ ask.make | join(', ') }}.{% endif %}{% if ask.renamed %} With a new title, the recipe gets a new address in Mealie.{% endif %}</p>
-{% if ask.has_copy %}<p>This recipe has an Easy to follow copy. That one stays as it is.</p>{% endif %}
-<p>{% if ask.dry %}The dry run is on, so this only shows what would happen.{% else %}You can undo it on the History page.{% if ask.make %} A new food stays in Mealie.{% endif %}{% endif %}</p>
-<div class="ba">{{ side('Now', ask.old) }}{{ side('After the repair', ask.new) }}</div>
-<div class="row end"><a class="b" href="{{ here }}">Cancel</a><button class="b p" name="do" value="yes">{{ 'Try it' if ask.dry else 'Yes, repair it' }}</button></div>
+{% if again %}<input type="hidden" name="again" value="1">{% endif %}{% if ask.asked.easy %}<input type="hidden" name="copy" value="yes">{% endif %}
+<h2>Repair {{ ask.name if ask.new else ask.easy.name }}?</h2>
+<p>{% if ask.new %}Below is the recipe as it is, and as it will be.{% else %}The recipe itself stays as it is. Only its Easy to follow copy changes.{% endif %}{% if ask.make %} Mealie also gets a new food: {{ ask.make | join(', ') }}.{% endif %}{% if ask.renamed %} With a new title, the recipe gets a new address in Mealie.{% endif %}</p>
+{% if ask.easy and ask.new %}<p>{% if ask.easy.new %}Its Easy to follow copy is repaired too, after the recipe: see below. Its steps keep their words.{% else %}This recipe has an Easy to follow copy. That one stays as it is.{% endif %}</p>{% endif %}
+<p>{% if ask.dry %}The dry run is on, so this only shows what would happen.{% else %}You can undo it on the History page{% if ask.easy and ask.easy.new and ask.new %}, each of the two by itself{% endif %}.{% if ask.make %} A new food stays in Mealie.{% endif %}{% endif %}</p>
+{% if ask.new %}<div class="ba">{{ side('Now', ask.old) }}{{ side('After the repair', ask.new) }}</div>{% endif %}
+{% if ask.easy and ask.easy.new %}<h2>{{ 'The Easy to follow copy' if ask.new else 'The copy' }}</h2>
+{% if ask.easy.dry and not ask.dry %}<p>This part of Companion is in a dry run, so the copy is only shown and not changed.</p>{% endif %}
+<div class="ba">{{ side('Now', ask.easy.old) }}{{ side('After the repair', ask.easy.new) }}</div>{% endif %}
+{% if ask.easy and ask.easy.hand %}{{ by_hand(ask.easy, link(ask.easy.slug)) }}{% endif %}
+<div class="row end"><a class="b" href="{{ url_for('bad_import', recipe_id=recipe_id, again=1 if again else none) }}">Cancel</a><button class="b p" name="do" value="yes">{{ 'Try it' if ask.dry else 'Yes, repair it' }}</button></div>
 </form>
 {% else %}
-<div class="card"><div class="strong">{{ view.name }}</div>{% if link %}<a href="{{ link }}" target="_blank" rel="noopener noreferrer">Open the recipe in Mealie</a>{% endif %}</div>
-{% if view.fine %}
-<form class="card row" method="post" action="{{ here }}">{{ parts.token() }}<div class="grow">{{ "This recipe was repaired, without the changes that were not chosen." if view.repaired else "You said that this recipe is fine as it is." }}</div><button class="b" name="do" value="again">Look at it again</button></form>
-{% elif not view.rows %}
-<div class="card">Nothing looks wrong with this recipe.</div>
+<div class="card"><div class="strong">{{ view.name }}</div>{% if link(view.slug) %}<a href="{{ link(view.slug) }}" target="_blank" rel="noopener noreferrer">Open the recipe in Mealie</a>{% endif %}</div>
+{% set c = view.easy %}{% set late = c and c.late and (view.again or not view.repaired) %}
+{% if view.repaired and not view.again and (view.fine or not view.rows) %}
+<div class="card">This recipe was repaired.{% if c and c.late %} Its Easy to follow copy does not have all of that repair yet.{% endif %}</div>
+<details class="adv"{% if c and c.late %} open{% endif %}><summary><span class="strong">Advanced options</span></summary><div class="in"><div class="row"><div class="grow"><div class="strong">Run the repair again</div><div class="soft sm">Shows the changes that were left out{% if c %}, and what its Easy to follow copy still needs{% endif %}. What is repaired already is not done twice, and nothing changes before you say so.</div></div>
+<a class="b" href="{{ url_for('bad_import', recipe_id=recipe_id, again=1) }}">Run again</a></div></div></details>
+{% elif view.fine %}
+<form class="card row" method="post" action="{{ here }}">{{ parts.token() }}<div class="grow">You said that this recipe is fine as it is.</div><button class="b" name="do" value="again">Look at it again</button></form>
+{% elif not view.rows and not late %}
+<div class="card">{{ 'There is nothing left to repair.' if view.again else 'Nothing looks wrong with this recipe.' }}</div>
 {% else %}
+{% if view.again %}<p>This recipe was repaired before. {{ 'Below is what was left out then.' if view.rows else 'Nothing is left to repair in the recipe itself.' }}</p>{% endif %}
 {% if view.small %}<p>Nothing looks wrong with this recipe. An ingredient line has a few foods in it: with a line for each, Mealie can know every food.</p>{% endif %}
-<p class="soft">Take off the tick where you don't want a change. The words of the recipe are moved, never rewritten. You see the whole recipe before anything is saved.</p>
-<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="fine" value="{{ view.seen }}">
+{% if view.rows %}<p class="soft">Take off the tick where you don't want a change. The words of the recipe are moved, never rewritten. You see the whole recipe before anything is saved.</p>{% endif %}
+<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="fine" value="{{ view.seen }}">{% if view.again %}<input type="hidden" name="again" value="1">{% endif %}
 {% for r in view.rows %}<div class="card">
 {% if r.title %}<label for="title">{{ r.n }}. A new title{% if view.suggestion %} <span class="pill">Suggestion</span>{% endif %}</label><p class="soft sm" id="title-help">{{ r.why }} Leave it empty to keep the title. <span class="strong">Only together with change {{ r.needs }}.</span></p>
 <p class="sm">Now: {{ r.old | join }}</p><input id="title" name="title" value="{{ r.text }}" maxlength="200" autocomplete="off" aria-describedby="title-help">
@@ -39,7 +53,11 @@
 <div class="ba">{% if r.old %}<div><span class="strong">Now</span><ul>{% for x in r.old %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endif %}<div><span class="strong">After</span><ul>{% for x in r.new %}<li>{{ x }}</li>{% endfor %}</ul></div></div>
 {% endif %}</div>
 {% endfor %}
-<div class="row end"><button class="b" name="do" value="fine">It is fine as it is</button><button class="b p" name="do" value="ask">Repair</button></div>
+{% if c and (c.writes or not c.why and view.rows) %}<div class="card"><label class="check"><input type="checkbox" name="copy" value="yes"{% if c.on %} checked{% endif %}><span>Repair the Easy to follow copy too: “{{ c.name }}”</span></label>
+<p class="soft sm">It gets the same new title, lines and description, where it still has those of the original. Its steps keep their words, and no AI is asked. You see it before and after.{% if c.late %} <span class="strong">It does not have the earlier repair yet.</span>{% endif %}</p></div>
+{% elif c and c.why and not c.hand %}<div class="card">This recipe has an Easy to follow copy. That one stays as it is: {{ c.why }}.</div>{% endif %}
+{% if c and c.hand %}<div class="card">{{ by_hand(c, link(c.slug)) }}</div>{% endif %}
+<div class="row end">{% if not view.again %}<button class="b" name="do" value="fine">It is fine as it is</button>{% endif %}{% if view.rows or c and c.writes %}<button class="b p" name="do" value="ask">Repair</button>{% endif %}</div>
 </form>
 {% endif %}
 {% endif %}

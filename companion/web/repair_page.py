@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import repair, server
+from .. import repair, repair_copy, server
 from ..bad_import import BESIDE, DOUBLED, LOST, SPLIT_LINE, SPLIT_STEP, SUBSTITUTE, TITLE, TWICE, look as look_at, only_garnish
 from ..config import Config
 from ..easy import EasyStore
@@ -26,9 +26,9 @@ from ..httpclient import AUTH, NETWORK, NOT_FOUND, TIMEOUT, HttpError
 from ..known_foods import FoodListStore, KnownFoods
 from ..log import get_logger
 from ..mealie import MealieClient
-from ..repair import CantRepair, FineStore, line_words
+from ..repair import CantRepair, FineStore, NothingChosen, line_words, was_repaired
 from ..store import Busy, read_checked, write_json
-from ..writer import LeftAlone, left_alone_by, not_chosen
+from ..writer import EditedMeanwhile, LeftAlone, left_alone_by, not_chosen
 from .author_page import _refuse_locked
 from .jobs import Job
 from .missing_page import GIVE_UP, LONGEST_REST, SHOWN_NAMES
@@ -41,8 +41,8 @@ log = get_logger("web")
 JOB = "bad-imports"
 FILE = "bad-imports.json"
 RULE = 2  # one more when the rules are not the same any more: then every recipe is read again
-GARNISH, FINE = "garnish", "fine"
-KINDS = {"": "Look wrong", GARNISH: "Only a garnish line", FINE: "Fine as they are"}
+GARNISH, FINE, REPAIRED = "garnish", "fine", "repaired"
+KINDS = {"": "Look wrong", GARNISH: "Only a garnish line", FINE: "Fine as they are", REPAIRED: "Repaired"}
 WORDS = {LOST: "the title is an ingredient", DOUBLED: "a step has its own text as its name", TWICE: "a step is there twice", SPLIT_STEP: "many things to do in one step",
          SPLIT_LINE: "a few foods in one line", SUBSTITUTE: "a substitute is only text", BESIDE: "something to serve with it is not in the ingredients"}
 
@@ -169,7 +169,8 @@ def build(config: Config, *, kind: str, shown: int, at: Callable[[str], str]) ->
     lists = {"": [x for x in found if not x["small"]], GARNISH: [x for x in found if x["small"]]}
     away = lists[FINE] = [{"id": rid, "name": x["name"], "what": "You said that it is fine."}
             for rid, x in fine.items() if settled(rid) and not x["repaired"]]
-    if "at" not in data and not away:
+    lists[REPAIRED] = [{"id": rid, "name": x["name"], "what": "Repaired. You can look at what was left out."} for rid, x in fine.items() if settled(rid) and x["repaired"]]
+    if "at" not in data and not away and not lists[REPAIRED]:
         return None
     rows = sorted(lists[kind], key=lambda x: x["name"].casefold())
     when, unread = at(data["at"]) if "at" in data else "", data.get("unread", [])
@@ -220,11 +221,15 @@ def looks_wrong(config: Config, recipe: dict) -> bool:
         return False
 
 
-def one(config: Config, client: MealieClient, rid: str, asked: dict | None = None) -> dict[str, Any]:
-    """The changes of one recipe to choose from. ``asked``: {"keys", "make", "title"} of a form that could not be done. Raises CantDo or HttpError."""
+def one(config: Config, client: MealieClient, rid: str, asked: dict | None = None, again: bool = False) -> dict[str, Any]:
+    """The changes of one recipe to choose from. ``asked``: {"keys", "make", "title", "easy"} of a form that could not be done. ``again``: of a recipe
+    that was repaired, also what was left out then. Raises CantDo or HttpError."""
     recipe = _recipe(config, client, rid)
     known = FoodListStore(config.data_dir).load()
-    changes = look_at(recipe, known)
+    was = was_repaired(recipe)
+    again = again and was
+    changes = look_at(recipe, known, again=again)
+    there = repair_copy.plan(config, client, recipe)
     foods, numbers = repair.foods_of(changes, client, config, known), {c.key: n for n, c in enumerate(changes, 1)}
     rows, suggestion, store = [], "", FineStore(config.data_dir)
     fine = store.all().get(rid) if store.holds(recipe) else None
@@ -248,8 +253,14 @@ def one(config: Config, client: MealieClient, rid: str, asked: dict | None = Non
             row.update(new=[f"Substitute: {name}{', ' + c.after[1] if c.after[1] else ''}"], make=food["make"], cant=food["why"],
                        on=c.key in (asked["make"] if food["make"] else asked["keys"]) if asked else bool(food["food"]))
         rows.append(row)
-    return {"id": rid, "name": recipe["name"] or recipe["slug"], "slug": recipe["slug"], "rows": rows, "suggestion": suggestion, "fine": bool(fine) and bool(rows), "repaired": bool(fine and fine["repaired"]), "small": only_garnish(c.kind for c in changes),
+    return {"id": rid, "name": recipe["name"] or recipe["slug"], "slug": recipe["slug"], "rows": rows, "suggestion": suggestion, "fine": bool(fine) and bool(rows) and not again, "repaired": was, "again": again, "easy": there and _copy(there, asked), "small": only_garnish(c.kind for c in changes),
             "seen": repair.content(recipe)}
+
+
+def _copy(c: repair_copy.CopyPlan, asked: dict | None = None) -> dict[str, Any]:
+    """For the template. ``late``: it does not have a repair that was made before."""
+    return {"name": c.recipe.get("name") or c.recipe["slug"], "slug": c.recipe["slug"], "why": c.why, "hand": c.hand, "writes": bool(c.fields), "late": bool(c.fields or c.hand),
+            "on": asked["easy"] if asked else not c.why}
 
 
 def _side(recipe: dict, foods: list[dict]) -> dict[str, Any]:
@@ -262,36 +273,94 @@ def question(config: Config, client: MealieClient, rid: str, asked: dict) -> dic
     """The whole recipe before and after, to say yes to. Raises CantDo, CantRepair or HttpError."""
     recipe = _recipe(config, client, rid)
     _refuse_locked(client, recipe)
-    p = repair.plan(config, client, recipe, asked["keys"], asked["make"], asked["title"])
-    repair.refuse_taken(client, p)
-    foods = list(p.foods.values())
-    return {"name": recipe["name"] or recipe["slug"], "old": _side(recipe, foods), "new": _side(p.new, foods), "asked": asked, "make": p.make, "dry": p.dry, "seen": p.seen,
-            "has_copy": rid in EasyStore(config.data_dir).pairs(), "renamed": "name" in p.fields}
+    p, c = _plans(config, client, recipe, asked)
+    if p:
+        repair.refuse_taken(client, p)
+    there = c and _copy(c)
+    if c and c.fields and asked["easy"]:
+        repair.refuse_taken(client, c)
+        there.update(old=_side(c.recipe, c.foods), new=_side(c.new, c.foods), dry=c.dry)
+    foods = list(p.foods.values()) if p else []
+    return {"name": recipe["name"] or recipe["slug"], "old": p and _side(recipe, foods), "new": p and _side(p.new, foods), "asked": asked, "make": p.make if p else [],
+            "dry": p.dry if p else c.dry, "seen": _seen(p, c, asked), "easy": there, "renamed": bool(p) and "name" in p.fields}
+
+
+def _plans(config: Config, client: MealieClient, recipe: dict, asked: dict) -> tuple[repair.Plan | None, repair_copy.CopyPlan | None]:
+    """For the recipe and for its copy. No plan for the recipe: only the copy is still to be repaired, and that was asked. Raises CantRepair or HttpError."""
+    try:
+        p = repair.plan(config, client, recipe, asked["keys"], asked["make"], asked["title"])
+    except NothingChosen:
+        c = repair_copy.plan(config, client, recipe) if asked["easy"] else None
+        if not c or not c.fields:
+            raise
+        return None, c
+    return p, repair_copy.plan(config, client, recipe, p)
+
+
+def _seen(p: repair.Plan | None, c: repair_copy.CopyPlan | None, asked: dict) -> str:
+    """The mark of both: "the recipe.the copy"."""
+    return f"{p.seen if p else ''}.{c.seen if c and asked['easy'] and c.fields else ''}"
 
 
 def write(config: Config, client: MealieClient, rid: str, asked: dict, seen: str, now: Callable[[], datetime]) -> dict:
     """Do what ``question`` showed: {"text", "lines", "bad"}. Raises CantDo or HttpError."""
     with _changing(config):
         recipe = _recipe(config, client, rid)
-        if repair.done_before(config, recipe, seen):
-            return _done(recipe["name"])
+        if repair.done_before(config, recipe, seen.partition(".")[0]):
+            return _done(recipe["name"], rid, left=bool((c := repair_copy.plan(config, client, recipe)) and asked["easy"] and c.fields))
         _refuse_locked(client, recipe)
         try:
-            p = repair.plan(config, client, recipe, asked["keys"], asked["make"], asked["title"])
-            if p.seen != seen:
+            p, c = _plans(config, client, recipe, asked)
+            if _seen(p, c, asked) != seen:
                 raise CantDo(DIFFERENT)
-            result = repair.apply(config, client, p, now=now)
+            c = c if c and asked["easy"] and c.fields else None
+            if c:
+                repair.refuse_taken(client, c)
+            result = repair.apply(config, client, p, now=now) if p else None
+            if c and not p:
+                copied = repair_copy.apply(config, client, rid, c, now=now)
+                return _dry(copied.recipe["name"]) if c.dry else _done(copied.recipe["name"], rid)
         except CantRepair as exc:
             raise CantDo(str(exc)) from None
         except LeftAlone as exc:
             raise CantDo(f"Nothing was changed: {exc}. {exc.way_out}.") from None
-    if p.dry:
-        return {"text": f"The dry run is on, so nothing was changed in {recipe['name']}" + (", and no food was made." if p.make else "."), "lines": [], "bad": False}
-    return _done(result.recipe["name"])
+        if p.dry:
+            return _dry(recipe["name"], bool(p.make))
+        name = result.recipe["name"]
+        if not c:
+            return _done(name, rid)
+        if why := _write_copy(config, client, rid, c, p, result, now):
+            return _done(name, rid, why, left=True)
+    return _done(name, rid, "Its Easy to follow copy is repaired too, with an Undo of its own.")
 
 
-def _done(name: str) -> dict:
-    return {"text": f"{name} is repaired. Undo is on the History page.", "lines": [], "bad": False}
+def _write_copy(config: Config, client: MealieClient, rid: str, c: repair_copy.CopyPlan, p: repair.Plan, written: Any, now: Callable[[], datetime]) -> str:
+    """The original is repaired already, and stays so. Why the copy is not, or "". A wrong answer of Mealie (VerifyError) stops all writing as everywhere."""
+    if c.dry:
+        return "Its Easy to follow copy was not changed: this part of Companion is in a dry run."
+    try:
+        repair_copy.apply(config, client, rid, c, p, written, now=now)
+        return ""
+    except CantRepair as exc:
+        return f"Its Easy to follow copy is not repaired. {exc}"
+    except LeftAlone as exc:
+        return f"Its Easy to follow copy is not repaired: {exc}."
+    except EditedMeanwhile:
+        return "Its Easy to follow copy is not repaired: someone edited it in Mealie at the same moment."
+    except (HttpError, OSError, Busy) as exc:
+        log.warning("The Easy to follow copy of a repaired recipe could not be repaired: %s", exc)
+        return "Its Easy to follow copy could not be repaired: saving it did not work. Look at the copy in Mealie before you try again."
+
+
+def _dry(name: str, food: bool = False) -> dict:
+    return {"text": f"The dry run is on, so nothing was changed in {name}" + (", and no food was made." if food else "."), "lines": [], "bad": False}
+
+
+def _done(name: str, rid: str, more: str = "", *, left: bool = False) -> dict:
+    """``left``: the copy is still to be repaired, and here is the way to it."""
+    if left and not more:
+        more = "Its Easy to follow copy is not repaired yet."
+    return {"text": f"{name} is repaired. Undo is on the History page.", "lines": [more] if more else [], "bad": False, **({"again": rid} if left else {})}
 
 
 def put_away(config: Config, client: MealieClient, rid: str, fine: bool, seen: str, now: datetime) -> dict:

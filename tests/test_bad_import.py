@@ -152,6 +152,25 @@ class TheWholeCase(unittest.TestCase):
         self.assertEqual(repaired(r, []), r)
         self.assertEqual(len(keys), len(set(keys)))
 
+    def test_again_offers_what_was_left_out(self):
+        """After a part of it there is no strong sign any more. ``again`` knows that it was a bad import."""
+        r, foods = bad(), {"marinara sauce": {"id": "f9", "name": "Marinara sauce"}}
+        every = [c.key for c in look(r)]
+        whole = repaired(r, foods=foods)
+        self.assertEqual(look(whole, again=True), [])
+        for left in every:
+            first = [c.key for c in look(r) if left not in (c.key, c.needs)]
+            with self.subTest(left):
+                new = repaired(r, first, foods=foods)
+                rest = look(new, again=True)
+                self.assertTrue(rest)
+                done = repaired(new, [c.key for c in rest], foods=foods, again=True)
+                self.assertEqual(look(done, again=True), [])
+                self.assertEqual((done["name"], sorted(notes(done)), texts(done), done["description"]), (whole["name"], sorted(notes(whole)), texts(whole), whole["description"]))
+        self.assertEqual(look(repaired(r, ["lost"])), [c for c in look(repaired(r, ["lost"])) if c.kind != "title"])  # not by itself
+        for good_one in good():
+            self.assertNotIn("title", [c.kind for c in look(good_one, again=True)])
+
     def test_refusals(self):
         r = bad()
         for keys, says in ((["split-step 9"], "changed since"), (["split-step 2"], "only works together"), (["split-step 1"], "only works together"), (["substitute 2"], "does not have the food")):

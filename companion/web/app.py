@@ -530,9 +530,10 @@ def create_app(site: Site) -> Flask:
     def bad_import(recipe_id):
         """One of them: choose the changes, see the whole recipe before and after, and say yes. Opening it starts nothing."""
         config, rid, form, asked, ask, view, why, status = g.config, str(recipe_id), request.form, None, None, None, "", 200
+        again = request.values.get("again") == "1"
         client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
         if request.method == "POST":
-            do, asked = form.get("do"), {"keys": form.getlist("key"), "make": form.getlist("make"), "title": form.get("title", "")}
+            do, asked = form.get("do"), {"keys": form.getlist("key"), "make": form.getlist("make"), "title": form.get("title", ""), "easy": form.get("copy") == "yes"}
             try:
                 if do == "ask":
                     ask = repair_page.question(config, client, rid, asked)
@@ -545,11 +546,11 @@ def create_app(site: Site) -> Flask:
             except (waiting_page.CantDo, repair_page.CantRepair, HttpError) as exc:
                 g.person.note = refusal(exc)
             if do != "ask":
-                return redirect(url_for("bad_import", recipe_id=rid), 303)
+                return redirect(url_for("bad_import", recipe_id=rid, again=1 if again else None), 303)
         note, g.person.note = g.person.note, None
         if not ask:
             try:
-                view = repair_page.one(config, client, rid, asked)
+                view = repair_page.one(config, client, rid, asked, again)
             except waiting_page.CantDo as exc:
                 why = str(exc)
                 status = 404 if why == recipe_pages.GONE else 200
@@ -558,8 +559,8 @@ def create_app(site: Site) -> Flask:
                 why, status = repair_page.NO_FILES.format(""), 503
             except HttpError as exc:
                 why, status = site._mealie_trouble(exc), 503
-        return render_template("bad_import.html", title="Repair an import", note=None if note and note["text"] == why else note, why=why, ask=ask, view=view,
-                               link=home.recipe_link(site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", view["slug"]) if view else ""), status
+        return render_template("bad_import.html", title="Repair an import", note=None if note and note["text"] == why else note, why=why, ask=ask, view=view, again=again, recipe_id=rid,
+                               link=lambda slug: home.recipe_link(site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", slug)), status
 
     @app.route("/same-foods", methods=["GET", "POST"])
     def same_foods():

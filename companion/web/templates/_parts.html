@@ -48,7 +48,8 @@
 {% macro people_tabs() %}<div class="filters phone" role="navigation" aria-label="People">{% for m in people_menu %}<a href="{{ url_for(m.page) }}"{% if page == m.page %} class="on" aria-current="page"{% endif %}>{{ m.name }}</a>{% endfor %}</div>{% endmacro %}
 
 {# What a button did. #}
-{% macro outcome(r) %}<div class="{{ 'error' if r.bad else 'good' }}" role="{{ 'alert' if r.bad else 'status' }}">{{ r.text }}{% for line in r.lines %}<div class="sm">{{ line }}</div>{% endfor %}</div>{% endmacro %}
+{% macro outcome(r) %}<div class="{{ 'error' if r.bad else 'good' }}" role="{{ 'alert' if r.bad else 'status' }}">{{ r.text }}{% for line in r.lines %}<div class="sm">{{ line }}</div>{% endfor %}
+{%- if r.again %}<div class="sm"><a href="{{ url_for('bad_import', recipe_id=r.again, again=1) }}">Repair the copy</a></div>{% endif %}{% if r.find %}<div class="sm"><a href="{{ url_for('history', find=r.find) }}">Find its Undo</a></div>{% endif %}</div>{% endmacro %}
 
 {# In a question about many recipes at once, inside its form: is there a backup of Mealie, and a button to make one. The answer is the
 same question again, so the person goes on by themselves. #}

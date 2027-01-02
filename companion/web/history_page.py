@@ -24,11 +24,12 @@ from ..httpclient import NOT_FOUND, HttpError
 from ..log import get_logger
 from ..mealie import MealieClient
 from ..measure_feature import as_read
+from ..repair_copy import still_repaired
 from ..report import describe_line
 from ..state import stop_writes, write_lock, writes_stopped
 from ..store import FAILED, PENDING, UNDONE, Busy, SnapshotStore, trimmed, utc_now
 from ..tag_cleanup import deleted_names
-from ..writer import EditedMeanwhile, EditedSince, NotNoted, NotTheLatest, UndoRefused, VerifyError, take_back_undo, undo
+from ..writer import REPAIR, EditedMeanwhile, EditedSince, NotNoted, NotTheLatest, UndoRefused, VerifyError, take_back_undo, undo
 from .waiting_page import LOCK_WAIT, SHOWN, CantDo
 
 log = get_logger("web")
@@ -363,4 +364,8 @@ def undo_change(config: Config, client: MealieClient, change_id: str, *, force: 
                      "the container.")
     if back:
         return {"text": f"Put back for {name}: it is as it was before the undo.", "lines": lines, "bad": False}
-    return {"text": f"Undone for {name}: {what(change)[:1].lower()}{what(change)[1:]}.", "lines": lines, "bad": False}
+    more = {}
+    if change.feature == REPAIR and (other := still_repaired(data_dir, recipe_id)):
+        lines.append(f"{'Its Easy to follow copy' if other[0] == 'copy' else 'The original recipe'} is still repaired: {other[1]}.")
+        more = {"find": other[1]}
+    return {"text": f"Undone for {name}: {what(change)[:1].lower()}{what(change)[1:]}.", "lines": lines, "bad": False, **more}

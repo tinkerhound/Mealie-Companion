@@ -339,6 +339,9 @@ def _check_tag(client: MealieClient, recipe: dict, feature: str, note: dict | No
             raise EditedMeanwhile(f"{recipe.get('name') or recipe['slug']!r} is not in the archive any more")
     elif feature != "undo":
         refuse_left_alone(client, recipe)
+    of = (recipe.get("extras") or {}).get(MARKERS["easy"])
+    if feature == REPAIR and of and (note or {}).get("copyOf") == of:  # a person repaired the original, and said yes to this for the copy too (repair_copy.py)
+        return
     # "renewed": only sizes that Companion put there itself (measure_again.py)
     if feature not in ("undo", "easy", "easy-sync") and "renewed" not in (note or {}) and MARKERS["easy"] in (recipe.get("extras") or {}):
         raise LeftAlone(f"{recipe.get('name') or recipe['slug']!r} is an Easy to follow copy, which Companion "

@@ -6,7 +6,9 @@ for one recipe at a time: the service never does.
 
 ``<data>/fine-as-it-is.json``: {"recipes": {id: {"name", "slug", "at", "updatedAt", "content", "repaired"}}}. It counts as long as the words of the
 recipe stay the same (``content``). Companion's own writes keep it (``follow_own_write``), but not one that undoes a repair. ``repaired``: not by
-"It is fine as it is", but by a repair: what is left then is what the person did not want.
+"It is fine as it is", but by a repair: what is left then is what the person did not want. "Run again" offers that once more (``was_repaired``).
+
+The Easy to follow copy of the recipe: ``repair_copy.py``.
 """
 
 from __future__ import annotations
@@ -37,6 +39,16 @@ LONGEST_TITLE = 200
 
 class CantRepair(ValueError):
     """Why not, for the person. Nothing was changed in the recipe."""
+
+
+class NothingChosen(CantRepair):
+    pass
+
+
+def was_repaired(recipe: dict) -> bool:
+    """A repair of Companion is in it, and was not undone."""
+    value = str((recipe.get("extras") or {}).get(MARKERS[REPAIR]) or "")
+    return bool(value) and not value.endswith(" undone")
 
 
 # --- fine as it is ----------------------------------------------------------------------------------
@@ -135,7 +147,8 @@ def plan(config: Config, client: MealieClient, recipe: dict, keys: Iterable[str]
     Raises CantRepair or HttpError. Nothing is written."""
     known, title, make = FoodListStore(config.data_dir).load(), " ".join(title.split()), set(make)
     chosen = set(keys) | make
-    changes = {c.key: c for c in look(recipe, known)}
+    again = was_repaired(recipe)
+    changes = {c.key: c for c in look(recipe, known, again=again)}
     if chosen - changes.keys():
         raise CantRepair("Nothing was changed: the recipe is different now from what you saw. Please look again.")
     if title and title != " ".join((recipe.get("name") or "").split()):
@@ -146,7 +159,7 @@ def plan(config: Config, client: MealieClient, recipe: dict, keys: Iterable[str]
         chosen -= {k for k, c in changes.items() if c.kind == TITLE}
     ordered = [c for k, c in changes.items() if k in chosen]
     if not ordered:
-        raise CantRepair("Nothing was chosen, so there is nothing to repair.")
+        raise NothingChosen("Nothing was chosen, so there is nothing to repair.")
     there, foods, new_foods = foods_of(ordered, client, config, known), {}, []
     for c in ordered:
         if c.kind != SUBSTITUTE:
@@ -162,12 +175,12 @@ def plan(config: Config, client: MealieClient, recipe: dict, keys: Iterable[str]
             foods[c.after[0]] = {"id": f"new: {x['make']}", "name": x["make"]}
             new_foods.append(x["make"])
     try:
-        new = repaired(recipe, [c.key for c in ordered], title=title, foods=foods, known=known)
+        new = repaired(recipe, [c.key for c in ordered], title=title, foods=foods, known=known, again=again)
     except ValueError as exc:
         raise CantRepair(str(exc)) from None
     fields = {k: new[k] for k in FIELDS if new.get(k) != recipe.get(k)}
     if not fields:
-        raise CantRepair("Nothing was chosen that changes the recipe.")
+        raise NothingChosen("Nothing was chosen that changes the recipe.")
     out = Plan(recipe, new, fields, [c.key for c in ordered], list(dict.fromkeys(new_foods)), config.dry_run or any(FIELDS[k] in config.dry_parts for k in fields), foods=foods)
     result = [new.get("name"), new.get("description"), [[line_words(x, foods.values()), x.get("title")] for x in new.get("recipeIngredient") or []],
               [[s.get(k) or "" for k in ("title", "summary", "text")] + [len(s.get("ingredientReferences") or [])] for s in new.get("recipeInstructions") or []]]
@@ -182,7 +195,8 @@ def done_before(config: Config, recipe: dict, seen: str) -> bool:
     return bool(seen) and last is not None and last[1].get("seen") == seen and last[1].get("updatedAtAfter") == recipe["updatedAt"]
 
 
-def refuse_taken(client: MealieClient, p: Plan) -> None:
+def refuse_taken(client: MealieClient, p: Any) -> None:
+    """``p``: a Plan, or the one of the copy."""
     if "name" in p.fields and name_taken(client, p.recipe, p.new["name"]):
         raise CantRepair("Nothing was changed: another recipe in Mealie has this title already. Choose another one.")
 

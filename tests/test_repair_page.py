@@ -4,6 +4,7 @@ import copy
 import html
 import re
 import time
+import uuid
 from unittest import mock
 
 from companion import easy, repair, server
@@ -471,13 +472,6 @@ class OneTests(RepairTest):
         self.assertIn("is repaired", self.yes(b, self.ask(b, title=TITLE)))
         self.assertEqual(self.live()["extras"][MARKERS["parse"]], "2026-12-30 undone")
 
-    def test_the_question_says_that_a_copy_stays(self):
-        b = self.start()
-        self.bad()
-        self.assertNotIn("has an Easy to follow copy", self.ask(b))
-        easy.EasyStore(self.data).set_pair(self.id, {"copyId": "x", "copySlug": "x"})
-        self.assertIn("has an Easy to follow copy. That one stays as it is", self.ask(b))
-
     def test_history_shows_the_description(self):
         b = self.start()
         self.bad()
@@ -520,3 +514,240 @@ class CopyTests(test_easy.EasyTest):
         undo(comp.client, store, self.id, force=True, now=self.clock)
         self.assertEqual(self.texts(self.original()), self.texts(before))
         self.quiet(comp)
+
+
+class EasyCopyTests(RepairTest):
+    """The Easy to follow copy of a badly imported recipe is repaired with it, or later."""
+
+    STEPS = ["Preheat oven to 375.", "Add the coconut milk, pesto, chicken broth and garlic to a deep dish.", "Stir together.", "Push the ravioli under the sauce.", "Bake for 25 minutes.",
+             "Garnish with basil.", "Garnish with pine nuts and chives.", "Serve with asparagus and potatoes."]
+
+    def pair(self, **more):
+        """The recipe and its copy, as Companion and Mealie make one."""
+        b = self.start()
+        self.bad()
+        live = self.live()
+        self.other = copy.deepcopy(live)
+        self.other.update(id="0c0c0c0c-0000-4000-8000-000000000001", slug=slugify(f"{OLD_TITLE} (Easy to follow)"), name=f"{OLD_TITLE} (Easy to follow)", extras={MARKERS["easy"]: self.id}, createdAt=self.fake.now())
+        for x in self.other["recipeIngredient"]:
+            x["referenceId"] = str(uuid.uuid4())
+        a = [x["referenceId"] for x in self.other["recipeIngredient"]]
+        self.other["recipeInstructions"] = [{"id": f"00000000-0000-4000-8000-00000000000{n}", "title": "", "summary": "", "text": t, "noteReferences": [], "durationSeconds": None,
+                                             "ingredientReferences": [{"referenceId": r} for r in {1: a[:4], 5: a[4:], 6: a[4:]}.get(n, [])]} for n, t in enumerate(self.STEPS)]
+        self.other.update(more)
+        self.fake.recipes[self.other["slug"]] = self.other
+        items = [{"from": 1 if n < 5 else 2, "kind": "", "text": t} for n, t in enumerate(self.STEPS)]
+        easy.EasyStore(self.data).set_pair(self.id, {"copyId": self.other["id"], "copySlug": self.other["slug"], "at": NOW.isoformat(), "names": [OLD_TITLE, self.other["name"]],
+                                                     "sync": test_easy_sync.easy_sync.first_baseline(self.live(), self.other, items)})
+        self.fake.add_food("Marinara sauce")
+        return b
+
+    def copied(self):
+        return next(r for r in self.fake.recipes.values() if r["id"] == self.other["id"])
+
+    def edit_copy(self, **changes):
+        self.copied().update(changes, updatedAt=self.fake.now())
+
+    def form(self, page):
+        return {**super().form(page), **({"copy": "yes"} if re.search(r'name="copy" value="yes" checked', page) else {})}
+
+    def hidden(self, page):
+        return {**super().hidden(page), **dict(re.findall(r'<input type="hidden" name="(copy|again)" value="([^"]*)"', page))}
+
+    def again(self, b, **changes):
+        r = b.post(self.path, {"key": [], "title": "", "again": "1", "copy": "yes", "do": "ask", **changes})
+        self.assertEqual(r.status_code, 200)
+        return html.unescape(r.text)
+
+    def notes(self, recipe):
+        return [x["note"] for x in recipe["recipeIngredient"]]
+
+    def whole(self):
+        """The copy has all of the repair, its own steps, and its links go to the right lines."""
+        there, live = self.copied(), self.live()
+        self.assertEqual(there["name"], f"{TITLE} (Easy to follow)")
+        self.assertEqual((self.notes(there), there["description"]), (self.notes(live), live["description"]))
+        self.assertEqual([x["substitutions"] for x in there["recipeIngredient"]], [x["substitutions"] for x in live["recipeIngredient"]])
+        self.assertEqual([s["text"] for s in there["recipeInstructions"]], self.STEPS)
+        at = {x["referenceId"]: x["note"] for x in there["recipeIngredient"]}
+        self.assertEqual(len(at), 8)
+        links = [[at[x["referenceId"]] for x in s["ingredientReferences"]] for s in there["recipeInstructions"]]
+        self.assertEqual(links[1], self.notes(there)[1:5])
+        self.assertEqual(links[5:7], [["Basil for garnish"], ["pine nuts for garnish", "chives for garnish"]])
+        self.assertFalse({x["referenceId"] for x in live["recipeIngredient"]} & at.keys())
+        self.assertEqual(there["extras"][MARKERS["easy"]], self.id)
+        # the pair knows each line of the one in the other, and sees no change
+        pair = easy.EasyStore(self.data).pair(self.id)
+        for a, c in zip(live["recipeIngredient"], there["recipeIngredient"]):
+            self.assertEqual(pair["sync"]["refs"].get(a["referenceId"], c["referenceId"] if a["note"] == OLD_TITLE else None), c["referenceId"])
+        self.assertNotIn("mixed", pair["sync"])
+        for side, r in (("original", live), ("copy", there)):
+            self.assertEqual(test_easy_sync.easy_sync.differences(pair["sync"][side], test_easy_sync.easy_sync.snap(r)), [])
+
+    def test_both_with_one_yes_and_each_its_undo(self):
+        b = self.pair()
+        before = copy.deepcopy((self.live(), self.copied()))
+        question = self.ask(b, title=TITLE)
+        self.assertIn("Its Easy to follow copy is repaired too", question)
+        self.assertEqual(self.writes(), [])
+        page = self.yes(b, question)
+        self.assertIn("Its Easy to follow copy is repaired too, with an Undo of its own", page)
+        patched = [path for m, path in self.writes() if m == "PATCH"]
+        self.assertEqual(len(patched), 2)
+        self.assertNotIn("easy-to-follow", patched[0])  # the original first
+        self.whole()
+        self.assertEqual(b.post(self.path, {**self.hidden(question), "do": "yes"}).status_code, 303)  # pressed twice
+        self.assertEqual(len([1 for m, _ in self.writes() if m == "PATCH"]), 2)
+        self.assertNotIn("error", re.findall(r'class="(error|good)"', self.text(b, PAGE)))
+        # one undone: the other stays, and that is said
+        for rid, said in ((self.id, "Its Easy to follow copy is still repaired"), (self.other["id"], None)):
+            [(path, _)] = [(p, s) for p, s in SnapshotStore(self.data).history(rid) if s["feature"] == "repair"]
+            b.post("/history", {"do": "undo", "id": f"{rid}/{path.name}"})
+            page = self.text(b, "/history")
+            self.assertEqual("is still repaired" in page, said is not None)
+            if said:
+                self.assertIn(said, page)
+                self.assertIn("/history?find=", page)
+                self.assertEqual(self.copied()["name"], f"{TITLE} (Easy to follow)")
+        self.same(self.live(), before[0])
+        self.same(self.copied(), before[1])
+
+    def test_undo_of_the_copy_only_and_again(self):
+        b = self.pair()
+        self.yes(b, self.ask(b, title=TITLE))
+        [(path, _)] = SnapshotStore(self.data).history(self.other["id"])
+        b.post("/history", {"do": "undo", "id": f"{self.other['id']}/{path.name}"})
+        self.assertIn("The original recipe is still repaired", self.text(b, "/history"))
+        self.assertIn("copy does not have all of that repair yet", self.text(b))
+        self.yes(b, self.again(b))
+        self.whole()
+
+    def test_without_the_tick_the_copy_stays_and_can_follow_later(self):
+        b = self.pair()
+        before = copy.deepcopy(self.copied())
+        question = self.ask(b, title=TITLE, copy="")
+        self.assertIn("That one stays as it is", question)
+        self.yes(b, question)
+        self.assertEqual(self.copied(), before)
+        page = self.text(b)
+        self.assertIn("Run again", page)
+        self.assertIn(self.path, self.text(b, f"{PAGE}?kind=repaired"))
+        page = self.text(b, f"{self.path}?again=1")
+        self.assertIn("Nothing is left to repair in the recipe itself", page)
+        live = copy.deepcopy(self.live())
+        self.assertIn("is repaired", self.yes(b, self.again(b)))
+        self.whole()
+        self.assertEqual(self.live(), live)
+        self.assertIn("There is nothing left to repair", self.text(b, f"{self.path}?again=1"))
+        self.assertIn("so there is nothing to repair", self.again(b))
+
+    def test_in_two_goes(self):
+        """First a part for both, then what was left out: nothing twice."""
+        b = self.pair()
+        self.yes(b, self.ask(b, title="", key=["lost"], make=[]))
+        self.assertEqual(self.notes(self.copied()), [OLD_TITLE, *LINES])
+        self.assertEqual(self.notes(self.live()), [OLD_TITLE, *LINES])
+        self.assertEqual(b.get(self.path).status_code, 200)
+        page = self.text(b, f"{self.path}?again=1")
+        self.assertIn("Below is what was left out then", page)
+        form = self.form(page)
+        r = b.post(self.path, {**form, "title": TITLE, "again": "1", "do": "ask"})
+        self.assertIn("is repaired", self.yes(b, html.unescape(r.text)))
+        self.assertEqual(self.live()["name"], TITLE)
+        self.whole()
+
+    def test_what_a_person_changed_in_the_copy_is_only_told(self):
+        for what in ("amount", "line", "title", "description"):
+            with self.subTest(what):
+                self.fake.recipes.clear()
+                b = self.pair()
+                if what == "amount":
+                    lines = copy.deepcopy(self.copied()["recipeIngredient"])
+                    lines[2].update(note="1 cup chicken broth", display="1 cup chicken broth")
+                    self.edit_copy(recipeIngredient=lines)
+                elif what == "line":
+                    self.edit_copy(recipeIngredient=[*self.copied()["recipeIngredient"], {**self.fake.text_line("parsley")}])
+                elif what == "title":
+                    self.edit_copy(name="Ravioli, the easy way")
+                else:
+                    self.edit_copy(description="My own words")
+                before = copy.deepcopy(self.copied())
+                question = self.ask(b, title=TITLE)
+                self.assertIn("To change in the copy yourself", question)
+                self.assertIn("Open the copy in Mealie", question)
+                self.yes(b, question)
+                now = self.copied()
+                mine = {"amount": "recipeIngredient", "line": "recipeIngredient", "title": "name", "description": "description"}[what]
+                self.assertEqual(now[mine], before[mine])
+                self.assertEqual([s["text"] for s in now["recipeInstructions"]], self.STEPS)
+                self.assertEqual(now["name"] == before["name"], what == "title")  # the rest is repaired
+                self.assertEqual(self.live()["name"], TITLE)
+
+    def test_the_copy_is_edited_after_the_question(self):
+        b = self.pair()
+        question = self.ask(b, title=TITLE)
+        self.edit_copy(description="New words")
+        self.refused(b, question, "different")
+
+    def test_saving_the_copy_fails(self):
+        b = self.pair()
+        before = copy.deepcopy(self.copied())
+        question = self.ask(b, title=TITLE)
+        real = repair_page.repair_copy.apply_change
+        with mock.patch.object(repair_page.repair_copy, "apply_change", side_effect=repair_page.HttpError(repair_page.NETWORK, "no answer")):
+            page = self.yes(b, question)
+        self.assertIn("is repaired", page)
+        self.assertIn("Easy to follow copy could not be repaired", page)
+        self.assertIn(f"{self.path}?again=1", page)
+        self.assertEqual((self.live()["name"], self.copied()), (TITLE, before))
+        self.assertIs(repair_page.repair_copy.apply_change, real)
+        self.yes(b, self.again(b))
+        self.whole()
+
+    def test_dry_run_writes_neither(self):
+        b = self.pair()
+        save_changes(self.data, {"DRY_RUN": "true"})
+        before = copy.deepcopy(self.fake.recipes)
+        self.assertIn("dry run is on", self.yes(b, self.ask(b, title=TITLE)))
+        self.assertEqual((self.fake.recipes, [w for w in self.writes() if w[0] == "PATCH"]), (before, []))
+
+    def test_left_alone_locked_or_deleted(self):
+        b = self.pair()
+        self.edit_copy(tags=[self.fake.add_tag("Mine")])
+        save_changes(self.data, {"LEAVE_ALONE_TAG": "Mine"})
+        before = copy.deepcopy(self.copied())
+        page = self.text(b)
+        self.assertIn("That one stays as it is: it has the tag", page)
+        question = self.ask(b, title=TITLE, copy="yes")
+        self.assertIn("Companion does not change", question)
+        self.assertIn("A new ingredient line: " + OLD_TITLE, question)
+        self.yes(b, question)
+        self.assertEqual(self.copied(), before)
+        self.fake.recipes.pop(self.copied()["slug"])
+        self.assertNotIn("Easy to follow copy", self.text(b, f"{self.path}?again=1"))
+
+    def test_a_copy_made_after_the_repair_has_it_already(self):
+        b = self.start()
+        self.bad()
+        self.fake.add_food("Marinara sauce")
+        self.yes(b, self.ask(b, title=TITLE))
+        there = copy.deepcopy(self.live())
+        there.update(id="0c0c0c0c-0000-4000-8000-000000000002", slug="late", name=f"{TITLE} (Easy to follow)", createdAt="2099-01-01T00:00:00Z")
+        self.fake.recipes["late"] = there
+        easy.EasyStore(self.data).set_pair(self.id, {"copyId": there["id"], "copySlug": "late"})
+        self.assertIn("There is nothing left to repair", self.text(b, f"{self.path}?again=1"))
+
+    def test_later_edits_are_still_handed_on(self):
+        b = self.pair()
+        self.yes(b, self.ask(b, title=TITLE))
+        sync, store = test_easy_sync.easy_sync, easy.EasyStore(self.data)
+        queue = sync.SyncStore(self.data)
+        look = lambda: sync.look(store, queue, self.client().get_recipe(self.id), self.client().get_recipe(self.other["id"]), ai=None, style="standard")  # noqa: E731
+        self.assertEqual(look(), [])
+        lines = copy.deepcopy(self.live()["recipeIngredient"])
+        lines[6].update(note="almonds for garnish", display="almonds for garnish")  # one of the new lines
+        self.edit(recipeIngredient=lines)
+        [item] = look()
+        self.assertEqual(sync.ready_ways(item), ["to-copy"])
+        sync.approve(self.client(), SnapshotStore(self.data), store, queue, item["key"])
+        self.assertEqual(self.notes(self.copied()), self.notes(self.live()))

@@ -20,7 +20,7 @@ import re
 import uuid
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import step_links
 from .catalog import FRACTIONS, Catalog, normalize, word_variants
@@ -44,14 +44,17 @@ class Change:
     needs: str = ""  # the key of a change that has to be made too
 
 
-def look(recipe: dict, known: KnownFoods | None = None) -> list[Change]:
-    """What looks wrong, and the repair. ``known``: the food list with the owner's own foods."""
+def look(recipe: dict, known: KnownFoods | None = None, *, again: bool = False) -> list[Change]:
+    """What looks wrong, and the repair. ``known``: the food list with the owner's own foods. ``again``: it was repaired before, so it was a bad import
+    also when the strong signs are gone: what was left out then is found too."""
     known = known or KnownFoods()
     lines, steps = recipe.get("recipeIngredient") or [], recipe.get("recipeInstructions") or []
     if not steps or any(not isinstance(x.get("text") or "", str) for x in steps):
         return []
     found = [*_lost_food(recipe, lines, steps, known), *_doubled(steps), *_twice(steps)]
-    strong = any(c.kind == LOST or c.kind == DOUBLED and _all_of_it(steps[c.at]) for c in found)
+    if again and all(c.kind != LOST for c in found):
+        found += _title_left(recipe, lines, steps, known)
+    strong = again or any(c.kind == LOST or c.kind == DOUBLED and _all_of_it(steps[c.at]) for c in found)
     found += _split_steps(steps, found, strong)
     found += _split_lines(lines, known, strong)
     if strong:
@@ -69,12 +72,12 @@ def _fits(recipe: dict, change: Change, every: list[Change]) -> bool:
     return not _lost(recipe, _apply(recipe, chosen, "", {}), chosen)
 
 
-def repaired(recipe: dict, keys: Iterable[str] | None = None, *, title: str = "", foods: dict[str, dict] | None = None, known: KnownFoods | None = None) -> dict:
+def repaired(recipe: dict, keys: Iterable[str] | None = None, *, title: str = "", foods: dict[str, dict] | None = None, known: KnownFoods | None = None, again: bool = False) -> dict:
     """The recipe with these changes; None: all that need nothing from a person. ``title``: his own words for the title. ``foods``: the food in Mealie
     ({"id", "name"}) for the name of a substitute; without it that change can't be made, and the words stay in the line. ValueError, to show as it is,
     when a change can't be made: then none is."""
     foods, title = foods or {}, " ".join(title.split())
-    changes = {c.key: c for c in look(recipe, known)}
+    changes = {c.key: c for c in look(recipe, known, again=again)}
 
     def ready(c: Change) -> bool:
         if c.kind == SUBSTITUTE:
@@ -205,6 +208,13 @@ def _lost_food(recipe: dict, lines: list[dict], steps: list[dict], known: KnownF
     dish = _title_of(" ".join(words), lines, known)
     why = "The title is an ingredient. This one is only a suggestion, made of the recipe's own words." if dish else "The title is an ingredient. The recipe needs a title."
     return [lost, Change(TITLE, TITLE, why, title, (dish,) if dish else (), needs=LOST)]
+
+
+def _title_left(recipe: dict, lines: list[dict], steps: list[dict], known: KnownFoods) -> list[Change]:
+    """The title is still the ingredient, which an earlier repair put in the lines."""
+    title = _plain(recipe.get("name"))
+    rest = [x for x in lines if not title or title not in (_plain(x.get("originalText")), _plain(x.get("note")))]
+    return [replace(c, needs="") for c in _lost_food(recipe, rest, steps, known) if c.kind == TITLE] if len(rest) < len(lines) else []
 
 
 def _title_of(food: str, lines: list[dict], known: KnownFoods) -> str:
@@ -523,6 +533,8 @@ def _lost(old: dict, new: dict, changes: list[Change]) -> str:
             may_go += _FILLER + _count(c.after[0])  # the food is a link now, and ``repaired`` saw that it is the right one
         if c.kind == SPLIT_LINE:
             may_go += Counter(["and"] * len(c.after))
+        if c.kind == TITLE and not c.needs:  # ``_title_left``: an ingredient line came from these very words
+            may_go += _count(old.get("name"))
     lost = _line_count(old) - _line_count(new) - may_go
     lost += _count(old.get("description")) - _count(new.get("description"))
     links = [{x.get("referenceId") for s in r.get("recipeInstructions") or [] for x in s.get("ingredientReferences") or []} for r in (old, new)]
