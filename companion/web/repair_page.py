@@ -313,6 +313,7 @@ def write(config: Config, client: MealieClient, rid: str, asked: dict, seen: str
             p, c = _plans(config, client, recipe, asked)
             if _seen(p, c, asked) != seen:
                 raise CantDo(DIFFERENT)
+            same = c if c and c.link and not c.fields else None  # the copy has it already: only which line is which is new
             c = c if c and asked["easy"] and c.fields else None
             if c:
                 repair.refuse_taken(client, c)
@@ -327,6 +328,8 @@ def write(config: Config, client: MealieClient, rid: str, asked: dict, seen: str
         if p.dry:
             return _dry(recipe["name"], bool(p.make))
         name = result.recipe["name"]
+        if same:
+            repair_copy._tell_pair(config, rid, same.recipe, same.link)
         if not c:
             return _done(name, rid)
         if why := _write_copy(config, client, rid, c, p, result, now):

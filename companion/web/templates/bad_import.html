@@ -6,7 +6,7 @@
 <p class="group">Ingredients</p><ul>{% for x in s.lines %}{% if x.title %}<li class="strong">{{ x.title }}</li>{% endif %}<li>{{ x.text }}</li>{% endfor %}</ul>
 <p class="group">Steps</p><ol>{% for x in s.steps %}<li>{% if x.title %}<span class="strong">{{ x.title }}</span><br>{% endif %}{% if x.summary %}<span class="soft sm">{{ x.summary }}</span><br>{% endif %}{{ x.text }}</li>{% endfor %}</ol></div>{% endmacro %}
 {% macro by_hand(c, url) %}<p class="strong">To change in the copy yourself</p>
-<p class="sm">{% if c.why %}Companion does not change “{{ c.name }}”: {{ c.why }}.{% else %}Someone changed this in the copy, so Companion leaves it as it is.{% endif %} This is what the repair of the original changes:</p>
+<p class="sm">{% if c.why %}Companion does not change “{{ c.name }}”: {{ c.why }}.{% else %}Here the copy and the original were not the same before the repair, so Companion leaves the copy as it is.{% endif %} This is what the repair of the original changes:</p>
 <ul>{% for x in c.hand %}<li>{{ x }}</li>{% endfor %}</ul>{% if url %}<p><a href="{{ url }}" target="_blank" rel="noopener noreferrer">Open the copy in Mealie</a></p>{% endif %}{% endmacro %}
 {% block above %}<p class="above"><a href="{{ url_for('bad_imports') }}">Repair an import</a></p>{% endblock %}
 {% block content %}

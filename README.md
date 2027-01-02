@@ -290,7 +290,7 @@ the page of a recipe that looks like that; it needs the right to approve) lists 
   of this, only after your yes.
 - **It is fine as it is** takes a recipe off the list until its words change. You can take that back under "Fine as they are".
 - **An Easy to follow copy** can be repaired with the recipe, with a tick of its own: it gets the same title, lines and description, and its steps keep their words. No AI is
-  asked. What someone changed in the copy is never written over: the page shows what you could change there yourself.
+  asked. Where the two were not the same before, the copy is never written over: the page shows what you could change there yourself.
 - **Run again** (Advanced options on the page of a repaired recipe, listed under "Repaired") offers the changes you left out, and the copy if it was not repaired yet.
 - **Undo** is on the History page, one for the recipe and one for its copy. Recipes that Companion leaves alone are not listed, and a dry run writes nothing.
 

@@ -751,3 +751,33 @@ class EasyCopyTests(RepairTest):
         self.assertEqual(sync.ready_ways(item), ["to-copy"])
         sync.approve(self.client(), SnapshotStore(self.data), store, queue, item["key"])
         self.assertEqual(self.notes(self.copied()), self.notes(self.live()))
+
+    def test_only_the_original_undone_and_repaired_again(self):
+        """The copy has it all: nothing to tell, and the pair knows the new lines of the original."""
+        b = self.pair()
+        self.yes(b, self.ask(b, title=TITLE))
+        there = copy.deepcopy(self.copied())
+        undo(self.client(), SnapshotStore(self.data), self.id)
+        question = self.ask(b, title=TITLE)
+        self.assertNotIn("To change in the copy yourself", question)
+        self.yes(b, question)
+        self.assertEqual(self.copied(), there)
+        self.whole()
+
+    def test_the_original_was_changed_and_not_the_copy(self):
+        b = self.pair()
+        self.edit(recipeIngredient=[*self.live()["recipeIngredient"], self.fake.text_line("parsley")])
+        question = self.ask(b, title=TITLE)
+        self.assertIn("the copy and the original were not the same before the repair", question)
+        self.assertNotIn("Someone changed", question)
+
+    def test_a_step_that_names_none_of_the_split_foods_keeps_them_all(self):
+        b = self.pair()
+        steps = copy.deepcopy(self.copied()["recipeInstructions"])
+        steps[5]["text"], steps[6]["text"] = "Toast the pine nuts.", "Scatter the garnishes over the top."
+        self.edit_copy(recipeInstructions=steps)
+        self.yes(b, self.ask(b, title=TITLE))
+        at = {x["referenceId"]: x["note"].split(" for")[0] for x in self.copied()["recipeIngredient"]}
+        links = [[at[x["referenceId"]] for x in s["ingredientReferences"]] for s in self.copied()["recipeInstructions"]]
+        self.assertIn("pine nuts", links[5])
+        self.assertEqual(links[6], ["Basil", "pine nuts", "chives"])

@@ -96,7 +96,11 @@ def _lines(old: list[dict], new: list[dict], target: dict, foods: list[dict], li
     added = [x for x in new if x.get("referenceId") not in was]
     if not changed and not added:
         return
-    at = _partners(old, there) if write and all(was) and all(x.get("referenceId") for x in [*new, *there]) else None
+    ids = all(x.get("referenceId") for x in [*new, *there])
+    if ids and (at := _partners(new, there)) and all(bool(x.get("substitutions")) == bool(there[at[n]].get("substitutions")) for n, x in enumerate(new)):
+        link.update({x["referenceId"]: there[at[n]]["referenceId"] for n, x in enumerate(new) if x in added})  # it has all of it already, such as when only the original was undone
+        return
+    at = _partners(old, there) if write and ids and all(was) else None
     exact = at is not None and all(easy._line_key(there[at[was[ref]]]) == easy._line_key(old[was[ref]]) and not there[at[was[ref]]].get("substitutions") for ref in changed)
     if not exact:
         have = {_plain(x.get(k)).casefold() for x in there for k in ("note", "originalText", "display")}
@@ -128,14 +132,16 @@ def _lines(old: list[dict], new: list[dict], target: dict, foods: list[dict], li
 
 
 def _relink(target: dict, lines: list[dict], refs: list[str]) -> None:
-    """The steps that had the line that was split: each new line where a step names it, and where none surely does, all of them."""
+    """The steps that had the line that was split: each new line where a step names it. A step that surely names none of them
+    ("Scatter the garnishes over it.") keeps them all, and a line that no step names stays in all."""
     steps = target.get("recipeInstructions") or []
     here = [n for n, s in enumerate(steps) if any(x.get("referenceId") == refs[0] for x in s.get("ingredientReferences") or [])]
     if not here:
         return
     where = _places(tuple(steps[n].get("text") or "" for n in here), lines, refs)
+    names_one = {k for r in refs for k in where.get(r) or ()}
     for k, n in enumerate(here):
-        own = [{"referenceId": r} for r in refs if k in (where.get(r) or range(len(here)))]
+        own = [{"referenceId": r} for r in refs if not where.get(r) or k in where[r] or k not in names_one]
         links = steps[n]["ingredientReferences"]
         spot = next(m for m, x in enumerate(links) if x.get("referenceId") == refs[0])
         steps[n]["ingredientReferences"] = [*links[:spot], *own, *links[spot + 1:]]
