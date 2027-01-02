@@ -42,7 +42,7 @@ FIND_MAX = 100
 SHOWN_LINES = 5
 DAMAGED = "Companion can't read what changed here: its file is damaged."
 # what an undo puts back, in this order
-PARTS = {"name": "title", "recipeServings": "servings", "prepTime": "prep time", "performTime": "cook time", "recipeIngredient": "ingredients", "recipeInstructions": "steps", "notes": "notes", "recipeCategory": "categories", "tags": "tags", "nutrition": "nutrition values"}
+PARTS = {"name": "title", "description": "description", "recipeServings": "servings", "prepTime": "prep time", "performTime": "cook time", "recipeIngredient": "ingredients", "recipeInstructions": "steps", "notes": "notes", "recipeCategory": "categories", "tags": "tags", "nutrition": "nutrition values"}
 
 
 class NeedsForce(Exception):
@@ -245,6 +245,8 @@ def before_after(c: Change, snap: dict) -> list[dict[str, Any]]:
     if c.status == FAILED:
         return []
     out = []
+    if "description" in sent:
+        out.append({"name": "Description", "old": _description(old), "new": _description(sent)})
     if "recipeIngredient" in sent:
         was_parsed, is_parsed = c.feature == "undo" and c.undoes == "parse", c.feature == "parse"
         measures = "measure" in (c.feature, c.undoes)
@@ -255,6 +257,10 @@ def before_after(c: Change, snap: dict) -> list[dict[str, Any]]:
     if "notes" in sent:
         out.append({"name": "Notes", "old": _notes(old), "new": _notes(sent)})
     return [part for part in out if part["old"] != part["new"]]
+
+
+def _description(side: dict) -> list[dict[str, str]]:
+    return [{"title": "", "text": t.strip()} for t in (side.get("description") or "").splitlines() if t.strip()]
 
 
 def _notes(side: dict) -> list[dict[str, str]]:

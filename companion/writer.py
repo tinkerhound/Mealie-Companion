@@ -39,6 +39,8 @@ WORDS = "words"  # the feature of food_words.py: a person said which food a word
 MARKERS[WORDS] = MARKERS["parse"]  # it finishes what parsing began
 PHOTO = "photo"  # the feature of add_photo
 ARCHIVE, UNARCHIVE = "archive", "unarchive"  # ARCHIVE_TAG on or off, by a person
+REPAIR = "repair"  # the feature of repair.py: a bad import, by a person
+MARKERS[REPAIR] = "mealieCompanionRepair"
 WRITABLE = ("name", "recipeIngredient", "recipeInstructions", "tags", "recipeCategory", "extras", "notes", "recipeServings", "nutrition", "prepTime", "performTime")
 
 # Fields that a PATCH of other fields must leave exactly as they were.
@@ -377,6 +379,8 @@ def _follow_own_write(store: SnapshotStore, before: dict, after: dict, feature: 
     as_is.follow_own_write(store.root.parent, before, after)
     easy.follow_own_write(store.root.parent, before, after)
     step_names.follow_own_write(store.root.parent, before, after)
+    from . import repair
+    repair.follow_own_write(store.root.parent, before, after, (feature, undone))
 
 
 def _first_feature(path: Path, snap: dict) -> str:
@@ -404,7 +408,7 @@ def apply_change(client: MealieClient, store: SnapshotStore, base: dict, changes
                  note: dict | None = None, dry_run: bool = False,
                  now: Callable[[], datetime] = utc_now) -> WriteResult:
     """Send ``changes`` (top-level fields, each complete) for the recipe read as ``base``."""
-    unknown = set(changes) - set(WRITABLE)
+    unknown = set(changes) - set(WRITABLE) - ({"description"} if feature in (REPAIR, "undo") else set())
     if unknown or not changes:
         raise ValueError(f"cannot write fields {sorted(unknown) or 'none'}")
     body = copy.deepcopy(changes)

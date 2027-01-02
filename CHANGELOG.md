@@ -7,6 +7,9 @@ All notable changes to Mealie Companion. Versions follow `v1.2.3`; betas `v1.2.3
 Nothing is lost: take the lines it names out of those files, or go forward again. Keep a backup of the settings from before the update.
 
 ### Added
+- **Repair an import:** a new page, linked on Home and on the page of a recipe that needs it, for recipes that came in badly, such as from the text under a video: an ingredient as the title, or the whole
+  method in one step. It lists what looks wrong, without AI and for recipes in English. You choose the changes of one recipe and see all of it before and after; only your yes changes it, with Undo.
+  The words are moved, never rewritten, and a food that Mealie lacks is only added when you tick that. Tested with a made-up Mealie only.
 - **Which features need the AI:** the settings pages mark what is "AI only", "Better with AI" or "No AI needed", and with no AI set up they say where something does nothing until
   one is: settings, the Tags pages, Waiting, Fill in the blanks and the "button in Mealie" box. The README has a table of all features.
 - **Ingredients under the steps, without AI** (`LINK_STEPS`, Settings, Steps and titles, off): in new recipes, and in one that was done before once you edit it, an ingredient gets a link to the step where it goes in. The words of the steps stay.

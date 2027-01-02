@@ -278,6 +278,17 @@ in a dry run.
   trouble three times in a row is left alone until the next look.
 - When you change the address of a recipe in Mealie, the old result does not count for it any more. Easy to follow copies are left out.
 
+### Repair an import
+Text from under a video often becomes a recipe with the first ingredient as its title and the whole method in one step. The page **Repair an import** (linked on Home, and on
+the page of a recipe that looks like that; it needs the right to approve) lists such recipes. It works by rules, without AI, and only for recipes in English.
+
+- **You decide.** Looking only reads, and starts when you press the button. Companion never repairs by itself, and there is no button for all of them.
+- **One recipe at a time:** each change has its reason and a tick. After that you see the whole recipe as it is and as it will be, and say yes. If it was edited in the
+  meantime, nothing is changed. The words are moved, never rewritten; a new title is only a suggestion, and you can type your own.
+- **A substitute** ("you can use marinara sauce") needs that food in Mealie. If it is not there, Companion adds it only when you tick that.
+- **It is fine as it is** takes a recipe off the list until its words change. You can take that back under "Fine as they are".
+- **Undo** is on the History page. An Easy to follow copy stays as it is. Recipes that Companion leaves alone are not listed, and a dry run writes nothing.
+
 ### Same recipes (what you may have twice)
 The page **Same recipes** (linked on Home and on What's missing; it needs the right to change settings) lists two recipes that are possibly the
 same, with the reason and a link to both in Mealie. It only tells you: nothing is changed or deleted in Mealie, the AI is asked nothing, and it
@@ -814,7 +825,7 @@ marked "AI only" below do nothing. The settings pages carry the same labels, and
 | Sort existing tags and categories | Better with AI | names that are not the same word |
 | Fill in the blanks | Better with AI | shop labels for unclear foods |
 | Import files | AI only, **Mealie's** AI | reads the file |
-| Waiting, History, undo, Older recipes, What's missing, Same foods, Same recipes, Source links, From the recipe's page, archive, backups | No AI needed | |
+| Waiting, History, undo, Older recipes, What's missing, Same foods, Same recipes, Repair an import, Source links, From the recipe's page, archive, backups | No AI needed | |
 | A button in Mealie | AI only (without one the page only archives) | |
 
 The AI-only features need an

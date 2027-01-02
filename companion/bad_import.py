@@ -361,7 +361,8 @@ _FILLER = Counter("or you can also use sub substitute swap in instead".split())
 def _substitutes(lines: list[dict], known: KnownFoods) -> list[Change]:
     out = []
     for n, line in enumerate(lines):
-        if skip_reason(line) or line.get("substitutions") or _OR_BRACKET.search(line["note"]):  # that one is read when the line is parsed
+        # Without the key this Mealie has no substitutes. And what _OR_BRACKET finds is read when the line is parsed.
+        if skip_reason(line) or line.get("substitutions", True) or _OR_BRACKET.search(line["note"]):
             continue
         found = list(_USE_INSTEAD.finditer(line["note"]))
         if len(found) != 1 or not (food := known.find(name := found[0]["food"].strip())):

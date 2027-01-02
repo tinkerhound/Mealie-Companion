@@ -1,0 +1,45 @@
+{% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
+{% macro side(title, s) %}<div><span class="strong">{{ title }}</span>
+<p class="group">Title</p><p>{{ s.name }}</p>
+<p class="group">Description</p>{% for x in s.description %}<p>{{ x }}</p>{% else %}<p class="soft">None</p>{% endfor %}
+<p class="group">Ingredients</p><ul>{% for x in s.lines %}{% if x.title %}<li class="strong">{{ x.title }}</li>{% endif %}<li>{{ x.text }}</li>{% endfor %}</ul>
+<p class="group">Steps</p><ol>{% for x in s.steps %}<li>{% if x.title %}<span class="strong">{{ x.title }}</span><br>{% endif %}{% if x.summary %}<span class="soft sm">{{ x.summary }}</span><br>{% endif %}{{ x.text }}</li>{% endfor %}</ol></div>{% endmacro %}
+{% block above %}<p class="above"><a href="{{ url_for('bad_imports') }}">Repair an import</a></p>{% endblock %}
+{% block content %}
+{% if note %}{{ parts.outcome(note) }}{% endif %}
+{% if why %}
+<div class="card">{{ why }}</div>
+{% elif ask %}
+<form class="card tint" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="seen" value="{{ ask.seen }}"><input type="hidden" name="title" value="{{ ask.asked.title }}">
+{% for k in ask.asked['keys'] %}<input type="hidden" name="key" value="{{ k }}">{% endfor %}{% for k in ask.asked.make %}<input type="hidden" name="make" value="{{ k }}">{% endfor %}
+<h2>Repair {{ ask.name }}?</h2>
+<p>Below is the recipe as it is, and as it will be.{% if ask.make %} Mealie also gets a new food: {{ ask.make | join(', ') }}.{% endif %}{% if ask.renamed %} With a new title, the recipe gets a new address in Mealie.{% endif %}</p>
+{% if ask.has_copy %}<p>This recipe has an Easy to follow copy. That one stays as it is.</p>{% endif %}
+<p>{% if ask.dry %}The dry run is on, so this only shows what would happen.{% else %}You can undo it on the History page.{% if ask.make %} A new food stays in Mealie.{% endif %}{% endif %}</p>
+<div class="ba">{{ side('Now', ask.old) }}{{ side('After the repair', ask.new) }}</div>
+<div class="row end"><a class="b" href="{{ here }}">Cancel</a><button class="b p" name="do" value="yes">{{ 'Try it' if ask.dry else 'Yes, repair it' }}</button></div>
+</form>
+{% else %}
+<div class="card"><div class="strong">{{ view.name }}</div>{% if link %}<a href="{{ link }}" target="_blank" rel="noopener noreferrer">Open the recipe in Mealie</a>{% endif %}</div>
+{% if view.fine %}
+<form class="card row" method="post" action="{{ here }}">{{ parts.token() }}<div class="grow">{{ "This recipe was repaired, without the changes that were not chosen." if view.repaired else "You said that this recipe is fine as it is." }}</div><button class="b" name="do" value="again">Look at it again</button></form>
+{% elif not view.rows %}
+<div class="card">Nothing looks wrong with this recipe.</div>
+{% else %}
+<p class="soft">Take off the tick where you don't want a change. The words of the recipe are moved, never rewritten. You see the whole recipe before anything is saved.</p>
+<form method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="fine" value="{{ view.seen }}">
+{% for r in view.rows %}<div class="card">
+{% if r.title %}<label for="title">{{ r.n }}. A new title{% if view.suggestion %} <span class="pill">Suggestion</span>{% endif %}</label><p class="soft sm" id="title-help">{{ r.why }} Leave it empty to keep the title. <span class="strong">Only together with change {{ r.needs }}.</span></p>
+<p class="sm">Now: {{ r.old | join }}</p><input id="title" name="title" value="{{ r.text }}" maxlength="200" autocomplete="off" aria-describedby="title-help">
+{% else %}
+{% if r.cant %}<p><span class="strong">{{ r.n }}. {{ r.why }}</span></p><p class="sm">This can't be done now: {{ r.cant }}. The words stay in the line.</p>
+{% else %}<label class="check"><input type="checkbox" name="{{ 'make' if r.make else 'key' }}" value="{{ r.key }}"{% if r.on %} checked{% endif %}><span>{{ r.n }}. {{ r.why }}{% if r.needs %} <span class="strong">Only together with change {{ r.needs }}.</span>{% endif %}{% if r.make %} <span class="strong">Mealie does not have the food “{{ r.make }}” yet. Tick this to add it to Mealie too; else the words stay in the line.</span>{% endif %}</span></label>{% endif %}
+<div class="ba">{% if r.old %}<div><span class="strong">Now</span><ul>{% for x in r.old %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endif %}<div><span class="strong">After</span><ul>{% for x in r.new %}<li>{{ x }}</li>{% endfor %}</ul></div></div>
+{% endif %}</div>
+{% endfor %}
+<div class="row end"><button class="b" name="do" value="fine">It is fine as it is</button><button class="b p" name="do" value="ask">Repair</button></div>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

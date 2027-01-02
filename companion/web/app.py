@@ -30,7 +30,7 @@ from ..tagsettings import TagSettingsError
 from ..same_names import tidy
 from ..waiting import FOOD_WORD, count_waiting
 from . import easy_page as easy_pages
-from . import ai_page, api, author_page, blanks_page, food_list_page, food_names_page, foods_page, history_page, home, import_page, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, same_page, settings_page, tags_page, version_view, waiting_page
+from . import ai_page, api, author_page, blanks_page, food_list_page, food_names_page, foods_page, history_page, home, import_page, links_page, merge_page, missing_page, my_page, older_page, people_page, photo_page, preview_page, real_steps, recipe_page as recipe_pages, repair_page, same_page, settings_page, tags_page, version_view, waiting_page
 from .guard import code_matches, host_allowed, public_host, same_origin, split_host, visitor
 from .site import SETUP_TRIES, SETUP_WAIT, STILL_BUSY, Refused, Site, _in_words
 
@@ -45,7 +45,7 @@ SETUP = {"setup", "setup_mealie", "setup_account"}
 OPEN = {"static", "sign_in", "sign_out"} | SETUP
 # One of these is enough to open the page. What its buttons need is checked there.
 NEEDS = {"home_page": (SEE,), "dry_run_page": (SEE,), "history": (SEE,), "history_file": (SEE,), "view": (SEE,), "working": (SEE,), "background_work": (SETTINGS,), "picture": (SEE,), "waiting": (APPROVE, DELETE_TAGS),
-         "easy_page": (APPROVE,), "import_files": (import_page.NEED,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "blanks": (SETTINGS,), "food_names": (SETTINGS,), "food_list": (SETTINGS,), "food_list_file": (SETTINGS,), "food_originals": (SETTINGS,), "same_recipes": (SETTINGS,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
+         "easy_page": (APPROVE,), "import_files": (import_page.NEED,), "recipe_page": (APPROVE,), "older_recipes": (SETTINGS,), "whats_missing": (SETTINGS,), "source_links": (SETTINGS,), "new_foods": (SETTINGS,), "same_foods": (SETTINGS,), "blanks": (SETTINGS,), "food_names": (SETTINGS,), "food_list": (SETTINGS,), "food_list_file": (SETTINGS,), "food_originals": (SETTINGS,), "same_recipes": (SETTINGS,), "bad_imports": (APPROVE,), "bad_import": (APPROVE,), "author": (SETTINGS,), "photo": (SETTINGS,), "recipe_photo": (SETTINGS,),
          "my_notifications": (SEE,),
          "settings": (SETTINGS,), "settings_group": (SETTINGS,), "version_page": (SETTINGS,), "tags": (CHANGE_TAGS,),
          **{m["page"]: (CHANGE_TAGS,) for m in tags_page.MENU}}
@@ -261,7 +261,7 @@ def create_app(site: Site) -> Flask:
     @app.post("/view")
     def view():
         """Light or dark. Kept in this browser only."""
-        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("blanks"), url_for("food_names"), url_for("food_list"), url_for("import_files"), url_for("same_recipes"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
+        pages = {url_for("connect"), url_for("dry_run_page"), url_for("whats_missing"), url_for("source_links"), url_for("new_foods"), url_for("same_foods"), url_for("blanks"), url_for("food_names"), url_for("food_list"), url_for("import_files"), url_for("same_recipes"), url_for("bad_imports"), url_for("author"), url_for("photo"), url_for("settings"), url_for("tags"), url_for("waiting"), url_for("history"),
                  url_for("my_notifications"), url_for("backup_page"), url_for("access_keys"), url_for("version_page"),
                  *(url_for(m["page"]) for m in (*tags_page.MENU, *people_page.MENU)),
                  *(url_for("settings_group", slug=slug) for slug in settings_page.SLUGS)}
@@ -503,6 +503,63 @@ def create_app(site: Site) -> Flask:
         except waiting_page.CantDo as exc:
             why = str(exc)
         return render_template("same_recipes.html", title="Same recipes", note=note, job=job, busy=site.jobs.busy(), why=why, kind=kind, shown=shown, more=shown + waiting_page.SHOWN, view=view)
+
+    @app.route("/bad-imports", methods=["GET", "POST"])
+    def bad_imports():
+        """Recipes that look badly imported. Read in a job, only when someone asks."""
+        config = g.config
+        kind, shown = kind_and_shown(repair_page.KINDS)
+        if request.method == "POST":
+            try:
+                if request.form.get("do") == "stop":
+                    site.stop_bad_imports()
+                elif request.form.get("do") == "look":
+                    site.look_for_bad_imports(config)
+            except Refused as exc:
+                g.person.note = {"text": str(exc), "lines": [], "bad": True}
+            return redirect(url_for("bad_imports"), 303)
+        note, g.person.note = g.person.note, None
+        now, why, job, view = site.now(), server.question(config.data_dir), site.jobs.of(repair_page.JOB), None
+        try:
+            view = None if why else repair_page.build(config, kind=kind, shown=shown, at=lambda t: home.day_and_time(t, now, site.tz or timezone.utc))
+        except waiting_page.CantDo as exc:
+            why = str(exc)
+        return render_template("bad_imports.html", title="Repair an import", note=note, job=job, busy=site.jobs.busy(), why=why, kind=kind, more=shown + waiting_page.SHOWN, view=view)
+
+    @app.route("/bad-imports/<uuid:recipe_id>", methods=["GET", "POST"])
+    def bad_import(recipe_id):
+        """One of them: choose the changes, see the whole recipe before and after, and say yes. Opening it starts nothing."""
+        config, rid, form, asked, ask, view, why, status = g.config, str(recipe_id), request.form, None, None, None, "", 200
+        client = MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags)
+        if request.method == "POST":
+            do, asked = form.get("do"), {"keys": form.getlist("key"), "make": form.getlist("make"), "title": form.get("title", "")}
+            try:
+                if do == "ask":
+                    ask = repair_page.question(config, client, rid, asked)
+                elif do == "yes":
+                    g.person.note = repair_page.write(config, client, rid, asked, form.get("seen", ""), site.now)
+                    return redirect(url_for("bad_imports"), 303)
+                elif do in ("fine", "again"):
+                    g.person.note = repair_page.put_away(config, client, rid, do == "fine", form.get("fine", ""), site.now())
+                    return redirect(url_for("bad_imports") if do == "fine" else url_for("bad_import", recipe_id=rid), 303)
+            except (waiting_page.CantDo, repair_page.CantRepair, HttpError) as exc:
+                g.person.note = refusal(exc)
+            if do != "ask":
+                return redirect(url_for("bad_import", recipe_id=rid), 303)
+        note, g.person.note = g.person.note, None
+        if not ask:
+            try:
+                view = repair_page.one(config, client, rid, asked)
+            except waiting_page.CantDo as exc:
+                why = str(exc)
+                status = 404 if why == recipe_pages.GONE else 200
+            except OSError as exc:
+                log.error("Repair an import: %s", exc)
+                why, status = repair_page.NO_FILES.format(""), 503
+            except HttpError as exc:
+                why, status = site._mealie_trouble(exc), 503
+        return render_template("bad_import.html", title="Repair an import", note=None if note and note["text"] == why else note, why=why, ask=ask, view=view,
+                               link=home.recipe_link(site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", view["slug"]) if view else ""), status
 
     @app.route("/same-foods", methods=["GET", "POST"])
     def same_foods():
@@ -1082,6 +1139,7 @@ def create_app(site: Site) -> Flask:
                                link=home.recipe_link(site.mealie_link(config, g.near), site.connection(config).get("groupSlug") or "", recipe["slug"]) if recipe else "",
                                rows=recipe_pages.rows(config, rid) if recipe and not why else [], job=job, outcome=recipe_pages.outcome(config, job),
                                busy=site.jobs.busy(), ai_on=config.ai_on, archive=recipe_pages.archive_card(config, recipe) if recipe else None,
+                               bad_import=bool(recipe) and not server.question(config.data_dir) and repair_page.looks_wrong(config, recipe), recipe_id=rid,
                                no_percents=no_percents(recipe, MeasureSettings.of(config)) if recipe and not why else ""), status
 
     def backup_wanted(label: str) -> bool:

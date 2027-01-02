@@ -28,6 +28,7 @@
 {% endfor %}
 </div>
 {% endif %}
+{% if bad_import %}<div class="card row"><div class="grow"><div class="strong">This recipe looks badly imported</div><div class="soft sm">See what could be repaired. Nothing changes before you say so.</div></div><a class="b" href="{{ url_for('bad_import', recipe_id=recipe_id) }}">Look</a></div>{% endif %}
 {% if no_percents %}<p class="soft sm">{{ no_percents }}</p>{% endif %}
 {% if archive %}
 <form class="card row" method="post" action="{{ here }}">{{ parts.token() }}<input type="hidden" name="inside" value="{{ 'yes' if archive.inside else '' }}"><input type="hidden" name="seen" value="{{ archive.seen }}">
