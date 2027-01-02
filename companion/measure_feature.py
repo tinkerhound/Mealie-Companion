@@ -20,6 +20,7 @@ Never in a step. Mealie does not convert to a weight, so a line that it converts
 Baker's percentages (``bakers.py``, BAKERS_PERCENT) have a note of their own.
 
 The time a step says (``step_times.py``, STEP_TIMES) goes in the same write: it is about the same steps, at the same moment.
+So do the links from the steps to the ingredients (``step_links.own``, LINK_STEPS).
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable, Mapping, Sequence
 
-from . import bakers, food_weights, step_times
+from . import bakers, food_weights, step_links, step_times
 from .cleanup_feature import SuggestionStore, ingredient_line
 from .config import Config
 from .easy_values import mismatch
@@ -53,19 +54,19 @@ _OURS = re.compile(rf"\s*\({_SIZE}(?:(?: / {_SIZE})*|(?: = {_SIZE}){{1,2}})\)$")
 ONLY_GRAMS = re.compile(rf"\({food_weights.SAYS}\)$")
 
 
-def _names(brackets: bool, times: bool, percents: bool) -> str:
-    names = [name for name, on in (("other measurements", brackets), ("step times", times), (bakers.TITLE.lower(), percents)) if on]
+def _names(brackets: bool, times: bool, links: bool, percents: bool) -> str:
+    names = [name for name, on in (("other measurements", brackets), ("step times", times), ("ingredient links", links), (bakers.TITLE.lower(), percents)) if on]
     return " and ".join([", ".join(names[:-1]), names[-1]] if names[1:] else names or ["other measurements"])
 
 
 def name_of(said: Sequence[str]) -> str:
     """What one recipe really gets, for people. ``said``: that of its ``MeasurePlan``, or as the dry run list keeps it."""
     said = [x for x in said if not x.endswith(DOUBT)]
-    times, percents = (sum(bool(sign.match(x)) for x in said) for sign in (_ITS_TIME, _ITS_PERCENTS))
-    return _names(len(said) > times + percents, bool(times), bool(percents))
+    times, links, percents = (sum(bool(sign.match(x)) for x in said) for sign in (_ITS_TIME, _ITS_LINKS, _ITS_PERCENTS))
+    return _names(len(said) > times + links + percents, bool(times), bool(links), bool(percents))
 
 
-_ITS_TIME, _ITS_PERCENTS = re.compile(r"Step \d+, its time: "), re.compile(f"Note “{bakers.TITLE}”: ")
+_ITS_TIME, _ITS_LINKS, _ITS_PERCENTS = re.compile(r"Step \d+, its time: "), re.compile(r"Step \d+, linked to: "), re.compile(f"Note “{bakers.TITLE}”: ")
 
 # Someone has to look at it: which of the two is wrong can't be known.
 DOUBT = "the two sizes do not match. Companion leaves them as they are; please correct the wrong one"
@@ -85,12 +86,13 @@ class MeasureSettings:
     times: bool = False  # the time a step says, in Mealie's field for it
     grams: bool = False  # what cups of a known food weigh
     bakers: bool = False  # baker's percentages, in a note of their own
+    links: bool = False  # from the steps as they are to the ingredients
 
     @classmethod
     def of(cls, config: Config) -> "MeasureSettings":
         kinds = zip(KINDS, (config.measure_weights, config.measure_volumes, config.measure_temperatures, config.measure_lengths))
         return cls(config.measure_steps, config.measure_lines, config.measure_note, config.measure_add, config.measure_other,
-                   config.measure_smaller, config.measure_bigger, tuple(kind for kind, on in kinds if on), config.measure_lines_always, config.step_times, config.measure_grams, config.bakers_percent)
+                   config.measure_smaller, config.measure_bigger, tuple(kind for kind, on in kinds if on), config.measure_lines_always, config.step_times, config.measure_grams, config.bakers_percent, config.link_steps)
 
     @property
     def what(self) -> What:
@@ -106,11 +108,11 @@ class MeasureSettings:
 
     @property
     def on(self) -> bool:
-        return self.brackets or self.times or self.bakers
+        return self.brackets or self.times or self.bakers or self.links
 
     @property
     def in_steps(self) -> bool:
-        return self.steps or self.times
+        return self.steps or self.times or self.links
 
     @property
     def that_work(self) -> "MeasureSettings":
@@ -120,13 +122,13 @@ class MeasureSettings:
     @property
     def name(self) -> str:
         """What this can add, for people. For one recipe: ``name_of``."""
-        return _names(self.brackets, self.times, self.bakers)
+        return _names(self.brackets, self.times, self.links, self.bakers)
 
     @property
     def why_nothing(self) -> str:
         """Which settings are why nothing is added, or ""."""
         if not self.somewhere:
-            return "MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE are all off, and STEP_TIMES and BAKERS_PERCENT too"
+            return "MEASURE_STEPS, MEASURE_LINES and MEASURE_NOTE are all off, and STEP_TIMES, LINK_STEPS and BAKERS_PERCENT too"
         if not (self.other or self.smaller or self.bigger):
             return "MEASURE_OTHER, MEASURE_SMALLER and MEASURE_BIGGER are all off"
         if not self.kinds:
@@ -255,8 +257,10 @@ def _no_standard_said(unit: dict) -> bool:
     return bool(unit) and not {"standardUnit", "standardQuantity"} <= set(unit)
 
 
-def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None, units: Mapping[str, dict] | None = None) -> MeasurePlan:
-    """``known``: see ``wrote``. Without it, what looks like ours in a line is ours. ``units``: see ``converts``."""
+def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None, units: Mapping[str, dict] | None = None,
+         lines_then: list[dict] | None = None) -> MeasurePlan:
+    """``known``: see ``wrote``. Without it, what looks like ours in a line is ours. ``units``: see ``converts``. ``lines_then``: for the links, the
+    ingredients with the foods that a dry run does not make."""
     out, what = MeasurePlan(), settings.what
     if not settings.on:
         return out
@@ -282,6 +286,14 @@ def plan(recipe: dict, settings: MeasureSettings, known: Wrote | None = None, un
             out.changes["recipeInstructions"] = timed
             out.said += [f"Step {n}, its time: {step_times.words(new['durationSeconds'])}"
                          for n, (old, new) in enumerate(zip(before, timed), 1) if new != old]
+    if settings.links and _in_english(recipe):
+        found = step_links.own(old_steps, lines_then or old_lines)  # by the words as they were, without our brackets
+        by_id = {x.get("referenceId"): x for x in lines_then or old_lines}
+        linked = {n: new["ingredientReferences"] for n, (old, new) in enumerate(zip(old_steps, found)) if new is not old}
+        if linked:
+            out.changes["recipeInstructions"] = [{**copy.deepcopy(s), "ingredientReferences": linked[n]} if n in linked else s
+                                                 for n, s in enumerate(out.changes.get("recipeInstructions", old_steps))]
+            out.said += [f"Step {n + 1}, linked to: {' · '.join(as_read({**by_id[r['referenceId']], 'title': ''}) for r in refs)}" for n, refs in linked.items()]
     percents, notes = [n for n in old_notes if _our_percents(n, ours, known)], old_notes
     if settings.note:
         notes = _notes(recipe, old_lines, [n for n in old_notes if n not in percents], what, ours, known)

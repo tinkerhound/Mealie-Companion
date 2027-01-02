@@ -584,7 +584,7 @@ class Courier:
                  ("titleSuggestions", "new title to look at", "new titles to look at"),
                  ("titlesApplied", "recipe got a new title", "recipes got a new title"),
                  ("stepsApplied", "recipe got clearer steps", "recipes got clearer steps"),
-                 ("measured", "recipe got other measurements or step times", "recipes got other measurements or step times"),
+                 ("measured", "recipe got other measurements, step times or links", "recipes got other measurements, step times or links"),
                  ("tagged", "recipe got tags", "recipes got tags"), ("tidied", "recipe with tidier tags", "recipes with tidier tags"),
                  ("foods", "new food", "new foods"), ("tagsDeleted", "unused tag deleted", "unused tags deleted"),
                  ("skipped", "recipe skipped", "recipes skipped"))

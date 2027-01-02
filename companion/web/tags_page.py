@@ -6,6 +6,7 @@ form turned into new settings. Reading, checking and saving the file is ``Site.t
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import replace
 from typing import Any, Iterable, Mapping
@@ -29,7 +30,7 @@ SHOWN = [o for o in OPTIONS if o.key != "sorting"]  # that one is the button on 
 MORE = {"holidays_as_categories", "cuisine_as_categories", "quick_minutes", "quick_prep_minutes", "easy_minutes",
         "easy_ingredients", "weeknight_minutes", "new_names_per_day"}
 ORDER = ("write", "new_names", "max_tags", "max_categories", "existing_recipes")
-TIDYING = ("TAG_CLEANUP", "existing_recipes")  # the second part of the page; the rest is about new recipes
+TIDYING = ("TAG_CLEANUP", "TIDY_WITHOUT_AI_TAGS", "existing_recipes")  # the second part of the page; the rest is about new recipes
 _BY_KEY = {o.key: o for o in OPTIONS}
 _KEYS = re.compile(r"\b(" + "|".join(sorted((k for k in _BY_KEY if "_" in k), key=len, reverse=True)) + r")\b")
 
@@ -206,11 +207,12 @@ def without_own(settings: TagSettings, name: str) -> TagSettings:
 
 TAG, CATEGORY = "tag", "category"
 KEEP, MERGE, REMOVE, TO_TAG = "keep", "merge", "remove", "tag"
+LEAVE = "leave"  # not sorted, because there was no AI: in no list of tags.yml, so nothing happens to it
 CHOICES = {TAG: ((KEEP, "Keep"), (MERGE, "Merge into"), (REMOVE, "Remove")),
            CATEGORY: ((KEEP, "Keep"), (MERGE, "Merge into"), (TO_TAG, "Make it a tag"), (REMOVE, "Remove"))}
 # In the order to look at them: what changes recipes first.
 SECTIONS = ((MERGE, "Merge into another name"), (TO_TAG, "Categories that become a tag"),
-            (REMOVE, "Take off recipes"), (KEEP, "Keep as they are"))
+            (REMOVE, "Take off recipes"), (LEAVE, "Not sorted: these stay, unless you choose something"), (KEEP, "Keep as they are"))
 
 
 def rows(settings: TagSettings, notes: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -229,6 +231,22 @@ def rows(settings: TagSettings, notes: Mapping[str, Any]) -> list[dict[str, Any]
         note = note if isinstance(note, dict) else {}
         out.append({"id": f"r{i}", "kind": kind, "name": name, "do": do, "into": into, "why": str(note.get("why") or ""),
                     "recipes": note.get("recipes"), "choices": CHOICES[kind], "error": ""})
+    return out + _unsorted(settings, notes)
+
+
+def _unsorted(settings: TagSettings, notes: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What was not sorted without an AI and is in no list yet. The id is made of the name: this list can change while tags.yml does not."""
+    names = notes.get("unsorted")
+    names = names if isinstance(names, dict) else {}
+    listed = {name_key(n) for n in (*settings.categories, *settings.category_merge, *settings.category_to_tag, *settings.category_remove)}
+    out = []
+    for kind, key in ((TAG, "tags"), (CATEGORY, "categories")):
+        for name, count in names[key].items() if isinstance(names.get(key), dict) else ():
+            if settings.is_blocked(name) or (name_key(name) in listed if kind == CATEGORY else
+                                             settings.canonical(name) or settings.is_junk(name) or settings.is_by_hand(name)):
+                continue
+            out.append({"id": "n" + hashlib.sha256(f"{kind}/{name}".encode()).hexdigest()[:12], "kind": kind, "name": name, "do": LEAVE, "into": "", "why": "",
+                        "recipes": count, "choices": ((LEAVE, "Keep"), *CHOICES[kind][1:]), "error": ""})
     return out
 
 
@@ -256,28 +274,32 @@ def with_rows(settings: TagSettings, sent: list[dict[str, Any]], *, reviewed: bo
         merge={r["name"]: r["into"] for r in sent if r["kind"] == TAG and r["do"] == MERGE},
         categories=courses + tuple(kept), category_remove=names(CATEGORY, REMOVE, settings.category_remove),
         category_merge={}, category_to_tag={})
+    # One that stays can be merged into: then it goes on the list.
+    staying = {kind: {name_key(r["name"]): r["name"] for r in sent if r["kind"] == kind and r["do"] == LEAVE} for kind in (TAG, CATEGORY)}
     bad = False
-    merge, category_merge, to_tag, keep = {}, {}, {}, list(new.keep)
+    merge, category_merge, to_tag, keep, more = {}, {}, {}, list(new.keep), []
     for r in sent:
         name, into, r["error"] = r["name"], r["into"], ""
         if r["do"] not in (MERGE, TO_TAG):
             continue
         if r["kind"] == TAG:
             # A category is fine too: then recipes get the category in place of the tag.
-            target = new.canonical(into) or new.canonical_category(into) if into else None
+            target = new.canonical(into) or new.canonical_category(into) or staying[TAG].get(name_key(into)) if into else None
             if target is None or target == name:
                 r["error"] = ("Fill in the name to merge it into." if not into else "That is the same tag."
                               if target == name else f"{into} is not on the tag list, or it goes away too.")
             else:
                 merge[name] = target
-                if new.canonical(target) is None:
+                if new.canonical(target) is None and target not in keep:
                     keep.append(target)
         else:
-            course = new.canonical_category(into) if into else ""
+            course = new.canonical_category(into) or staying[CATEGORY].get(name_key(into)) if into else ""
             if course is None or (r["do"] == MERGE and not course):
                 r["error"] = f"{into} is not one of your categories." if into else "Fill in the category."
             elif r["do"] == MERGE:
                 category_merge[name] = course
+                if course == staying[CATEGORY].get(name_key(course)) and course not in more:
+                    more.append(course)
             else:
                 to_tag[name] = course
                 if new.canonical(name) is None and not new.is_blocked(name) and not new.is_junk(name):
@@ -285,7 +307,7 @@ def with_rows(settings: TagSettings, sent: list[dict[str, Any]], *, reviewed: bo
         bad = bad or bool(r["error"])
     if bad:
         raise TagProblem("Not saved yet: see the red lines below.")
-    return replace(new, merge=merge, category_merge=category_merge, category_to_tag=to_tag, keep=tuple(keep),
+    return replace(new, categories=new.categories + tuple(more), merge=merge, category_merge=category_merge, category_to_tag=to_tag, keep=tuple(keep),
                    sorting="reviewed" if reviewed else settings.sorting)
 
 

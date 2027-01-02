@@ -75,7 +75,7 @@ class _JobStopped(Exception):
 class _UntilStopped:
     """The AI for a job that saves nothing until it is done: no more questions after Stop."""
 
-    def __init__(self, ai: AiClient, job: Job):
+    def __init__(self, ai: AiClient | None, job: Job):
         self._ai, self._job = ai, job
 
     def check(self) -> None:
@@ -324,20 +324,21 @@ class Site:
             raise Refused(STILL_WAITS if same and same.waits else STILL_BUSY, 409)
 
     def sort_tags(self, config: Config) -> None:
-        """Let the AI sort the tags and categories in Mealie again, as a proposal in tags.yml."""
+        """Let the AI sort the tags and categories in Mealie again, as a proposal in tags.yml. With no AI set up: only by the rules.
+        An AI that is away is no reason for that: then it waits, or says so."""
         self.tags()  # a mistake in the file is said at once
 
-        def work(job: Job, config: Config, ai: AiClient, client: MealieClient) -> dict:
+        def work(job: Job, config: Config, ai: AiClient | None, client: MealieClient) -> dict:
             settings = tagsettings.load(self.data_dir, create=False)
             if why := server.confirm(self.data_dir, client):
                 raise JobFailed(why)
             tags, categories, recipes = client.list_tags(), client.list_categories(), list(client.iter_recipes())
             own = config.own_tags
             try:
-                asking = _UntilStopped(ai, job)
+                asking = _UntilStopped(ai, job) if ai else None
                 by_category = tag_sorting.sort_categories(asking, categories, recipes, settings)
                 by_tag = tag_sorting.sort_tags(asking, tags, recipes, settings, own_tags=own)
-                asking.check()
+                _UntilStopped(ai, job).check()
             except _JobStopped:
                 return {"wrote": False, "stopped": True}
             try:
@@ -346,7 +347,15 @@ class Site:
                 raise JobFailed("Not saved: someone marked the sorting as right in the meantime.") from None
             return {"wrote": wrote, "stopped": False}
 
-        self._ask_ai("sort", config, people.TAGS, work, stop=False)
+        if config.ai_on:
+            return self._ask_ai("sort", config, people.TAGS, work, stop=False)
+
+        def run(job: Job) -> dict:
+            with self.in_words():
+                return work(job, config, None, MealieClient(config.mealie_url, config.token, leave_alone=config.leave_alone_tags))
+
+        if not self.jobs.start("sort", run, stop=False):
+            raise Refused(STILL_BUSY, 409)
 
     def try_tag(self, config: Config, tag: Mapping[str, str], new: bool) -> None:
         """Which of the newest recipes would get this own tag? Asks exactly as for a new recipe.

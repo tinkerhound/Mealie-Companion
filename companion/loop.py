@@ -32,7 +32,7 @@ what Home and the status say, and makes a check try the AI at once when it is ba
 A program of the owner's own can say that the AI is paused (ai_pause.py): then it is not asked, and
 there are no alerts about it. When the pause is over the AI is tried at once.
 
-Then the measure stage (``MEASURE_STEPS``, ``MEASURE_LINES``, ``MEASURE_NOTE``, ``STEP_TIMES``; no AI): it adds the other system of
+Then the measure stage (``MEASURE_STEPS``, ``MEASURE_LINES``, ``MEASURE_NOTE``, ``STEP_TIMES``, ``LINK_STEPS``; no AI): it adds the other system of
 measurement, and the time a step says. It comes last, so the AI and the person who checks its steps see the recipe as it was written: a recipe
 waits while the AI still has to look at its steps, or while new steps wait for an OK.
 Every ``OLDER_EVERY``, older recipes that a person had measured (so not on the list of step 4) are compared by ``updatedAt``:
@@ -45,8 +45,8 @@ in a dry run) or is written (``auto``).
 Then the author (``KEEP_AUTHOR``; no AI, not in a dry run): Mealie reads the page of a new recipe once more, one recipe a cycle and
 once for each, and who wrote it is kept with the recipe (author.py). Companion never visits the page itself here.
 
-Hourly, the tidy stage (``AI_TAGS=true``, a reviewed tags.yml, ``TAG_CLEANUP`` not off, no dry
-run): older recipes with ``existing_recipes: auto``, then tags left on no recipe, which wait for
+Hourly, the tidy stage (``AI_TAGS=true`` or ``TIDY_WITHOUT_AI_TAGS=true``, a reviewed tags.yml, ``TAG_CLEANUP`` not off, no dry
+run): new recipes when AI tags is off (else the AI pass does those), older recipes with ``existing_recipes: auto``, then tags left on no recipe, which wait for
 the owner (``approve``) or are deleted (``auto``).
 
 Home shows what it is busy with and what waits (background.py). After Stop there the recipe in hand is finished, and until
@@ -378,7 +378,7 @@ class Companion:
             inside_copies = {copy for copy, rid in copies.items() if rid in inside}
             outside = {r["id"] for r in recipes if (copies.get(r["id"]) or r["id"]) not in inside}
             self._pressed = {rid for rid in self._pressed if s.ai_queued(rid) or any(
-                rid in todo for todo in (s.to_name, s.to_ease, s.to_title, s.to_measure))}
+                rid in todo for todo in (s.to_name, s.to_ease, s.to_title, s.to_measure, s.to_tidy))}
         self._outside, self._inside_copies = outside, inside_copies
         s.ai_passed_over(self._passed_over, now)
 
@@ -723,7 +723,7 @@ class Companion:
             rows[background.TITLES] = s.to_title
         if c.keep_author and not self._dry("author"):
             rows[background.AUTHORS] = s.to_author
-        rows[background.SYNC], rows[background.TAGS] = dict(self._sync_wait), dict(self._tidy_wait)
+        rows[background.SYNC], rows[background.TAGS] = dict(self._sync_wait), {**(s.to_tidy if c.tidies_tags and not self._dry("tags") else {}), **self._tidy_wait}
         return {step: {rid: name for rid, name in names.items() if rid not in self._vanished and not self._passed_over(rid)} for step, names in rows.items()}
 
     def _backup_stage(self) -> None:
@@ -1986,8 +1986,7 @@ class Companion:
 
     def _tidy_settings(self):
         """tags.yml if clean-up may write now, else None."""
-        if (not self.config.ai_tags or self.config.tag_cleanup == "off" or self._dry("tags")
-                or WRITES_STOPPED in self.problems):
+        if not self.config.tidies_tags or self._dry("tags") or WRITES_STOPPED in self.problems:
             return None
         settings = self._tag_settings()
         return settings if settings is not None and settings.cleanup_allowed else None
@@ -2027,19 +2026,26 @@ class Companion:
     def _tidy_stage(self, now: datetime) -> None:
         """Hourly, and after a recipe was tidied: the recipes the owner already had (with
         existing_recipes: auto), then tags that are on no recipe any more."""
-        if self._next_tidy is not None and now < self._next_tidy:
+        new = self.state.to_tidy
+        if self._next_tidy is not None and now < self._next_tidy and not any(self._can_tidy_now(rid) for rid in new):
             return
         settings = self._tidy_settings()
         if settings is None:
             self._tidy_wait = {}
+            if not (self.config.tidies_tags and (self._dry("tags") or WRITES_STOPPED in self.problems)):  # off, or no list that someone checked: not all at once later
+                for rid in new:
+                    self.state.tidied(rid)
         if settings is None or any(p.level == HARD for p in self.problems.values()):
             return
         recipes = self._call(lambda: list(self.client.iter_recipes()))
-        self._tidy_wait = {s["id"]: s.get("name") or s["slug"] for s in recipes if self._to_tidy(s, settings)} if settings.existing_recipes == "auto" else {}
+        older = settings.existing_recipes == "auto"
+        self._tidy_wait = {s["id"]: s.get("name") or s["slug"] for s in recipes if (older or s["id"] in new) and self._to_tidy(s, settings)}
+        for rid in set(filter(self._can_tidy_now, new)) - {s["id"] for s in recipes if self._still_new(s)} - set(self._tidy_wait):
+            self.state.tidied(rid)  # done, nothing to do, or left alone
         if self._halt():  # only the list; after Continue it starts at once
             self._next_tidy = now + TIDY_EVERY
             return
-        if settings.existing_recipes == "auto" and self._tidy_existing(recipes, settings):
+        if self._tidy_wait and self._tidy_existing(recipes, settings):
             self._next_tidy = None  # more next cycle; look for unused tags once all are done
             return
         self._next_tidy = now + TIDY_EVERY
@@ -2047,6 +2053,15 @@ class Companion:
             self._unused_tags(settings)
         elif self.tag_queue.deletes():
             self.tag_queue.set_deletes([])  # the mode was changed to: never delete
+
+    def _queue_for_tidying(self, recipe: dict) -> None:
+        """A new one, while the AI pass does not tidy it because AI tags is off."""
+        if self.config.tidies_tags and not self.config.ai_tags and not tag_cleanup.marker(recipe):
+            self.state.tidy_later(recipe["id"], recipe.get("name") or recipe["slug"])
+
+    def _can_tidy_now(self, rid: str) -> bool:
+        """Not while the AI still has to look at it for something else."""
+        return not self.state.ai_queued(rid) and not self._passed_over(rid)
 
     def _check_tag_queue(self) -> None:
         aside = self.tag_queue.put_aside()
@@ -2058,7 +2073,7 @@ class Companion:
                     "by itself. Keep the ones you want on the Waiting page, then delete or rename that file.")
 
     def _tidy_existing(self, recipes: list[dict], settings) -> bool:
-        """Tidy a few older recipes. True if any was written (or has to wait for the next cycle)."""
+        """Tidy a few of the recipes in ``_tidy_wait``. True if any was written (or has to wait for the next cycle)."""
         done, todo = 0, [s for s in recipes if s["id"] in self._tidy_wait]
         for i, s in enumerate(todo):
             rid, upd = s["id"], s["updatedAt"]
@@ -2541,6 +2556,7 @@ class Companion:
                 self._queue_for_measures(recipe)
                 self._queue_for_titles(recipe)
                 self._queue_for_author(recipe)
+                self._queue_for_tidying(recipe)
                 return
             if self._locked_for_us(recipe):
                 self._skip(rid, name, upd, "locked by its owner; Companion's user may not edit it")
@@ -2593,6 +2609,7 @@ class Companion:
                 self._queue_for_measures(recipe)
                 self._queue_for_titles(recipe)
                 self._queue_for_author(recipe)
+                self._queue_for_tidying(recipe)
             elif outcome.outcome == DONE:  # dry run: report once, remember only in memory
                 report["processed"] += 1
                 self._dry_seen.add((rid, upd))
@@ -2602,6 +2619,7 @@ class Companion:
                 self._queue_for_ai(rid, name, upd)  # a suggestion changes nothing in Mealie
                 self._queue_for_titles(recipe)
                 self._queue_for_author(recipe)
+                self._queue_for_tidying(recipe)
             else:
                 self.totals["nothingToDo"] += 1
                 self._done(rid, upd)
@@ -2609,6 +2627,7 @@ class Companion:
                 self._queue_for_measures(recipe)
                 self._queue_for_titles(recipe)
                 self._queue_for_author(recipe)
+                self._queue_for_tidying(recipe)
                 measures = measures_of(recipe, outcome, self.measure, catalog.units) if self._dry("ingredients") and self._dry("measurements") else []
                 if measures:  # its ingredients are fine, but this would still change it
                     self._save_preview(lambda p: p.save(entry_of(recipe, outcome, self.now(), measures, no_percents_of(recipe, outcome, self.measure))))
@@ -2771,7 +2790,7 @@ class Companion:
         if c.get("stepsApplied"):
             lines.append(f"Steps: {c['stepsApplied']} recipes got clearer steps without asking.")
         if c.get("measured"):
-            lines.append(f"Measurements and step times: added to {c['measured']} recipes.")
+            lines.append(f"Measurements, step times and ingredient links: added to {c['measured']} recipes.")
         if any(c.get(k) for k in ("tagged", "tidied", "tagsDeleted")):
             lines.append(f"Tags: {c.get('tagged', 0)} recipes tagged, {c.get('tidied', 0)} tidied, "
                          f"{c.get('tagsDeleted', 0)} unused tags deleted.")

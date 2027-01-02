@@ -52,7 +52,7 @@ def _by_the_service(config: Config, recipe: dict) -> bool:
 def _has(store: SnapshotStore, recipe: dict) -> str:
     """What Companion added to it. From before that was noted: any of these."""
     return next((s["measured"] for _, s in reversed(store.history(recipe["id"])) if s.get("feature") == measure_feature.FEATURE and s.get("measured")),
-                "other measurements or step times")
+                "other measurements, step times or ingredient links")
 
 
 def _measures(config: Config, client: MealieClient, recipe: dict, after: dict) -> str:

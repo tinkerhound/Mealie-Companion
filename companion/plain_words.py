@@ -14,7 +14,7 @@ from .options import _EVENT_KEYS, _EVENT_TEXT
 CHOICES: dict[str, dict[str, tuple[str, str]]] = {
     "DRY_RUN_PARTS": {
         "ingredients": ("Ingredients", "Amounts, units, foods and new foods. The other measurements of a recipe wait until its ingredients are done."),
-        "measurements": ("Other measurements and step times", "They wait. Nothing shows them until this is off."),
+        "measurements": ("Other measurements and step times", "Also linking ingredients to the steps as they are. They wait. Nothing shows them until this is off."),
         "steps": ("Clearer steps and step names", ""),
         "titles": ("Titles", ""),
         "tags": ("Tags", "Also tidying old tags and deleting unused ones."),

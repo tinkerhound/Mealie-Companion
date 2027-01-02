@@ -70,12 +70,18 @@ def options_of(group: str, admin: bool = True) -> list[Option]:
     return [o for o in OPTIONS if o.group == group and o.key not in CONNECTION and (admin or o.key not in ADMIN_KEYS)]
 
 
+def needs_no_ai(group: str) -> bool:
+    """A group where no setting uses an AI says so once, not on each line."""
+    labels = {o.ai for o in options_of(group)}
+    return "none" in labels and not labels & {"only", "better"}
+
+
 def fields(group: str, config: Config, *, typed: Mapping[str, str] | None = None,
            errors: Mapping[str, str] | None = None, admin: bool = True,
            notes: Mapping[str, tuple[str, bool]] | None = None, people: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
     """What the form shows: the saved values, or after a mistake what was typed. Never a secret.
     ``people``: who can be ticked; None = Mealie did not say, and then the choice can only stay as it is."""
-    out = []
+    out, quiet = [], needs_no_ai(group)
     for o in options_of(group, admin):
         saved = config.value(o.key)
         value = "" if o.secret else (typed or {}).get(o.key, as_text(saved))
@@ -85,7 +91,7 @@ def fields(group: str, config: Config, *, typed: Mapping[str, str] | None = None
             "kind": "secret" if o.secret else "many" if o.kind in MANY else o.kind if o.kind in ("bool", "choice") else "text",
             "boxes": _boxes(value, people) if o.kind == "users" else _boxes(value, [{"id": c, "name": n, "why": w} for c, (n, w) in CHOICES[o.key].items()]) if o.kind == "parts" else None, "saved_as": shown(o.key, as_text(saved)) if o.kind in MANY else "",
             "mode": {"int": "numeric", "float": "decimal", "url": "url"}.get(o.kind, "text"),
-            "saved": bool(saved) if o.secret else False, "more": o.key in MORE, "part": PARTS.get(o.key, ""),
+            "saved": bool(saved) if o.secret else False, "ai": "" if quiet else o.ai, "adds": o.adds, "more": o.key in MORE, "part": PARTS.get(o.key, ""),
             "error": (errors or {}).get(o.key, ""), "note": (notes or {}).get(o.key)})
     return out
 

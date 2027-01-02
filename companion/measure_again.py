@@ -320,6 +320,12 @@ def undo_around(store: SnapshotStore, recipe: dict, path: Path, snap: dict) -> d
             given = {x[_TIME] for x, before in zip(was, old[kind]) if x.get(_TIME) and x[_TIME] != before.get(_TIME)}
             for n, k in _rewritten(was, now, same, given).items():
                 items[n][_TIME] = old[kind][k].get(_TIME)
+            refs = lambda s: {r.get("referenceId") for r in s.get("ingredientReferences") or []}  # noqa: E731
+            put = [refs(x) - refs(before) for x, before in zip(was, old[kind])]
+            for n, x in enumerate(items):  # in a step that is not one of these any more: every link that was put in
+                gone = put[same[n]] if n in same else set().union(*put)
+                if gone & refs(x):
+                    x["ingredientReferences"] = [r for r in x["ingredientReferences"] if r.get("referenceId") not in gone]
         out[kind] = items
     if NOTES in sent:
         out[NOTES] = copy.deepcopy(recipe.get(NOTES) or [])

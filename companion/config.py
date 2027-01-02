@@ -95,6 +95,7 @@ class Config:
     ai_helper_key: str = field(default="", repr=False)
     ai_helper_done_minutes: int = default("AI_HELPER_DONE_MINUTES")
     ai_tags: bool = default("AI_TAGS")
+    tidy_without_ai_tags: bool = default("TIDY_WITHOUT_AI_TAGS")
     tag_cleanup: str = default("TAG_CLEANUP")
     notify_level: str = default("NOTIFY_LEVEL")
     notify_switches: dict = field(default_factory=lambda: {e: "auto" for e in NOTIFY_EVENTS})
@@ -127,6 +128,7 @@ class Config:
     attempts_per_recipe: int = default("ATTEMPTS_PER_RECIPE")
     self_test_minutes: int = default("SELF_TEST_MINUTES")
     step_times: bool = default("STEP_TIMES")
+    link_steps: bool = default("LINK_STEPS")
     measure_steps: bool = default("MEASURE_STEPS")
     measure_lines: str = default("MEASURE_LINES")
     measure_lines_always: bool = default("MEASURE_LINES_ALWAYS")
@@ -197,7 +199,7 @@ class Config:
         """These settings for one part of DRY_PARTS: ``dry_run`` says whether that part is in a dry run. What a person starts for ingredients
         does the measurements in one go: those are left out while only they are in one."""
         dry = self.dry_parts
-        off = {"measure_steps": False, "measure_lines": "off", "measure_note": False, "step_times": False, "bakers_percent": False}
+        off = {"measure_steps": False, "measure_lines": "off", "measure_note": False, "step_times": False, "link_steps": False, "bakers_percent": False}
         return replace(self, dry_run=name in dry, **(off if name == "ingredients" and name not in dry and "measurements" in dry else {}))
 
     @property
@@ -213,6 +215,11 @@ class Config:
     @property
     def makes_foods(self) -> bool:
         return self.create_foods != "off"
+
+    @property
+    def tidies_tags(self) -> bool:
+        """The service tidies tags by itself. (By a list that someone checked, which is in tags.yml.)"""
+        return self.tag_cleanup != "off" and (self.ai_tags or self.tidy_without_ai_tags)
 
     @property
     def uses_ai(self) -> bool:
@@ -307,6 +314,7 @@ class Config:
             "AI_HELPER_DONE_MINUTES": str(self.ai_helper_done_minutes),
             "AI_TAGS": str(self.ai_tags).lower(),
             "TAG_CLEANUP": self.tag_cleanup,
+            "TIDY_WITHOUT_AI_TAGS": str(self.tidy_without_ai_tags).lower(),
             "NOTIFY_LEVEL": self.notify_level,
             **{f"NOTIFY_{e.upper()}": self.notify_switches.get(e, "auto") for e in NOTIFY_EVENTS},
             "NOTIFY_GROUPING": self.notify_grouping,
@@ -337,6 +345,7 @@ class Config:
             "ATTEMPTS_PER_RECIPE": str(self.attempts_per_recipe),
             "SELF_TEST_MINUTES": str(self.self_test_minutes),
             "STEP_TIMES": str(self.step_times).lower(),
+            "LINK_STEPS": str(self.link_steps).lower(),
             "MEASURE_STEPS": str(self.measure_steps).lower(),
             "MEASURE_LINES": self.measure_lines,
             "MEASURE_LINES_ALWAYS": str(self.measure_lines_always).lower(),

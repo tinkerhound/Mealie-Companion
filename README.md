@@ -678,6 +678,22 @@ with a unit round to the nearest quarter (1/4 cup, 1/4 tsp), and to whole number
 
 **Limits:** when you scale a recipe in Mealie, the amount scales but the note does not.
 
+## Ingredients under the steps, without AI
+Mealie can show the ingredients of a step under that step, with amounts that change with the servings. With `LINK_STEPS=true` (Settings, Steps and
+titles; off by default) Companion makes those links in new recipes, and in one it did before once you edit it, for the steps as they are. Not one word of a step changes. Plain rules, no AI.
+
+- **Not certain? Then no link:** the rules are those of the [clearer steps](#step-clean-up-beta-ai-on). In 121 test recipes about half of the possible links were
+  made (439 of 850) and none was wrong; four could be argued about. `Add the rest of the butter`, `mix everything` and `garnish with the herbs` get none.
+- A link is for the whole ingredient. When a recipe keeps some of it back without saying so clearly ("swirl through a spoon"), the first step shows all of it.
+- A recipe that has any link already is left alone completely. So is an ingredient that is still text.
+- Only for recipes in English. It goes in the same change as the other measurements and step times: one undo takes all of them back, and after that Companion
+  does not do it again. The dry run shows each link first ("Step 1, linked to: 2 cups flour").
+- With clearer steps on, those come first, with their own links (`CLEANUP_LINKS`). While a suggestion waits for your OK, this waits too. The other way around: a step with links can't
+  be split any more by a later suggestion for clearer steps.
+- When you change the words of a step later, its links stay as they are.
+- Older recipes: on the page Older recipes, or `measure <recipe-slug>`. A recipe that got its measurements or step times before is not looked at
+  again on that page; the command does it.
+
 ## Step times
 Mealie has a field for the time of a step and shows it with the step. With `STEP_TIMES=true` (Settings, Steps and titles; off by default)
 Companion fills it in for new recipes, from the words of the step. Plain rules, no AI.
@@ -777,10 +793,31 @@ spelt flour together is 100%. It works without the other measurements, and does 
 - Change an amount later and the note follows. Undo works as for the other measurements.
 
 ## AI on or AI off
-Companion works fully **without AI**: leave `AI_BASE_URL` and `AI_MODEL` empty.
-Parsing, the review tag, undo, health and alerts don't need it.
+Companion runs **without an AI**: leave `AI_BASE_URL` and `AI_MODEL` empty. Parsing, the review tag, undo, health and alerts don't need it, but the features
+marked "AI only" below do nothing. The settings pages carry the same labels, and say where something does nothing until an AI is set up.
 
-AI-only extras (step clean-up and AI tags now; food matching planned) need an
+"AI" here means **Companion's own AI**, unless the table says Mealie's: the AI provider set up in Mealie itself, which Mealie uses for the `openai` parser and for Import files.
+
+| Feature | AI | What the AI adds |
+|---|---|---|
+| Parse new and older recipes, review tag, dry run | Better with AI | Mealie's AI reads the lines, with the parser `openai` |
+| Let the AI find the food (`AI_FOODS`) | AI only | |
+| Food list, creating and naming foods, New foods, Names of foods | No AI needed | |
+| Guess for a food that is not found | Better with AI (`AI_FOODS`) | a word the spelling can't explain |
+| Clearer steps, step names, section titles, links with new steps | AI only | |
+| Links to the steps as they are, step times, titles | No AI needed | |
+| Easy to follow copies | AI only | |
+| Keep copy and original the same | Better with AI | new words for a reworded step |
+| Other measurements, baker's percentages | No AI needed | |
+| AI tags and categories, your own tags, "Try it on my recipes" | AI only | |
+| Tidy tags (with `TIDY_WITHOUT_AI_TAGS` while AI tags is off) | No AI needed | |
+| Sort existing tags and categories | Better with AI | names that are not the same word |
+| Fill in the blanks | Better with AI | shop labels for unclear foods |
+| Import files | AI only, **Mealie's** AI | reads the file |
+| Waiting, History, undo, Older recipes, What's missing, Same foods, Same recipes, Source links, From the recipe's page, archive, backups | No AI needed | |
+| A button in Mealie | AI only (without one the page only archives) | |
+
+The AI-only features need an
 OpenAI-compatible server, such as a local [Ollama](https://ollama.com). Set `AI_BASE_URL`
 (for example `http://192.168.1.20:11434/v1`) and `AI_MODEL`.
 `companion status` shows whether the AI can be reached.
@@ -1278,7 +1315,9 @@ word list are merged without asking the AI. A tag the AI is unsure about, or ans
 in a way that breaks the rules, is left alone and listed. The result goes into `tags.yml`
 as a proposal (`sorting: proposed`); **nothing in Mealie changes**. Read `keep`, `merge`,
 `remove` and the `category_` lines, fix anything, then change it to `sorting: reviewed` (or do all of it on
-the page Tags, Tidy old tags). To sort again after
+the page Tags, Tidy old tags). **Without an AI** the same command and page work by the rules only: other spellings of a name on the word list, of one of your categories, or of
+each other are joined. Every other tag is listed as "Not sorted" and stays as it is, unless you choose to merge it or take it off. Nothing is guessed. What you
+chose before stays. When an AI is set up but away, nothing is sorted until it is back. To sort again after
 that, run `tags sort --again`. Then the setting `TAG_CLEANUP` decides how far
 tidying goes:
 
@@ -1290,7 +1329,8 @@ tidying goes:
 | `auto` | As `recipes`, and empty junk tags are deleted from Mealie by Companion (logged) |
 
 With `AI_TAGS=true` and `DRY_RUN=false`, the service tidies each new recipe once, just before
-the AI tags it. Old categories are sorted the same way, and a tag with the name of a course
+the AI tags it. Without the AI's tags it does so only with `TIDY_WITHOUT_AI_TAGS=true` (Tags, Options, "Tidy tags also when AI tags
+is off"; off by default): the same tidying by the same checked list, and `TAG_CLEANUP` counts the same. Old categories are sorted the same way, and a tag with the name of a course
 ("Drink") becomes that category. Only names on your reviewed lists, or another spelling of a
 name on them, are touched; anything else stays.
 

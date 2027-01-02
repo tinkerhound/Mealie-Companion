@@ -16,6 +16,7 @@ from typing import Callable, Mapping
 
 from . import measure_feature
 from .cleanup_feature import SuggestionStore, suggestions_after_parse
+from .catalog import Catalog
 from .lines import ACCEPTED, REJECTED
 from .log import get_logger
 from .mealie import MealieClient
@@ -38,8 +39,17 @@ def measures_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings, 
     """The other measurements this recipe would get, after its ingredients are read. ``units``: see ``measure_feature.converts``."""
     if not settings.on or measure_feature.marker(recipe):
         return []
-    todo = measure_feature.plan(outcome.write.recipe if outcome.write else recipe, settings, units=units)
+    after = outcome.write.recipe if outcome.write else recipe
+    todo = measure_feature.plan(after, settings, units=units, lines_then=_with_new_foods(after, outcome) if settings.links and outcome.created_foods else None)
     return todo.said + todo.doubts if todo.said else []  # only doubts: there is nothing to write
+
+
+def _with_new_foods(after: dict, outcome: ParseOutcome) -> list[dict]:
+    """The ingredients as they are once the new foods are made, which a dry run does not do: a line links to a step by its food."""
+    new = Catalog([{"id": name, "name": name} for name in outcome.created_foods], [])
+    then = {d.line.get("referenceId"): {**d.line, "food": food} for d in outcome.decisions
+            if d.status == ACCEPTED and d.create_food and (food := new.find_food_by_name(d.create_food))}
+    return [then.get(x.get("referenceId"), x) if not x.get("food") else x for x in after.get("recipeIngredient") or []]
 
 
 def no_percents_of(recipe: dict, outcome: ParseOutcome, settings: MeasureSettings) -> str:

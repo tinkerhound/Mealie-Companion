@@ -747,7 +747,7 @@ class SettingsTests(WebTest):
             self.assertEqual(b.raw_post(f"/settings/{slug}", self.form(b, slug)).headers["Location"], f"/settings/{slug}")
             self.assertIn(f'href="/settings/{slug}"', b.get("/settings").text)
         self.assertCountEqual(shown, [o.key for o in OPTIONS if o.key not in ("MEALIE_URL", "MEALIE_TOKEN", "AI_TAGS",
-                                                                              "TAG_CLEANUP")])  # on /tags/options
+                                                                              "TAG_CLEANUP", "TIDY_WITHOUT_AI_TAGS")])  # on /tags/options
         self.assertEqual(b.get("/settings/nothing").status_code, 404)
         self.assertLessEqual(MORE, set(BY_KEY))
 

@@ -335,6 +335,12 @@ class BlanksTests(WebTest):
         ai.replies = [r if isinstance(r, str) else json.dumps({"foods": [dict(zip(("food", "label", "sure"), x)) for x in r]}) for r in replies]
         return b, ai
 
+    def test_without_an_ai_a_word_about_it(self):
+        b = self.start()
+        page = self.text(b)
+        self.assertIn('With an AI you can get suggestions for the others. <a href="/settings/ai">Set up the AI</a>', page)
+        self.assertNotIn("Ask the AI for the others", page)
+
     def test_the_ai_suggests(self):
         b, ai = self.with_ai([(1, 2, True), (2, 0, True)])
         self.assertIn("The AI can look at 2 other foods", self.text(b))

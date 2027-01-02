@@ -162,6 +162,13 @@ class WaitingTests(WebTest):
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(count_waiting(self.data), 1)
 
+    def test_without_an_ai_a_line_instead_of_suggest_again(self):
+        b = self.start(ai=False)
+        self.tags_wait()
+        page = b.get("/waiting").text
+        self.assertNotIn('value="again"', page)
+        self.assertIn("“Suggest again” needs an AI. <a", page)
+
     def test_step_names_card_approve_reject_and_again(self):
         b = self.start(DRY_RUN="false")
         r = self.names_wait()

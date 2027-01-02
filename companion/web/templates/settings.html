@@ -4,6 +4,9 @@
 {% block above %}<p class="above"><a href="{{ url_for('tags' if page == 'tags_options' else 'settings') }}">{{ 'Tags' if page == 'tags_options' else 'Settings' }}</a></p>{% endblock %}
 {% block content %}
 <p class="soft">{{ about }}</p>
+{% if no_ai_needed %}<p class="soft sm">Nothing here needs an AI.</p>{% endif %}
+{% if not ai_on and page == 'tags_options' %}{{ parts.no_ai('No AI is set up: what is marked “AI only”, and the choices about tags for new recipes, do nothing until one is.') }}
+{% elif not ai_on and fields | selectattr('ai', 'equalto', 'only') | list %}{{ parts.no_ai('No AI is set up: what is marked “AI only” does nothing until one is.') }}{% endif %}
 {% if saved %}<p class="good" role="status">Saved. Companion uses it at its next check.</p>{% endif %}
 {% if saved and backup_on %}<p class="good" role="status">The daily backup of Mealie was switched on too (Settings, Mealie): without one from the last 24 hours, Companion asks instead of changing anything by itself. Companion's Mealie user must be an admin for it.</p>{% endif %}
 {% if idle %}<p class="strong" id="idle">{{ idle }}</p>{% endif %}

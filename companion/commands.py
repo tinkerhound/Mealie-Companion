@@ -170,7 +170,7 @@ def measure_cmd(config: Config, slug: str, out: TextIO, client: MealieClient | N
         return ERROR
     _header(recipe, out)
     if result is None:
-        print("Nothing to add: no measurements or times, they are there already, or Mealie can convert the ingredient itself.", file=out)
+        print("Nothing to add: no measurements, times or links, they are there already, or Mealie can convert the ingredient itself.", file=out)
         _print_doubts(todo.doubts, out)
         return OK
     for text in todo.said:
@@ -801,10 +801,7 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
     from .tag_sorting import (AlreadyReviewed, describe, describe_categories, save_proposal, sort_categories,
                               sort_tags)
     from .tagsettings import TAGS_FILE, TagSettingsError, load
-    if ai is None and not config.ai_on:
-        print("Refused: the AI is off. Set AI_BASE_URL and AI_MODEL to sort tags.", file=out)
-        return REFUSED
-    ai = _ai_or_refuse(config, out, ai)
+    ai = _ai_or_refuse(config, out, ai) if ai or config.ai_on else None  # none set up: only by the rules
     path = Path(config.data_dir) / TAGS_FILE
     try:
         settings = load(config.data_dir)
@@ -820,7 +817,8 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
     categories = client.list_categories()
     recipes = list(client.iter_recipes())
     print(f"Asking the AI to sort {len(categories)} categories and {len(tags)} tags "
-          "(this can take a minute)...", file=out)
+          "(this can take a minute)..." if ai else
+          f"No AI is set up. Sorting {len(categories)} categories and {len(tags)} tags only by their spelling. An AI can judge the rest.", file=out)
     try:
         cat_result = sort_categories(ai, categories, recipes, settings)
         result = sort_tags(ai, tags, recipes, settings, own_tags=config.own_tags)
@@ -849,6 +847,8 @@ def tags_sort_cmd(config: Config, again: bool, out: TextIO, client: MealieClient
     print(f"\nWritten to {path} as a proposal (sorting: proposed). Nothing in Mealie was changed.\n"
           "Read keep / merge / remove and the category_ lines there, fix anything, then change it to  "
           "sorting: reviewed", file=out)
+    if cat_result.unsorted or result.unsorted:
+        print("What is not sorted stays as it is. To change one, put it under merge or remove there, or choose on the page Tidy old tags.", file=out)
     return OK
 
 

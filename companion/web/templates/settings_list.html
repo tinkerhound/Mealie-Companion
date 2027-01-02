@@ -1,4 +1,5 @@
 {% extends "_app.html" %}
+{% import "_parts.html" as parts with context %}
 {% block content %}
 {% for m in items %}
 {% if loop.changed(m.part) %}{% if not loop.first %}</div>{% endif %}{% if m.part %}<h2>{{ m.part }}</h2>{% endif %}<div class="card list">{% endif %}
@@ -11,6 +12,7 @@
 <p>Ask the AI about a recipe from its own page in Mealie. Make a recipe action there{% if mealie_link %}, under <a href="{{ mealie_link }}/group/data/recipe-actions" target="_blank" rel="noopener noreferrer">Recipe actions</a>{% endif %}:</p>
 <ul><li>Title: <span class="strong">Send to Companion</span></li><li>Type: <span class="strong">Link</span></li><li>URL:<br><code class="name">{{ button_address }}</code></li></ul>
 <p class="soft sm">The button works only where this address can be reached. It is for people who may approve in Companion. Companion does not add it for you.</p>
+{% if not ai_on %}{{ parts.no_ai('No AI is set up, so the page this button opens can only archive a recipe.') }}{% endif %}
 </div>
 {% endif %}
 {% endblock %}
